@@ -29,6 +29,29 @@ import {
   isSameLabelValue,
 } from "src/sections/annotations/queues/utils/label-value";
 
+// Prevent modifier-key combos (such as Ctrl/Cmd+Enter submit or Ctrl/Cmd+Space)
+// from toggling focused choice controls while keeping plain Enter/Space intact.
+const hasActivationModifier = (event) =>
+  Boolean(event?.ctrlKey || event?.metaKey || event?.altKey);
+
+const isActivationKey = (key) =>
+  key === "Enter" || key === " " || key === "Spacebar";
+
+const isModifiedKeyActivation = (event) =>
+  hasActivationModifier(event) &&
+  (event.type === "keydown" || event.type === "keyup" || event.detail === 0);
+
+const preventModifiedKeyActivation = (event) => {
+  if (hasActivationModifier(event) && isActivationKey(event.key)) {
+    event.preventDefault();
+  }
+};
+
+const handleOptionClick = (callback) => (event) => {
+  if (isModifiedKeyActivation(event)) return;
+  callback(event);
+};
+
 const LABEL_COLORS = {
   // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   star: "#d26464",
@@ -394,9 +417,11 @@ function StarInput({ value, settings, onChange, focused }) {
             <ButtonBase
               component="div"
               key={starVal}
-              onClick={() =>
-                onChange({ rating: starVal === current ? 0 : starVal })
-              }
+              onKeyDown={preventModifiedKeyActivation}
+              onKeyUp={preventModifiedKeyActivation}
+              onClick={handleOptionClick(() =>
+                onChange({ rating: starVal === current ? 0 : starVal }),
+              )}
               sx={{
                 textAlign: "left",
                 position: "relative",
@@ -480,7 +505,11 @@ function ThumbsInput({ value, onChange, focused }) {
     <Stack direction="row" spacing={1}>
       <ButtonBase
         component="div"
-        onClick={() => onChange({ value: isUp ? null : "up" })}
+        onKeyDown={preventModifiedKeyActivation}
+        onKeyUp={preventModifiedKeyActivation}
+        onClick={handleOptionClick(() =>
+          onChange({ value: isUp ? null : "up" }),
+        )}
         sx={{
           justifyContent: "flex-start",
           textAlign: "left",
@@ -517,7 +546,11 @@ function ThumbsInput({ value, onChange, focused }) {
       </ButtonBase>
       <ButtonBase
         component="div"
-        onClick={() => onChange({ value: isDown ? null : "down" })}
+        onKeyDown={preventModifiedKeyActivation}
+        onKeyUp={preventModifiedKeyActivation}
+        onClick={handleOptionClick(() =>
+          onChange({ value: isDown ? null : "down" }),
+        )}
         sx={{
           justifyContent: "flex-start",
           textAlign: "left",
@@ -589,12 +622,14 @@ function CategoricalInput({ settings, value, onChange, focused }) {
           <ButtonBase
             component="div"
             key={opt}
-            onClick={() => {
+            onKeyDown={preventModifiedKeyActivation}
+            onKeyUp={preventModifiedKeyActivation}
+            onClick={handleOptionClick(() => {
               const next = value.includes(opt)
                 ? value.filter((v) => v !== opt)
                 : [...value, opt];
               onChange(next);
-            }}
+            })}
             sx={{
               textAlign: "left",
               display: "flex",
@@ -641,8 +676,10 @@ function CategoricalInput({ settings, value, onChange, focused }) {
           <ButtonBase
             component="div"
             key={opt}
+            onKeyDown={preventModifiedKeyActivation}
+            onKeyUp={preventModifiedKeyActivation}
             // Clicking an already-selected option deselects it (sends empty array) — intentional
-            onClick={() => onChange(isSelected ? [] : [opt])}
+            onClick={handleOptionClick(() => onChange(isSelected ? [] : [opt]))}
             sx={{
               textAlign: "left",
               display: "flex",
@@ -738,7 +775,9 @@ function NumericInput({
                 size="small"
                 variant={selected ? "contained" : "outlined"}
                 color="primary"
-                onClick={() => onChange(option)}
+                onKeyDown={preventModifiedKeyActivation}
+                onKeyUp={preventModifiedKeyActivation}
+                onClick={handleOptionClick(() => onChange(option))}
                 sx={{
                   minWidth: 42,
                 }}

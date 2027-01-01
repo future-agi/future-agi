@@ -6,6 +6,7 @@ import {
   HIDDEN_GATEWAY_PAGES,
   HIDDEN_MCP_TABS,
   HIDDEN_ORG_CONFIG_TABS,
+  hiddenPageRedirect,
   isGatewayPageHidden,
   isMcpTabHidden,
   isOrgConfigTabHidden,
@@ -20,8 +21,12 @@ const gw = paths.dashboard.gateway;
 // (agentcc/urls_mcp_toolcalls.py, urls_mcp_credentials.py,
 // urls_mcp_registry.py).
 describe("page status on the MCP and apps build", () => {
-  it("shows the MCP page and hides only capabilities and policies", () => {
+  it("shows the MCP and Runs pages and hides only capabilities and policies", () => {
     expect(isGatewayPageHidden("mcp")).toBe(false);
+    // Runs are served: agentcc/views/request_log.py groups the request logs
+    // by run id and filters them by it.
+    expect(isGatewayPageHidden("runs")).toBe(false);
+    expect(hiddenPageRedirect("runs")).toBeNull();
     expect(Object.keys(HIDDEN_GATEWAY_PAGES).sort()).toEqual([
       "capabilities",
       "policies",

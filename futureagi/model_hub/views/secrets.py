@@ -1,7 +1,8 @@
 from django.db import transaction
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 
+from accounts.permissions import RefusesSupportSession
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.serializers.develop_dataset import SecretSerializer
 from model_hub.utils.credential_encryption import log_credential_write_refused
@@ -18,6 +19,14 @@ class SecretViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = SecretSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        # A session started by support reads masked secrets but never changes them.
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def create(self, request, *args, **kwargs):
         try:

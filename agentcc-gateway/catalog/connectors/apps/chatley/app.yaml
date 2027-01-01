@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: chatley
+version: 1.0.0
+name: Chatley AI
+description: 'Manage Chatley AI voice agents: review calls, transcripts and analytics, and edit agents safely.'
+vendor:
+  name: Chatley AI
+  domains:
+  - chatley.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://chatley.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://chatley.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

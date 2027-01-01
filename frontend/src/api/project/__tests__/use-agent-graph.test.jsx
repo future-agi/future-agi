@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -143,5 +143,80 @@ describe("useAgentGraph revisits", () => {
 
     expect(mocks.get).toHaveBeenCalledTimes(2);
     expect(mocks.get.mock.calls.at(-1)[1].params.refresh).toBeUndefined();
+  });
+});
+
+describe("useAgentGraph over a topic's list", () => {
+  it("asks for the topic, and again once the topic is taken off", async () => {
+    mocks.get.mockResolvedValue(exactResponse());
+    const topic = "want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+    const { rerender } = renderHook(
+      (options) => useAgentGraph("project-1", [], options),
+      { wrapper: createQueryWrapper(), initialProps: { topic } },
+    );
+    await act(async () => {});
+    expect(mocks.get.mock.calls.at(-1)[1].params.topic).toBe(topic);
+
+    rerender({});
+    await act(async () => {});
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.get.mock.calls.at(-1)[1].params).not.toHaveProperty("topic");
+  });
+
+  it("sends the span grain only when asked, under its own cache key", async () => {
+    mocks.get.mockResolvedValue(exactResponse());
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    function GrainWrapper({ children }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+    }
+    GrainWrapper.propTypes = { children: PropTypes.node };
+    const { rerender } = renderHook(
+      (options) => useAgentGraph("project-1", [], options),
+      { wrapper: GrainWrapper, initialProps: {} },
+    );
+    await act(async () => {});
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(mocks.get.mock.calls.at(-1)[1].params).not.toHaveProperty(
+      "observe_type",
+    );
+
+    rerender({ observeType: "span" });
+    await act(async () => {});
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.get.mock.calls.at(-1)[1].params.observe_type).toBe("span");
+
+    const keys = queryClient
+      .getQueryCache()
+      .getAll()
+      .map((cached) => cached.queryKey);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        ["agent-graph", "project-1", []],
+        ["agent-graph", "project-1", [], { observeType: "span" }],
+      ]),
+    );
+  });
+
+  it("hands on why a topic too large for the graph has none, asking once", async () => {
+    const message = "This topic has more than 200,000 sessions.";
+    mocks.get.mockRejectedValue({
+      statusCode: 400,
+      code: "topic_too_large",
+      message,
+    });
+    const { result } = renderHook(
+      () => useAgentGraph("project-1", [], { topic: "want:t1" }),
+      { wrapper: createQueryWrapper() },
+    );
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(result.current.refusal).toBe(message);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 });

@@ -239,7 +239,7 @@
         },
         "usageEvents": {
           "type": "boolean",
-          "description": "[USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis."
+          "description": "[USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. Also points the gateway at the backend's Redis for usage pauses and free limits [AGENTCC_QUOTA_REDIS_URL]. A variable that an own REDIS_URL refers to reaches the gateway only from the extraEnv of config, backend or worker; give one from another source to agentccGateway as well, or the gateway stops at its start."
         },
         "cdcMode": {
           "type": "string",
@@ -318,7 +318,7 @@
       "properties": {
         "existingSecret": {
           "type": "string",
-          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
+          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless agentccWebhookSecret is set) and GATEWAY_POOL_MASTER_KEY (unless gatewayPoolMasterKey is set). When agentccConnectors.enabled is true it must also contain AGENTCC_MCP_STATE_KEYS (at least 32 bytes). Empty: generated. Required with Argo CD, which cannot lookup the generated Secret."
         },
         "llm": {
           "type": "object",
@@ -381,6 +381,14 @@
         "omegaEeInternalToken": {
           "type": "string",
           "description": "[OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured."
+        },
+        "omegaOsApiKey": {
+          "type": "string",
+          "description": "[OMEGA_OS_API_KEY] operator API key authenticating connector-trigger dispatch requests to Omega EE (takes precedence over OMEGA_EE_INTERNAL_TOKEN when set). Empty leaves it unset."
+        },
+        "omegaTriggerAssertionSecret": {
+          "type": "string",
+          "description": "[OMEGA_TRIGGER_ASSERTION_SECRET] dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on operator-authenticated connector-trigger dispatch requests to Omega EE. Empty falls back to the configured operator token."
         },
         "extra": {
           "type": "object",
@@ -757,7 +765,7 @@
             },
             "parameters": {
               "type": "object",
-              "description": "Server settings passed as `-c name=value`."
+              "description": "Server settings passed as `-c name=value`; changing one restarts the bundled PostgreSQL. `idle_in_transaction_session_timeout` is 60s without being listed: the bootstrap job sets it on the database, which needs no restart. Set it here to choose your own value (`0`: no limit)."
             },
             "persistence": {
               "type": "object",
@@ -822,7 +830,7 @@
         },
         "user": {
           "type": "string",
-          "description": "[CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
+          "description": "[CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, `model_hub_dataset`, `model_hub_score` and `simulate_agent_version`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user."
         },
         "password": {
           "type": "string",
@@ -1208,7 +1216,7 @@
         },
         "privateBucket": {
           "type": "string",
-          "description": "[PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; external `gcs` requires it."
+          "description": "[PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; a first install on external `gcs` requires it."
         },
         "region": {
           "type": "string",
@@ -1420,38 +1428,6 @@
         "collectStatic": {
           "type": "boolean",
           "description": "Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs)."
-        },
-        "trajectoryStore": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "readMode": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "auto",
-                    "true",
-                    "false"
-                  ]
-                }
-              ],
-              "description": "[FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty)."
-            },
-            "probeCluster": {
-              "type": "string",
-              "description": "[FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only."
-            },
-            "canaryReportProjects": {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f, -]*$",
-              "description": "[FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
-            }
-          }
         },
         "service": {
           "type": "object",
@@ -2588,80 +2564,6 @@
           "type": "integer",
           "description": "[FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap."
         },
-        "trajectory": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "dedupMode": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "canary",
-                    "on"
-                  ]
-                }
-              ],
-              "description": "[FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`."
-            },
-            "canaryProjects": {
-              "type": "string",
-              "pattern": "^[0-9A-Fa-f, -]*$",
-              "description": "[FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used)."
-            },
-            "billDedupedBytes": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "",
-                    "true",
-                    "false"
-                  ]
-                }
-              ],
-              "description": "[FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing)."
-            },
-            "maxReuseAge": {
-              "type": "string",
-              "pattern": "^([0-9]+([.][0-9]*)?(ns|us|\u00b5s|\u03bcs|ms|s|m|h))*$",
-              "description": "[FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h."
-            },
-            "acceptCollectorRedisMetering": {
-              "type": "boolean",
-              "description": "With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true."
-            },
-            "seenRedis": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "address": {
-                  "type": "string",
-                  "description": "[FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused."
-                },
-                "tls": {
-                  "type": "boolean",
-                  "description": "[FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does)."
-                },
-                "existingSecret": {
-                  "type": "string",
-                  "description": "Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`."
-                },
-                "passwordKey": {
-                  "type": "string",
-                  "description": "Key of the password in `existingSecret`."
-                }
-              }
-            }
-          }
-        },
         "resources": {
           "type": "object",
           "description": "Resources of each collector pod."
@@ -2821,6 +2723,122 @@
         }
       }
     },
+    "agentccConnectors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend."
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Replicas of the stateless connector runtime."
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds each runtime pod sleeps before stopping."
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain."
+        },
+        "allowInsecureRuntimeURL": {
+          "type": "boolean",
+          "description": "Allow the default private HTTP ClusterIP runtime URL. Set false only when runtime.url points at an HTTPS endpoint."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service."
+            }
+          }
+        },
+        "oauthClients": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret."
+            },
+            "key": {
+              "type": "string",
+              "description": "Key in oauthClients.existingSecret containing the JSON document."
+            }
+          }
+        },
+        "mcpFeatures": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "appRegistrationEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. Off by default."
+            },
+            "dcrOneClickEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. Effective only when appRegistrationEnabled is true."
+            },
+            "managedVendorEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials and standard-key fallback for managed connectors. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution."
+            },
+            "managedVendorBridgeStandardKeys": {
+              "type": "boolean",
+              "description": "[AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Also fall back to standard provider key variables (for example PERPLEXITY_API_KEY) for managed connectors. It is independently opt-in."
+            }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "description": "Resources of each connector runtime pod."
+        },
+        "podAnnotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Pod annotations."
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra pod labels."
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Node selector. Empty: the top-level nodeSelector."
+        },
+        "tolerations": {
+          "type": "array",
+          "description": "Tolerations. Empty: the top-level tolerations."
+        },
+        "affinity": {
+          "type": "object",
+          "description": "Affinity. Empty: the top-level affinity."
+        },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "description": "Topology spread constraints. Empty: the top-level topologySpreadConstraints."
+        },
+        "pdb": {
+          "type": "object",
+          "description": "PodDisruptionBudget for the connector runtime."
+        }
+      }
+    },
     "agentccGateway": {
       "type": "object",
       "additionalProperties": false,
@@ -2874,7 +2892,7 @@
         "terminationGracePeriodSeconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush."
+          "description": "Seconds a stopping gateway gets, at most: the pod ends as soon as the gateway is done. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for open requests) + 45 s: 10 + 30 + 45 = 85. The 45 s are up to 7 s to end the requests that are still open, up to 28 s to settle credits and send logs and traces, and 10 s of room."
         },
         "existingConfigMap": {
           "type": "string",
@@ -3350,7 +3368,7 @@
         },
         "localFallback": {
           "type": "boolean",
-          "description": "[CODE_EXECUTOR_LOCAL_FALLBACK] Has no effect: eval code never runs inside the worker pods. With the sandbox off (or unreachable), code evals fail with \"Code executor unavailable\"; set `codeExecutor.enabled` to run them."
+          "description": "[CODE_EXECUTOR_LOCAL_FALLBACK] Leave `false`: eval code never runs inside the worker pods. `true` with the sandbox off is refused, unless `CODE_EXECUTOR_URL` in `config.extraEnv` (or in both `backend.extraEnv` and `worker.extraEnv`) names a sandbox of your own. Without a sandbox, code evals fail with \"Code executor unavailable\"; set `codeExecutor.enabled` to run them."
         },
         "image": {
           "type": "object",
@@ -3480,12 +3498,16 @@
         },
         "backoffLimit": {
           "type": "integer",
-          "description": "Retries of a failed job."
+          "description": "Retries of a failed job. During an upgrade a migration can lose a lock to the running release and pass on the next try."
         },
         "activeDeadlineSeconds": {
           "type": "integer",
           "minimum": 1,
           "description": "Deadline of the whole job, in seconds. Keep it below `helm install/upgrade --timeout` (20m in every documented command), so Helm reports how the job ended; raise both together for a long migration."
+        },
+        "waitForRollout": {
+          "type": "boolean",
+          "description": "After an upgrade, the post-upgrade job encrypts stored API keys and credentials only once no pod of the earlier release is left, which cannot read them encrypted. It waits until 300 seconds before its deadline, then changes nothing and says so. `false`: it starts at once, for example when a workload of the release is scaled to zero."
         },
         "ttlSecondsAfterFinished": {
           "type": [
@@ -3963,6 +3985,34 @@
             "secretKey": {
               "type": "string",
               "description": "Key of the shared service token in `existingSecret`."
+            }
+          }
+        },
+        "osApiKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_OS_API_KEY] Existing Secret with the operator API key authenticating connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaOsApiKey` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the operator API key in `existingSecret`."
+            }
+          }
+        },
+        "triggerAssertion": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_TRIGGER_ASSERTION_SECRET] Existing Secret with the dedicated HMAC-SHA256 signing secret for X-Omega-Tenant-Assertion headers on connector-trigger dispatch requests to Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaTriggerAssertionSecret` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the tenant assertion signing secret in `existingSecret`."
             }
           }
         },

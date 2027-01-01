@@ -10,11 +10,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
   IconButton,
   List,
   ListItemButton,
@@ -31,14 +26,12 @@ import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { getInitials } from "../annotation-queue-table";
-import { isQueueAnnotatorRole } from "../constants";
+import { isQueueAnnotatorRole, shortId } from "../constants";
 import SourceBadge from "./source-badge";
 import ItemStatusBadge from "./item-status-badge";
 import { fToNow } from "src/utils/format-time";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import "src/styles/clean-data-table.css";
 
 const CHIP_ROLE = {
@@ -76,33 +69,33 @@ function getPreviewText(preview) {
 
   switch (preview.type) {
     case "dataset_row":
-      return `${preview.dataset_name || "Dataset"} - Row ${preview.row_order ?? ""}`;
+      // `row_order` counts from 0, the dataset's table from 1.
+      return `${preview.dataset_name || "Dataset"} - Row ${
+        preview.row_order == null ? "" : preview.row_order + 1
+      }`;
     case "trace":
       return preview.name || preview.input_preview || "Trace";
+    case "trace_session":
+      return preview.name || preview.session_id || "Session";
     case "observation_span":
       return `${preview.name || "Span"} (${preview.observation_type || ""})`;
     case "prototype_run":
       return `${preview.name || "Run"} - ${preview.model || ""}`;
     case "call_execution":
       return `${preview.simulation_call_type || "Call"} - ${preview.status || ""}`;
+    case "pairwise":
+      return `A: ${getPairSideText(preview.source_a)} · B: ${getPairSideText(preview.source_b)}`;
     default:
       return preview.type || "—";
   }
 }
 
-// A trace's input_preview is the preview text only when the trace has no
-// name. When the live preview marks that input unavailable, the text is a
-// shortened preview of content that could not be read, so it needs a marker.
-function shownPreviewIsUnavailable(preview) {
-  return Boolean(
-    preview &&
-      preview.type === "trace" &&
-      !preview.deleted &&
-      !preview.error &&
-      !preview.name &&
-      preview.input_preview &&
-      isSideUnavailable(preview, "input"),
-  );
+// Two sessions are told apart by their names, not by the word for the type.
+function getPairSideText(preview) {
+  if (preview?.type === "trace_session" && !preview.deleted) {
+    return preview.name || `Session ${shortId(preview.session_id)}`;
+  }
+  return getPreviewText(preview);
 }
 
 // ---------------------------------------------------------------------------
@@ -131,9 +124,6 @@ function PreviewCellRenderer({ data }) {
       <Typography variant="body2" noWrap sx={{ maxWidth: 400 }}>
         {getPreviewText(preview)}
       </Typography>
-      {shownPreviewIsUnavailable(preview) && (
-        <ContentUnavailableChip sides={["input"]} subject="trace" compact />
-      )}
     </Box>
   );
 }
@@ -204,10 +194,12 @@ function AssignedCellRenderer({ data, context }) {
   const handleClick = (e) => {
     if (!canAssign) return;
     e.stopPropagation();
+    // Someone who left the queue is not in the list and the API refuses them,
+    // so they are not carried along as a hidden choice.
     const selectedIds =
       isAutoAssign && assignedUsers.length === 0
         ? annotatorIds
-        : assignedUsers.map((u) => String(u.id));
+        : annotatorIds.filter((uid) => assignedUserIds.has(uid));
     setLocalSelected(new Set(selectedIds));
     setAnchorEl(e.currentTarget);
     setSearch("");
@@ -507,7 +499,7 @@ AddedCellRenderer.propTypes = {
 };
 
 function ActionsCellRenderer({ data, context }) {
-  if (!data || !context?.onRemoveConfirm) return null;
+  if (!data || !context?.onRemove) return null;
   return (
     <Box
       sx={{
@@ -523,7 +515,7 @@ function ActionsCellRenderer({ data, context }) {
           size="small"
           onClick={(e) => {
             e.stopPropagation();
-            context?.onRemoveConfirm(data);
+            context.onRemove(data);
           }}
           sx={{
             "&:hover": { color: "error.main" },
@@ -566,8 +558,6 @@ export default function QueueItemsTable({
   onAddedSortChange,
 }) {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
-
-  const [removeTarget, setRemoveTarget] = useState(null);
 
   const annotatorsRef = useRef(annotators);
   annotatorsRef.current = annotators;
@@ -683,13 +673,13 @@ export default function QueueItemsTable({
 
   const gridContext = useMemo(
     () => ({
-      onRemoveConfirm: canManageItems ? (item) => setRemoveTarget(item) : null,
+      onRemove: canManageItems ? (item) => onRemove?.(item) : null,
       annotatorsRef,
       onAssign,
       autoAssign,
       gridRef,
     }),
-    [onAssign, autoAssign, gridRef, canManageItems],
+    [onAssign, autoAssign, gridRef, canManageItems, onRemove],
   );
 
   const onCellClicked = useCallback(
@@ -756,13 +746,6 @@ export default function QueueItemsTable({
     () => <EmptyContent title="No items match your filters" />,
     [],
   );
-
-  const handleConfirmRemove = () => {
-    if (removeTarget && onRemove) {
-      onRemove(removeTarget);
-      setRemoveTarget(null);
-    }
-  };
 
   return (
     <>
@@ -835,33 +818,6 @@ export default function QueueItemsTable({
           )}
         </Box>
       </Box>
-
-      {/* Remove confirmation dialog */}
-      <Dialog
-        open={Boolean(removeTarget)}
-        onClose={() => setRemoveTarget(null)}
-        maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 560 } }}
-        fullWidth
-      >
-        <DialogTitle>Remove Item</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to remove this item from the queue? This
-            action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRemoveTarget(null)}>Cancel</Button>
-          <Button
-            onClick={handleConfirmRemove}
-            color="error"
-            variant="contained"
-          >
-            Remove
-          </Button>
-        </DialogActions>
-      </Dialog>
     </>
   );
 }
@@ -876,6 +832,7 @@ QueueItemsTable.propTypes = {
   selectedIds: PropTypes.object.isRequired,
   onSelectToggle: PropTypes.func,
   onSelectAll: PropTypes.func,
+  // The row's Remove item was pressed; the opener asks before it removes.
   onRemove: PropTypes.func,
   onItemClick: PropTypes.func,
   annotators: PropTypes.array,

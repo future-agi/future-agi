@@ -239,6 +239,32 @@ def test_a_running_job_whose_lease_has_ended_is_not_alive(world):
     assert checker_presence.alive(now=now) is False
 
 
+def test_a_checker_at_work_on_a_withdrawn_upload_is_alive(world):
+    """It hears of the withdrawal at its next heartbeat, up to five minutes later."""
+    from omega_hub.services import checker_presence, intake
+
+    now = timezone.now()
+    seen("busy-checker", now - timedelta(minutes=2))
+    job = running_job(world, lease_ends=now + timedelta(minutes=13))
+    intake.withdraw(world.maint_a.user, job.submission)
+    assert checker_presence.alive(now=now) is True
+    assert checker_presence.alive(now=now + timedelta(minutes=14)) is False
+
+
+def test_a_checker_that_gave_a_job_up_is_not_at_work(world):
+    from omega_hub.services import checker_presence, intake
+
+    now = timezone.now()
+    seen("busy-checker", now - timedelta(minutes=2))
+    job = running_job(world, lease_ends=now + timedelta(minutes=13))
+    job.attempt = checks.MAX_ATTEMPTS
+    checks._fail_attempt(job, "the runner did not answer")
+    assert checker_presence.alive(now=now) is False
+    job.submission.refresh_from_db()
+    intake.withdraw(world.maint_a.user, job.submission)
+    assert checker_presence.alive(now=now) is False
+
+
 def test_a_received_upload_reads_whether_a_checker_is_alive(world):
     first, files = upload(world)
     second, _ = upload(world, name="notes-plugin")

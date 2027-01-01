@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: weather
+version: 1.0.0
+name: Weather Got Simplified
+description: Current weather and a 9-day forecast for any town, with your saved places like home.
+vendor:
+  name: Weather Got Simplified
+  domains:
+  - gotsimplified.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://gotsimplified.com/apps/weather
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gotsimplified.com/apps/weather
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,79 +1,47 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import posthog from "posthog-js";
-import {
-  currentOrganizationGroup,
-  organizationFlagsPending,
-  subscribeOrganizationFlagsPending,
-} from "src/utils/PostHog/organizationFlags";
+import { useSyncExternalStore } from "react";
 
 export const TOPICS_TAB_FLAG = "topicsTab";
 export const TOPICS_TAB_FLAG_WAIT_MS = 4000;
 const ON_VALUES = new Set(["on", "true", "1"]);
 
-// Runtime settings take precedence over build defaults. A hosted rollout
-// can also be enabled per organization. Live processing has an explicit
-// deployment-wide off switch, even if the remote rollout is enabled.
+// Always on by default (Cloud and self-hosted), independent of PostHog.
+// Runtime settings take precedence over build defaults; any non-empty falsy
+// value (e.g. "off", "false", "0") turns the flag off as a kill switch.
 export function createTopicsFlag(
-  name,
+  _name,
   envName,
   buildValue,
-  explicitOff = false,
+  _explicitOff = false,
 ) {
   let override = null;
   const listeners = new Set();
 
-  // null means the signed-in organization's answer is still outstanding.
   function read() {
     if (override !== null) return override;
     try {
-      const runtime = globalThis.window?.__FUTURE_AGI_CONFIG__?.[envName];
-      const setting =
-        String(runtime ?? "").trim() || String(buildValue() ?? "").trim();
-      if (ON_VALUES.has(setting.toLowerCase())) return true;
-      if ((explicitOff && setting) || !posthog?.__loaded) return false;
-      // During a switch the SDK replays the previous organization's flags.
-      if (organizationFlagsPending() || !currentOrganizationGroup())
-        return null;
-      return posthog.isFeatureEnabled(name) ?? null;
+      const runtime = String(
+        globalThis.window?.__FUTURE_AGI_CONFIG__?.[envName] ?? "",
+      ).trim();
+      const setting = runtime || String(buildValue() ?? "").trim();
+      if (setting === "") return true;
+      return ON_VALUES.has(setting.toLowerCase());
     } catch {
-      return false;
+      return true;
     }
   }
 
   function subscribe(listener) {
     listeners.add(listener);
-    let stop;
-    try {
-      if (posthog?.__loaded) stop = posthog.onFeatureFlags(listener);
-    } catch {
-      // Deployment configuration still works when analytics is unavailable.
-    }
     return () => {
       listeners.delete(listener);
-      if (typeof stop === "function") stop();
     };
   }
 
   function useFlag() {
-    const pending = useSyncExternalStore(
-      subscribeOrganizationFlagsPending,
-      organizationFlagsPending,
-    );
-    const value = useSyncExternalStore(subscribe, read);
-    const [expired, setExpired] = useState(null);
-    // Start a fresh wait if the user signs in after a previous timeout.
-    useEffect(() => {
-      setExpired(null);
-      if (value !== null) return undefined;
-      const timer = setTimeout(
-        () => setExpired(pending),
-        TOPICS_TAB_FLAG_WAIT_MS,
-      );
-      return () => clearTimeout(timer);
-    }, [pending, value]);
+    const enabled = useSyncExternalStore(subscribe, read);
     return {
-      enabled: value === true,
-      ready: value !== null || expired === pending,
+      enabled,
+      ready: true,
     };
   }
 

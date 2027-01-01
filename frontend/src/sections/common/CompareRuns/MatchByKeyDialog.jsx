@@ -25,6 +25,7 @@ import axios from "src/utils/axios";
 import NotInReleaseChip from "src/components/NotInRelease/NotInReleaseChip";
 import { analysisRouteOffered } from "src/sections/common/Collab/routeOffer";
 import { resultsGridHref } from "src/sections/common/Analysis/analysisLinks";
+import { shownRowOrder } from "src/sections/experiment-detail/results/boardEntryLabel";
 import {
   apiErrorText,
   w5Path,
@@ -353,10 +354,10 @@ export default function MatchByKeyDialog({
                           {fmtMatchDelta(metric, r.delta[metric.key])}
                         </Typography>
                         <Link component={RouterLink} to={drawerHref(m.a, r.a)}>
-                          {`${names.a} row ${r.a.row_order}`}
+                          {`${names.a} row ${shownRowOrder(r.a.row_order, true)}`}
                         </Link>
                         <Link component={RouterLink} to={drawerHref(m.b, r.b)}>
-                          {`${names.b} row ${r.b.row_order}`}
+                          {`${names.b} row ${shownRowOrder(r.b.row_order, true)}`}
                         </Link>
                         <Typography
                           typography="s3"

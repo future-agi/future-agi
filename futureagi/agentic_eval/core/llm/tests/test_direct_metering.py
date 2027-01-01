@@ -266,14 +266,14 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
             return_value={"input_per_1M_tokens": 1, "output_per_1M_tokens": 2},
         ) as rates:
             self.assertEqual(meter._rates(model), (0.000001, 0.000002))
-            rates.assert_called_once_with(model)
+            rates.assert_called_once_with(model, at=None)
         with patch(
             "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
             return_value={"total_cost": 0.5, "pricing_source": "available_models"},
         ) as price:
             self.assertEqual(meter._actual(model, response), 0.5)
             price.assert_called_once_with(
-                model, {"prompt_tokens": 23, "completion_tokens": 5}
+                model, {"prompt_tokens": 23, "completion_tokens": 5}, platform=True
             )
             price.return_value = {"total_cost": 0.1, "pricing_source": "default"}
             self.assertEqual(meter._actual(model, response), 1.7)
@@ -284,6 +284,150 @@ class TestDirectProviderIntegration(IsolatedAsyncioTestCase):
             return_value=None,
         ):
             self.assertEqual(meter._rates(model), (None, None))
+
+    def test_actual_prices_cached_prompt_tokens_accurately(self):
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+
+        model = "vertex_ai/gemini-3.8-flash"
+        usage = SimpleNamespace(
+            prompt_tokens=1000,
+            completion_tokens=200,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=400),
+        )
+        response = SimpleNamespace(usage=usage)
+        expected = calculate_total_cost(
+            model,
+            {
+                "prompt_tokens": 1000,
+                "completion_tokens": 200,
+                "cache_read_input_tokens": 400,
+            },
+            platform=True,
+        )["total_cost"]
+        uncached = calculate_total_cost(
+            model,
+            {"prompt_tokens": 1000, "completion_tokens": 200},
+            platform=True,
+        )["total_cost"]
+
+        actual = meter._actual(model, response)
+        self.assertIsNotNone(actual)
+        self.assertAlmostEqual(actual, expected)
+        self.assertLess(actual, uncached)
+
+    async def test_completed_stream_without_usage_fails_instead_of_unbilled_success(
+        self,
+    ):
+        job = make_job("generate")
+        payload = {
+            "messages": [{"role": "user", "content": "input fixture"}],
+            "model": "vertex_ai/gemini-3.8-flash",
+        }
+
+        async def stream():
+            c = chunk("done", final_usage=None)
+            c.choices[0].finish_reason = "stop"
+            yield c
+
+        manager = SimpleNamespace(send_generate_prompt_activity_message=AsyncMock())
+        with (
+            patch.object(meter, "_count", side_effect=lambda text: len(text.split())),
+            patch.object(meter, "_rates", return_value=(0.01, 0.02)),
+            self.assertRaisesRegex(ValueError, "did not report billable usage"),
+        ):
+            await meter.dispatch(
+                job,
+                payload,
+                AsyncMock(return_value=stream()),
+                consume=partial(meter.consume_stream, Mock(), manager, "final"),
+            )
+        self.assertNotIn(
+            "completed",
+            [
+                f.kwargs["status"]
+                for f in manager.send_generate_prompt_activity_message.await_args_list
+            ],
+        )
+
+    async def test_a_finished_stream_returns_its_text_and_counts_its_usage(self):
+        """A finished stream is one provider call and one priced row."""
+        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+
+        model = "gpt-4o-mini"
+        tokens = {"prompt_tokens": 1_000_000, "completion_tokens": 200_000}
+        usage = SimpleNamespace(total_tokens=1_200_000, **tokens)
+        price = calculate_total_cost(model, tokens, platform=True)["total_cost"]
+        self.assertGreater(price, 0)
+        for kind, id_name in (
+            ("generate", "generation_id"),
+            ("improve", "improve_id"),
+        ):
+            with self.subTest(kind=kind):
+                job = make_job(kind)
+
+                async def stream(**kwargs):
+                    if not kwargs.get("stream"):  # fallback after retries
+                        return SimpleNamespace(
+                            choices=[
+                                SimpleNamespace(
+                                    message=SimpleNamespace(content="fallback"),
+                                    finish_reason="stop",
+                                )
+                            ],
+                            usage=usage,
+                        )
+
+                    async def chunks():
+                        yield chunk("first")
+                        yield chunk(" and last", final_usage=usage)
+
+                    return chunks()
+
+                send = AsyncMock()
+                with (
+                    patch.object(LLM, "_init_client"),
+                    patch.object(
+                        LLM, "_requires_managed_transport", return_value=False
+                    ),
+                    patch.object(
+                        LLM,
+                        "_prepare_completion_payload",
+                        return_value={"model": model, "messages": []},
+                    ),
+                    patch(
+                        "agentic_eval.core.llm.llm.litellm.acompletion",
+                        AsyncMock(side_effect=stream),
+                    ) as provider,
+                    patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+                    patch.object(meter, "_count", side_effect=len),
+                ):
+                    llm = LLM(provider="test", model_name=model)
+                    manager = SimpleNamespace(
+                        direct_job=job,
+                        **{f"send_{kind}_prompt_activity_message": send},
+                    )
+                    text = await llm._get_completion_content_async(
+                        [],
+                        streaming=True,
+                        type=id_name,
+                        uuid=job.job_id,
+                        current_activity="final",
+                        ws_manager=manager,
+                    )
+                self.assertEqual(text, "first and last")
+                provider.assert_awaited_once()
+                self.assertEqual(
+                    [f.kwargs["status"] for f in send.await_args_list],
+                    ["started", "running", "running", "completed"],
+                )
+                self.assertEqual(llm.token_usage, {"total_tokens": 1_200_000, **tokens})
+                self.assertAlmostEqual(llm.cost["total_cost"], price)
+                self.assertEqual([row["actual_cost"] for row in job.calls], [price])
 
     async def test_generate_and_improve_llm_calls_cannot_return_partial_success(self):
         from agentic_eval.core.llm.llm import LLM

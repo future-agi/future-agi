@@ -1,8 +1,8 @@
 """Run-source capability contracts; no database, dispatch or destination probes.
 
-Agent Playground GraphVersion targets stay executable under either Console-agent
-setting (experiment_target_admission). Do not turn that unrelated switch into a
-new gate on Agent Playground graphs.
+Each source matches the server-side create and worker admission checks:
+`agent` follows `DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED`, and `voice` requires
+`voice_experiment_source.calls_are_placed()`.
 """
 
 from types import SimpleNamespace
@@ -14,8 +14,11 @@ from rest_framework import serializers
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.serializers import experiments as experiment_serializers
-from model_hub.services import http_experiment_source
-from model_hub.services.experiment_source_capabilities import get_experiment_run_sources
+from model_hub.services import http_experiment_source, voice_experiment_source
+from model_hub.services.experiment_source_capabilities import (
+    AGENTS_TURNED_OFF,
+    get_experiment_run_sources,
+)
 from tfc.capabilities import views as capability_views
 from tfc.capabilities.contracts import ExperimentRunSourcesSerializer
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation, LicenseState
@@ -38,21 +41,9 @@ def scope():
 
 
 @pytest.mark.parametrize("console_enabled", [False, True], ids=["off", "on"])
-@pytest.mark.parametrize(
-    ("kind", "available", "reason"),
-    [
-        ("prompt", True, None),
-        ("agent", True, None),
-        ("http", True, None),
-        ("a2a", True, None),
-        ("mcp_tool", True, None),
-        ("traces", True, None),
-        ("voice", True, None),
-    ],
-    ids=KINDS,
-)
+@pytest.mark.parametrize("kind", KINDS, ids=KINDS)
 def test_each_kind_matches_create_and_worker_support(
-    scope, settings, console_enabled, kind, available, reason
+    scope, settings, console_enabled, kind
 ):
     settings.DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED = console_enabled
 
@@ -60,7 +51,24 @@ def test_each_kind_matches_create_and_worker_support(
 
     assert report["workspace_id"] == str(scope.workspace.id)
     assert set(report["sources"]) == set(KINDS)
-    assert report["sources"][kind] == {"available": available, "reason": reason}
+    if kind == "agent" and not console_enabled:
+        expected = {"available": False, "reason": AGENTS_TURNED_OFF}
+    elif kind == "voice":
+        expected = {
+            "available": False,
+            "reason": voice_experiment_source.CALLS_NOT_PLACED,
+        }
+    else:
+        expected = {"available": True, "reason": None}
+    assert report["sources"][kind] == expected
+
+
+def test_voice_is_available_when_calls_are_placed(scope, monkeypatch):
+    monkeypatch.setattr(voice_experiment_source, "calls_are_placed", lambda: True)
+
+    report = get_experiment_run_sources(scope)
+
+    assert report["sources"]["voice"] == {"available": True, "reason": None}
 
 
 @pytest.mark.parametrize(
@@ -356,6 +364,7 @@ def test_existing_capabilities_get_adds_typed_workspace_report(capability_api, s
         "custom_code_evals",
         "dataset_metadata",
         "huggingface_import",
+        "observe_exports",
     }
     assert "license" not in response.data
     report = response.data["experiment_run_sources"]

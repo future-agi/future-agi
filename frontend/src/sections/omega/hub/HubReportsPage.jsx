@@ -41,7 +41,7 @@ const RESOLVE_LABELS = {
   restore: "Restore",
 };
 
-function Resolve({ report }) {
+function Resolve({ report, onStillOff }) {
   const [action, setAction] = useState("dismiss");
   const [extra, setExtra] = useState("");
   const [note, setNote] = useState("");
@@ -78,7 +78,8 @@ function Resolve({ report }) {
   const submit = async () => {
     if (disabled) return;
     try {
-      await resolve.mutateAsync({
+      onStillOff(null);
+      const answer = await resolve.mutateAsync({
         id: report.id,
         action,
         note: note.trim(),
@@ -86,7 +87,13 @@ function Resolve({ report }) {
         ...(action === "remove_entry" ? { category: extra } : {}),
         ...(yank ? { version: yankVersion } : {}),
       });
+      if (action === "restore" && answer?.entryStatus === "unlisted")
+        onStillOff({ ref: report.entry, deleted: answer.publisherDeleted });
       setConfirming(false);
+      // A report whose publisher was asked stays here, with an empty form.
+      setAction("dismiss");
+      setExtra("");
+      setNote("");
     } catch {
       // Keep the confirmation open and show resolve.error for a retry.
     }
@@ -204,20 +211,27 @@ function Resolve({ report }) {
   );
 }
 
-Resolve.propTypes = { report: PropTypes.object.isRequired };
+Resolve.propTypes = {
+  report: PropTypes.object.isRequired,
+  onStillOff: PropTypes.func.isRequired,
+};
 
 // Private reports (SPEC §5.5): newest first, with the reporter's account and
 // details, seen only by maintainers. Each resolution needs a note.
 export default function HubReportsPage() {
   const me = useHubMe();
   const [status, setStatus] = useState("open");
+  // The entry of the last report whose restore left it off the Hub. The report
+  // is closed then and leaves the list, so the page says it.
+  const [stillOff, setStillOff] = useState(null);
+  const offPage = stillOff && splitRef(stillOff.ref);
   const reports = useReviewReports(status, Boolean(me.data?.isMaintainer));
   const rows = reports.data || [];
   return (
     <MaintainerGate
       title="Reports"
       documentTitle="Reports"
-      description="Private reports from signed-in users. The reporter gets one email with the outcome."
+      description="Private reports from signed-in users. The reporter gets an email when the publisher is asked, and one with the outcome."
       testId="hub-reports"
     >
       <SortTabsLite
@@ -229,6 +243,24 @@ export default function HubReportsPage() {
           ["dismissed", "Dismissed"],
         ]}
       />
+      {stillOff && (
+        <Alert
+          severity="info"
+          onClose={() => setStillOff(null)}
+          data-testid="hub-report-still-off"
+        >
+          The report is closed, but{" "}
+          <Link
+            component={RouterLink}
+            href={hubPaths.entry(offPage.publisher, offPage.name)}
+          >
+            {stillOff.ref}
+          </Link>{" "}
+          is still off the Hub: its publisher had unlisted it before.
+          {!stillOff.deleted &&
+            " Restore it on its page only when they want it public again."}
+        </Alert>
+      )}
       {reports.isLoading ? (
         <HubSkeletonCards count={2} />
       ) : reports.isError ? (
@@ -276,8 +308,17 @@ export default function HubReportsPage() {
               <Typography typography="s2" sx={{ whiteSpace: "pre-wrap" }}>
                 {report.details}
               </Typography>
+              {report.status === "open" && report.publisherAskedAt && (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  data-testid="hub-report-asked"
+                >
+                  {`The publisher was asked on ${formatDateTime(report.publisherAskedAt)}. The report stays open until you choose an outcome.`}
+                </Typography>
+              )}
               {report.status === "open" ? (
-                <Resolve report={report} />
+                <Resolve report={report} onStillOff={setStillOff} />
               ) : (
                 <Typography
                   typography="s2"

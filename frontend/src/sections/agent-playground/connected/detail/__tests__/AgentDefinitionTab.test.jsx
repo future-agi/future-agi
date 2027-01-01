@@ -605,6 +605,30 @@ describe("AgentDefinitionTab", () => {
     },
   );
 
+  it.each(["others", "http"])(
+    "says a chat endpoint agent saved as %s was entered by the user",
+    async (provider) => {
+      const agent = {
+        ...HOSTED_AGENT_DETAIL,
+        agent_type: "text",
+        provider,
+        source: "chat_endpoint",
+        agent_kind: null,
+      };
+      serve(agent, {
+        "v2-id": {
+          ...HOSTED_VERSION_DETAIL,
+          configuration_snapshot: { agent_type: "text", provider },
+        },
+      });
+      renderAt(agent);
+      expect(
+        await screen.findByText("Read-only · entered by you"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/read from/i)).toBeNull();
+    },
+  );
+
   it.each(["reading", "build"])(
     "says a Phone agent's setup (%s) was entered by the user",
     async (origin) => {
@@ -698,6 +722,7 @@ describe("AgentDefinitionTab", () => {
     await screen.findByText("Stored by SDK 0.2.3 on 14-10-2026");
     expect(axios.get).toHaveBeenCalledWith(
       `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/versions/${CODE_VERSION_DETAIL.id}/agent/`,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -888,6 +913,32 @@ describe("AgentDefinitionTab", () => {
         "Couldn't read v1: Reading the agent took too long and was stopped.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("still shows the prompt entered for a hosted agent whose first check failed", async () => {
+    const failed = {
+      ...HOSTED_AGENT_DETAIL,
+      active_version: null,
+      source: "livekit",
+      description: "You book appointments for a clinic.",
+    };
+    serve(failed, {}, {}, [
+      {
+        ...HOSTED_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "failed",
+        check_failure: {
+          code: "livekit_agent_not_joined",
+          message: "LiveKit agent didn't join the test room in time.",
+          retryable: true,
+        },
+      },
+    ]);
+    renderAt(failed);
+    expect(
+      await screen.findByText("You book appointments for a clinic."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^Check failed for v/)).toBeInTheDocument();
   });
 
   it("shows Definition of v1 and call counts when v1 fails with agent_reading_call_limit", async () => {

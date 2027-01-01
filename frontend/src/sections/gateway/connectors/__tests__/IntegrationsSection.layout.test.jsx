@@ -151,7 +151,7 @@ describe("the Connectors page layout", () => {
       "list",
     );
   });
-  it("renders the catalog grid before MarketplaceMetricsStrip, PopularConnectorsStrip, and MyConnections with a single primary header action", async () => {
+  it("renders discovery strips above the catalog grid and MyConnections/MarketplaceMetricsStrip below with a single primary header action", async () => {
     const user = userEvent.setup();
     const baseApp = noneAdded.results[0];
     const nativeApp = (id, name, ee_category) => ({
@@ -192,17 +192,30 @@ describe("the Connectors page layout", () => {
     renderPage();
     await screen.findByTestId("row-github");
 
+    const heroBanner = screen.getByTestId("universal-mcp-hero-banner");
     const searchInput = screen.getByRole("textbox", { name: "Search apps" });
+    const popularStrip = screen.getByTestId("popular-connectors-strip");
     const grid = screen.getByTestId("integrations-grid");
     const metricsStrip = screen.getByTestId("connectors-metrics-strip");
-    const popularStrip = screen.getByTestId("popular-connectors-strip");
     const myConnections = await screen.findByRole("region", {
       name: "Your accounts",
     });
 
     expect(
       Boolean(
-        searchInput.compareDocumentPosition(grid) &
+        heroBanner.compareDocumentPosition(searchInput) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        searchInput.compareDocumentPosition(popularStrip) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        popularStrip.compareDocumentPosition(grid) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);
@@ -215,12 +228,6 @@ describe("the Connectors page layout", () => {
     expect(
       Boolean(
         grid.compareDocumentPosition(metricsStrip) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
-    expect(
-      Boolean(
-        grid.compareDocumentPosition(popularStrip) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);

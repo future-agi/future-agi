@@ -148,8 +148,15 @@ func TestOME1159SeedRetryWarnsOnceThenQuietly(t *testing.T) {
 		t.Skip("waits out six seed attempts")
 	}
 	const bodyMarker = "ome1159-synthetic-response-body"
+	// Only this test's seed sends the token. Another client, such as a seed left
+	// over from a test that had the same port, gets a 404 and is not counted.
+	token := fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano())
 	var asked, served atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.NotFound(w, r)
+			return
+		}
 		if asked.Add(1) <= 6 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			fmt.Fprint(w, bodyMarker)
@@ -168,6 +175,7 @@ func TestOME1159SeedRetryWarnsOnceThenQuietly(t *testing.T) {
 
 	cfg := config.DefaultConfig()
 	cfg.ControlPlane.URL = srv.URL
+	cfg.ControlPlane.AdminToken = token
 	cfg.Budgets = config.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly", Org: &config.BudgetLevelConfig{Limit: 5}}
 	tenants := tenant.NewStore()
 	plugin, tracker := buildBudgetPlugin(cfg, tenants, nil)
@@ -195,8 +203,9 @@ func TestOME1159SeedRetryWarnsOnceThenQuietly(t *testing.T) {
 		// This test's control plane always answers. A seed whose control
 		// plane is gone (another test's, still retrying in the background
 		// after it ended) logs "unreachable" lines into the shared default
-		// logger: they are not this seed's.
-		if l["error_class"] == "unreachable" {
+		// logger: they are not this seed's. Nor is a 404, which only a client
+		// without this test's token gets.
+		if l["error_class"] == "unreachable" || l["status"] == float64(http.StatusNotFound) {
 			continue
 		}
 		if level == "WARN" || level == "ERROR" {

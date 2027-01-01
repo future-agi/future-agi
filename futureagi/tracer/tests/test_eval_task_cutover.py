@@ -146,6 +146,65 @@ class TestCutoverEdit:
         assert allowed.status_code == status.HTTP_200_OK
         assert spy["soft_delete"] and spy["start"]
 
+    def test_adding_an_eval_with_the_saved_window_allows_edit_rerun(
+        self, auth_client, project, second_eval_config, custom_eval_config, spy
+    ):
+        """The window the details answer carries, sent back as is, is the same
+        window: only the evals changed, so Edit & rerun is allowed."""
+        filters = {
+            "project_id": str(project.id),
+            "date_preset": "12m",
+            "date_range": ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"],
+        }
+        created = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "project": str(project.id),
+                "evals": [str(custom_eval_config.id)],
+                "name": "rolling window",
+                "run_type": "historical",
+                "spans_limit": 10,
+                "sampling_rate": 100,
+                "filters": filters,
+            },
+            format="json",
+        )
+        assert created.status_code == status.HTTP_200_OK
+        task = EvalTask.objects.get(project=project, name="rolling window")
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.COMPLETED)
+        details = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(task.id)}
+        )
+        assert details.status_code == status.HTTP_200_OK
+        saved = details.json()["result"]["filters_applied"]
+        spy["start"].clear()
+
+        edit = {
+            "eval_task_id": str(task.id),
+            "evals": [str(custom_eval_config.id), str(second_eval_config.id)],
+            "name": "rolling window",
+            "run_type": "historical",
+            "spans_limit": 10,
+            "sampling_rate": 100,
+            "edit_type": "edit_rerun",
+        }
+        moved_window = ["2025-12-23T04:36:00.000Z", saved["date_range"][1]]
+        moved = auth_client.patch(
+            _UPDATE,
+            {**edit, "filters": {**saved, "date_range": moved_window}},
+            format="json",
+        )
+        assert moved.status_code == status.HTTP_400_BAD_REQUEST
+        assert not spy["start"]
+
+        kept = auth_client.patch(_UPDATE, {**edit, "filters": saved}, format="json")
+        assert kept.status_code == status.HTTP_200_OK, kept.json()
+        assert spy["start"] == [str(task.id)]
+        assert not spy["soft_delete"]
+        task.refresh_from_db()
+        assert task.filters == saved
+        assert task.evals.count() == 2
+
     def test_historical_to_continuous_rejects_fresh_run(
         self, auth_client, historical_task, spy
     ):

@@ -239,25 +239,39 @@ object_store_keys() {
 # to them) are left to prepare_object_store_dirs and the migration.
 hand_over_data() {
   local dir="$1" uid="$2" gid="$3"
-  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry"
+  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry" "$dir/gateway"
   detect_legacy_minio "$dir"
   if id -u objects >/dev/null 2>&1; then
-    find "$dir/temporal" "$dir/collector" "$dir/telemetry" \
+    find "$dir/temporal" "$dir/collector" "$dir/telemetry" "$dir/gateway" \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
-    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name secrets ! -name temporal ! -name collector ! -name telemetry \
+    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name secrets ! -name temporal ! -name collector ! -name telemetry ! -name gateway \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
     if ! chown -h "$uid:objects" "$dir" 2>/dev/null; then
       fail "cannot set ownership of $dir to ${uid}:objects; check $dir volume mount permissions (e.g. root_squash NFS or read-only mount)"
     fi
     chmod 710 "$dir" || fail "cannot set permissions 0710 on $dir"
     prepare_object_store_dirs "$dir"
-    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry"
+    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry" "$dir/gateway"
   elif [ "$FI_OBJECTS_LEGACY_MINIO" = true ]; then
     find "$dir" \( -path "$dir/objects" -o -path "$dir/secrets" \) -prune -o \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
   else
     find "$dir" -path "$dir/secrets" -prune -o \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+  fi
+}
+
+# The setpriv flags that leave a program without capabilities. Emptying the
+# bounding set needs CAP_SETPCAP, which a docker-compose.yml older than this
+# image does not grant (an automatic update runs the image with such a file);
+# setpriv then exits instead of starting anything. Without that flag a program
+# that left root still holds no capability, and no-new-privileges, which that
+# file sets too, keeps it from gaining one.
+DROP_CAPS=(--inh-caps=-all --bounding-set=-all)
+resolve_drop_caps() {
+  if ! setpriv --bounding-set=-all -- true >/dev/null 2>&1; then
+    DROP_CAPS=(--inh-caps=-all)
+    echo "[start] WARNING: this container cannot empty its capability bounding set (no SETPCAP): docker-compose.yml is older than this image. Check out this release's compose files and run ./bin/install; until then code evaluations do not run" >&2
   fi
 }
 
@@ -280,7 +294,7 @@ start_isolated_objects() {
     "VGW_CORS_ALLOW_ORIGIN=${VGW_CORS_ALLOW_ORIGIN:-}"
   )
   setpriv --reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups \
-    --inh-caps=-all --bounding-set=-all -- \
+    "${DROP_CAPS[@]}" -- \
     env -i "${env_args[@]}" \
     sh -c "while true; do $OBJECTS_COMMAND; sleep 1; done" &
   export FI_OBJECTS_ISOLATED="true"
@@ -310,6 +324,39 @@ secret_path() {
   else
     printf '%s\n' "$STANDALONE_SECRETS_DIR/$name"
   fi
+}
+
+# Root step: create the backend log handoff before an exec session can run a
+# management command as root. Every file is changed with chown -h so a
+# root-created symlink cannot make this operation follow its target.
+prepare_backend_logs() {
+  local logs_dir="${1:-}" wsgi_log
+  logs_dir="${logs_dir#"${logs_dir%%[![:space:]]*}"}"
+  logs_dir="${logs_dir%"${logs_dir##*[![:space:]]}"}"
+  logs_dir="${logs_dir:-/app/backend/tfc/logs}"
+  wsgi_log="$logs_dir/wsgi.log"
+  if [ -L "$logs_dir" ]; then
+    fail "$logs_dir must not be a symbolic link"
+  fi
+  mkdir -p "$logs_dir" || fail "cannot create $logs_dir"
+  if [ -L "$logs_dir" ]; then
+    fail "$logs_dir must not be a symbolic link"
+  fi
+  if [ -L "$wsgi_log" ]; then
+    fail "$wsgi_log must not be a symbolic link"
+  fi
+  if [ ! -e "$wsgi_log" ]; then
+    : > "$wsgi_log" || fail "cannot create $wsgi_log"
+  fi
+  if [ -L "$wsgi_log" ]; then
+    fail "$wsgi_log must not be a symbolic link"
+  fi
+  chown -h "$STANDALONE_UID:$STANDALONE_GID" "$logs_dir" \
+    || fail "cannot set ownership of $logs_dir to ${STANDALONE_UID}:${STANDALONE_GID}"
+  find "$logs_dir" -mindepth 1 -maxdepth 1 \
+    \( ! -user "$STANDALONE_UID" -o ! -group "$STANDALONE_GID" \) \
+    -exec chown -h "$STANDALONE_UID:$STANDALONE_GID" {} + \
+    || fail "cannot set ownership of files in $logs_dir to ${STANDALONE_UID}:${STANDALONE_GID}"
 }
 
 # Non-root: every path this script or a program writes must be this uid's.
@@ -426,6 +473,25 @@ resolve_standalone_memory_limits() {
       fail "${name} must be a positive Go memory limit (e.g. 512MiB, 768MiB, 2GiB), got '${val}'"
     fi
   done
+}
+
+# How long supervisord lets the gateway end at a stop. docker-compose.yml sets it
+# beside the stop_grace_period that covers it. An older Compose file gives the
+# container 60 s only, so without it the gateway keeps supervisord's 10 s.
+resolve_standalone_gateway_stop() {
+  export STANDALONE_GATEWAY_STOP_SECONDS="${STANDALONE_GATEWAY_STOP_SECONDS:-10}"
+  [[ "$STANDALONE_GATEWAY_STOP_SECONDS" =~ ^[1-9][0-9]{0,3}$ ]] \
+    || fail "STANDALONE_GATEWAY_STOP_SECONDS must be a number of seconds from 1 to 9999, got '${STANDALONE_GATEWAY_STOP_SECONDS}'"
+}
+
+# The gateway of this image is the only one and has no Redis, so it counts the
+# tool-call limits of runs and virtual servers itself unless the operator says no.
+resolve_standalone_tool_limits() {
+  export AGENTCC_MCP_LOCAL_LIMITS="${AGENTCC_MCP_LOCAL_LIMITS:-true}"
+  case "$(printf %s "$AGENTCC_MCP_LOCAL_LIMITS" | tr '[:upper:]' '[:lower:]')" in
+    true|false|1|0) ;;
+    *) fail "AGENTCC_MCP_LOCAL_LIMITS must be true or false, got '${AGENTCC_MCP_LOCAL_LIMITS}'" ;;
+  esac
 }
 
 # Build a split-worker supervisord config from the stock template when opted in.
@@ -587,6 +653,22 @@ EOF
   chmod 0644 "$dst"
 }
 
+# .env names another key than the one an earlier start kept on /data: that one
+# stays as a key to decrypt with, so credentials saved under it can still be
+# read. New ones are encrypted with .env's.
+keep_volume_encryption_key() {
+  local key_file="$1" volume_key
+  [ -r "$key_file" ] || return 0
+  volume_key=$(tr -d '[:space:]' < "$key_file")
+  # One malformed entry would make the app refuse every configured key.
+  [[ "$volume_key" =~ ^[A-Za-z0-9_-]{43}=$ ]] || return 0
+  case ",${INTEGRATION_ENCRYPTION_KEY:-},${INTEGRATION_ENCRYPTION_KEYS:-},${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS:-}," in
+    *",$volume_key,"*) return 0 ;;
+  esac
+  export INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS:+$INTEGRATION_ENCRYPTION_PREVIOUS_KEYS,}$volume_key"
+  echo "[start] INTEGRATION_ENCRYPTION_KEY in .env is not the key in $key_file: credentials saved under that one stay readable while the file exists" >&2
+}
+
 # Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
 # unset, so saved provider credentials stay decryptable across container
 # restarts. Explicit INTEGRATION_ENCRYPTION_KEY in .env always wins.
@@ -594,6 +676,7 @@ resolve_standalone_integration_encryption_key() {
   local key_file="${1:-/data/.integration-encryption-key}"
   if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
     export INTEGRATION_ENCRYPTION_KEY
+    keep_volume_encryption_key "$key_file"
     return 0
   fi
   INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
@@ -620,6 +703,17 @@ EOF
   export INTEGRATION_ENCRYPTION_KEY
 }
 
+# The accounts that people connect to the LLM gateway are encrypted with
+# GATEWAY_POOL_MASTER_KEY. Without a path the gateway writes them into its own
+# folder in this container, so they go with the container; on /data they stay.
+# Without the key it makes a new one at every start and could read nothing of
+# the file, and an account it cannot read is not fetched from the app again.
+resolve_standalone_account_pools() {
+  if [ -n "${GATEWAY_POOL_MASTER_KEY:-}" ]; then
+    export GATEWAY_POOL_STORE_PATH="${GATEWAY_POOL_STORE_PATH:-/data/account-pools.json}"
+  fi
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -639,6 +733,10 @@ if [ "$(id -u)" = 0 ]; then
   if is_true "${FI_STANDALONE_RUN_AS_ROOT:-false}"; then
     RUN_AS_ROOT="true"
   else
+    resolve_drop_caps
+    # Django always logs to the default. Only the tests, which run this script
+    # outside the image, set another folder.
+    prepare_backend_logs "${FI_STANDALONE_LOG_DIR:-/app/backend/tfc/logs}"
     if [ "$#" -eq 0 ]; then
       hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
@@ -661,7 +759,7 @@ if [ "$(id -u)" = 0 ]; then
     done
     export HOME=/home/futureagi USER=futureagi LOGNAME=futureagi
     exec setpriv --reuid="$STANDALONE_UID" --regid="$STANDALONE_GID" --init-groups \
-      --inh-caps=-all --bounding-set=-all -- "$0" "$@"
+      "${DROP_CAPS[@]}" -- "$0" "$@"
   fi
 fi
 
@@ -733,9 +831,16 @@ chmod 0644 /run/futureagi/status.json
 install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
+# The LLM gateway keeps uploaded files and stored responses here: this
+# container's Redis holds nothing over a restart. Set and empty turns it off.
+export AGENTCC_STATE_DIR="${AGENTCC_STATE_DIR-/data/gateway}"
+resolve_standalone_account_pools
+
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_tool_limits
+resolve_standalone_gateway_stop
 resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the

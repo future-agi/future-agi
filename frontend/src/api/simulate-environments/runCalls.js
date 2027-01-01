@@ -5,16 +5,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import { normalizeEvalResult } from "src/utils/evalResult";
 import {
   SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
   resolveSubGoalVerdict,
   subGoalKey,
-} from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
-import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
-import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+} from "src/api/simulate-environments/subGoals";
+import { TRACE_COLUMNS } from "src/api/simulate-environments/traceColumns";
+import { ACTIVE_EXECUTION_STATUSES } from "src/api/simulate-environments/runLifecycle";
 import { formatTrialAttemptLabel } from "./liveRun.constants";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -25,6 +25,8 @@ import {
 /** Adapt the v3 run-results contract for the trace table. */
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
+
+const DEFAULT_EVAL_PASS_THRESHOLD = 0.5;
 
 function matchingSubGoal(row, name, data, col) {
   return findMatchingSubGoal(row?.sub_goal_results, [name], {
@@ -78,9 +80,11 @@ function liveEvalCell(col, data, row) {
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
-    threshold: 0.5,
+    threshold: data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD,
+    passThreshold: data.pass_threshold,
     removed: data.removed === true,
     required: data.required === true,
+    optional: data.optional,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
     ...(matchedGoal
@@ -100,6 +104,7 @@ function liveEvalCell(col, data, row) {
 // drawer's list-derived fallback (while `useCallDetail` is loading or errored)
 // can mark it too — same expression as `runDetail.js`'s `callEvalResult`.
 function storedEvalCell(col, data) {
+  const threshold = data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
   const norm = normalizeEvalResult(
     data.value,
     data.type ?? col.eval_config?.output,
@@ -110,7 +115,7 @@ function storedEvalCell(col, data) {
   let label = null;
   if (norm.kind === "score") {
     score = to01(norm.score);
-    passed = score != null ? score >= 0.5 : null;
+    passed = score != null ? score >= threshold : null;
   } else if (norm.kind === "passfail") {
     passed = norm.pass;
     score = passed == null ? null : passed ? 1 : 0;
@@ -127,7 +132,7 @@ function storedEvalCell(col, data) {
     passed,
     label,
     reason: data.reason || "",
-    threshold: 0.5,
+    threshold,
     removed: data.removed === true,
   };
 }
@@ -170,15 +175,11 @@ export function mapCallRow(
     rawAttemptNumber >= 1
       ? rawAttemptNumber
       : null;
-  const scenarioName = liveViewEnabled
-    ? row?.scenario ||
-      row?.source_scenario_key ||
-      row?.customer_name ||
-      "Untitled scenario"
-    : row?.source_scenario_key ||
-      row?.scenario ||
-      row?.customer_name ||
-      "Untitled scenario";
+  const scenarioName =
+    row?.scenario ||
+    row?.source_scenario_key ||
+    row?.customer_name ||
+    "Untitled scenario";
   const trialAttemptLabel = liveViewEnabled
     ? formatTrialAttemptLabel(trialIndex, attemptNumber)
     : trialIndex
@@ -592,11 +593,12 @@ export function toScenarioRows(data) {
  * one however the responses arrive.
  * @param {string} executionId
  * @param {Object} params
+ * @param {{ signal?: AbortSignal }} [options]
  */
-export function fetchRunCalls(executionId, params) {
+export function fetchRunCalls(executionId, params, { signal } = {}) {
   const requestedAt = Date.now();
   return axios
-    .get(endpoints.runResultsV3.calls(executionId), { params })
+    .get(endpoints.runResultsV3.calls(executionId), { params, signal })
     .then((response) => ({ ...toScenarioRows(response.data), requestedAt }));
 }
 
@@ -630,15 +632,19 @@ export function runCallsQueryOptions(executionId, opts = {}) {
       // Only when asked, so a call-row key stays what it was.
       ...(unit ? [unit] : []),
     ],
-    queryFn: () =>
-      fetchRunCalls(executionId, {
-        page,
-        page_size: limit,
-        search,
-        filters: JSON.stringify(serverCallFilters(filters)),
-        ...(groupBy ? { group_by: groupBy } : {}),
-        ...(unit === "scenario" ? { rows: "scenarios" } : {}),
-      }),
+    queryFn: ({ signal } = {}) =>
+      fetchRunCalls(
+        executionId,
+        {
+          page,
+          page_size: limit,
+          search,
+          filters: JSON.stringify(serverCallFilters(filters)),
+          ...(groupBy ? { group_by: groupBy } : {}),
+          ...(unit === "scenario" ? { rows: "scenarios" } : {}),
+        },
+        { signal },
+      ),
     staleTime: 1000 * 60,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
@@ -727,7 +733,7 @@ export function useRunCalls(executionId, opts = {}) {
   const wholeRun = countsWholeRun(listOpts);
   const queryOptions = runCallsQueryOptions(executionId, listOpts);
   const isEnabled = !!executionId && enabled;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
@@ -749,15 +755,17 @@ export function useRunCalls(executionId, opts = {}) {
       const header = wholeRun
         ? queryClient.getQueryData(runSummaryKey(executionId))
         : undefined;
-      return fallbackRefetchInterval(q, {
-        active:
-          isActiveOrScoring(page) ||
-          (header?.requestedAt != null &&
-            page?.requestedAt != null &&
-            header.requestedAt > page.requestedAt &&
-            isActiveOrScoring(header)),
-        baseMs: runCallsPollBaseMs(page, header),
-      });
+      const active =
+        isActiveOrScoring(page) ||
+        (header?.requestedAt != null &&
+          page?.requestedAt != null &&
+          header.requestedAt > page.requestedAt &&
+          isActiveOrScoring(header));
+      const baseMs = runCallsPollBaseMs(page, header);
+      // Polled with the socket up too: a call's own start, scoring closed by
+      // the server's sweep, and an Epoch's check run send no event.
+      if (connected && active) return baseMs;
+      return fallbackRefetchInterval(q, { active, baseMs });
     },
   });
 
@@ -896,5 +904,6 @@ export function useRunCalls(executionId, opts = {}) {
     // isLoading, a reload that shows the previous page's data is not this.
     isFirstLoad: !!executionId && query.isPending,
     error: query.error,
+    refetch: query.refetch,
   };
 }

@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from agentic_eval.core_evals.run_prompt import available_models as _available_models
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
 
@@ -352,6 +353,13 @@ def get_model_info(model_name: str) -> dict | None:
     Returns:
         Full model configuration dict or None if not found
     """
+    # By its exact name only, so that no other name finds a retired model.
+    retired_models: list[dict[str, Any]] = list(
+        getattr(_available_models, "RETIRED_MODELS", ())
+    )
+    for model in retired_models:
+        if model["model_name"] == model_name:
+            return model
     return _resolve_model_info(model_name, AVAILABLE_MODELS)
 
 
@@ -770,6 +778,24 @@ def _load_price_schedule(text: str | bytes) -> dict[str, tuple[_ScheduleRow, ...
 
 _PRICE_SCHEDULE = _load_price_schedule(_SCHEDULE_PATH.read_bytes())
 
+# These catalogue rows priced per 1k characters, so token usage cost nothing on
+# them. Their token prices apply from this instant; usage before it keeps the
+# old pricing, so nothing already used is priced again.
+TOKEN_PRICES_FROM = datetime(2027, 2, 1, tzinfo=UTC)
+_PRICES_BEFORE: dict[str, dict[str, float]] = {
+    f"gemini/{name}": {
+        "input_per_1k_characters": input_rate,
+        "output_per_1k_characters": output_rate,
+    }
+    for name, input_rate, output_rate in (
+        ("gemini-2.5-pro", 0.000125, 0.001),
+        ("gemini-2.5-flash", 3.5e-05, 0.00014),
+        ("gemini-2.5-flash-lite", 1e-05, 4e-05),
+        ("gemini-2.0-flash", 1e-05, 4e-05),
+        ("gemini-2.0-flash-lite", 1e-05, 4e-05),
+    )
+}
+
 
 def _utcnow() -> datetime:
     """The pricing clock: the instant prices are read at when none is given."""
@@ -924,7 +950,17 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
     if resolved is None:
         return None
     resolved_name, catalogue_pricing = resolved
-    pricing = catalogue_pricing.copy()  # Return a copy to prevent mutations
+    if instant < TOKEN_PRICES_FROM and resolved_name in _PRICES_BEFORE:
+        return dict(_PRICES_BEFORE[resolved_name])
+    return _dated_pricing(model_name, resolved_name, catalogue_pricing, instant)
+
+
+def _dated_pricing(
+    model_name: str, resolved_name: str, catalogue_pricing: dict, instant: datetime
+) -> dict:
+    """A new dict: ``catalogue_pricing`` with the per-1M token prices of the
+    schedule row in force at ``instant``, where ``model_name`` takes one."""
+    pricing = catalogue_pricing.copy()  # The cached catalogue dict never changes
     schedule_key = _schedule_key(model_name, resolved_name)
     rates = _row_in_force(schedule_key, instant) if schedule_key is not None else None
     if rates is not None:
@@ -935,11 +971,94 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
     return pricing
 
 
+def platform_price_instant(at: datetime | None = None) -> datetime | None:
+    """The instant the platform's own AI features are priced at: ``at`` (None
+    is the clock), but never after ``settings.PLATFORM_AI_PRICES_AT``.
+
+    With that setting, the default on Cloud, a later row of the schedule does
+    not change what customers pay for these features. The gateway, trace costs
+    and a customer's own prompt runs do not call this.
+    """
+    from django.conf import settings
+
+    held = getattr(settings, "PLATFORM_AI_PRICES_AT", None)
+    return at if held is None else min(_pricing_instant(at), held)
+
+
+# Input and output price per 1M tokens that the platform's own AI features charge
+# for these catalogue entries where PLATFORM_AI_PRICES_AT is set. The catalogue
+# has their newer list price without a date; here it counts from the day below.
+_PLATFORM_RATES = {
+    "gpt-6.2-astra": (4.0, 20.0),
+    "mistral/mistral-large-latest": (0.5, 1.5),
+}
+_PLATFORM_RATES_END = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def _with_platform_rates(pricing: dict, resolved_name: str, instant: datetime) -> dict:
+    """``pricing``, the caller's own dict, with the rates above where they count."""
+    rates = _PLATFORM_RATES.get(resolved_name)
+    if rates is not None and instant < _PLATFORM_RATES_END:
+        pricing["input_per_1M_tokens"], pricing["output_per_1M_tokens"] = rates
+    return pricing
+
+
+def platform_model_pricing(model_name: str, at: datetime | None = None) -> dict | None:
+    """``get_model_pricing`` at the rates the platform's own AI features charge
+    for usage at ``at`` (None is the clock)."""
+    from django.conf import settings
+
+    instant = platform_price_instant(at)
+    pricing = get_model_pricing(model_name, at=instant)
+    if pricing is None or getattr(settings, "PLATFORM_AI_PRICES_AT", None) is None:
+        return pricing
+    resolved = _catalogue_pricing(model_name)
+    if resolved is None:
+        return pricing
+    return _with_platform_rates(pricing, resolved[0], _pricing_instant(instant))
+
+
+def platform_model_cost(
+    model_name: str, gateway_cost: float, at: datetime | None = None
+) -> float:
+    """``gateway_cost``, what the gateway said a call at ``at`` (None is a call
+    just made) cost, at the rates of ``platform_model_pricing``: the gateway
+    prices at those of the schedule.
+
+    Token prices are compared, whatever the instants: the gateway charges by
+    the token also where the catalogue's older pricing was per character.
+    """
+    from django.conf import settings
+
+    from evaluations.decision_models import is_decision_model
+
+    held = getattr(settings, "PLATFORM_AI_PRICES_AT", None)
+    if held is None or is_decision_model(model_name):
+        return gateway_cost
+    resolved = _catalogue_pricing(model_name)
+    if resolved is None:
+        return gateway_cost
+    instant = _pricing_instant(at)
+    held = min(instant, held)
+    now = _dated_pricing(model_name, *resolved, instant)
+    then = _with_platform_rates(
+        _dated_pricing(model_name, *resolved, held), resolved[0], held
+    )
+    if then == now:
+        return gateway_cost
+    # A call's token mix is not known here. One step moves all rates alike
+    # (tests check); if a later one does not, take the lowest.
+    factor: float = min(
+        then[field] / now[field] for field, _ in _PER_1M_FROM_ROW if field in now
+    )
+    return gateway_cost * factor
+
+
 def price_changes(model_name: str) -> tuple[datetime, ...]:
-    """The instants at which ``model_name``'s scheduled price rows begin, in
-    order: its price is the catalogue's before the first, and each row's from
-    its own start (inclusive) to the next. Empty for a model priced only from
-    the catalogue.
+    """The instants at which ``model_name``'s price changes, in order: the
+    starts of its scheduled rows, and of token prices that replace older
+    catalogue pricing. Each price holds from its start (inclusive) to the
+    next. Empty for a model priced the same at every instant.
 
     Found as get_model_pricing finds the rows (a model the catalogue lacks is
     looked up by its exact id, as scheduled_rates does), so a caller summing
@@ -953,9 +1072,12 @@ def price_changes(model_name: str) -> tuple[datetime, ...]:
     key: str | None = (
         model_name if resolved is None else _schedule_key(model_name, resolved[0])
     )
-    if key is None:
-        return ()
-    return tuple(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))
+    starts = set()
+    if resolved is not None and resolved[0] in _PRICES_BEFORE:
+        starts.add(TOKEN_PRICES_FROM)
+    if key is not None:
+        starts.update(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))
+    return tuple(sorted(starts))
 
 
 def list_available_models(

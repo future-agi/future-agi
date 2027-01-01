@@ -233,7 +233,12 @@ def test_process_branches_activity_emits_idempotent_event_id_on_retry(monkeypatc
     monkeypatch.setattr(
         ScenarioGraph.objects,
         "get",
-        Mock(return_value=SimpleNamespace(organization=SimpleNamespace(id=org_id))),
+        Mock(
+            return_value=SimpleNamespace(
+                organization=SimpleNamespace(id=org_id),
+                scenario=SimpleNamespace(workspace_id="ws-1"),
+            )
+        ),
     )
 
     fake_mod = ModuleType("ee.agenthub.scenario_graph.enhanced_scenarios_agent")
@@ -282,6 +287,7 @@ def test_process_branches_activity_emits_idempotent_event_id_on_retry(monkeypatc
     assert events[0]["event_id"] is not None
     assert events[0]["event_id"] == events[1]["event_id"]
     assert events[2]["event_id"] != events[0]["event_id"]
+    assert all(event["properties"]["workspace_id"] == "ws-1" for event in events)
 
 
 @pytest.mark.unit

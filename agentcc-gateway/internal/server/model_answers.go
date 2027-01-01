@@ -15,11 +15,11 @@ import (
 
 // Why a key limited to its org's providers cannot call a model
 // (DX-ERRORS-1). One 403 "not available for this API key" used to answer a
-// typo, a Future AGI model while the org's Future AGI credits are off, and a
-// real key restriction alike, and sent the caller looking at their key.
+// typo, a credit-eligible model while the org's Future AGI credits are off,
+// and a real key restriction alike, and sent the caller looking at their key.
 
-// codeFutureAGICreditsOff is the code of a Future AGI model called while
-// the org's Future AGI credits are off.
+// codeFutureAGICreditsOff is the code when a credit-eligible model is called
+// while the org's Future AGI credits are off.
 const codeFutureAGICreditsOff = "future_agi_credits_off"
 
 // maxModelSuggestions is the most close model ids a model_not_found offers.
@@ -30,9 +30,9 @@ const maxModelSuggestions = 3
 // for it (unavailableModelError), in this order:
 //  1. the key's allowed_models leave it out: 403 model_not_permitted naming
 //     the restriction, as eligibility answers a resolved model;
-//  2. it is a Future AGI model the org could call on Future AGI credits,
-//     which are off: 403 future_agi_credits_off naming who turns them on
-//     (the Future AGI account team; the console has no control for it);
+//  2. it is a model the org could call on Future AGI credits, which are off:
+//     403 future_agi_credits_off naming who turns them on (the Future AGI
+//     account team; the console has no control for it);
 //  3. nothing the org can use or the gateway knows serves it, or the org
 //     lists it in another letter case and the key may call that model: 404
 //     model_not_found with up to three close ids the key may call;
@@ -43,12 +43,17 @@ func (h *Handlers) modelNotServed(rc *models.RequestContext, orgCfg *tenant.OrgC
 		return apiErr
 	}
 	if h.futureAGIModelWithCreditsOff(rc, orgCfg, model) {
-		return errFutureAGICreditsOff(model)
+		return notServed(errFutureAGICreditsOff(model))
 	}
 	if h.unknownModel(orgCfg, model) || h.orgListsOtherCase(rc, orgCfg, model) {
-		return errModelNotFound(model, h.modelSuggestions(rc, orgCfg, model))
+		return notServed(errModelNotFound(model, h.modelSuggestions(rc, orgCfg, model)))
 	}
-	return errModelNotAvailable(model)
+	return notServed(errModelNotAvailable(model))
+}
+
+func notServed(apiErr *models.APIError) *models.APIError {
+	apiErr.NotServed = true
+	return apiErr
 }
 
 // keyModelRestriction is the 403 model_not_permitted for a key whose
@@ -356,14 +361,14 @@ func errModelNotFound(model string, suggestions []string) *models.APIError {
 	return apiErr
 }
 
-// errFutureAGICreditsOff is the 403 for a Future AGI model called while the
-// org's Future AGI credits are off.
+// errFutureAGICreditsOff is the 403 for a credit-eligible model called while
+// the org's Future AGI credits are off.
 func errFutureAGICreditsOff(model string) *models.APIError {
 	return &models.APIError{
 		Status: http.StatusForbidden,
 		Type:   models.ErrTypePermission,
 		Code:   codeFutureAGICreditsOff,
-		Message: fmt.Sprintf("model %q is a Future AGI model, and Future AGI credits are off for your organization. "+
+		Message: fmt.Sprintf("model %q requires Future AGI credits or your own provider key, and Future AGI credits are off for your organization. "+
 			"To turn them on, contact your Future AGI account team, or add your own provider key on the Gateway Providers page.", model),
 	}
 }

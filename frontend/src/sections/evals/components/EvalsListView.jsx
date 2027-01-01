@@ -38,12 +38,16 @@ import EvalTypeBadge from "./EvalTypeBadge";
 import VolumeBarChart from "src/sections/project/VolumeBarChart";
 import ErrorRateSparkline from "./ErrorRateSparkline";
 import ListLoadError from "src/sections/common/ux/ListLoadError";
-import { EVAL_TAGS, TAG_LOOKUP } from "../constant";
-import TierFilterChips from "./TierFilterChips";
-import { toggleTierFilterTags } from "../evalCatalogTiers";
+import { EVAL_TAGS } from "../constant";
+import {
+  hasCategory,
+  tagLabels,
+  toggleCategory,
+  withTagFilter,
+} from "./tagUtils";
 
 // ── TagsCell ──
-// Renders tags in a single non-wrapping row, showing as many as fit in
+// Renders the tag categories in a single non-wrapping row, as many as fit in
 // the available cell width. Overflow collapses into a `+N` chip with a
 // CustomTooltip listing the hidden tag labels.
 const TAG_GAP_PX = 4; // matches sx gap: 0.5 → 4px
@@ -58,9 +62,8 @@ const TAG_TEXT_SX = {
 const TagsCell = ({ tags }) => {
   const containerRef = useRef(null);
   const measureRef = useRef(null);
-  const [visibleCount, setVisibleCount] = useState(tags?.length || 0);
-
-  const allTags = useMemo(() => tags || [], [tags]);
+  const allTags = useMemo(() => tagLabels(tags), [tags]);
+  const [visibleCount, setVisibleCount] = useState(allTags.length);
 
   const recompute = useCallback(() => {
     if (!containerRef.current || !measureRef.current) return;
@@ -133,42 +136,31 @@ const TagsCell = ({ tags }) => {
           top: -9999,
         }}
       >
-        {allTags.map((tag, i) => {
-          const tagDef = TAG_LOOKUP[tag];
-          return (
-            <Typography
-              key={`measure-${tag}`}
-              component="span"
-              sx={{ ...TAG_TEXT_SX, flexShrink: 0 }}
-            >
-              {i > 0 ? "· " : ""}
-              {tagDef?.label || tag}
-            </Typography>
-          );
-        })}
-      </Box>
-
-      {visible.map((tag, i) => {
-        const tagDef = TAG_LOOKUP[tag];
-        return (
+        {allTags.map((tag, i) => (
           <Typography
-            key={tag}
+            key={`measure-${tag}`}
             component="span"
             sx={{ ...TAG_TEXT_SX, flexShrink: 0 }}
           >
             {i > 0 ? "· " : ""}
-            {tagDef?.label || tag}
+            {tag}
           </Typography>
-        );
-      })}
+        ))}
+      </Box>
+
+      {visible.map((tag, i) => (
+        <Typography
+          key={tag}
+          component="span"
+          sx={{ ...TAG_TEXT_SX, flexShrink: 0 }}
+        >
+          {i > 0 ? "· " : ""}
+          {tag}
+        </Typography>
+      ))}
 
       {hidden.length > 0 && (
-        <CustomTooltip
-          show
-          title={hidden.map((t) => TAG_LOOKUP[t]?.label || t).join(", ")}
-          arrow
-          size="small"
-        >
+        <CustomTooltip show title={hidden.join(", ")} arrow size="small">
           <Typography
             component="span"
             sx={{
@@ -476,6 +468,15 @@ const EvalsListView = () => {
     [data?.items],
   );
   const total = data?.total || 0;
+
+  // Evaluators per category under the other filters. The last answer stays
+  // while the next one loads, so the chips do not come and go; an older server
+  // sends none, and then every chip shows, without a count.
+  const [categoryCounts, setCategoryCounts] = useState(null);
+  const loadedCounts = data?.category_counts;
+  useEffect(() => {
+    if (data) setCategoryCounts(loadedCounts ?? null);
+  }, [data, loadedCounts]);
 
   // Fetch all eval names for filter dropdowns
   const { data: allEvalNames } = useQuery({
@@ -1019,26 +1020,10 @@ const EvalsListView = () => {
         </Box>
       </ListToolbar>
 
-      {/* Catalog tier filter chips (Tiers 1–21) */}
-      <TierFilterChips
-        activeTags={/** @type {string[]} */ (filters?.tags || [])}
-        onToggleTier={(tier) => {
-          setFilters((prev) => {
-            const safe = prev || {};
-            const nextTags = toggleTierFilterTags(safe.tags || [], tier);
-            if (!nextTags.length) {
-              const next = { ...safe };
-              delete next.tags;
-              return Object.keys(next).length ? next : null;
-            }
-            return { ...safe, tags: nextTags };
-          });
-          setPage(0);
-        }}
-      />
-
-      {/* Quick tag filters */}
+      {/* Quick category filters */}
       <Box
+        role="group"
+        aria-label="Evaluation categories"
         sx={{
           display: "flex",
           gap: 0.5,
@@ -1046,47 +1031,30 @@ const EvalsListView = () => {
           alignItems: "center",
         }}
       >
-        {EVAL_TAGS.map((tag) => {
-          const activeTagValues = /** @type {string[]} */ (filters?.tags || []);
-          const tagValues = tag.match || [tag.value];
-          const isActive = tagValues.some((v) => activeTagValues.includes(v));
+        {EVAL_TAGS.map((category) => {
+          const isActive = hasCategory(filters?.tags, category);
+          const count = categoryCounts?.[category.value] ?? 0;
+          // A picked category stays, so it can always be unpicked.
+          if (categoryCounts && !count && !isActive) return null;
           return (
             <Chip
-              key={tag.value}
-              icon={<Iconify icon={tag.icon} width={13} />}
-              label={tag.label}
+              key={category.value}
+              icon={<Iconify icon={category.icon} width={13} />}
+              label={
+                categoryCounts
+                  ? `${category.label} · ${count}`
+                  : category.label
+              }
               size="small"
               variant={isActive ? "filled" : "outlined"}
               color="default"
+              data-category={category.value}
               data-selected={isActive ? "true" : "false"}
               aria-pressed={isActive}
               onClick={() => {
-                if (isActive) {
-                  const toRemove = new Set(tagValues);
-                  setFilters((prev) => {
-                    const safe = prev || {};
-                    const remaining = /** @type {string[]} */ (
-                      safe.tags || []
-                    ).filter((/** @type {string} */ v) => !toRemove.has(v));
-                    if (!remaining.length) {
-                      const next = { ...safe };
-                      delete next.tags;
-                      return Object.keys(next).length ? next : null;
-                    }
-                    return { ...safe, tags: remaining };
-                  });
-                } else {
-                  setFilters((prev) => {
-                    const safe = prev || {};
-                    return {
-                      ...safe,
-                      tags: [
-                        .../** @type {string[]} */ (safe.tags || []),
-                        tag.value,
-                      ],
-                    };
-                  });
-                }
+                setFilters((prev) =>
+                  withTagFilter(prev, toggleCategory(prev?.tags, category)),
+                );
                 setPage(0);
               }}
               sx={{
@@ -1106,11 +1074,7 @@ const EvalsListView = () => {
             size="small"
             variant="outlined"
             onDelete={() => {
-              setFilters((prev) => {
-                const next = { ...prev };
-                delete next.tags;
-                return next;
-              });
+              setFilters((prev) => withTagFilter(prev, []));
               setPage(0);
             }}
           />
@@ -1300,7 +1264,7 @@ const EvalsListView = () => {
           }
           setPage(0);
         }}
-        aiPlaceholder="e.g. 'show agent evals tagged Red Teaming'"
+        aiPlaceholder="e.g. 'show agent evals tagged Security & Red Teaming'"
       />
 
       {/* Display options popover */}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -172,9 +173,9 @@ func TestOME1801_HardBudgetBoundedUnderConcurrentBurst(t *testing.T) {
 
 			hc := p.getOrgHierarchy("org-1")
 			bc := hc.getOrCreateCounter("key", keyID)
-			held, _, _ := bc.currentHeld("daily", p.clock())
+			held, _ := bc.currentHeld("daily", p.clock())
 			if held != 0 {
-				t.Fatalf("heldSpend after settlement = %g, want 0", held)
+				t.Fatalf("heldSpend after settlement = %d, want 0", held)
 			}
 		})
 	}
@@ -246,6 +247,10 @@ func (f *fakeSharedHoldBackend) bucket(org, level, key, period string) string {
 	return org + "|" + level + "|" + key + "|" + period
 }
 
+func (f *fakeSharedHoldBackend) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(f.GetSpend, org, levels)
+}
+
 func (f *fakeSharedHoldBackend) Available() bool { return true }
 
 func (f *fakeSharedHoldBackend) RecordSpend(org, level, key, period, _ string, cost float64) (float64, bool) {
@@ -263,15 +268,15 @@ func (f *fakeSharedHoldBackend) GetSpend(org, level, key, period string) (float6
 	return f.spend[b], map[string]float64{}, true
 }
 
-func (f *fakeSharedHoldBackend) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration) (float64, bool, bool) {
+func (f *fakeSharedHoldBackend) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration, admitLone bool, _ ...string) (float64, bool, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.bucket(org, level, key, period)
-	total := f.spend[b]
+	spent, total := f.spend[b], f.spend[b]
 	for _, v := range f.holds[b] {
 		total += v
 	}
-	if limit > 0 && total+amount > limit {
+	if limit > 0 && total+amount > limit && (!admitLone || total > spent || spent >= limit) {
 		return total, false, true
 	}
 	if f.holds[b] == nil {

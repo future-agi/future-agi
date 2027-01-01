@@ -234,10 +234,36 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
     });
 
     await test.step('API: the same add with a filter that matches nothing is refused, and no dataset is made', async () => {
-      // The UI request from above, pointed at the no-match name and a new dataset name.
-      const body = JSON.parse(JSON.stringify(addRequest)
-        .replaceAll(keepName, missingName).replaceAll(datasetName, emptyDatasetName));
-      // Proves the swap took: the request now filters on the no-match name only.
+      // Single-page header select-all submits explicit page IDs (select_all: false);
+      // verify the server's filtered select-all refusal explicitly with select_all: true
+      // and the no-match trace-name filter.
+      const windowEnd = new Date(Date.now() + 5 * 60_000).toISOString();
+      const windowStart = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const body = {
+        ...(addRequest as Record<string, unknown>),
+        new_dataset_name: emptyDatasetName,
+        select_all: true,
+        trace_ids: [],
+        filters: [
+          {
+            column_id: 'created_at',
+            filter_config: {
+              filter_type: 'datetime',
+              filter_op: 'between',
+              filter_value: [windowStart, windowEnd],
+            },
+          },
+          {
+            column_id: 'trace_name',
+            filter_config: {
+              filter_type: 'text',
+              filter_op: 'equals',
+              filter_value: missingName,
+            },
+          },
+        ],
+      };
+      // Proves the request filters on the no-match name rather than the UI's trace ids.
       expect(JSON.stringify(body)).toContain(missingName);
       expect(JSON.stringify(body)).not.toContain(keepName);
       const refused = await actor.api.request('post', ADD_NEW_DATASET_PATH, { data: body });

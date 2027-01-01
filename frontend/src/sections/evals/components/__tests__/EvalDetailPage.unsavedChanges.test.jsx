@@ -2,6 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle } from "react";
 import PropTypes from "prop-types";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -177,6 +178,12 @@ vi.mock("../TestPlayground", () => {
         >
           Trigger saved version result
         </button>
+        <button
+          type="button"
+          onClick={() => onTestResult?.(false, "Usage is paused")}
+        >
+          Trigger refused result
+        </button>
       </>
     );
   });
@@ -262,6 +269,28 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
     expect(mocks.lastPlaygroundProps?.useWorkingCopy).toBe(true);
   });
 
+  it("enables Save Version while a choice is still being renamed", async () => {
+    mocks.versions = { versions: [] };
+    mocks.data = {
+      ...mocks.data,
+      output_type: "deterministic",
+      choice_scores: { Yes: 1, No: 0 },
+    };
+    render(<EvalDetailPage />);
+    const saveVersion = () =>
+      screen.getByRole("button", { name: "Save Version" });
+    expect(saveVersion()).toBeDisabled();
+    // Changes made while the form is being filled in are not the user's.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+
+    fireEvent.change(screen.getAllByPlaceholderText("Choice name")[0], {
+      target: { value: "Definitely" },
+    });
+
+    // No blur yet: the cursor is still in the field.
+    expect(saveVersion()).toBeEnabled();
+  });
+
   it("loads the default version cleanly when has_unsaved_changes is false", () => {
     mocks.data.has_unsaved_changes = false;
     render(<EvalDetailPage />);
@@ -318,6 +347,25 @@ describe("EvalDetailPage unsaved changes and working copy", () => {
     expect(
       screen.queryByText("Test completed (working copy)"),
     ).not.toBeInTheDocument();
+  });
+
+  it("never calls a refused test completed, also not once its message is gone", () => {
+    vi.useFakeTimers();
+    try {
+      render(<EvalDetailPage />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Trigger refused result" }),
+      );
+      expect(screen.getByText("Usage is paused")).toBeInTheDocument();
+      expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
+
+      act(() => vi.advanceTimersByTime(7000));
+
+      expect(screen.queryByText("Usage is paused")).not.toBeInTheDocument();
+      expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("disables Test Evaluation with a hint on a non-default historical ?v=N view", async () => {

@@ -218,6 +218,15 @@ export function discoverySnippets(baseUrl) {
   ];
 }
 
+const READINESS_LABEL = {
+  healthy: "Configured; provider measured healthy",
+  degraded: "Configured; some recent requests to this provider failed",
+};
+
+// Measured healthy first, then unmeasured, a provider with failures last.
+const routeOrder = ({ health }) =>
+  health === "healthy" ? 0 : health === "degraded" ? 2 : 1;
+
 const modelName = (model) =>
   typeof model === "string" ? model : model?.id || model?.name;
 
@@ -239,11 +248,20 @@ export function configuredRouteCandidates(providers) {
   }));
   const seen = new Set();
   const candidates = list.flatMap((provider) => {
-    const health = providerStatusKey(provider);
+    const status = providerStatusKey(provider);
+    // The providers read's status is the gateway's breaker, not the org's own
+    // failures: at 50% or more failed, never call the provider healthy.
+    const health =
+      status === "healthy" && Number(provider?.error_rate) >= 50
+        ? "unknown"
+        : status;
+    // `pushed` is optional in the providers read: only an explicit false says
+    // the gateway does not have the provider.
     if (
-      provider?.pushed !== true ||
+      !provider ||
+      provider.pushed === false ||
       provider.healthy === false ||
-      ["unhealthy", "degraded", "not_pushed"].includes(health)
+      ["unhealthy", "not_pushed"].includes(health)
     )
       return [];
     const providerId = String(provider.id || provider.name || "");
@@ -264,17 +282,25 @@ export function configuredRouteCandidates(providers) {
             healthLabel: PROVIDER_STATUS[health].label,
             readiness: "configured",
             readinessLabel:
-              health === "healthy"
-                ? "Configured; provider measured healthy"
-                : "Configured; health is unmeasured",
+              READINESS_LABEL[health] || "Configured; health is unmeasured",
             compatibility: type === "chat" ? "reported-chat" : "unverified",
           },
         ];
       },
     );
   });
-  return candidates.sort(
-    (a, b) => Number(b.health === "healthy") - Number(a.health === "healthy"),
+  return candidates.sort((a, b) => routeOrder(a) - routeOrder(b));
+}
+
+/**
+ * Whether an own provider the gateway has is left out of the routes above
+ * because most of its recent requests failed, so that a page without a route
+ * can say so and not ask for a provider that is already there.
+ */
+export function hasUnhealthyProvider(providers) {
+  return (Array.isArray(providers) ? providers : []).some(
+    (provider) =>
+      provider?.pushed === true && providerStatusKey(provider) === "unhealthy",
   );
 }
 

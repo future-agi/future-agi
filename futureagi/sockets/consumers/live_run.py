@@ -30,7 +30,10 @@ from sockets.membership import (
     user_socket_group,
 )
 from sockets.no_workspace import mark_socket, refuse_marked_socket
-from sockets.org_scope import resolve_socket_organization
+from sockets.org_scope import (
+    refuse_org_2fa_socket,
+    resolve_socket_organization,
+)
 from sockets.saml_guard import SamlSocketGuard
 from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
@@ -305,7 +308,9 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
         self._access_generation = 0
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(
-            self, close_code=LiveRunCloseCode.FORBIDDEN
+            self,
+            close_code=LiveRunCloseCode.FORBIDDEN,
+            org_2fa_close_code=LiveRunCloseCode.FORBIDDEN,
         )
 
     async def accept(self, subprotocol: str | None = None, headers: Any = None) -> None:
@@ -344,6 +349,12 @@ class LiveRunConsumer(AsyncJsonWebsocketConsumer):
             self._membership.stop()
             return
         self.organization_id = str(organization_id)
+        if await refuse_org_2fa_socket(
+            self, self.organization_id, close_code=LiveRunCloseCode.FORBIDDEN
+        ):
+            self._closed = True
+            self._membership.stop()
+            return
 
         if not live_view_enabled(org=self.organization_id):
             await self._refuse_connect(LiveRunCloseCode.POLICY_VIOLATION)

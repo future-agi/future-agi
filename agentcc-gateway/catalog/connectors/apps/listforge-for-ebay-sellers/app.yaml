@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: listforge-for-ebay-sellers
+version: 1.0.0
+name: ListForge
+description: 'For eBay sellers: add items from photos, research prices, and check orders, offers and messages.'
+vendor:
+  name: ListForge
+  domains:
+  - list-forge.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://list-forge.ai/claude-chatgpt-for-ebay-sellers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://list-forge.ai/claude-chatgpt-for-ebay-sellers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

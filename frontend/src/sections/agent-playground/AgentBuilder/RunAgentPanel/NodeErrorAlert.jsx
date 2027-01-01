@@ -5,7 +5,11 @@ import { alpha } from "@mui/material/styles";
 
 const TRUNCATE_LIMIT = 200;
 
-export default function NodeErrorAlert({ errorMessage, isSkipped = false }) {
+export default function NodeErrorAlert({
+  errorMessage,
+  isSkipped = false,
+  title,
+}) {
   const [expanded, setExpanded] = useState(false);
 
   if (!errorMessage) {
@@ -21,7 +25,8 @@ export default function NodeErrorAlert({ errorMessage, isSkipped = false }) {
       : errorMessage;
 
   const tone = isSkipped ? "warning" : "error";
-  const heading = isSkipped ? "Node skipped" : "Node execution failed";
+  const heading =
+    title ?? (isSkipped ? "Node skipped" : "Node execution failed");
 
   return (
     <Box
@@ -74,4 +79,5 @@ export default function NodeErrorAlert({ errorMessage, isSkipped = false }) {
 NodeErrorAlert.propTypes = {
   errorMessage: PropTypes.string,
   isSkipped: PropTypes.bool,
+  title: PropTypes.string,
 };

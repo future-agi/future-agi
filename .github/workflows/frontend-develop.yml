@@ -290,6 +290,11 @@ jobs:
         # DS_LINT_BASE is the test merge's first parent, set by "PR inputs".
         run: yarn lint:ds:changed
 
+      - name: Lint (problems added by the change)
+        if: github.event_name == 'pull_request'
+        # Same base as the design system lint above.
+        run: yarn lint:changed
+
       - name: Design system opt-outs
         run: yarn ds:optouts
 
@@ -318,18 +323,18 @@ jobs:
             exit 1
           fi
 
-      # Run the real compiler, but keep existing contract-schema diagnostics
-      # advisory until the schema defaults and index-signature debt are resolved.
-      - name: Type check (advisory)
-        continue-on-error: true
-        run: yarn type-check
+      # Errors the code already has are recorded in scripts/types-baseline.json;
+      # any other error fails.
+      - name: Type check (no new errors)
+        run: yarn type-check:baseline
 
   # The whole Vitest suite, split by file over the shards (`vitest --shard`,
   # by the recorded file times in frontend/.vitest-durations.json).
   # One job ran it in 44 to 51 minutes. With coverage on dev pushes, six
-  # shards grew to 35 to 40+ minutes each and hit the 40-minute limit, so the
-  # suite runs over eight. vitest-count proves that the shards together ran
-  # every discovered test file once.
+  # shards and later eight (28 to 40+ minutes each, 28 Dec) hit the 40-minute
+  # limit, so the suite runs over twelve, and a shard may take 60 minutes.
+  # vitest-count proves that the shards
+  # together ran every discovered test file once.
   #
   # Pushes, scheduled and manual runs also collect coverage here: the suite
   # runs once per event. With coverage on, vitest converts the coverage on its
@@ -344,11 +349,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     defaults:
       run:
         working-directory: frontend

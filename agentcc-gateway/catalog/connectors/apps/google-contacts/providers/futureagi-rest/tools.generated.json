@@ -1,19 +1,19 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.google.com/people/api/rest",
-    "sha256": "4d9eed0eb70f74f9ead533f9e166c7d55a46b4a36a40bc6e44d80dcb7b7a5439"
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/people/v1/people-api.json",
+    "sha256": "72684479a50b4f4f80ea003c2bfadd9b991a23da25f49d19bd68634232e5b0df"
   },
   "tools": [
     {
       "name": "list_connections",
-      "title": "List Google Contacts",
-      "description": "List contacts from the authenticated user's Google Contacts.",
+      "title": "List contacts",
+      "description": "List the signed-in user's contacts, one page at a time. personFields names what to return, for example names,emailAddresses,phoneNumbers. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -26,36 +26,47 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "personFields": {
-            "type": "string",
-            "description": "Fields mask (e.g. names,emailAddresses,phoneNumbers)"
-          },
           "pageSize": {
             "type": "integer",
-            "description": "Page size",
-            "minimum": 1,
-            "maximum": 1000
+            "format": "int32",
+            "description": "Optional. The number of connections to include in the response. Valid values are between 1 and 1000, inclusive. Defaults to 100 if not set or set to 0."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Optional. A page token, received from a previous response `next_page_token`. Provide this to retrieve the subsequent page. When paginating, all other parameters provided to `people.connections.list` must match the first call that provided the page token."
+          },
+          "personFields": {
+            "type": "string",
+            "format": "google-fieldmask",
+            "description": "Comma-separated fields to return, for example names,emailAddresses,phoneNumbers."
+          },
+          "sortOrder": {
+            "type": "string",
+            "enum": [
+              "LAST_MODIFIED_ASCENDING",
+              "LAST_MODIFIED_DESCENDING",
+              "FIRST_NAME_ASCENDING",
+              "LAST_NAME_ASCENDING"
+            ],
+            "description": "Optional. The order in which the connections should be sorted. Defaults to `LAST_MODIFIED_ASCENDING`."
           }
         },
-        "additionalProperties": false,
         "required": [
           "personFields"
         ],
+        "additionalProperties": false,
         "x-origin": "https://people.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "search_contacts",
-      "title": "Search Google Contacts",
-      "description": "Search Google Contacts by name, email, or phone number.",
+      "title": "Search contacts",
+      "description": "Search the user's contacts by the start of a name, nickname, email address, phone number or organization. readMask names what to return, for example names,emailAddresses.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
@@ -68,35 +79,38 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "pageSize": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Optional. The number of results to return. Defaults to 10 if field is not set, or set to 0. Values greater than 30 will be capped to 30."
+          },
           "query": {
             "type": "string",
-            "description": "Search query"
+            "description": "Required. The plain-text query for the request. The query is used to match prefix phrases of the fields on a person. For example, a person with name \"foo name\" matches queries such as \"f\", \"fo\", \"foo\", \"foo n\", \"nam\", etc., but not \"oo n\"."
           },
           "readMask": {
             "type": "string",
-            "description": "Fields mask (e.g. names,emailAddresses)"
+            "format": "google-fieldmask",
+            "description": "Comma-separated fields to return, for example names,emailAddresses,phoneNumbers."
           }
         },
-        "additionalProperties": false,
         "required": [
           "query",
           "readMask"
         ],
+        "additionalProperties": false,
         "x-origin": "https://people.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "create_contact",
-      "title": "Create Google Contact",
-      "description": "Add a new contact to Google Contacts.",
+      "title": "Create a contact",
+      "description": "Add a contact. The input body is the person, for example {\"names\": [{\"givenName\": \"Ada\", \"familyName\": \"Lovelace\"}], \"emailAddresses\": [{\"value\": \"ada@example.com\"}]}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
@@ -109,47 +123,90 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "names": {
-            "type": "array",
-            "description": "Name objects",
-            "items": {
-              "type": "object"
-            }
-          },
-          "emailAddresses": {
-            "type": "array",
-            "description": "Email objects",
-            "items": {
-              "type": "object"
-            }
-          },
-          "phoneNumbers": {
-            "type": "array",
-            "description": "Phone objects",
-            "items": {
-              "type": "object"
-            }
+          "body": {
+            "type": "object",
+            "description": "The contact to add.",
+            "properties": {
+              "names": {
+                "type": "array",
+                "description": "The person's names. This field is a singleton for contact sources.",
+                "items": {
+                  "type": "object",
+                  "description": "A person's name. If the name is a mononym, the family name is empty.",
+                  "properties": {
+                    "givenName": {
+                      "type": "string",
+                      "description": "The given name."
+                    },
+                    "familyName": {
+                      "type": "string",
+                      "description": "The family name."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "emailAddresses": {
+                "type": "array",
+                "description": "The person's email addresses. For `people.connections.list` and `otherContacts.list` the number of email addresses is limited to 100. If a Person has more email addresses the entire set can be obtained by calling GetPeople.",
+                "items": {
+                  "type": "object",
+                  "description": "A person's email address.",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "description": "The email address."
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "The type of the email address. The type can be custom or one of these predefined values: * `home` * `work` * `other`"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "phoneNumbers": {
+                "type": "array",
+                "description": "The person's phone numbers. For `people.connections.list` and `otherContacts.list` the number of phone numbers is limited to 100. If a Person has more phone numbers the entire set can be obtained by calling GetPeople.",
+                "items": {
+                  "type": "object",
+                  "description": "A person's phone number.",
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "description": "The phone number."
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "The type of the phone number. The type can be custom or one of these predefined values: * `home` * `work` * `mobile` * `homeFax` * `workFax` * `otherFax` * `pager` * `workMobile` * `workPager` * `main` * `googleVoice` * `other`"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "names"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
-          "names"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://people.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "delete_contact",
-      "title": "Delete Google Contact",
-      "description": "Delete a contact from Google Contacts by resource name.",
+      "title": "Delete a contact",
+      "description": "Permanently delete a contact by its resource name, for example people/c12345 from list_connections.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
+        "idempotentHint": true,
+        "openWorldHint": false
       },
       "posture": "deny",
       "scopes": [
@@ -157,24 +214,22 @@
       ],
       "operation": {
         "method": "DELETE",
-        "path": "/v1/{resourceName}:deleteContact"
+        "path": "/v1/{+resourceName}:deleteContact"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
           "resourceName": {
             "type": "string",
-            "description": "Resource name (e.g. people/c12345)"
+            "pattern": "^people/[^/]+$",
+            "description": "The contact to delete, as people/c12345."
           }
         },
-        "additionalProperties": false,
         "required": [
           "resourceName"
         ],
+        "additionalProperties": false,
         "x-origin": "https://people.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

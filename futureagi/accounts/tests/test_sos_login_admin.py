@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.contrib import admin
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
@@ -599,3 +599,56 @@ class TestSOSRefusesStaffAndSuperuserTargets:
         assert regular.id in returned_ids
         assert staff_user.id not in returned_ids
         assert super_user.id not in returned_ids
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("permission_name", "label"),
+    [
+        ("omega_rollout.operate_rollout", "rollout-operator"),
+        ("omega_hub.hub_maintainer", "hub-maintainer"),
+    ],
+)
+@pytest.mark.parametrize("via_group", [False, True], ids=["direct", "group"])
+def test_support_session_refuses_rollout_and_hub_permission_targets(
+    sos_operator, organization, settings, permission_name, label, via_group
+):
+    from accounts.services.sos_service import (
+        build_sos_handoff_url,
+        start_sos_session,
+        start_sos_session_from_link,
+    )
+
+    settings.APP_BASE_URL = "https://app.futureagi.com"
+    target = _make_user(organization, label)
+    permission = Permission.objects.get(
+        content_type__app_label=permission_name.split(".", 1)[0],
+        codename=permission_name.split(".", 1)[1],
+    )
+    if via_group:
+        group = Group.objects.create(name=f"{label}-group")
+        group.permissions.add(permission)
+        target.groups.add(group)
+    else:
+        target.user_permissions.add(permission)
+
+    tokens_before = AuthToken.objects.filter(user=target).count()
+    url, error = build_sos_handoff_url(
+        str(target.id), source="django_admin", operator=sos_operator
+    )
+    assert url is None
+    assert error
+    with pytest.raises(ValueError):
+        start_sos_session(target, source="django_admin", operator=sos_operator)
+
+    session, reason = start_sos_session_from_link(
+        {
+            "target_user_id": str(target.id),
+            "operator_id": str(sos_operator.id),
+            "source": "django_admin",
+        },
+        operator=sos_operator,
+    )
+    assert session is None
+    assert reason == "target_privileged"
+    assert AuthToken.objects.filter(user=target).count() == tokens_before

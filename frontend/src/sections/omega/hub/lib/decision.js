@@ -8,7 +8,7 @@
 // sends the same `acknowledgedFlags` list that ticking each flag sent.
 import { disclosureGaps, disclosureShapeErrors } from "./disclosure";
 import { allFindings } from "./report";
-import { REASON_MAX, REASON_MIN } from "../constants";
+import { CHANGE_NOTES_MAX, REASON_MAX, REASON_MIN } from "../constants";
 
 // One fixed, plain hint per checker rule (services/omega-hub-checker: scan,
 // licence, observed and similarity). The hint says what the rule saw and what
@@ -158,6 +158,19 @@ export function isSubmitter(viewer, submittedBy) {
   return Boolean(viewer.email) && viewer.email === submittedBy.email;
 }
 
+// A review somebody started is theirs for two hours (the server's LOCK). Who
+// holds it, or null when the viewer does, nobody does, or the time is over.
+// `refused`: the server just said that somebody holds it, whatever the clock of
+// this computer says.
+const HELD_MS = 2 * 3600 * 1000;
+export function reviewHeldBy(submission, viewerEmail, refused = false) {
+  const { reviewer, reviewStartedAt } = submission;
+  if (!reviewer || reviewer === viewerEmail || !reviewStartedAt) return null;
+  return refused || Date.now() - new Date(reviewStartedAt).getTime() < HELD_MS
+    ? reviewer
+    : null;
+}
+
 export function approveBlockers({
   flags,
   acknowledged,
@@ -214,6 +227,21 @@ export function reasonProblem(reason) {
 }
 
 const trimmed = (value) => String(value || "").trim();
+
+// The note that is typed in the form, as the server takes it, or null while
+// it has no file or no words.
+export function noteToSend({ file, line, note }) {
+  if (!file || !trimmed(note)) return null;
+  const parsed = Number.parseInt(line, 10);
+  return { file, line: parsed > 0 ? parsed : null, note: trimmed(note) };
+}
+
+// The notes of a change request: the added ones, and the one still typed. The
+// reviewer sees it in the form, so it goes along without "Add note".
+export function notesToSend(notes, open) {
+  const last = notes.length < CHANGE_NOTES_MAX ? noteToSend(open) : null;
+  return last ? [...notes, last] : notes;
+}
 
 export function decisionPayload({
   decision,

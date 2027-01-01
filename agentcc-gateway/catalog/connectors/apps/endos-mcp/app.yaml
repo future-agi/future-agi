@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: endos-mcp
+version: 1.0.0
+name: Endos MCP
+description: Connect your team to any MCP tool with verified execution and commerce infrastructure for AI agents.
+vendor:
+  name: Endos MCP
+  domains:
+  - endos.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://endos.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://endos.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

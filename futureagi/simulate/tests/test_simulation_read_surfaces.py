@@ -396,6 +396,57 @@ def test_explicit_voice_call_type_wins_over_stale_text_agent_definition(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("connector", "metadata", "label"),
+    [
+        ("http", {}, "Chat endpoint"),
+        (None, {}, "Chat endpoint"),
+        ("cua_endpoint", {}, "others"),
+        (
+            "http",
+            {"alk_visual_artifacts": {"surface": "browser"}},
+            "Browser · Playwright",
+        ),
+    ],
+    ids=["chat_endpoint", "no_runtime", "cua_endpoint", "browser_replay"],
+)
+def test_call_detail_names_what_an_others_agent_is(
+    simulation_tree, connector, metadata, label
+):
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
+
+    call = simulation_tree["call_execution"]
+    definition = call.test_execution.agent_definition
+    definition.provider = "others"
+    definition.save(update_fields=["provider"])
+    version = definition.create_version(
+        description="v", commit_message="v", status=AgentVersion.StatusChoices.ACTIVE
+    )
+    if connector:
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=definition,
+            organization=definition.organization,
+            workspace=definition.workspace,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            source={},
+            agent_payload={"connector": connector},
+            hash="sha256:" + uuid.uuid4().hex * 2,
+            trigger=HarnessAgentVersionRuntime.Trigger.CREDENTIALS,
+        )
+    call.agent_version = version
+    call.call_metadata = metadata
+    call.save(update_fields=["agent_version", "call_metadata"])
+
+    detail = CallExecutionDetailSerializer(call, context={"detail_mode": True}).data
+    listed = CallExecutionDetailSerializer(call, context={"detail_mode": False}).data
+
+    assert detail["provider"] == "others"
+    assert detail["provider_label"] == label
+    assert listed["provider_label"] is None
+
+
+@pytest.mark.django_db
 def test_call_detail_exposes_harness_outcome_separately_from_transport(
     simulation_tree,
 ):

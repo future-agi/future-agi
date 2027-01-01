@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from conftest import _ch_test_native_client
 from model_hub.selectors.eval_list_charts import read_eval_list_charts
 from model_hub.serializers.contracts import (
     EvalTemplateListChartsRequestSerializer,
@@ -100,7 +101,7 @@ def test_eval_list_charts_accepts_over_budget_request_and_explicitly_degrades(
     }
 
 
-def test_eval_list_charts_uses_one_uncapped_materialized_clickhouse_aggregate(
+def test_eval_list_charts_uses_one_bounded_materialized_clickhouse_aggregate(
     monkeypatch,
 ):
     template_id = uuid4()
@@ -139,20 +140,103 @@ def test_eval_list_charts_uses_one_uncapped_materialized_clickhouse_aggregate(
     assert len(client.calls) == 1
     call = client.calls[0]
     assert call["timeout_ms"] is None
+    assert call["settings"]["max_execution_time"] == 20.0
     assert call["settings"]["max_threads"] == 2
     assert call["settings"]["max_rows_to_read"] == 0
     assert call["settings"]["max_bytes_to_read"] == 0
     assert call["settings"]["max_result_rows"] == 0
     assert call["settings"]["max_result_bytes"] == 0
     assert call["settings"]["max_memory_usage"] == 36 * 1024 * 1024 * 1024
-    assert "eval_score" in call["query"]
-    assert "eval_output_str" in call["query"]
+    assert "countIf(status = %(error_status)s) AS failures" in call["query"]
+    assert call["params"]["error_status"] == "error"
+    # A verdict or a score is a result, never an error.
+    assert "eval_score" not in call["query"]
+    assert "eval_output_str" not in call["query"]
     assert "JSONExtract" not in call["query"]
     assert "workspace_id = toUUID" in call["query"]
     assert "usage_apicalllog FINAL" not in call["query"]
     assert "ORDER BY _peerdb_version DESC" in call["query"]
     assert "LIMIT 1 BY id" in call["query"]
     assert {entry[2] for entry in cache_writes} == {30, 6 * 60 * 60}
+
+
+@pytest.mark.integration
+def test_eval_list_charts_error_rate_counts_only_runs_that_errored(monkeypatch):
+    organization = SimpleNamespace(id=uuid4())
+    workspace = SimpleNamespace(id=uuid4(), is_default=False)
+    clean, mixed, broken = uuid4(), uuid4(), uuid4()
+    # What a run stores: its status, eval_output_str and eval_score. The score
+    # of a text output is 0, also for a pass.
+    passed = ("success", "Passed", 0.0)
+    failed = ("success", "Failed", 0.0)
+    errored = ("error", "", 0.0)
+    runs = {
+        clean: [passed] * 3 + [failed],
+        mixed: [passed, failed, ("success", "", 0.0), errored],
+        broken: [errored] * 2,
+    }
+    now = datetime.now(UTC)
+    rows = [
+        (organization.id, workspace.id, str(template_id), *run, 0, now, 0, 1)
+        for template_id, template_runs in runs.items()
+        for run in template_runs
+    ]
+    table = f"_test_eval_list_charts_{uuid4().hex}"
+    with _ch_test_native_client() as admin:
+        admin.execute(
+            f"""
+            CREATE TABLE {table} (
+                id Int64,
+                organization_id UUID,
+                workspace_id Nullable(UUID),
+                source_id String,
+                status String,
+                eval_output_str String,
+                eval_score Float64,
+                deleted UInt8,
+                created_at DateTime64(6, 'UTC'),
+                _peerdb_is_deleted UInt8,
+                _peerdb_version Int64
+            ) ENGINE = MergeTree
+            ORDER BY id
+            """
+        )
+        monkeypatch.setattr(
+            "model_hub.selectors.eval_list_charts.get_clickhouse_client",
+            lambda: SimpleNamespace(
+                execute_read=lambda query, params, **_options: (
+                    admin.execute(query.replace("usage_apicalllog", table), params),
+                    [],
+                    1.0,
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            "model_hub.selectors.eval_list_charts._cache_get",
+            lambda _cache, _key: None,
+        )
+        monkeypatch.setattr(
+            "model_hub.selectors.eval_list_charts._cache_set",
+            lambda *_args, **_kwargs: None,
+        )
+        try:
+            admin.execute(
+                f"INSERT INTO {table} VALUES",
+                [(row_id, *row) for row_id, row in enumerate(rows, start=1)],
+            )
+            result = read_eval_list_charts(organization, workspace, list(runs))
+        finally:
+            admin.execute(f"DROP TABLE IF EXISTS {table}")
+
+    assert result["query_status"] == "complete"
+    rates = {
+        template_id: max(
+            point["value"] for point in result["charts"][str(template_id)]["error_rate"]
+        )
+        for template_id in runs
+    }
+    assert rates == {clean: 0, mixed: 25.0, broken: 100.0}
+    assert result["charts"][str(clean)]["run_count"] == 4
 
 
 def test_eval_list_charts_returns_stale_result_when_clickhouse_exceeds_budget(

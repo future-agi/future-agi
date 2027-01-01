@@ -51,13 +51,20 @@ from simulate.services.hosted_harness_ingestion import (
     _assert_current_attempt,
     lock_current_attempt,
 )
+from simulate.services.run_limit_unit import shown_credit_places
 from simulate.services.voice_billing import (
     billable_voice_sim_seconds,
     has_verified_system_engine_costs,
     native_voice_provider_cost_from_fields,
+    verified_system_engine_cost_micros,
     voice_sim_seconds_to_minutes,
 )
-from tfc.ee_gating import is_oss
+from tfc.ee_gating import (
+    is_org_from_before_pricing_v2,
+    is_oss,
+    org_has_simulation_time_free,
+    org_uses_v2_first,
+)
 
 _ACTIONS = frozenset({"agent_fix", "harness_authoring", "text_call", "voice_call"})
 _REPORT_KEY = "usage_reports"
@@ -110,6 +117,15 @@ def credits_of(usd: Decimal | int | float | None) -> float:
     return float(credits_decimal(usd))
 
 
+def shown_credits(usd: Decimal | int | float | None) -> Decimal:
+    """US dollars as the simulation credits an answer shows, rounded for its caller's
+    unit. A limit is checked with ``credits_decimal``."""
+    quantized_usd = Decimal(str(usd or 0)).quantize(Decimal("0.0001"))
+    return (quantized_usd * SIMULATION_CREDITS_PER_USD).quantize(
+        Decimal(1).scaleb(-shown_credit_places())
+    )
+
+
 def usd_from_simulation_credits(
     credits: Decimal | int | float | None,
 ) -> Decimal:
@@ -151,18 +167,28 @@ _UNIFORM_SIM_PRICING_DIMENSIONS = (
 _V2_RETIRED_SIM_DIMENSIONS = frozenset({"voice_sim_minutes"})
 
 
-def _org_uses_v2_pricing(org_id: str | None) -> bool:
-    """Return False only when Cloud billing confirms ``org_id`` is on a legacy V1 plan."""
+def _org_uses_v2_pricing(org_id: str | None, *, if_unknown: bool | None = None) -> bool:
+    """Return False when Cloud billing confirms ``org_id`` is on a legacy V1 plan.
+
+    Defaults to True only when ``org_id`` is unset or the Cloud billing package
+    is absent (OSS mode). Runtime lookup errors propagate so callers fail closed
+    rather than misrouting billing; a caller that can ask again later passes
+    ``if_unknown``, the answer when the plan cannot be read right now.
+    """
     if not org_id:
         return True
     try:
-        from ee.cloud.billing.consumer import _org_uses_v2_first
-    except ImportError:
-        return True
-    try:
-        return bool(_org_uses_v2_first(str(org_id)))
-    except Exception:  # noqa: BLE001 - fall back to V2 catalog if org lookup unavailable
-        return True
+        return org_uses_v2_first(str(org_id))
+    except Exception:  # noqa: BLE001 - re-raised unless the caller has an answer for it
+        if if_unknown is None:
+            raise
+        return if_unknown
+
+
+def _is_new_organization(org_id: str) -> bool:
+    """Whether this organization was not there before Pricing V2. Staff can put a new one
+    on an older plan, and for a moment its new plan is not noted yet."""
+    return not is_org_from_before_pricing_v2(org_id)
 
 
 def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
@@ -174,7 +200,8 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
     and resolves to ``Decimal("0")`` for V2 orgs (never falling back to legacy V1
     tariffs); voice simulation is priced uniformly via active sandbox compute and
     model credits. Legacy V1 paid orgs return ``None`` here so they continue to
-    resolve against legacy V1 tariffs without double-charging.
+    resolve against legacy V1 tariffs without double-charging. An error while the
+    org's plan is read propagates: another plan's rate would misstate its spend.
     """
     try:
         from ee.cloud.billing import pricing_v2 as pv2
@@ -221,7 +248,7 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
                 state = billing_v2_views.state_for(org, sub, cat)
                 if isinstance(state, dict) and state.get("plan"):
                     v2_plan = str(state["plan"])
-        except Exception:  # noqa: BLE001 - transient plan lookup failure must not block admission/estimates
+        except ImportError:
             logger.warning("v2_plan_lookup_skipped org_id=%s", org_id, exc_info=True)
 
     base_usd: Decimal | None = None
@@ -294,6 +321,26 @@ def _execution_org_id(test_execution_id: Any) -> str | None:
     return None
 
 
+_SIMULATION_TIME_DIMENSIONS = frozenset({"sandbox_vcpu_hours", "sandbox_ram_gib_hours"})
+
+
+def _has_simulation_time_free(org_id: str | None) -> bool:
+    """Return True when simulation compute time is excluded from invoicing for ``org_id``."""
+    if not org_id:
+        return False
+    try:
+        return org_has_simulation_time_free(
+            str(org_id), timezone.now().strftime("%Y-%m")
+        )
+    except Exception:  # noqa: BLE001 - fail closed to billable pricing on lookup failure
+        logger.warning(
+            "simulation_time_free_lookup_failed",
+            extra={"org_id": str(org_id)},
+            exc_info=True,
+        )
+        return False
+
+
 def dimension_unit_usd(
     dimension: str,
     *,
@@ -305,9 +352,11 @@ def dimension_unit_usd(
     Shared by admission checks, in-flight provisional holds, native simulation
     budget checks, and final invoice pricing. Prefers the org's active Pricing
     V2 plan rate when available, falling back to BillingConfig's first paid
-    tier.
+    tier. Only simulations and training sessions ask for the sandbox dimensions here.
     """
     if is_oss():
+        return Decimal(0)
+    if dimension in _SIMULATION_TIME_DIMENSIONS and _has_simulation_time_free(org_id):
         return Decimal(0)
     if config is None:
         v2_rate = _v2_dimension_unit_usd(dimension, org_id=org_id)
@@ -317,6 +366,25 @@ def dimension_unit_usd(
 
         config = BillingConfig.get()
     return _paid_unit_usd(config, dimension)
+
+
+def hosted_sandbox_rates_usd(
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
+) -> tuple[Decimal, Decimal]:
+    """List-rate US dollar price per vCPU hour and per GiB hour of a hosted run's
+    sandbox.
+
+    The invoice of a legacy V1 plan has no line for sandbox time, so there it costs
+    nothing and never uses up a run limit or an Epoch spending cap.
+    """
+    if org_id and not _org_uses_v2_pricing(org_id):
+        return Decimal(0), Decimal(0)
+    return (
+        dimension_unit_usd("sandbox_vcpu_hours", org_id=org_id, config=config),
+        dimension_unit_usd("sandbox_ram_gib_hours", org_id=org_id, config=config),
+    )
 
 
 def voice_simulation_pricing_unit_usd(
@@ -352,39 +420,16 @@ def rl_environment_credits_for_usd(usd: Decimal | int | float | None) -> float:
     return float(cost * rate / Decimal("0.01"))
 
 
-def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
-    """Convert raw LLM USD cost to billed AI credits; 0.0 when cloud billing is inactive."""
+def ai_credits_for_usd(usd: Decimal | int | float | None, org_id: Any = None) -> float:
+    """Convert raw LLM USD cost to the AI credits the organization's plan is billed;
+    0.0 when cloud billing is inactive."""
     if not is_cloud_billing_active():
         return 0.0
     from ee.usage.services.config import BillingConfig
+    from ee.usage.services.plan_credits import billed_credits
 
-    return float(BillingConfig.get().calculate_ai_credits(usd or 0))
-
-
-# Credits per $1.00 before Billing V2 (OME-1975), when 1 credit was $0.01.
-_LEGACY_CENTS_PER_CREDIT = Decimal("100")
-
-
-def _is_legacy_cent_policy_echo(
-    workspace_id: Any, requested: Decimal | int, policy_max: Decimal
-) -> bool:
-    """Whether a requested limit is the workspace ceiling in legacy $0.01 credits.
-
-    Before Billing V2 the "Run from code" snippets inlined the workspace maximum as
-    max_credits in $0.01 credits, so a copied snippet asks for exactly 100x today's
-    $1.00 ceiling. That one value resolves to the ceiling; any other over-ceiling
-    limit is still refused, and no caller gets a cap above the ceiling.
-    """
-    if Decimal(str(requested)) != policy_max * _LEGACY_CENTS_PER_CREDIT:
-        return False
-    logger.warning(
-        "simulate.run_limit.legacy_cent_credits workspace_id=%s requested=%s "
-        "resolved=%s: max_credits is in $1.00 credits; read as $0.01 credits",
-        workspace_id,
-        requested,
-        policy_max,
-    )
-    return True
+    credits = float(BillingConfig.get().calculate_ai_credits(usd or 0))
+    return billed_credits(org_id, credits, properties={"raw_cost_usd": usd or 0})
 
 
 def resolve_run_limit(
@@ -396,18 +441,17 @@ def resolve_run_limit(
     clamp_to_policy: bool = False,
     org_id: str | None = None,
 ) -> Decimal | int | None:
-    """Resolve and validate a run's credit limit against cloud billing, workspace policy,
-    and dimension pricing.
+    """Resolve and validate a run's credit limit, in $1.00 credits, against cloud billing,
+    workspace policy, and dimension pricing.
 
     - On OSS or self-hosted EE, an explicit limit is refused (`run_limit_unavailable`);
       omitted limits resolve to None so runs still start.
     - When `apply_policy` is True, an omitted limit defaults to the workspace ceiling,
       and a requested limit above the ceiling is refused (`run_limit_over_policy`) unless
       `clamp_to_policy` is True (used by Run again), in which case it clamps to the ceiling.
-      A limit of exactly 100x the ceiling is the ceiling in legacy $0.01 credits, as
-      copied "Run from code" snippets sent it, and resolves to the ceiling.
     - Any resolved limit requires a non-zero list rate for the run's dimension
-      (`run_limit_unpriced`); a run without a limit still starts.
+      (`run_limit_unpriced`); a run without a limit still starts. A rate that cannot be
+      read refuses the run too (`usage_check_failed`).
     """
     if not is_cloud_billing_active():
         if requested_max_credits is not None:
@@ -422,9 +466,7 @@ def resolve_run_limit(
         policy_max = workspace_max_run_credits(workspace_id)
         if requested_max_credits is not None:
             if policy_max is not None and requested_max_credits > policy_max:
-                if clamp_to_policy or _is_legacy_cent_policy_echo(
-                    workspace_id, requested_max_credits, policy_max
-                ):
+                if clamp_to_policy:
                     resolved: Decimal | int | None = policy_max
                 else:
                     raise HostedHarnessError(
@@ -464,9 +506,8 @@ def resolve_run_limit(
         except Exception as exc:
             logger.exception("run_limit_price_lookup_failed dimension=%s", dimension)
             raise HostedHarnessError(
-                "run_limit_unpriced",
-                f"No price is set for {'voice' if voice else 'text'} simulation; "
-                "cannot enforce a credit limit.",
+                "usage_check_failed",
+                "Unable to verify run credit limit right now.",
                 status_code=422,
             ) from exc
         if unit_usd <= 0:
@@ -715,7 +756,8 @@ def provisional_sim_usd_batch(
     usages = provisional_sim_usage_batch(jobs)
     if is_oss():
         return {job_id: (Decimal("0.0000"), usage) for job_id, usage in usages.items()}
-    rate_cache: dict[str | None, tuple[Decimal, Decimal, Decimal, Decimal]] = {}
+    rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
+    time_rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
     out: dict[UUID, tuple[Decimal, dict[str, Decimal]]] = {}
     for job in jobs:
         usage = usages[job.id]
@@ -724,16 +766,22 @@ def provisional_sim_usd_batch(
             rate_cache[org_id] = (
                 dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
                 dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
-                dimension_unit_usd("sandbox_vcpu_hours", org_id=org_id, config=config),
-                dimension_unit_usd(
-                    "sandbox_ram_gib_hours", org_id=org_id, config=config
-                ),
             )
-        text_rate, voice_rate, vcpu_rate, ram_rate = rate_cache[org_id]
-        sbx_usd = (
-            usage.get("sandbox_vcpu_hours", Decimal("0")) * vcpu_rate
-            + usage.get("sandbox_ram_gib_hours", Decimal("0")) * ram_rate
-        ).quantize(Decimal("0.0001"))
+        text_rate, voice_rate = rate_cache[org_id]
+        vcpu_hours = usage.get("sandbox_vcpu_hours", Decimal("0"))
+        ram_hours = usage.get("sandbox_ram_gib_hours", Decimal("0"))
+        sbx_usd = Decimal("0.0000")
+        # Whether this time has a price depends on the plan, so it is asked for only
+        # when there is time to price.
+        if vcpu_hours or ram_hours:
+            if org_id not in time_rate_cache:
+                time_rate_cache[org_id] = hosted_sandbox_rates_usd(
+                    org_id=org_id, config=config
+                )
+            vcpu_rate, ram_rate = time_rate_cache[org_id]
+            sbx_usd = (vcpu_hours * vcpu_rate + ram_hours * ram_rate).quantize(
+                Decimal("0.0001")
+            )
         out[job.id] = (
             (
                 usage["text_sim_tokens"] * text_rate
@@ -796,6 +844,51 @@ def pending_eval_hold_usd(
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
+    if not _org_uses_v2_pricing(_job_org_id(job)):
+        # A legacy V1 plan keeps the flat hold its run limits were set with.
+        return (
+            Decimal(pending) * Decimal(runnable_eval_count) * per_eval_usd
+        ).quantize(Decimal("0.0001"))
+    payload = getattr(job, "payload", None)
+    if isinstance(payload, dict):
+        turn_candidates: list[int] = []
+        raw_turns = payload.get("max_turns")
+        if isinstance(raw_turns, int) and not isinstance(raw_turns, bool):
+            turn_candidates.append(raw_turns)
+        cfg = payload.get("config")
+        if isinstance(cfg, dict):
+            cfg_turns = cfg.get("max_turns")
+            if isinstance(cfg_turns, int) and not isinstance(cfg_turns, bool):
+                turn_candidates.append(cfg_turns)
+        scenarios = payload.get("scenarios")
+        if isinstance(scenarios, list):
+            for sc in scenarios:
+                if isinstance(sc, dict):
+                    sc_turns = sc.get("max_turns")
+                    if isinstance(sc_turns, int) and not isinstance(sc_turns, bool):
+                        turn_candidates.append(sc_turns)
+        max_turns = max(turn_candidates, default=0)
+        if max_turns > 20:
+            # Cap at harness_call_context.MAX_TURNS (200) so hold scales with
+            # the judge's transcript budget (20-turn baseline, up to 10x).
+            capped_turns = min(max_turns, 200)
+            turn_scale = (capped_turns + 19) // 20
+            per_eval_usd = per_eval_usd * Decimal(turn_scale)
+    eval_cost = getattr(job, "fix_eval_cost_usd", None)
+    completed_count = getattr(job, "completed_count", 0)
+    if (
+        eval_cost is not None
+        and isinstance(completed_count, int)
+        and not isinstance(completed_count, bool)
+    ):
+        eval_cost_dec = Decimal(str(eval_cost))
+        graded_calls = completed_count - pending_count
+        if eval_cost_dec > 0 and graded_calls > 0:
+            observed_per_eval = eval_cost_dec / Decimal(
+                graded_calls * runnable_eval_count
+            )
+            if observed_per_eval > per_eval_usd:
+                per_eval_usd = observed_per_eval
     return (Decimal(pending) * Decimal(runnable_eval_count) * per_eval_usd).quantize(
         Decimal("0.0001")
     )
@@ -926,6 +1019,9 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
                 tts_cost_cents=row[4] if len(row) > 4 else None,
                 cost_cents=row[5] if len(row) > 5 else None,
                 trust_cost_columns=has_verified_system_engine_costs(
+                    row[6] if len(row) > 6 else None
+                ),
+                exact_cost_micros=verified_system_engine_cost_micros(
                     row[6] if len(row) > 6 else None
                 ),
             )
@@ -1164,12 +1260,12 @@ def _per_call_amount(action: str) -> float:
     if is_oss():
         return 1.0
     try:
-        from ee.usage.config.billing_config import BillingConfig
+        from ee.usage.services.config import BillingConfig
 
         cfg = BillingConfig.get().get_call_type(action)
         if cfg.per_call is not None and float(cfg.per_call) > 0:
             return float(cfg.per_call)
-    except (ImportError, KeyError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - the usage check after this reports a broken config
         return 1.0
     return 1.0
 
@@ -1701,6 +1797,14 @@ def emit_harness_usage(
 
     job = attempt.job
     expected_call_action = _expected_harness_call_action(job)
+    # A plan from before Pricing V2 counts the calls of an older organization by themselves.
+    org_id = str(job.organization_id)
+    is_model_cost_counted = _org_uses_v2_pricing(org_id) or _is_new_organization(org_id)
+    scenarios_with_a_call = {
+        str(record.get("scenario_key"))
+        for record in report["records"]
+        if record.get("action") in ("text_call", "voice_call")
+    }
     emitted_ids: list[str] = []
     try:
         for item, receipt in _billable_records_with_receipts(
@@ -1723,6 +1827,21 @@ def emit_harness_usage(
             if action in ("rl_environment_model_usd", "rl_environment_model_micros"):
                 if str(item.get("funding") or "").lower() == "byok":
                     continue
+                if not is_model_cost_counted:
+                    # A plan from before Pricing V2 knows no model cost. It counts the
+                    # call, which can still come in a later report, so nothing is
+                    # counted for the cost. A run without the call shows up in the log.
+                    if str(item["scenario_key"]) not in scenarios_with_a_call:
+                        logger.warning(
+                            "harness_usage_model_cost_without_a_call",
+                            extra={
+                                "harness_job_id": str(job.id),
+                                "attempt_id": str(attempt.id),
+                                "record_id": str(item["id"]),
+                                "scenario_key": str(item["scenario_key"]),
+                            },
+                        )
+                    continue
                 raw_amount = Decimal(str(item["amount"]))
                 provider_cost_usd = (
                     raw_amount / Decimal("1000000")
@@ -1742,14 +1861,17 @@ def emit_harness_usage(
                 continue
 
             raw_provider_cost = item.get("provider_cost_usd")
-            if (
+            has_provider_cost = (
                 raw_provider_cost is not None
                 and str(item.get("funding") or "").lower() != "byok"
                 and Decimal(str(raw_provider_cost)) > 0
-            ):
+            )
+            if has_provider_cost and is_model_cost_counted:
                 # Platform-funded RL model call with measured provider cost: emit
                 # rl_environment_model_micros only so the call is never double-billed
-                # as both text_call tokens and RL environment model usage.
+                # as both text_call tokens and RL environment model usage. A plan
+                # from before Pricing V2 has no price for that dimension: its calls
+                # stay on the tokens or minutes its invoice counts.
                 emit_rl_environment_model_usage(
                     org_id=job.organization_id,
                     provider_cost_usd=raw_provider_cost,
@@ -1809,11 +1931,14 @@ def emit_harness_usage(
 
 def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
     """Price one authoring stage at ``at``, the start of the attempt or turn it
-    belongs to (the clock when None)."""
+    belongs to (the clock when None), or earlier when PLATFORM_AI_PRICES_AT
+    says so."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
-    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from agentic_eval.core_evals.run_prompt.model_pricing import (
+        platform_model_pricing,
+    )
 
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
@@ -1857,7 +1982,7 @@ def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | No
         )
 
     model = models[0]
-    pricing = get_model_pricing(model, at=at)
+    pricing = platform_model_pricing(model, at=at)
     if (
         not isinstance(pricing, dict)
         or not {
@@ -1878,6 +2003,7 @@ def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | No
             "cached_input_tokens": counts["tokens_cached"],
         },
         at=at,
+        platform=True,
     )
     if cost["pricing_source"] != "available_models":
         raise HostedHarnessError(
@@ -2025,24 +2151,24 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
         transaction.on_commit(lambda: emit_harness_authoring_usage(current, report))
 
 
+def authoring_is_uncharged(attempt: HostedHarnessAttempt) -> bool:
+    """Whether the attempt ended through our own fault (a lost sandbox, a time limit, a
+    storage error), on the platform's own evidence: its authoring is then free."""
+    return (
+        getattr(attempt, "failure_attribution", None) == "platform_internal"
+        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
+    )
+
+
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
     try:
-        from simulate.services.harness_failure_attribution import (
-            Attribution,
-            attribution_enabled,
-        )
+        from simulate.services.harness_failure_attribution import attribution_enabled
     except ModuleNotFoundError:
-
-        class Attribution:  # type: ignore[no-redef]
-            PLATFORM_INTERNAL = "platform_internal"
 
         def attribution_enabled() -> bool:
             return False
 
-    if (
-        getattr(attempt, "failure_attribution", None) == Attribution.PLATFORM_INTERNAL
-        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
-    ):
+    if authoring_is_uncharged(attempt):
         logger.info(
             "uncharged authoring attempt=%s incident=%s",
             attempt.id,
@@ -2177,7 +2303,12 @@ def _source_generation_records(
         spend.get("total_usd") if isinstance(spend, dict) else None
     )
     if fallback_usd is not None:
-        raw_usd = fallback_usd
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+        )
+
+        # The writer prices its own total at the rates of the day it ran.
+        raw_usd = platform_model_cost(model, fallback_usd, at)
         credits = rl_environment_credits_for_usd(raw_usd)
         pricing_source = "spend_total_usd"
     else:
@@ -2679,21 +2810,28 @@ SANDBOX_FINAL_TICK_GRACE_SECONDS = 120
 
 _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
     "rl_environment_model_usd": Decimal("1"),
-    "sandbox_vcpu_hours": Decimal("0.048"),
-    "sandbox_ram_gib_hours": Decimal("0.015"),
-    "sandbox_vcpu_seconds": Decimal("0.048") / Decimal("3600"),
-    "sandbox_ram_gib_seconds": Decimal("0.015") / Decimal("3600"),
+    "sandbox_vcpu_hours": Decimal("0.030"),
+    "sandbox_ram_gib_hours": Decimal("0.008"),
+    "sandbox_vcpu_seconds": Decimal("0.030") / Decimal("3600"),
+    "sandbox_ram_gib_seconds": Decimal("0.008") / Decimal("3600"),
 }
 
 
-def billed_ai_usd(usd: Decimal) -> Decimal:
+def billed_ai_usd(usd: Decimal, org_id: Any = None) -> Decimal:
     """What a model call bills the organization, in US dollars: its cost as the billing
-    configuration rates AI usage."""
+    configuration and the organization's plan rate AI usage."""
     if is_oss():
         return usd
     from ee.usage.services.config import BillingConfig
+    from ee.usage.services.plan_credits import billed_credits
 
-    return usd * BillingConfig.get().get_ai_cost_markup()
+    # What a call that cost $1 bills, in credits of $0.01.
+    per_dollar = billed_credits(
+        org_id,
+        float(BillingConfig.get().get_ai_cost_markup() * 100),
+        properties={"raw_cost_usd": 1},
+    )
+    return usd * Decimal(str(per_dollar)) / 100
 
 
 def emit_rl_environment_model_usage(
@@ -2801,17 +2939,12 @@ def sandbox_compute_usd(
     org_id: str | None = None,
     config: Any | None = None,
 ) -> tuple[Decimal, dict[str, Decimal]]:
-    """Price hosted sandbox compute at active V2 catalog rates ($0.048/vCPU-hr + $0.015/GiB-hr)."""
+    """Price hosted sandbox compute at active V2 catalog rates ($0.030/vCPU-hr + $0.008/GiB-hr)."""
     usage = sandbox_compute_usage(job)
     if is_oss():
         return Decimal("0.0000"), usage
     resolved_org = org_id if org_id is not None else _job_org_id(job)
-    vcpu_rate = dimension_unit_usd(
-        "sandbox_vcpu_hours", org_id=resolved_org, config=config
-    )
-    ram_rate = dimension_unit_usd(
-        "sandbox_ram_gib_hours", org_id=resolved_org, config=config
-    )
+    vcpu_rate, ram_rate = hosted_sandbox_rates_usd(org_id=resolved_org, config=config)
     usd = (
         usage["sandbox_vcpu_hours"] * vcpu_rate
         + usage["sandbox_ram_gib_hours"] * ram_rate
@@ -3463,6 +3596,18 @@ def flush_pending_sandbox_runtime_events(attempt_id: Any) -> int:
     return len(delivered_keys)
 
 
+def has_unsent_sandbox_runtime(attempt_id: Any) -> bool:
+    """Whether intervals of the attempt still wait to be sent by a worker that can send."""
+    if not is_cloud_billing_active() or not settings.USAGE_EVENTS_ENABLED:
+        return False
+    runtime = (
+        HostedHarnessAttempt.no_workspace_objects.filter(id=attempt_id)
+        .values_list("sandbox_runtime", flat=True)
+        .first()
+    )
+    return bool((runtime or {}).get("pending_billing_intervals"))
+
+
 def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> None:
     """Deliver workflow cancellation signal after the run credit cap is hit, with
     direct gateway cancel fallback so the running sandbox is actually stopped."""
@@ -3494,7 +3639,15 @@ def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> None:
 
 
 def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bool:
-    """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached."""
+    """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached.
+
+    On a legacy V1 plan sandbox time costs nothing, so a tick never stops the run:
+    ``check_harness_usage`` refuses its next call at the limit and calls in progress
+    finish. A plan that cannot be read now is checked again on the next tick.
+
+    A run whose spend cannot be priced is stopped too, as ``usage_check_failed``,
+    which Resume accepts. One that has ended by itself keeps its result.
+    """
     if not is_cloud_billing_active():
         return False
     from simulate.services.hosted_harness import (
@@ -3508,6 +3661,8 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
         max_credits = job_dollar_cap(job)
         if max_credits is None:
             return False
+        if not _org_uses_v2_pricing(_job_org_id(job), if_unknown=False):
+            return False
         try:
             with transaction.atomic():
                 sim_usd, _ = provisional_sim_usd(job)
@@ -3519,8 +3674,27 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
                 projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
         except Exception:
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
-            return False
-        if projected_credits < max_credits:
+            if HostedHarnessAttempt.no_workspace_objects.filter(
+                job=job,
+                attempt_number=job.current_attempt_number,
+                terminal_event_received=True,
+            ).exists():
+                return False
+            refusal = {
+                "allowed": False,
+                "error_code": "usage_check_failed",
+                "reason": "Unable to verify run credit limit right now.",
+            }
+        else:
+            refusal = {
+                "allowed": False,
+                "error_code": "RUN_CREDIT_LIMIT",
+                "reason": f"This run reached its limit of {max_credits} credits.",
+                "current_usage": spent_credits,
+                "limit": float(max_credits),
+            }
+        limit_reached = refusal["error_code"] == "RUN_CREDIT_LIMIT"
+        if limit_reached and projected_credits < max_credits:
             tick_update_fields: list[str] = []
             if job.limit_reached_at is not None:
                 job.limit_reached_at = None
@@ -3539,16 +3713,10 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
                 job.save(update_fields=tick_update_fields)
             return False
         metadata = dict((job.payload or {}).get("metadata") or {})
-        metadata["usage_limit"] = {
-            "allowed": False,
-            "error_code": "RUN_CREDIT_LIMIT",
-            "reason": f"This run reached its limit of {max_credits} credits.",
-            "current_usage": spent_credits,
-            "limit": float(max_credits),
-        }
+        metadata["usage_limit"] = refusal
         job.payload = {**(job.payload or {}), "metadata": metadata}
         update_fields = ["payload", "updated_at"]
-        if job.limit_reached_at is None:
+        if limit_reached and job.limit_reached_at is None:
             job.limit_reached_at = now
             update_fields.append("limit_reached_at")
         should_signal_cancel = False
@@ -3835,11 +4003,11 @@ def effective_org_max_running(organization_id: Any) -> int:
 
 
 def _epoch_rate_redis(redis_url: str) -> Any:
-    import redis
+    from tfc.utils.request_redis import RequestRedis
 
     client = _EPOCH_RATE_REDIS.get(redis_url)
     if client is None:
-        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        client = RequestRedis.at(redis_url)
         _EPOCH_RATE_REDIS[redis_url] = client
     return client
 

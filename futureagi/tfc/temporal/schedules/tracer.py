@@ -25,24 +25,14 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_l",
         description="Resume durable metric erasure and queued snapshot captures",
     ),
+    # Queues export jobs, a few at a time, for the schedules whose hour or day has
+    # passed; the jobs themselves run on tasks_l.
     ScheduleConfig(
         schedule_id="dispatch-export-schedules",
         activity_name="dispatch_export_schedules",
         interval_seconds=60,
         queue="tasks_s",
-        description="Queue due scheduled project exports",
-    ),
-    # Hourly trajectory store canary report (rollout S5 to S8). Returns at
-    # once, with no I/O, while FI_TRAJECTORY_CANARY_PROJECTS is empty (the
-    # default); otherwise it reads ClickHouse (SELECT only), the collectors'
-    # /healthz and the usage log, and posts its alerts to Slack.
-    ScheduleConfig(
-        schedule_id="trajectory-canary-report",
-        activity_name="tracer.trajectory_canary_report",
-        interval_seconds=3600,
-        catchup_window_seconds=600,
-        queue="tasks_s",
-        description="Report trajectory store canary health and alert",
+        description="Queue due scheduled Observe exports",
     ),
     ScheduleConfig(
         schedule_id="process-inline-evals",
@@ -110,6 +100,24 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=90,
         queue="tasks_s",
         description="Drain newly settled sessions for opted-in Topics projects",
+    ),
+    # The Topics pages read an hour from its counts only once this has
+    # recounted it after its last change; until then from its units.
+    ScheduleConfig(
+        schedule_id="roll-topic-hour-counts",
+        activity_name="roll_topic_hour_counts",
+        interval_seconds=60,
+        queue="tasks_xl",
+        description="Recount the Topics hours that writes have changed",
+    ),
+    # A unit's cost and tokens are of all its spans; units stored before they
+    # were, or while the spans could not be read, get them here.
+    ScheduleConfig(
+        schedule_id="read-topic-usage",
+        activity_name="read_topic_usage",
+        interval_seconds=300,
+        queue="tasks_xl",
+        description="Read what stored Topics sessions cost over all their spans",
     ),
     ScheduleConfig(
         schedule_id="layout-topics-place",

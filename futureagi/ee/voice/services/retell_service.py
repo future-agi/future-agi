@@ -625,10 +625,18 @@ class RetellService(VoiceServiceBlueprint):
         )
         project_id = str(op.project_id) if op and op.project_id else None
         organization_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
         raw_provider_call_id = (
             retell_data.get("call_id") or call.service_provider_call_id
         )
         provider_call_id = str(raw_provider_call_id) if raw_provider_call_id else None
+        # A rerun reuses the call execution for a new provider call, whose
+        # recording is another stored object with a usage event of its own.
+        event_scope = (
+            f"{call_execution_id}:{provider_call_id}"
+            if provider_call_id
+            else call_execution_id
+        )
 
         artifacts = (
             ("recording", retell_data.get("recording_url"), "recording_url"),
@@ -673,7 +681,7 @@ class RetellService(VoiceServiceBlueprint):
                         event_id=str(
                             uuid.uuid5(
                                 uuid.NAMESPACE_URL,
-                                f"futureagi:simulate-recording:{call_execution_id}:{url_type}",
+                                f"futureagi:simulate-recording:{event_scope}:{url_type}",
                             )
                         ),
                         org_id=organization_id,
@@ -682,6 +690,7 @@ class RetellService(VoiceServiceBlueprint):
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution_id),
+                            "workspace_id": str(workspace_id or ""),
                             "artifact_type": url_type,
                         },
                     )

@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from accounts.authentication import workspace_read_only
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RefusesSupportSession, RequiresIndependentAuth
 from omega_hub.api.base import HubView, PublicView, body, bytes_response, viewer
 from omega_hub.api.lookups import live_entry
 from omega_hub.api.serializers import cards as card_shapes
@@ -84,14 +84,19 @@ class MeView(HubView):
                 }
             )
         bound_org_id = scoped_org_id(request)
+        publishers = publisher_service.publishers_for(user, bound_org_id=bound_org_id)
+        declined = publisher_service.declined_requests(publishers)
         return Response(
             {
                 "user": {"id": str(user.pk), "email": user.email, "name": user.name},
                 "publishers": [
-                    owned(p)
-                    for p in publisher_service.publishers_for(
-                        user, bound_org_id=bound_org_id
-                    )
+                    {
+                        **owned(p),
+                        # What is on the Hub: settings show no badge before the first.
+                        "entryCount": community.listed_entries(p).count(),
+                        "verificationDeclinedAt": declined.get(str(p.pk)),
+                    }
+                    for p in publishers
                 ],
                 "isMaintainer": is_maintainer(user, bound_org_id=bound_org_id),
                 "emailVerified": email_verification.is_verified(user),
@@ -131,7 +136,7 @@ class PublishersCreateView(PublicView):
 
     def get_permissions(self):
         if self.request.method == "POST":
-            return [TokenScope(), HubAuthenticated()]
+            return [TokenScope(), HubAuthenticated(), RefusesSupportSession()]
         return [TokenScope(), AllowAny()]
 
     def post(self, request):
@@ -153,7 +158,7 @@ class PublishersCreateView(PublicView):
 class PublisherView(PublicView):
     def get_permissions(self):
         if self.request.method == "PATCH":
-            return [TokenScope(), HubAuthenticated()]
+            return [TokenScope(), HubAuthenticated(), RefusesSupportSession()]
         return [TokenScope(), AllowAny()]
 
     def get(self, request, handle):
@@ -189,7 +194,7 @@ class PublisherView(PublicView):
 class PublisherAvatarView(PublicView):
     def get_permissions(self):
         if self.request.method == "POST":
-            return [TokenScope(), HubAuthenticated()]
+            return [TokenScope(), HubAuthenticated(), RefusesSupportSession()]
         return [TokenScope(), AllowAny()]
 
     def get(self, request, handle):
@@ -223,6 +228,9 @@ class PublisherAvatarView(PublicView):
 
 @workspace_read_only
 class VerificationRequestView(HubView):
+    def get_permissions(self):
+        return [*super().get_permissions(), RefusesSupportSession()]
+
     def post(self, request, handle):
         publisher = community.publisher_by_handle(handle)
         return Response(

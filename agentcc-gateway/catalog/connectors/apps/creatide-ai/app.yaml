@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: creatide-ai
+version: 1.0.0
+name: Creatide AI
+description: Generate images, videos, ads, audio and 3D models with your Creatide AI account and credits.
+vendor:
+  name: Creatide AI
+  domains:
+  - creatide.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://creatide.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://creatide.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -23,6 +23,7 @@ import SvgColor from "src/components/svg-color";
 import AlertsChart from "./AlertsChart";
 import {
   alertChartSeriesName,
+  computeStaticChartBounds,
   getAlertChartXAxisRange,
   getCompareChartConfig,
   getSimpleLineChartConfig,
@@ -34,6 +35,7 @@ import { getDefaultAlertConfigValues } from "./validation";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useAlertStore } from "../store/useAlertStore";
 import {
+  keepPreviousGraphDataForMonitor,
   keepPreviousMonitorGraphData,
   MONITOR_GRAPH_ERROR_MESSAGE,
   monitorGraphDisplayState,
@@ -88,9 +90,6 @@ export default function AlertConfiguration({
     setPreviewAwaitingLabel(Boolean(awaitingLabel));
   }, []);
 
-  const isAnomalyPreviewUnsupported =
-    selectedThresHoldType === "anomaly_detection";
-
   const savedGraphQuery = useQuery({
     queryKey: ["alert-graph", openSheetView, dateFilter],
     queryFn: ({ signal }) =>
@@ -98,10 +97,8 @@ export default function AlertConfiguration({
         endpoints.project.getAlertGraph(openSheetView),
         monitorGraphRequestConfig({ signal, dateFilter }),
       ),
-    enabled: Boolean(
-      openSheetView && !isFormDirty && !isAnomalyPreviewUnsupported,
-    ),
-    placeholderData: keepPreviousMonitorGraphData,
+    enabled: Boolean(openSheetView && !isFormDirty),
+    placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
   });
 
@@ -113,25 +110,16 @@ export default function AlertConfiguration({
         queryPayload,
         monitorGraphRequestConfig({ signal, dateFilter }),
       ),
-    enabled: Boolean(
-      isQueryEnabled &&
-        Boolean(queryPayload) &&
-        !isAnomalyPreviewUnsupported &&
-        queryPayload?.threshold_type !== "anomaly_detection",
-    ),
+    enabled: Boolean(isQueryEnabled && Boolean(queryPayload)),
     placeholderData: keepPreviousMonitorGraphData,
     retry: false,
   });
 
   const useSavedGraph = Boolean(openSheetView && !isFormDirty);
   // The saved graph already has its label; only a preview can be waiting.
-  const showAwaitingLabel =
-    !isAnomalyPreviewUnsupported && !useSavedGraph && previewAwaitingLabel;
+  const showAwaitingLabel = !useSavedGraph && previewAwaitingLabel;
   const activeGraphQuery = useSavedGraph ? savedGraphQuery : previewGraphQuery;
   const latestFetchedData = activeGraphQuery.data;
-  const showAnomalyUnsupported =
-    isAnomalyPreviewUnsupported ||
-    latestFetchedData?.data?.result?.reason === "anomaly_not_supported";
 
   useEffect(() => {
     if (latestFetchedData !== undefined) {
@@ -237,12 +225,10 @@ export default function AlertConfiguration({
       if (selectedThresHoldType === "static") {
         const values =
           fetchedData?.data?.result?.map((res) => res?.value) || [];
-
-        let max = values.length ? Math.max(...values, 100) : 100;
-        max = Math.ceil(max * 1.1);
-
-        let min = values.length ? Math.min(...values) : 0;
-        min = Math.max(0, Math.floor(min * 0.9));
+        const { min, max } = computeStaticChartBounds(values, [
+          criticalValue,
+          warningValue,
+        ]);
 
         const thresholds = staticThresholdBands(theme, {
           thresholdOperator,
@@ -262,7 +248,12 @@ export default function AlertConfiguration({
           },
           { isDark, theme },
         );
-      } else if (selectedThresHoldType === "percentage_change") {
+      } else if (
+        // Both are drawn with the status of each period behind the line.
+        ["percentage_change", "anomaly_detection"].includes(
+          selectedThresHoldType,
+        )
+      ) {
         chartConfig = getCompareChartConfig(
           fetchedData?.data,
           { seriesName, unitKey: alertType },
@@ -379,10 +370,8 @@ export default function AlertConfiguration({
             // A whole 44px touch target on a phone, like the date ranges.
             [theme.breakpoints.down("sm")]: { minHeight: 44 },
           }}
-          disabled={showAnomalyUnsupported}
           startIcon={<SvgColor src={"/assets/icons/ic_reload.svg"} />}
           onClick={() => {
-            if (showAnomalyUnsupported) return;
             if (openSheetView && !isFormDirty) {
               savedGraphQuery.refetch();
             } else if (isQueryEnabled && Boolean(queryPayload)) {
@@ -399,18 +388,7 @@ export default function AlertConfiguration({
           </Typography>
         </Button>
       </Stack>
-      {showAnomalyUnsupported && (
-        <Alert
-          severity="info"
-          sx={{ mb: 2 }}
-          data-testid="anomaly-preview-unsupported"
-        >
-          Historical threshold replay preview is not available for anomaly
-          detection alerts. Anomaly bands are learned from metric history after
-          the alert is saved.
-        </Alert>
-      )}
-      {!showAnomalyUnsupported && showAwaitingLabel && (
+      {showAwaitingLabel && (
         <Alert
           severity="info"
           sx={{ mb: 2 }}
@@ -419,7 +397,7 @@ export default function AlertConfiguration({
           Pick a label to preview this alert.
         </Alert>
       )}
-      {!showAnomalyUnsupported && !showAwaitingLabel && graphState.showError && (
+      {!showAwaitingLabel && graphState.showError && (
         <Alert
           severity="error"
           sx={{ mb: 2 }}
@@ -437,10 +415,7 @@ export default function AlertConfiguration({
           {graphErrorMessage}
         </Alert>
       )}
-      {!showAnomalyUnsupported &&
-        !showAwaitingLabel &&
-        graphState.showGraph &&
-        renderChart()}
+      {!showAwaitingLabel && graphState.showGraph && renderChart()}
       <Divider />
       <Box
         sx={{

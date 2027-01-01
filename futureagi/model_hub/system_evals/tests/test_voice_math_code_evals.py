@@ -61,7 +61,7 @@ def test_voice_math_evals_load_with_unique_ids_and_metadata() -> None:
         assert entry["display_name"] == display_name
         assert "_" not in entry["display_name"]
         assert entry["eval_tags"] == ["Voice", "Latency", "Call Metrics"]
-        assert entry["visible_ui"] is False
+        assert entry["visible_ui"] is True
         assert entry["config"]["eval_type_id"] == "CustomCodeEval"
         fields = _yaml_to_template_fields(entry)
         assert fields["eval_id"] == eval_id
@@ -88,7 +88,7 @@ def test_seeder_installs_voice_math_evals_from_version_54() -> None:
                 name=name, owner="system", eval_id=eval_id
             )
             assert tpl.eval_type == "code"
-            assert tpl.visible_ui is False
+            assert tpl.visible_ui is True
         assert cache.get("system_evals_version") == SYSTEM_EVALS_VERSION
     finally:
         if previous is None:

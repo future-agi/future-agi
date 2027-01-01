@@ -16,6 +16,7 @@ from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.models import AgentccAPIKey
 from agentcc.serializers.api_key import AgentccAPIKeyCreateSerializer
+from agentcc.services.auth_bridge import SecretRotationRefused
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.tests.sign_in import password_sign_in
@@ -71,21 +72,11 @@ class TestAgentccAPIKeyAtomicRotate:
             gateway_key_id="gw-source-1",
             expires_at=future_expiry,
         )
-        replacement = _make_key(
-            organization,
-            user,
-            name="source-key",
-            gateway_key_id="gw-replacement-1",
-            expires_at=future_expiry,
+        mock_bridge.rotate_key_secret.return_value = (
+            source,
+            "sk-agentcc-new-secret",
+            False,
         )
-        mock_bridge.provision_key.return_value = (replacement, "sk-agentcc-new-secret")
-
-        def _fake_revoke(key):
-            key.status = AgentccAPIKey.REVOKED
-            key.save(update_fields=["status", "updated_at"])
-            return key, False
-
-        mock_bridge.revoke_key.side_effect = _fake_revoke
 
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -106,26 +97,21 @@ class TestAgentccAPIKeyAtomicRotate:
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         result = response.json()["result"]
+        assert result["id"] == str(source.id)
         assert result["key"] == "sk-agentcc-new-secret"
+        assert result["grace_period"] == "none"
         assert result["rotation"] == {
-            "rotated_key_id": str(source.id),
             "status": AgentccAPIKey.REVOKED,
             "expiry_copied": True,
             "gateway_revocation_confirmed": True,
         }
 
         source.refresh_from_db()
-        assert source.status == AgentccAPIKey.REVOKED
-        mock_bridge.provision_key.assert_called_once()
-        prov_kwargs = mock_bridge.provision_key.call_args.kwargs
-        assert prov_kwargs["expires_at"] == future_expiry
-        assert prov_kwargs["metadata"] == {
-            "env": "prod",
-            "log_content": "metadata_only",
-            "rate_limit_rpm": "60",
-            "allowed_ips": "10.0.0.0/8,192.168.1.4",
-        }
-        mock_bridge.revoke_key.assert_called_once()
+        assert source.status == AgentccAPIKey.ACTIVE
+        assert source.expires_at == future_expiry
+        mock_bridge.rotate_key_secret.assert_called_once_with(source, grace="none")
+        mock_bridge.provision_key.assert_not_called()
+        mock_bridge.revoke_key.assert_not_called()
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_rotate_surfaces_warning_when_gateway_revoke_unconfirmed(
@@ -137,14 +123,7 @@ class TestAgentccAPIKeyAtomicRotate:
             name="gw-warn-src",
             gateway_key_id="gw-warn-src-1",
         )
-        replacement = _make_key(
-            organization,
-            user,
-            name="gw-warn-src",
-            gateway_key_id="gw-warn-new-1",
-        )
-        mock_bridge.provision_key.return_value = (replacement, "sk-agentcc-new-2")
-        mock_bridge.revoke_key.side_effect = lambda key: (key, True)
+        mock_bridge.rotate_key_secret.return_value = (source, "sk-agentcc-new-2", True)
 
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -162,7 +141,8 @@ class TestAgentccAPIKeyAtomicRotate:
         assert rotation["gateway_revocation_confirmed"] is False
         assert "gateway could not be reached" in rotation["warning"]
         source.refresh_from_db()
-        assert source.status == AgentccAPIKey.REVOKED
+        assert source.status == AgentccAPIKey.ACTIVE
+        mock_bridge.rotate_key_secret.assert_called_once_with(source, grace="none")
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_rotate_refuses_revoked_key_without_creating_orphan(
@@ -174,6 +154,9 @@ class TestAgentccAPIKeyAtomicRotate:
             name="already-revoked",
             gateway_key_id="gw-revoked-1",
             status=AgentccAPIKey.REVOKED,
+        )
+        mock_bridge.rotate_key_secret.side_effect = SecretRotationRefused(
+            "Only an active key can have its secret rotated"
         )
 
         response = auth_client.post(
@@ -261,15 +244,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             gateway_key_id="gw-audit-src-1",
             key_prefix="sk-agentcc-src",
         )
-        replacement = _make_key(
-            organization,
-            user,
-            name="named-replacement-key",
-            gateway_key_id="gw-audit-new-1",
-            key_prefix="sk-agentcc-new",
+        mock_bridge.rotate_key_secret.return_value = (
+            source,
+            "sk-agentcc-secret",
+            False,
         )
-        mock_bridge.provision_key.return_value = (replacement, "sk-agentcc-secret")
-        mock_bridge.revoke_key.side_effect = lambda key: (key, False)
 
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -283,12 +262,12 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         entry = AuditLog.no_workspace_objects.get(
-            target_id=source.id, action=AuditAction.GATEWAY_KEY_REVOKED
+            target_id=source.id, action=AuditAction.GATEWAY_KEY_SECRET_ROTATED
         )
         assert entry.metadata["key_name"] == "named-source-key"
         assert entry.metadata["key_prefix"] == "sk-agentcc-src"
         assert entry.metadata["gateway_key_id"] == "gw-audit-src-1"
-        assert entry.metadata["rotated_to_key_id"] == str(replacement.id)
+        assert entry.metadata["grace_period"] == "none"
         assert entry.metadata["gateway_failed"] is False
 
     @patch("agentcc.views.api_key.auth_bridge")
@@ -304,6 +283,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             gateway_key_id="gw-member-later-1",
             expires_at=future_expiry,
         )
+        mock_bridge.rotate_key_secret.return_value = (
+            source,
+            "sk-agentcc-member-later",
+            False,
+        )
 
         response = client.post(
             "/agentcc/api-keys/",
@@ -318,7 +302,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        # In-place rotation ignores expires_at and keeps the key's stored expiry.
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        source.refresh_from_db()
+        assert source.expires_at == future_expiry
+        mock_bridge.rotate_key_secret.assert_called_once_with(source, grace="none")
         mock_bridge.provision_key.assert_not_called()
 
     @patch("agentcc.views.api_key.auth_bridge")
@@ -334,6 +322,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             gateway_key_id="gw-member-clear-1",
             expires_at=future_expiry,
         )
+        mock_bridge.rotate_key_secret.return_value = (
+            source,
+            "sk-agentcc-member-clear",
+            False,
+        )
 
         response = client.post(
             "/agentcc/api-keys/",
@@ -348,7 +341,10 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        source.refresh_from_db()
+        assert source.expires_at == future_expiry
+        mock_bridge.rotate_key_secret.assert_called_once_with(source, grace="none")
         mock_bridge.provision_key.assert_not_called()
 
     @patch("agentcc.views.api_key.auth_bridge")
@@ -365,15 +361,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             gateway_key_id="gw-member-shorter-1",
             expires_at=future_expiry,
         )
-        rep_shorter = _make_key(
-            organization,
-            member,
-            name="member-key-shorter",
-            gateway_key_id="gw-member-shorter-2",
-            expires_at=shorter_expiry,
+        mock_bridge.rotate_key_secret.return_value = (
+            source_shorter,
+            "sk-agentcc-short",
+            False,
         )
-        mock_bridge.provision_key.return_value = (rep_shorter, "sk-agentcc-short")
-        mock_bridge.revoke_key.side_effect = lambda key: (key, False)
 
         resp_shorter = client.post(
             "/agentcc/api-keys/",
@@ -389,9 +381,9 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
         )
 
         assert resp_shorter.status_code == status.HTTP_201_CREATED, resp_shorter.json()
-        assert mock_bridge.provision_key.call_args.kwargs["expires_at"] == (
-            shorter_expiry
-        )
+        source_shorter.refresh_from_db()
+        assert source_shorter.expires_at == future_expiry
+        mock_bridge.rotate_key_secret.assert_called_with(source_shorter, grace="none")
 
         source_equal = _make_key(
             organization,
@@ -400,14 +392,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             gateway_key_id="gw-member-equal-1",
             expires_at=future_expiry,
         )
-        rep_equal = _make_key(
-            organization,
-            member,
-            name="member-key-equal",
-            gateway_key_id="gw-member-equal-2",
-            expires_at=future_expiry,
+        mock_bridge.rotate_key_secret.return_value = (
+            source_equal,
+            "sk-agentcc-equal",
+            False,
         )
-        mock_bridge.provision_key.return_value = (rep_equal, "sk-agentcc-equal")
 
         resp_equal = client.post(
             "/agentcc/api-keys/",
@@ -423,9 +412,10 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
         )
 
         assert resp_equal.status_code == status.HTTP_201_CREATED, resp_equal.json()
-        assert mock_bridge.provision_key.call_args.kwargs["expires_at"] == (
-            future_expiry
-        )
+        source_equal.refresh_from_db()
+        assert source_equal.expires_at == future_expiry
+        mock_bridge.rotate_key_secret.assert_called_with(source_equal, grace="none")
+        mock_bridge.provision_key.assert_not_called()
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_admin_rotate_allows_later_expiry(
@@ -440,15 +430,11 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
             gateway_key_id="gw-admin-extend-1",
             expires_at=future_expiry,
         )
-        replacement = _make_key(
-            organization,
-            user,
-            name="admin-key-extend",
-            gateway_key_id="gw-admin-extend-2",
-            expires_at=extended_expiry,
+        mock_bridge.rotate_key_secret.return_value = (
+            source,
+            "sk-agentcc-admin",
+            False,
         )
-        mock_bridge.provision_key.return_value = (replacement, "sk-agentcc-admin")
-        mock_bridge.revoke_key.side_effect = lambda key: (key, False)
 
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -464,6 +450,7 @@ class TestAgentccAPIKeyRotateExpiryAndAudit:
         )
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
-        assert mock_bridge.provision_key.call_args.kwargs["expires_at"] == (
-            extended_expiry
-        )
+        source.refresh_from_db()
+        assert source.expires_at == future_expiry
+        mock_bridge.rotate_key_secret.assert_called_once_with(source, grace="none")
+        mock_bridge.provision_key.assert_not_called()

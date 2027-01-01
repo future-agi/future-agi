@@ -1,6 +1,8 @@
 // Section `Run it`, code kind. IT-R3 G1 P2: one clear path from code to
-// the first result. Top: the two ways (`Connect this machine` · Preview |
-// `Run a script` · works today). The script is a numbered accordion — only
+// the first result. Top: the two ways, `CLI | SDK` (CliSdkPanel: one command,
+// or a short snippet with an optional script or notebook download). The full
+// runner stays closed under `Need a standalone script without SDK?`: there the
+// script is a numbered accordion — only
 // the current step open, a done step one line (`1 Save the runner ·
 // copied`), each step ends with `Next: <step>`: 1 Save the runner ·
 // 2 Install and set keys · 3 Start the sandbox · 4 Point it at your agent
@@ -34,10 +36,18 @@ import {
   dryRunNote,
   sampleRowsJsonl,
 } from "./snippets/runLocal";
+import {
+  SDK_CREDENTIALS_LINE,
+  sdkInstallInfo,
+  sdkShortInstall,
+} from "src/sections/develop-detail/Experiment/sdkRunner";
+import CliSdkPanel, { Hint } from "./CliSdkPanel";
 import ScriptBlock, { useCodeWrap } from "./ScriptBlock";
+import { shortWayGapsLine } from "./snippets/sdkShort";
 import { useWizardLayer } from "./pickerUi";
 import { SimulatedTag } from "./TodayStatus";
 import { STAND_IN_EVENTS } from "src/sections/common/Connect/connectCopy";
+import { isPrototypeMode } from "src/utils/prototype";
 import { SANDBOX_HEALTH_URL } from "./snippets/sandbox";
 import {
   agentDiff,
@@ -246,7 +256,9 @@ function SandboxStep({ step, wrap, onCopied, bare = false }) {
             onClick={() =>
               downloadText(step.fileName, step.file, "text/x-python")
             }
-            startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
+            startIcon={
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
+            }
             data-testid="download-sandbox-server"
             sx={{ typography: "s2", mt: 0.5 }}
           >
@@ -374,7 +386,9 @@ function ScriptPane({ open, onClose, title, text, language, wrap, onCopied }) {
           size="small"
           variant="outlined"
           onClick={() => downloadText(title, text)}
-          startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
           data-testid="script-pane-download"
           sx={{ typography: "s2" }}
         >
@@ -413,108 +427,85 @@ ScriptPane.propTypes = {
   onCopied: PropTypes.func,
 };
 
-/**
- * IT-R3 G1 P2 (a): the way to run code, at the top of the card. dataset integration
- * FE-0: `Connect this machine` is removed (its command does not exist), so
- * `Run a script` is the only choice.
- */
-// eslint-disable-next-line no-unused-vars
-export function RunWayChoice({ form, onForm, connected = false }) {
-  const options = [
-    {
-      value: "upload",
-      title: "Run a script",
-      sub: "Save a runner next to your agent and run it",
-      tag: null,
-    },
-  ];
-  const [othersOpen, setOthersOpen] = useState(false);
-  const shown = othersOpen ? options : options.filter((o) => o.value === form);
-  const others = options.length - shown.length;
+const RUN_WAYS = [
+  {
+    value: "cli",
+    title: "CLI",
+    sub: "One fagi command, nothing to download",
+  },
+  {
+    value: "sdk",
+    title: "SDK",
+    sub: "A short snippet, script or Jupyter notebook",
+  },
+];
+
+/** IT-R3 G1 P2 (a): the way to run code, at the top of the card. */
+export function RunWayChoice({ way, onWay }) {
   return (
-    <Stack spacing={0.5}>
-      <Stack
-        direction="row"
-        gap={1}
-        role="radiogroup"
-        aria-label="How to run your code"
-        data-testid="run-way-choice"
-      >
-        {shown.map((o) => {
-          const on = form === o.value;
-          return (
-            <ButtonBase
-              key={o.value}
-              role="radio"
-              aria-checked={on}
-              onClick={() => onForm(o.value)}
-              data-testid={`run-way-${o.value}`}
-              sx={{
-                flex: 1,
-                minWidth: 0,
-                justifyContent: "flex-start",
-                textAlign: "left",
-                gap: 1,
-                px: 1.25,
-                py: 0.75,
-                borderRadius: 0.75,
-                border: "1px solid",
-                borderColor: on ? "primary.main" : "divider",
-                bgcolor: on ? "action.selected" : "transparent",
-              }}
-            >
-              <Radio
-                checked={on}
-                size="small"
-                tabIndex={-1}
-                inputProps={{ "aria-hidden": true }}
-                sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
-              />
-              <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Stack direction="row" alignItems="center" gap={0.75}>
-                  <Typography
-                    typography="s1"
-                    fontWeight="fontWeightSemiBold"
-                    noWrap
-                  >
-                    {o.title}
-                  </Typography>
-                </Stack>
-                <Typography
-                  typography="s2"
-                  color="text.secondary"
-                  noWrap
-                  title={o.sub}
-                >
-                  {o.sub}
-                </Typography>
-              </Box>
-            </ButtonBase>
-          );
-        })}
-      </Stack>
-      {others > 0 || othersOpen ? (
-        <Box>
-          <Link
-            component="button"
-            type="button"
-            typography="s2"
-            onClick={() => setOthersOpen((v) => !v)}
-            aria-expanded={othersOpen}
-            data-testid="other-ways-to-run"
-            sx={{ color: "text.secondary" }}
+    <Stack
+      direction="row"
+      gap={1}
+      role="radiogroup"
+      aria-label="How to run your code"
+      data-testid="run-way-choice"
+    >
+      {RUN_WAYS.map((o) => {
+        const on = way === o.value;
+        return (
+          <ButtonBase
+            key={o.value}
+            role="radio"
+            aria-checked={on}
+            onClick={() => onWay(o.value)}
+            data-testid={`run-way-${o.value}`}
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              justifyContent: "flex-start",
+              textAlign: "left",
+              gap: 1,
+              px: 1.25,
+              py: 0.75,
+              borderRadius: 0.75,
+              border: "1px solid",
+              borderColor: on ? "primary.main" : "divider",
+              bgcolor: on ? "action.selected" : "transparent",
+            }}
           >
-            {othersOpen ? "Fewer ways to run" : `Other ways to run (${others})`}
-          </Link>
-        </Box>
-      ) : null}
+            <Radio
+              checked={on}
+              size="small"
+              tabIndex={-1}
+              inputProps={{ "aria-hidden": true }}
+              sx={{ p: 0, flexShrink: 0, pointerEvents: "none" }}
+            />
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Typography
+                typography="s1"
+                fontWeight="fontWeightSemiBold"
+                noWrap
+              >
+                {o.title}
+              </Typography>
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                noWrap
+                title={o.sub}
+              >
+                {o.sub}
+              </Typography>
+            </Box>
+          </ButtonBase>
+        );
+      })}
     </Stack>
   );
 }
 RunWayChoice.propTypes = {
-  form: PropTypes.string,
-  onForm: PropTypes.func.isRequired,
-  connected: PropTypes.bool,
+  way: PropTypes.oneOf(["cli", "sdk"]).isRequired,
+  onWay: PropTypes.func.isRequired,
 };
 
 /**
@@ -713,9 +704,9 @@ function SandboxToolsLink({ tools }) {
 SandboxToolsLink.propTypes = { tools: PropTypes.array };
 
 /**
- * @param {{entry, form, onForm, view, onView, lang, onLang, ids,
+ * @param {{entry, form, view, onView, lang, onLang, ids,
  *   status?, sample?, onCopied?, rowCount?, rowNoun?, connectPanel?}} props
- *   additive (IT-R1 G1): `status` renders under the run step (the
+ *   additive (IT-R1 G1): `status` renders under the chosen way (the
  *   checklist), `sample` `{rows, columns}` feeds `Download
  *   sample_rows.jsonl`, `onCopied` fires after any copy (the waiting timer
  *   starts there). Additive (IT-R3 G1 P2): `rowCount` / `rowNoun` label
@@ -726,7 +717,8 @@ SandboxToolsLink.propTypes = { tools: PropTypes.array };
 export default function PathTabs({
   entry,
   form,
-  onForm,
+  view,
+  onView,
   lang,
   onLang,
   ids,
@@ -738,7 +730,6 @@ export default function PathTabs({
   connectPanel,
   scope: scopeProp,
   onScope,
-  connected = false,
   reveal = null,
   arrived = false,
   onDone,
@@ -776,6 +767,21 @@ export default function PathTabs({
   // this block prints them only without a panel.
   const connect = null;
   const langs = entry.languages ?? ["python"];
+  // The CLI runs Python functions, so a TypeScript-only agent opens on the SDK.
+  const [way, setWay] = useState(
+    view === "code" || !langs.includes("python") ? "sdk" : "cli",
+  );
+  const pickWay = (v) => {
+    setWay(v);
+    onView?.(v === "sdk" ? "code" : "cli");
+  };
+  const gaps = shortWayGapsLine({
+    way,
+    tries: ids?.tries,
+    limits: ids?.run?.limits,
+    params: ids?.run?.params,
+    sandbox: Boolean(ids?.sandbox) && !noSandbox,
+  });
   const fileLines = lineCount(snippet.file);
   const stepOf = (id) => snippet.steps.find((x) => x.id === id) ?? null;
   const install = stepOf("install");
@@ -818,7 +824,11 @@ export default function PathTabs({
   // IT-R5 G1 P3 (d, e): the footer opens a step (`Simulate 1 task` → step
   // 5, `Open step 2`) by sending `reveal = {id, nonce}`.
   useEffect(() => {
-    if (reveal?.id) setOpenId(reveal.id);
+    if (!reveal?.id) return;
+    setOpenId(reveal.id);
+    // the run step's status is always on screen; any other step is inside
+    // the standalone script's section
+    if (reveal.id !== "run") setScriptOpen(true);
   }, [reveal?.id, reveal?.nonce]);
   // IT-R5 G1 P3 (c, rule 40): the run step ticks on the first result.
   useEffect(() => {
@@ -829,9 +839,11 @@ export default function PathTabs({
       noSandbox,
       steps: steps.map((st) => st.id),
       titles: Object.fromEntries(steps.map((st) => [st.id, st.title])),
+      // these are the standalone script's steps: the CLI and the SDK have none
+      standalone: scriptOpen,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(done), noSandbox]);
+  }, [JSON.stringify(done), noSandbox, scriptOpen]);
   // IT-R4 G1 P2 (rule 29): a step ticks only on evidence: the runner
   // downloaded / copied, `Mark as done`, or the sandbox answering. Copying
   // a command and `Next` never tick.
@@ -947,7 +959,9 @@ export default function PathTabs({
                   onCopied?.(snippet.file);
                 }
               }}
-              startIcon={<Iconify icon="solar:download-minimalistic-linear" width={14} />}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+              }
               data-testid="download-runner"
               sx={{ typography: "s2" }}
             >
@@ -1030,7 +1044,9 @@ export default function PathTabs({
                   variant="outlined"
                   onClick={checkSandbox}
                   disabled={sandboxCheck?.state === "checking"}
-                  startIcon={<Iconify icon="solar:cloud-check-linear" width={13} />}
+                  startIcon={
+                    <Iconify icon="solar:cloud-check-linear" width={13} />
+                  }
                   data-testid="check-sandbox"
                   sx={{ typography: "s2" }}
                 >
@@ -1053,7 +1069,7 @@ export default function PathTabs({
                 {sandboxCheck?.simulated ? (
                   <SimulatedTag event={STAND_IN_EVENTS.sandbox} />
                 ) : null}
-                {sandboxCheck?.state === "down" ? (
+                {sandboxCheck?.state === "down" && isPrototypeMode() ? (
                   <Stack direction="row" alignItems="center" gap={0.75}>
                     <Button
                       size="small"
@@ -1172,7 +1188,10 @@ export default function PathTabs({
                       )
                     }
                     startIcon={
-                      <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                      <Iconify
+                        icon="solar:download-minimalistic-linear"
+                        width={14}
+                      />
                     }
                     data-testid="download-sample-rows"
                     sx={{ typography: "s2" }}
@@ -1233,7 +1252,6 @@ export default function PathTabs({
             testId="copy-run-command"
           />
         </Stack>
-        {status}
       </AccordionStep>
     );
   };
@@ -1306,9 +1324,9 @@ export default function PathTabs({
 
   return (
     <Stack spacing={1.25} data-testid="path-tabs" data-form={form}>
-      <RunWayChoice form={form} onForm={onForm} connected={connected} />
+      <RunWayChoice way={way} onWay={pickWay} />
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        {langs.length > 1 ? (
+        {langs.length > 1 && (way === "sdk" || scriptOpen) ? (
           <ToggleButtonGroup
             size="small"
             exclusive
@@ -1415,8 +1433,26 @@ export default function PathTabs({
           </Box>
         </>
       ) : (
-        script
+        <CliSdkPanel
+          way={way}
+          ids={ids}
+          lang={lang}
+          onLang={onLang}
+          // the language toggle above is the one for both parts
+          langs={[lang]}
+          install={sdkShortInstall(sdkInstallInfo())}
+          credentials={SDK_CREDENTIALS_LINE}
+          testId="path"
+          onCopied={onCopied}
+          onSaved={onCopied}
+          standaloneOpen={scriptOpen}
+          onStandalone={setScriptOpen}
+        >
+          {script}
+        </CliSdkPanel>
       )}
+      {gaps ? <Hint testId="short-way-gaps">{gaps}</Hint> : null}
+      {status}
       {/* IT-R2 G1 P9: the whole script in a full-height pane (one
           scroller); Escape closes only the pane. */}
       <ScriptPane
@@ -1435,7 +1471,6 @@ export default function PathTabs({
 PathTabs.propTypes = {
   entry: PropTypes.object.isRequired,
   form: PropTypes.oneOf(["upload", "connect"]).isRequired,
-  onForm: PropTypes.func.isRequired,
   view: PropTypes.oneOf(["cli", "code"]),
   onView: PropTypes.func,
   lang: PropTypes.string,
@@ -1449,7 +1484,6 @@ PathTabs.propTypes = {
   connectPanel: PropTypes.node,
   scope: PropTypes.oneOf(["one", "all"]),
   onScope: PropTypes.func,
-  connected: PropTypes.bool,
   /** Additive (IT-R5 G1 P3): `{id, nonce}` opens that step. */
   reveal: PropTypes.object,
   /** Additive (IT-R5 G1 P3): the first result arrived (ticks the run step). */

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // tls12CipherSuites are the TLS 1.2 suites the gateway offers: ECDHE key
@@ -52,6 +55,7 @@ func (s *Server) configureInternalListener(handler http.Handler) {
 		WriteTimeout:      s.cfg.Server.WriteTimeout,
 		IdleTimeout:       s.cfg.Server.IdleTimeout,
 		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		ConnContext:       answer.ToClient,
 	}
 }
 
@@ -94,7 +98,7 @@ func (s *Server) serveListeners() error {
 			return fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
 		}
 		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
-			return s.httpsServer.ServeTLS(ln, "", "")
+			return s.httpsServer.ServeTLS(endStoppedHTTP2Clients(s.httpsServer, ln, http2ClientPause), "", "")
 		}, s.httpsServer.Close})
 	}
 	if s.internalServer != nil {
@@ -132,6 +136,7 @@ func (s *Server) serveListeners() error {
 		s.stopCertReload = cancel
 		go s.certs.Run(ctx)
 	}
+	s.startCleaningResponses()
 	s.lifecycle.Unlock()
 
 	results := make(chan error, len(lns))
@@ -176,14 +181,125 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 	if len(servers) == 0 {
 		return nil
 	}
-	results := make(chan error, len(servers))
+	type shutdownResult struct {
+		srv *http.Server
+		err error
+	}
+	results := make(chan shutdownResult, len(servers))
 	for _, srv := range servers {
 		srv := srv
-		go func() { results <- srv.Shutdown(ctx) }()
+		go func() { results <- shutdownResult{srv: srv, err: srv.Shutdown(ctx)} }()
 	}
 	var errs []error
+	var timedOut []*http.Server
 	for range servers {
-		errs = append(errs, <-results)
+		res := <-results
+		if res.err != nil {
+			errs = append(errs, res.err)
+			timedOut = append(timedOut, res.srv)
+		}
+	}
+	// Cancel any still-running request contexts once the shutdown deadline has
+	// elapsed so streaming handlers can record partial usage/cost, enqueue
+	// request logs, and write a server_shutdown error event before exit.
+	if s.cancelRequests != nil {
+		s.cancelRequests(errServerShutdown)
+	}
+	// net/http does not wait for a WebSocket session. Its handler ends now, and
+	// records what the session used.
+	done := s.waitInFlight(s.cancelGraceTimeout())
+	if len(timedOut) > 0 {
+		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownCloseGrace)
+		defer cancel()
+		for _, srv := range timedOut {
+			// net/http sends a short answer only after its handler returns, so
+			// a close right away would drop it.
+			_ = srv.Shutdown(closeCtx)
+		}
+		for _, srv := range timedOut {
+			_ = srv.Close()
+		}
+		// A handler blocked on a client that stopped reading gets its write
+		// error only from the close. It still has its request to log and settle.
+		if !done {
+			s.waitInFlight(shutdownCloseGrace)
+		}
 	}
 	return errors.Join(errs...)
+}
+
+const defaultShutdownCancelGrace = 5 * time.Second
+
+// shutdownCloseGrace bounds the last step: sending the answers of the handlers
+// that ended, or ending the handlers whose connections were closed.
+const shutdownCloseGrace = time.Second
+
+func (s *Server) cancelGraceTimeout() time.Duration {
+	if s.shutdownCancelGrace > 0 {
+		return s.shutdownCancelGrace
+	}
+	return defaultShutdownCancelGrace
+}
+
+func (s *Server) trackInFlight(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An item of a batch that is stored has a stop of its own: the batch
+		// processor cuts it, and Shutdown waits for that one.
+		if stop := models.ServerStop(r.Context()); stop != nil && stop != s.reqBaseCtx {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s.inFlightMu.Lock()
+		s.inFlight++
+		s.inFlightMu.Unlock()
+		defer func() {
+			s.inFlightMu.Lock()
+			s.inFlight--
+			if s.inFlight == 0 && s.inFlightZero != nil {
+				close(s.inFlightZero)
+				s.inFlightZero = nil
+			}
+			s.inFlightMu.Unlock()
+		}()
+		if s.reqBaseCtx != nil {
+			ctx, cancel := context.WithCancelCause(r.Context())
+			if s.reqBaseCtx.Err() != nil {
+				cancel(context.Cause(s.reqBaseCtx))
+				defer cancel(nil)
+			} else {
+				stop := context.AfterFunc(s.reqBaseCtx, func() {
+					cancel(context.Cause(s.reqBaseCtx))
+				})
+				defer func() {
+					stop()
+					cancel(nil)
+				}()
+			}
+			r = r.WithContext(models.WithServerStop(ctx, s.reqBaseCtx))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) waitInFlight(grace time.Duration) bool {
+	s.inFlightMu.Lock()
+	if s.inFlight == 0 {
+		s.inFlightMu.Unlock()
+		return true
+	}
+	ch := s.inFlightZero
+	if ch == nil {
+		ch = make(chan struct{})
+		s.inFlightZero = ch
+	}
+	s.inFlightMu.Unlock()
+
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-timer.C:
+		return false
+	}
 }

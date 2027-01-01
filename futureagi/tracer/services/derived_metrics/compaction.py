@@ -49,6 +49,8 @@ def checkpoint_gate(group, shard, *, exclusive=False, deadline=None):
         database.set_autocommit(False)
         function = "pg_try_advisory_xact_lock" + ("" if exclusive else "_shared")
         with database.cursor() as cursor:
+            # Idle by design while the gate is held: exempt from the database's limit.
+            cursor.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
             cursor.execute(f"SELECT {function}(%s)", [key])
             acquired = cursor.fetchone()[0]
         if not acquired:

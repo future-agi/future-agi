@@ -39,6 +39,7 @@ const (
 	ReasonContentFilter              = "content_filter"
 	ReasonNetwork                    = "network"
 	ReasonSkippedInsufficientCredits = "skipped_insufficient_credits"
+	ReasonSkippedBudget              = "skipped_budget"
 	ReasonRetryBudget                = "retry_budget"
 	ReasonAttemptBudget              = "attempt_budget"
 	ReasonDeadline                   = "deadline"
@@ -200,25 +201,101 @@ type Attempt struct {
 	// upstream that ended without an answer or usage (the caller left, a
 	// gateway timeout cut it, the connection was lost after the send). The
 	// provider was asked and may have charged for it, so the credits plugin
-	// charges it at its own hold (Pricing.HoldMicros), whatever later
-	// attempts did.
+	// charges it at its own hold, or less (Pricing.WithoutUsage), whatever
+	// later attempts did.
 	DispatchedWithoutUsage bool `json:"-"`
+	// Unanswered is the same on any credentials: the attempt was sent and ended
+	// without an answer.
+	Unanswered bool `json:"-"`
+	// StreamCostLookup is where the cost of the attempt's stream can be asked for later.
+	StreamCostLookup CostLookup `json:"-"`
+	// UnfinishedStream marks a managed attempt whose stream was sent and ended before
+	// the upstream reported its usage, for any reason but the gateway's own shutdown.
+	UnfinishedStream bool `json:"-"`
+	// CallerStopped is set with UnfinishedStream when the caller ended the stream.
+	CallerStopped bool `json:"-"`
+	// NotSent marks the attempt recorded for a provider the gateway could not
+	// set up (UnbuiltProvider): it failed before any call could be made.
+	NotSent bool `json:"-"`
+	// ChargeUnknown marks an attempt whose charge the prices could not tell
+	// (ChargeEvidence.Known).
+	ChargeUnknown bool `json:"-"`
+}
+
+// NeverSent reports whether the gateway made no call for a: it passed the
+// provider over, an open circuit refused it, or the provider could not be set
+// up. Its cost is a known zero.
+func (a *Attempt) NeverSent() bool {
+	return a.NotSent || a.Outcome == OutcomeSkipped || a.Outcome == OutcomeCircuitOpen
+}
+
+// UnbuiltProvider is a provider a request was routed to and that the gateway
+// could not set up, so no call was sent to it.
+type UnbuiltProvider struct {
+	Provider string
+	Model    string
+	Err      error // the answer the request would have got without a fallback
+	Class    ErrorClass
+	Origin   ErrorOrigin
+	Reason   string // the attempt reason of the fallback that took its place
+	At       time.Time
+}
+
+// MostMicros is what the attempt counts as when its cost is not known
+// (CallMaximum.AttemptMicros), 0 for a call without a maximum.
+func (a *Attempt) MostMicros() int64 {
+	if a.Pricing == nil {
+		return 0
+	}
+	return a.Pricing.MostMicros
 }
 
 // AttemptPricing is an immutable snapshot of the admitted cards. Keeping it
 // behind a pointer also keeps Attempt a comparable value for pool hygiene.
 type AttemptPricing struct {
 	HoldMicros          int64
+	UnansweredMicros    *int64                      // BillingState.UnansweredMicros
+	StoppedMicros       func(*RequestContext) int64 // BillingState.StoppedMicros
+	FeeMicros           int64                       // BillingState.FeeMicros
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
+	MostMicros          int64              // CallMaximum.AttemptMicros
+	CostOf              func(*Usage) int64 `json:"-"` // CallMaximum.CostOf
+}
+
+// WithoutUsage is what the attempt is charged when its usage is not known: its
+// hold, or UnansweredMicros when that is set. 0 when nothing was held.
+func (p *AttemptPricing) WithoutUsage() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.withoutUsage(p.HoldMicros)
+}
+
+// InclusiveWithoutUsage is WithoutUsage for an attempt on an inclusive card.
+func (p *AttemptPricing) InclusiveWithoutUsage() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.withoutUsage(p.InclusiveHoldMicros)
+}
+
+func (p *AttemptPricing) withoutUsage(hold int64) int64 {
+	if p.UnansweredMicros != nil {
+		return min(*p.UnansweredMicros, hold)
+	}
+	return hold
 }
 
 // NewAttemptPricing snapshots b's admitted cards for one attempt. It copies
 // them, so no later change to b, in place or by a new hop, reaches an attempt
 // already made.
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
-	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros}
+	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros), StoppedMicros: b.StoppedMicros, FeeMicros: b.FeeMicros}
+	if b.Maximum != nil {
+		p.MostMicros, p.CostOf = b.Maximum.AttemptMicros, b.Maximum.CostOf
+	}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()
 		p.ReservePrice = &card
@@ -254,7 +331,9 @@ func (rc *RequestContext) nextFinancialIDLocked() string {
 // carries no charge (reclaimable): that one is dropped, the attempts after it
 // move up one index (their AttemptIDs with it), and the new one is the last.
 // A new skipped attempt, never sent and never charged, is not recorded once
-// the record is full, nor is any attempt when no slot can be reclaimed: then
+// the record is full. A provider that could not be set up (NotSent) is not either
+// when it would take the last slot: the attempt after it needs that. Nor
+// is any attempt when no slot can be reclaimed: then
 // a is returned with Index 0 and an empty AttemptID. The gateway asks
 // CanRecordAttempt before it sends an attempt, so an attempt that was sent
 // always gets a slot.
@@ -264,7 +343,8 @@ func (rc *RequestContext) AddAttempt(a Attempt) Attempt {
 	if a.FinancialID == "" {
 		a.FinancialID = rc.nextFinancialIDLocked()
 	}
-	if len(rc.attempts) >= MaxAttempts && (a.Outcome == OutcomeSkipped || !rc.reclaimSlotLocked()) {
+	if a.NotSent && len(rc.attempts) >= MaxAttempts-1 ||
+		len(rc.attempts) >= MaxAttempts && (a.Outcome == OutcomeSkipped || !rc.reclaimSlotLocked()) {
 		a.Index, a.AttemptID = 0, ""
 		return a
 	}
@@ -285,6 +365,27 @@ func (rc *RequestContext) CanRecordAttempt() bool {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	return len(rc.attempts) < MaxAttempts || rc.reclaimableLocked() >= 0
+}
+
+// BilledByUsage reports whether a is on Future AGI credits and reported usage or
+// a charge.
+func (a *Attempt) BilledByUsage() bool {
+	return a.CredentialType == CredentialManaged &&
+		(a.PromptTokens+a.CompletionTokens > 0 || (a.Usage != nil && a.Usage.Cost != nil && *a.Usage.Cost > 0))
+}
+
+// UsageAttemptCount is the number of attempts that are BilledByUsage. Such an
+// attempt keeps its slot, so the number never falls.
+func (rc *RequestContext) UsageAttemptCount() int {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	n := 0
+	for i := range rc.attempts {
+		if rc.attempts[i].BilledByUsage() {
+			n++
+		}
+	}
+	return n
 }
 
 // reclaimable reports whether a recorded attempt may give its slot to an
@@ -309,7 +410,7 @@ func (a *Attempt) reclaimable() bool {
 // carriesCharge reports whether a holds any evidence that it was or may be
 // charged.
 func (a *Attempt) carriesCharge() bool {
-	return a.Billable || a.Usage != nil || a.DispatchedWithoutUsage ||
+	return a.Billable || a.Usage != nil || a.DispatchedWithoutUsage || (a.Unanswered && a.MostMicros() > 0) ||
 		a.PromptTokens != 0 || a.CompletionTokens != 0 || a.CachedTokens != 0 || a.CacheWriteTokens != 0 || a.ReasoningTokens != 0 ||
 		a.UpstreamCostMicros != 0 || a.BilledCostMicros != 0 || a.LandedCostMicros != 0
 }
@@ -366,6 +467,18 @@ func (rc *RequestContext) AttemptCount() int {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	return len(rc.attempts)
+}
+
+// LateCost is where to ask for the cost that the attempt ended without. ok is false
+// when the attempt has its cost, or when nobody can be asked for certain: the
+// provider gave no generation id, or more than one.
+func (a *Attempt) LateCost() (lookup CostLookup, ok bool) {
+	l := a.StreamCostLookup
+	if !a.UnfinishedStream || l.GenerationID == "" || l.Credential == "" || a.Generation.Conflict ||
+		(a.Generation.ID != "" && a.Generation.ID != l.GenerationID) {
+		return CostLookup{}, false
+	}
+	return l, true
 }
 
 // UpdateAttempt applies fn to the attempt with id, under rc's lock, and

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
-from simulate.credential_validation import is_reserved_environment_name
+from simulate.credential_validation import is_never_requested_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
@@ -35,6 +35,7 @@ from simulate.services.hosted_harness_gateway import (
     _relative_source_path,
     _source_texts,
 )
+from simulate.services.prebuild_gate import holds_set_aside_source
 
 if TYPE_CHECKING:
     from simulate.services.hosted_harness import HostedHarnessError
@@ -1248,6 +1249,9 @@ def inspect_source(
         archive_corrupt = True
 
     truncated = bool(truncated_flags)
+    if not archive_corrupt and not truncated and not detected_languages:
+        # Code the scan only set aside is not missing: the sandbox reads it.
+        truncated = holds_set_aside_source(archive, folder)
     findings: list[SourceFinding] = []
 
     # Check 1: source.subfolder — never emit an absence blocker if the scan was truncated.
@@ -1524,7 +1528,7 @@ def inspect_source(
         for name, locs in sorted(env_reads_map.items())
         if name not in _IGNORED_WARNING_ENV_VARS
         and name not in _HARNESS_PROVIDED_ENV_VARS
-        and not is_reserved_environment_name(name)
+        and not is_never_requested_environment_name(name)
     }
     if non_ignored_env:
         env_evidence: list[tuple[str, int]] = []

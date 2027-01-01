@@ -87,6 +87,26 @@ def eval_template_scope_q(organization: Any, workspace: Any) -> Q:
     return in_workspace | builtin
 
 
+def observe_projects_named(request: Any, organization: Any, name: Any) -> list[Any]:
+    """The observe projects of this name that ``request`` may run evaluations on.
+
+    The one lookup for starting a run and for reading it back. The default
+    workspace also has the older projects stored without a workspace; its own
+    project of that name wins over one of those.
+    """
+    found = list(
+        Project.no_workspace_objects.filter(
+            project_workspace_scope_q(request, project_prefix=""),
+            name=name,
+            organization=organization,
+            trace_type="observe",
+        )
+    )
+    if getattr(request, "workspace", None) is None:
+        return found
+    return [project for project in found if project.workspace_id is not None] or found
+
+
 def _resolve_project_workspace(
     request: Any, organization: Any, project: Project
 ) -> Workspace | None:
@@ -150,21 +170,48 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
     )
     config = serializers.DictField(required=False, default={})
 
+    def _eval_templates_of_other_workspaces(self, eval_template_name, organization):
+        """The organization's templates with this name in workspaces the caller
+        can open, and the ones saved without a workspace."""
+        user = getattr(self.context.get("request"), "user", None)
+        if user is None:
+            return []
+        templates = EvalTemplate.no_workspace_objects.filter(
+            name=eval_template_name, organization_id=organization.pk
+        ).select_related("workspace__organization")
+        return [
+            template
+            for template in templates
+            if template.workspace is None
+            or (
+                template.workspace.is_active
+                and user.can_access_workspace(template.workspace)
+            )
+        ]
+
     def _get_eval_template(self, eval_template_name, organization, workspace):
-        """Fetches and returns the authorized evaluation template."""
-        try:
-            return EvalTemplate.no_workspace_objects.filter(
-                eval_template_scope_q(organization, workspace)
-            ).get(name=eval_template_name)
-        except EvalTemplate.DoesNotExist:
-            msg = f"Evaluation template with name '{eval_template_name}' not found."
-            raise serializers.ValidationError({"eval_template": msg}) from None
-        except EvalTemplate.MultipleObjectsReturned:
+        """Fetches and returns the authorized evaluation template.
+
+        A template of the run's workspace comes first. A pipeline may also name
+        one of another workspace the caller can open, or one the organization
+        saved without a workspace.
+        """
+        templates = list(
+            EvalTemplate.no_workspace_objects.filter(
+                eval_template_scope_q(organization, workspace),
+                name=eval_template_name,
+            )[:2]
+        ) or self._eval_templates_of_other_workspaces(eval_template_name, organization)
+        if len(templates) == 1:
+            return templates[0]
+        if templates:
             msg = (
                 "More than one evaluation template matches name "
                 f"'{eval_template_name}'."
             )
-            raise serializers.ValidationError({"eval_template": msg}) from None
+        else:
+            msg = f"Evaluation template with name '{eval_template_name}' not found."
+        raise serializers.ValidationError({"eval_template": msg})
 
     def _check_model(self, eval_template, model_name):
         """Validates the model for system-owned evaluation templates."""
@@ -229,6 +276,11 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"inputs": "All input lists must have the same length."}
                 )
+
+        if not input_values[0]:
+            raise serializers.ValidationError(
+                {"inputs": "Input lists must contain at least one item."}
+            )
 
     def validate_for_scope(self, data, organization, workspace):
         eval_template_name = data.get("eval_template")
@@ -325,22 +377,16 @@ class CICDJobSerializer(serializers.Serializer):
 
     def _validate_project(self, project_name, organization, request):
         """Validates that the project exists in the caller's authorized scope."""
-        try:
-            return Project.no_workspace_objects.filter(
-                project_workspace_scope_q(request, project_prefix="")
-            ).get(
-                name=project_name,
-                organization=organization,
-                trace_type="observe",
-            )
-        except Project.DoesNotExist:
+        projects = observe_projects_named(request, organization, project_name)
+        if not projects:
             raise serializers.ValidationError(
                 {"project_name": f"Project with name '{project_name}' not found."}
-            ) from None
-        except Project.MultipleObjectsReturned:
+            )
+        if len(projects) > 1:
             raise serializers.ValidationError(
                 {"project_name": f"Multiple projects match name '{project_name}'."}
-            ) from None
+            )
+        return projects[0]
 
     def _validate_version(self, project, version):
         """Validates that the version is unique for the given project."""
@@ -496,10 +542,12 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
         workspace = _request_workspace(self.context)
         versions = self._parse_versions(data.get("versions"))
         evaluation_runs, missing_versions = find_evaluation_runs(
-            data.get("project_name"),
+            observe_projects_named(
+                self.context.get("request"), organization, data.get("project_name")
+            ),
             versions,
             organization,
-            workspace=workspace,
+            workspace,
         )
         # The view turns missing/other-org versions into 404 rather than 400.
         data["parsed_versions"] = versions

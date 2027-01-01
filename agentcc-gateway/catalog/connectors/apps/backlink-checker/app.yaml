@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: backlink-checker
+version: 1.0.0
+name: Brand Share Backlink Checker
+description: 'Free SEO backlink checker: verify partner links and find which sites you link to link back.'
+vendor:
+  name: Brand Share Backlink Checker
+  domains:
+  - brandshare.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://brandshare.io/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://brandshare.io/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

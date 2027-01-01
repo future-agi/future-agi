@@ -6,7 +6,8 @@ One row per server where the caller may connect their own account, or still
 holds one:
 
 - every server in the organization's active config whose credential mode is
-  ``per_user``, except one carrying catalogue provenance;
+  ``per_user``, except one carrying catalogue provenance whose sign-in is not
+  served;
 - every server where the caller holds an OAuth connection that is not
   revoked or still has cleanup pending, including a changed or removed server.
 
@@ -27,6 +28,7 @@ from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import has_catalog_ref_key
 from agentcc.services import mcp_connect_clients as connect_clients
+from agentcc.services import mcp_shared_oauth as shared_account
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services import microsoft_connect_gate as microsoft
 from agentcc.services.mcp_connect_clients import OrgClientUnreadable
@@ -47,6 +49,7 @@ ORG_OAUTH_APP = "org_oauth_app"
 PLATFORM_OAUTH_APP = "platform_oauth_app"
 OAUTH_CLIENT_UNREADABLE = "oauth_client_unreadable"
 CLIENT_NOT_CONFIRMED = "client_not_confirmed"
+REGISTERS_BY_ITSELF = "registers_by_itself"
 MCP_OFF = "mcp_off"
 PER_USER_CHANNEL_OFF = "per_user_channel_off"
 SERVER_CHANGED = "server_changed"
@@ -105,6 +108,34 @@ def own_connections(
     return result
 
 
+def shared_starts(org: Organization, user: User | None, server_ids) -> dict[str, dict]:
+    """The sign-ins of the organization's one account that ``user`` can start
+    now, by server id: ``start`` and ``start_url`` as in a member's own row.
+    Empty for anyone but an Owner or Admin; a server that is not ready is left
+    out."""
+    if not server_ids or not shared_account.is_admin(user, org):
+        return {}
+    mcp = _active_mcp(org)
+    raw_servers = mcp.get("servers")
+    servers: dict = raw_servers if isinstance(raw_servers, dict) else {}
+    channel_on = connect.internal_secret() is not None
+    mcp_on = mcp.get("enabled") is True
+    starts = {}
+    for server_id in server_ids:
+        entry = servers.get(server_id)
+        if not mcp_features.server_visible(entry):
+            continue
+        state, reason = _readiness(
+            org, server_id, _server(entry), mcp_on, channel_on, shared=True
+        )
+        if state == READY:
+            starts[server_id] = {
+                "start": {"state": state, "reason": reason},
+                "start_url": START_PATH.format(server_id),
+            }
+    return starts
+
+
 def _active_mcp(org: Organization) -> dict:
     mcp = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -148,8 +179,26 @@ def _listed(server_id: object, entry: object) -> bool:
     return (
         isinstance(credential, dict)
         and credential.get("mode") == "per_user"
-        and not has_catalog_ref_key(entry)
+        and (not has_catalog_ref_key(entry) or _signs_in(entry))
     )
+
+
+def _signs_in(entry: dict) -> bool:
+    """Whether a catalogue app connects each person's account by a sign-in
+    that is served: one set up through its OAuth app, or FutureAGI's own
+    provider of an app that the gateway admits."""
+    # Lazy to avoid the connect/catalogue import cycle.
+    from agentcc.services.connector_mcp_oauth_app import is_catalog_oauth
+
+    return is_catalog_oauth(entry) or _served_pilot(entry)
+
+
+def _served_pilot(entry: dict) -> bool:
+    """Whether ``connector_k2`` signs people in to this server: FutureAGI's own
+    provider of an app, and the gateway admits its calls."""
+    from agentcc.services import connector_k2
+
+    return connector_k2.gateway_serves(entry) and connector_k2.pilot(entry) is not None
 
 
 def _server(entry: object) -> _Server:
@@ -262,7 +311,10 @@ def _readiness(
     channel_on: bool,
     *,
     issuer: str | None = None,
+    shared: bool = False,
 ) -> tuple[str, str]:
+    """Whether a sign-in can start now, and why: of a person's own account, or
+    with ``shared`` of the organization's one."""
     if microsoft.blocked(server.entry, server_id=server_id, issuer=issuer):
         return UNAVAILABLE, microsoft.CODE
     if server.from_catalogue:
@@ -271,7 +323,10 @@ def _readiness(
 
         if held_back(server.entry):
             return UNAVAILABLE, SIGN_IN_NOT_SERVED
-    if not server.per_user or server.entry is None:
+    signs_in = (
+        shared_account.is_shared_oauth(server.entry) if shared else server.per_user
+    )
+    if not signs_in or server.entry is None:
         return UNAVAILABLE, SERVER_CHANGED
     if not mcp_on:
         return UNAVAILABLE, MCP_OFF
@@ -280,9 +335,25 @@ def _readiness(
     if not channel_on:
         return UNAVAILABLE, PER_USER_CHANNEL_OFF
     try:
-        found = connect_clients.resolve(org, server_id, server.entry) is not None
+        client = connect_clients.resolve(org, server_id, server.entry)
     except OrgClientUnreadable:
         return NEEDS_ADMIN, OAUTH_CLIENT_UNREADABLE
-    if not found:
+    if server.from_catalogue and _served_pilot(server.entry):
+        # Its start registers nothing, and takes the platform's client only
+        # where the record admits it.
+        from agentcc.services.connector_k2 import admits_platform
+
+        if client is None or (
+            client.source == connect_clients.PLATFORM
+            and not admits_platform(server.entry)
+        ):
+            return NEEDS_ADMIN, ORG_OAUTH_APP_REQUIRED
+    if client is None:
+        if connect.confirmed_host(org, server_id):
+            if server.from_catalogue and not mcp_features.app_registration_enabled():
+                return NEEDS_ADMIN, ORG_OAUTH_APP_REQUIRED
+            return READY, REGISTERS_BY_ITSELF
         return UNKNOWN, CLIENT_NOT_CONFIRMED
+    if client.source == connect_clients.PLATFORM:
+        return READY, PLATFORM_OAUTH_APP
     return READY, ORG_OAUTH_APP

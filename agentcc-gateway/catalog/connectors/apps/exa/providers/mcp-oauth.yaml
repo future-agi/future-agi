@@ -1,0 +1,116 @@
+schema: connector-manifest/v1#provider
+app: exa
+id: mcp-oauth
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.exa.ai/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Exa account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://exa.ai/docs/get-started/exa-mcp
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://auth.exa.ai/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Exa-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+# Declared here because an existing test pins the version of the api-key record.
+triggers:
+  events:
+    - event: "webset.idle"
+      description: "Emitted when a Webset has no running operations."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Exa-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.exa.ai/websets/api/events/types", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.exa.ai/websets/api/events/types", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+    - event: "webset.search.completed"
+      description: "Emitted when a search finishes finding all items."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Exa-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.exa.ai/websets/api/events/types", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.exa.ai/websets/api/events/types", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+    - event: "webset.item.created"
+      description: "Emitted when a new item is added to a Webset."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Exa-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.exa.ai/websets/api/events/types", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.exa.ai/websets/api/events/types", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.exa.ai/websets/api/webhooks/verifying-signatures", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.exa.ai/websets/api/events/get-an-event", fetchedAt: 2026-12-31 }

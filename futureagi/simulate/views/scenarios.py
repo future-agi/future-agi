@@ -73,6 +73,8 @@ from simulate.serializers.response.scenarios import (
 )
 from simulate.services.scenario_failure import (
     apply_failure_reason,
+    end_failed_generation,
+    record_failure_reason,
     scenario_failure_reason,
 )
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -390,25 +392,10 @@ class CreateScenarioView(APIView):
             return self.gm.not_found("Organization not found for the user.")
         check_ee_feature(EEFeature.SYNTHETIC_DATA, org_id=str(org.id))
 
+        temp_scenario = None
         try:
             validated_data = request.validated_data
             scenario_kind = validated_data.get("kind", Scenarios.ScenarioTypes.DATASET)
-
-            scenario_name = (validated_data.get("name") or "").strip()
-            request_workspace = _request_workspace(request)
-            dup_qs = Scenarios.no_workspace_objects.filter(
-                organization=org,
-                deleted=False,
-                name__iexact=scenario_name,
-            )
-            if request_workspace is not None:
-                dup_qs = dup_qs.filter(workspace=request_workspace)
-            else:
-                dup_qs = dup_qs.filter(workspace__isnull=True)
-            if dup_qs.exists():
-                return self.gm.bad_request(
-                    "A scenario with this name already exists in your workspace."
-                )
 
             # Create a temporary scenario record with PROCESSING status
             temp_scenario = self._create_temp_scenario(request, validated_data)
@@ -453,6 +440,10 @@ class CreateScenarioView(APIView):
 
         except Exception as e:
             traceback.print_exc()
+            if temp_scenario is not None:
+                _run_cleanup_step(
+                    "scenario status", _fail_processing_scenario, temp_scenario.id, e
+                )
             return self.gm.internal_server_error_response(
                 f"Failed to create scenario: {str(e)}"
             )
@@ -565,15 +556,13 @@ class CreateScenarioView(APIView):
                 "agent_definition_version_id"
             )
             if agent_definition_version_id:
-                try:
-                    agent_version = AgentVersion.objects.get(
-                        id=agent_definition_version_id,
-                        agent_definition=agent_definition,
-                        organization=_request_organization(request),
-                        deleted=False,
-                    )
-                except AgentVersion.DoesNotExist:
-                    agent_version = None
+                # A miss stops the request: the id must not reach the workflow.
+                agent_version = AgentVersion.objects.get(
+                    id=agent_definition_version_id,
+                    agent_definition=agent_definition,
+                    organization=_request_organization(request),
+                    deleted=False,
+                )
 
             agent_prompt = generate_simulator_agent_prompt(
                 agent_version=agent_version, agent_definition=agent_definition
@@ -668,6 +657,10 @@ class ScenarioDetailView(APIView):
                 _readable_scenarios(request, getattr(request, "organization", None)),
                 id=scenario_id,
             )
+            if scenario.status == StatusType.FAILED.value and scenario.dataset_id:
+                # A scenario that failed on an earlier version still shows its
+                # table as loading. The page opens this before the table.
+                end_failed_generation(scenario.dataset_id)
 
             # Handle prompt-based scenarios (no agent_definition)
             if scenario.agent_definition:
@@ -1054,6 +1047,15 @@ def _fail_running_columns(column_ids):
     )
 
 
+def _fail_processing_scenario(scenario_id, error):
+    """Mark a new scenario Failed, unless a workflow already finished it."""
+    failed = Scenarios.no_workspace_objects.filter(
+        id=scenario_id, status=StatusType.PROCESSING.value
+    ).update(status=StatusType.FAILED.value)
+    if failed:
+        record_failure_reason(scenario_id, error)
+
+
 def _run_cleanup_step(label, step, *args):
     """Run one cleanup step after a failed start.
 
@@ -1140,12 +1142,11 @@ class AddScenarioRowsView(APIView):
             )
 
             # Get the max order for new rows
-            max_order = (
-                Row.objects.filter(dataset=dataset, deleted=False).aggregate(
-                    Max("order")
-                )["order__max"]
-                or -1
-            )
+            last_order = Row.objects.filter(dataset=dataset, deleted=False).aggregate(
+                Max("order")
+            )["order__max"]
+            # Rows count from 0, so 0 is a row and not "no rows".
+            max_order = -1 if last_order is None else last_order
 
             # Bulk create new empty rows
             new_rows = []

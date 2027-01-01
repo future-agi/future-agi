@@ -5,9 +5,10 @@ sandbox environments, each sandbox launch mints an ephemeral gateway key scoped
 to only the models that run needs, carrying an expiration timestamp and a
 per-run spend cap, and revokes it as soon as the sandbox terminates.
 
-Readings, source scans and the scenario writer do not use these keys: their
-sandboxes get a run token for the platform's model endpoint instead
-(``simulate.services.reading_model_credentials``).
+A reading's launch makes a temporary gateway key and passes it in the secrets
+file, alongside a run token for the platform's model endpoint
+(``simulate.services.reading_model_credentials``). The scenario writer keeps
+its own launch and run token.
 """
 
 from __future__ import annotations
@@ -33,7 +34,9 @@ logger = structlog.get_logger(__name__)
 _DEFAULT_SANDBOX_KEY_TTL_SECONDS = 7200
 _MIN_SANDBOX_KEY_TTL_SECONDS = 60
 _MAX_SANDBOX_KEY_TTL_SECONDS = 86400
-_DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
+# A stop for a runaway sandbox, not a price for a run: the gateway refuses every
+# model call past it and the run fails, so it stays far above a large suite's cost.
+_DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 1000.0
 _DEFAULT_SANDBOX_KEY_MAX_RPM = 120
 _DEFAULT_SANDBOX_KEY_MAX_TPM = 200_000
 _DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS = 16
@@ -80,6 +83,7 @@ class EphemeralSandboxKey:
     models: tuple[str, ...]
     expires_at: datetime
     max_spend_usd: float
+    organization_id: str = ""
 
 
 def _env_truthy(name: str, *, default: bool = False) -> bool:
@@ -90,16 +94,44 @@ def _env_truthy(name: str, *, default: bool = False) -> bool:
 
 
 def _ephemeral_keys_enabled() -> bool:
-    return _env_truthy("AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True)
+    return per_run_keys_configured() and _env_truthy(
+        "AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True
+    )
 
 
-def _cloud_deployment() -> str:
+def _deployment_setting(name: str) -> str:
     try:
         from django.conf import settings
 
-        return str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
+        return str(getattr(settings, name, "") or "")
     except ImproperlyConfigured:
-        return os.environ.get("CLOUD_DEPLOYMENT", "")
+        return os.environ.get(name, "")
+
+
+def _on_cloud() -> bool:
+    return is_cloud_env(_deployment_setting("CLOUD_DEPLOYMENT"))
+
+
+def per_run_keys_configured() -> bool:
+    """Whether this deployment's sandboxes get per-run gateway keys at all.
+
+    A self-hosted install always tries to mint one. Future AGI Cloud starts once
+    an operator sets any of the settings below, and then refuses rather than
+    falls back (``_ephemeral_keys_required``). A per-run key works only where the
+    platform organization has a provider for every model a run calls and every
+    gateway replica the sandbox reaches holds the key. A launch can check
+    neither, so with none of them set Cloud keeps the deployment's
+    ``AGENTCC_HARNESS_API_KEY`` for builds, runs and chats.
+    """
+    if not _on_cloud():
+        return True
+    return bool(_deployment_setting("RL_METERING_PLATFORM_ORG_ID").strip()) or any(
+        (os.environ.get(name) or "").strip()
+        for name in (
+            "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY",
+            "AGENTCC_SANDBOX_EPHEMERAL_KEYS",
+        )
+    )
 
 
 def _ephemeral_keys_required() -> bool:
@@ -109,13 +141,14 @@ def _ephemeral_keys_required() -> bool:
     ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` decides when it is set to a
     non-blank value, in either direction (``false`` is the Cloud rollback).
     Unset or blank, it is on when ``CLOUD_DEPLOYMENT`` names a Future AGI Cloud
-    region and off on a self-hosted install, where no platform organization may
-    resolve and every calling launch would be refused.
+    region with per-run keys configured (``per_run_keys_configured``) and off
+    otherwise: on a self-hosted install no platform organization may resolve and
+    every calling launch would be refused.
     """
     raw = (os.environ.get("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY") or "").strip()
     if raw:
         return raw.lower() in {"1", "true", "yes", "on"}
-    return is_cloud_env(_cloud_deployment())
+    return _on_cloud() and per_run_keys_configured()
 
 
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
@@ -600,6 +633,7 @@ def _issue_with_client(
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
     fairness_organization_id: Any = None,
+    platform_sandbox: bool = False,
 ) -> EphemeralSandboxKey | None:
     from simulate.services.hosted_harness import HostedHarnessError
 
@@ -692,6 +726,12 @@ def _issue_with_client(
             models=scoped_models or None,
             metadata=metadata,
             expires_at=expires_at,
+            # The simulator's models are on the gateway's own providers; the
+            # gateway takes this type only with a model list and an expiry.
+            # An org's own key (issue_ephemeral_sandbox_key) never gets it.
+            key_type=(
+                "platform_sandbox" if platform_sandbox and scoped_models else None
+            ),
         )
     except Exception as exc:
         logger.warning(
@@ -734,6 +774,7 @@ def _issue_with_client(
         models=tuple(scoped_models),
         expires_at=expires_at,
         max_spend_usd=spend_cap,
+        organization_id=resolved_org_id,
     )
 
 
@@ -761,13 +802,14 @@ def issue_ephemeral_sandbox_key(
     control-plane key ownership checks without claiming a person UUID identity.
     ``speech_relay`` and ``platform_funded`` are explicit server-side flags; any
     reserved keys in ``extra_metadata`` are stripped.
-    Returns ``None`` when the key cannot be created and per-run keys are not
-    required (``_ephemeral_keys_required``: off by default on a self-hosted
-    install, on by default on Future AGI Cloud);
-    non-calling sandbox launches switch to a per-run ``reading_model_credentials``
-    token on ``None`` while calling launches keep the deployment's
-    ``AGENTCC_HARNESS_API_KEY``. Raises ``HostedHarnessError`` (503) directly
-    when that setting is true and the key cannot be created.
+    Returns ``None`` when this deployment does not use per-run keys
+    (``per_run_keys_configured``), and when the key cannot be created and per-run
+    keys are not required (``_ephemeral_keys_required``: off by default on a
+    self-hosted install, on once configured on Future AGI Cloud). In the second
+    case non-calling sandbox launches switch to a per-run
+    ``reading_model_credentials`` token while calling launches keep the
+    deployment's ``AGENTCC_HARNESS_API_KEY``. Raises ``HostedHarnessError`` (503)
+    directly when keys are required and the key cannot be created.
     """
     if not _ephemeral_keys_enabled():
         return None
@@ -802,6 +844,8 @@ def issue_platform_sandbox_key(
     customer_workspace_id: Any = None,
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
+    extra_metadata: Mapping[str, str] | None = None,
+    speech_relay: bool = True,
     max_rpm: int | None = None,
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
@@ -810,9 +854,9 @@ def issue_platform_sandbox_key(
 
     The simulator's model providers live on the platform org, never the customer
     org. Customer org and workspace ids are kept only as non-identity metadata
-    for attribution; the key carries the platform speech relay marker and
-    ``billing=platform_funded`` so gateway budgets, managed credits, and gateway
-    request billing are not charged.
+    for attribution; the key carries the platform speech relay marker unless
+    ``speech_relay=False`` and ``billing=platform_funded`` so gateway budgets,
+    managed credits, and gateway request billing are not charged.
     """
     if not _ephemeral_keys_enabled():
         return None
@@ -821,7 +865,7 @@ def issue_platform_sandbox_key(
     client = _acquire_gateway_admin_client(run_id_str)
     if client is None:
         return None
-    attribution: dict[str, str] = {}
+    attribution: dict[str, str] = dict(extra_metadata) if extra_metadata else {}
     customer_org = str(customer_organization_id or "").strip()
     if customer_org:
         attribution["customer_org_id"] = customer_org
@@ -836,12 +880,13 @@ def issue_platform_sandbox_key(
         ttl_seconds=ttl_seconds,
         max_spend_usd=max_spend_usd,
         extra_metadata=attribution or None,
-        speech_relay=True,
+        speech_relay=speech_relay,
         platform_funded=True,
         max_rpm=max_rpm,
         max_tpm=max_tpm,
         max_concurrent_requests=max_concurrent_requests,
         fairness_organization_id=customer_org or None,
+        platform_sandbox=True,
     )
 
 
@@ -1019,3 +1064,92 @@ def revoke_ephemeral_sandbox_key_by_ref(
     if not fallback_id or has_other_live_lease():
         return False
     return revoke_ephemeral_sandbox_key(chat_run_id, key_id=fallback_id)
+
+
+def extend_ephemeral_sandbox_key(
+    run_id: str,
+    ttl_seconds: int,
+    *,
+    key_id: str | None = None,
+    now: datetime | None = None,
+) -> datetime | None:
+    """Move the gateway expiry of an ephemeral sandbox key forward (best-effort).
+
+    Updates the key's gateway ``expires_at`` via ``PUT /-/keys/{key_id}`` and
+    refreshes the local cache and sweep registry so renewed sandboxes keep
+    working while unrevoked keys still expire once their run ends.
+    """
+    run_id_str = str(run_id)
+    resolved_id = (key_id or "").strip() or _peek_key_id(run_id_str)
+    if not resolved_id:
+        return None
+
+    client = _build_gateway_admin_client()
+    if client is None:
+        return None
+    update_key = getattr(client, "update_key", None)
+    if not callable(update_key):
+        return None
+
+    clamped_ttl = _clamp_ttl(ttl_seconds)
+    new_expires_at = _normalize_utc(now or timezone.now()) + timedelta(
+        seconds=clamped_ttl
+    )
+
+    import httpx
+
+    from agentcc.services.gateway_client import GatewayClientError
+
+    try:
+        update_key(resolved_id, expires_at=new_expires_at)
+    except (
+        GatewayClientError,
+        httpx.HTTPError,
+        OSError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+    ) as exc:
+        logger.warning(
+            "sandbox_ephemeral_key_extend_failed",
+            run_id=run_id_str,
+            key_id=resolved_id,
+            error_type=type(exc).__name__,
+            error_code=getattr(exc, "error_code", None),
+        )
+        return None
+
+    _remember_key_id(run_id_str, resolved_id, clamped_ttl, expires_at=new_expires_at)
+    return new_expires_at
+
+
+def extend_ephemeral_sandbox_key_by_ref(
+    conversation_id: Any,
+    provider_ref: str,
+    ttl_seconds: int,
+    *,
+    key_id: str | None = None,
+    now: datetime | None = None,
+) -> datetime | None:
+    """Extend the ephemeral gateway key expiry for a renewed chat sandbox."""
+    chat_run_id = f"chat-{conversation_id}"
+    resolved_id = (
+        (key_id or "").strip()
+        or _peek_chat_ref_key_id(provider_ref)
+        or _peek_key_id(chat_run_id)
+    )
+    if not resolved_id:
+        return None
+    new_expires_at = extend_ephemeral_sandbox_key(
+        chat_run_id,
+        ttl_seconds,
+        key_id=resolved_id,
+        now=now,
+    )
+    if new_expires_at is not None:
+        remember_ephemeral_sandbox_key_alias(
+            provider_ref,
+            resolved_id,
+            ttl_seconds,
+        )
+    return new_expires_at

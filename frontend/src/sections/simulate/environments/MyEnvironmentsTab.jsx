@@ -10,7 +10,7 @@ import {
   useMyEnvironments,
   useDeleteEnvironment,
   myEnvironmentsQueryKey,
-  myEnvironmentsListKey,
+  refreshAfterEnvironmentDelete,
 } from "src/api/simulate-environments/environments";
 import { deleteHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import SelectionBar from "src/components/selection-bar";
@@ -19,6 +19,9 @@ import { hasActiveFilters } from "src/api/simulate-environments/environmentListP
 import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import useEnvironmentFilters from "./hooks/useEnvironmentFilters";
 import useDeleteRefusal from "./hooks/useDeleteRefusal";
+import useSimulationAccess from "./hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "./workspace/workspace.constants";
+import loadErrorDetail from "./helpers/loadErrorDetail";
 import MyEnvironmentsTable from "./MyEnvironmentsTable";
 import EnvironmentFilters from "./components/EnvironmentFilters";
 import InlineBuildCatalog from "./buildDrawer/InlineBuildCatalog";
@@ -39,6 +42,7 @@ export default function MyEnvironmentsTab({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { canEdit } = useSimulationAccess();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const { filters, setFilters } = useEnvironmentFilters();
@@ -96,7 +100,11 @@ export default function MyEnvironmentsTab({
   }, [data, isPlaceholderData, filtersKey]);
   const filterLoading =
     Boolean(isPlaceholderData) && settledFiltersKey.current !== filtersKey;
-  const rows = filterLoading ? [] : data?.rows || [];
+  // Another page's rows never stand in for the one asked for: the table shows its skeleton.
+  const rows = useMemo(
+    () => (isPlaceholderData ? [] : data?.rows || []),
+    [isPlaceholderData, data?.rows],
+  );
   const total = filterLoading ? 0 : data?.total || 0;
   const loading = isLoading || isPending;
   const settled = !loading && !filterLoading;
@@ -130,14 +138,17 @@ export default function MyEnvironmentsTab({
   );
 
   const handleBulkDelete = async () => {
-    if (bulkDeleting || selectedRows.length === 0) return;
+    if (!canEdit || bulkDeleting || selectedRows.length === 0) return;
     const targets = selectedRows;
     setBulkDeleting(true);
     try {
       const results = await Promise.allSettled(
         targets.map((env) => deleteHarnessEnvironment(env.id)),
       );
-      const deletedCount = results.filter((r) => r.status === "fulfilled").length;
+      const deletedIds = targets
+        .filter((_, idx) => results[idx].status === "fulfilled")
+        .map((env) => env.id);
+      const deletedCount = deletedIds.length;
       const failed = results
         .map((r, idx) =>
           r.status === "rejected" ? { env: targets[idx], error: r.reason } : null,
@@ -145,12 +156,7 @@ export default function MyEnvironmentsTab({
         .filter(Boolean);
 
       if (deletedCount > 0) {
-        queryClient.invalidateQueries({
-          queryKey:
-            typeof myEnvironmentsListKey === "function"
-              ? myEnvironmentsListKey()
-              : ["simulate-environments", "list"],
-        });
+        refreshAfterEnvironmentDelete(queryClient, deletedIds);
       }
 
       if (failed.length === 0) {
@@ -192,10 +198,12 @@ export default function MyEnvironmentsTab({
       : navigate(
           `${paths.dashboard.simulate.environments.detail(env.id)}?tab=scenarios`,
         );
-  const onDelete = (env) =>
+  const onDelete = (env) => {
+    if (!canEdit) return;
     deleteEnvironment.mutate(env.id, {
       onError: (error) => showDeleteRefusal(env.id, error),
     });
+  };
 
   return (
     <Box
@@ -226,8 +234,13 @@ export default function MyEnvironmentsTab({
                   {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
-                    onClick: () => setConfirmBulkDelete(true),
-                    disabled: bulkDeleting || Boolean(isPlaceholderData),
+                    onClick: () => {
+                      if (!canEdit) return;
+                      setConfirmBulkDelete(true);
+                    },
+                    disabled:
+                      !canEdit || bulkDeleting || Boolean(isPlaceholderData),
+                    tooltip: canEdit ? undefined : WORKSPACE_COPY.viewer.delete,
                   },
                 ]}
               />
@@ -248,8 +261,16 @@ export default function MyEnvironmentsTab({
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
               Couldn&apos;t load your environments.
             </Typography>
-            <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              Something went wrong.
+            <Typography
+              sx={{
+                typography: "s3",
+                color: "text.subtitle",
+                maxWidth: 480,
+                textAlign: "center",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {loadErrorDetail(error, "Something went wrong.")}
             </Typography>
             <Box sx={{ pt: 1 }}>
               <LoadingButton
@@ -283,7 +304,6 @@ export default function MyEnvironmentsTab({
             setPageSize(n);
             setPage(0);
           }}
-          // Dev's table dims the rows already shown while a new filter loads.
           isLoading={loading || Boolean(isPlaceholderData)}
           pending={!settled}
           onOpen={onOpen}
@@ -295,7 +315,7 @@ export default function MyEnvironmentsTab({
         />
       )}
       <ConfirmDialog
-        open={confirmBulkDelete}
+        open={confirmBulkDelete && canEdit}
         onClose={() => {
           if (!bulkDeleting) setConfirmBulkDelete(false);
         }}

@@ -14,14 +14,23 @@ var ValidActions = map[string]bool{
 	"embedContent":          true,
 }
 
-// ExtractModelFromPath splits "model-name:action" into model and action.
-func ExtractModelFromPath(modelAction string) (model string, action string, err error) {
+// SplitModelAction splits "model-name:action" at its last colon: a model's
+// own name can hold one (openai/gpt-oss-20b:free). Without a colon it is all
+// model, with ok false.
+func SplitModelAction(modelAction string) (model, action string, ok bool) {
 	idx := strings.LastIndex(modelAction, ":")
 	if idx < 0 {
+		return modelAction, "", false
+	}
+	return modelAction[:idx], modelAction[idx+1:], true
+}
+
+// ExtractModelFromPath splits "model-name:action" into model and action.
+func ExtractModelFromPath(modelAction string) (model string, action string, err error) {
+	model, action, ok := SplitModelAction(modelAction)
+	if !ok {
 		return "", "", fmt.Errorf("malformed path: missing action separator")
 	}
-	model = modelAction[:idx]
-	action = modelAction[idx+1:]
 	if model == "" {
 		return "", "", fmt.Errorf("model name is empty")
 	}
@@ -90,27 +99,6 @@ func ExtractTextFromResponse(respBody []byte) string {
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-// ExtractUsageMetadata extracts token counts from a Google GenAI response.
-// completionTokens folds in thinking tokens (reported separately as
-// thoughtsTokenCount but billed as output), so thinking-on runs aren't
-// under-billed.
-func ExtractUsageMetadata(respBody []byte) (promptTokens, completionTokens, totalTokens, cachedTokens int) {
-	var m struct {
-		UsageMetadata struct {
-			PromptTokenCount     int `json:"promptTokenCount"`
-			CandidatesTokenCount int `json:"candidatesTokenCount"`
-			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
-			TotalTokenCount      int `json:"totalTokenCount"`
-			CachedTokenCount     int `json:"cachedContentTokenCount"`
-		} `json:"usageMetadata"`
-	}
-	if err := json.Unmarshal(respBody, &m); err != nil {
-		return 0, 0, 0, 0
-	}
-	completion := m.UsageMetadata.CandidatesTokenCount + m.UsageMetadata.ThoughtsTokenCount
-	return m.UsageMetadata.PromptTokenCount, completion, m.UsageMetadata.TotalTokenCount, m.UsageMetadata.CachedTokenCount
 }
 
 func extractTextFromPart(raw json.RawMessage) string {

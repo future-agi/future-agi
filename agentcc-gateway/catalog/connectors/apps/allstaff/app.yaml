@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: allstaff
+version: 1.0.0
+name: Allstaff
+description: Create, test and manage your company's AI employees, give them tasks and review their work.
+vendor:
+  name: Allstaff
+  domains:
+  - allstaff.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://allstaff.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://allstaff.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

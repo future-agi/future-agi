@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,6 +116,24 @@ fi_collector_writer_rows_inserted_total 4
 # HELP fi_collector_writer_rows_dead_lettered_total Span rows written to the dead-letter file since the process started.
 # TYPE fi_collector_writer_rows_dead_lettered_total counter
 fi_collector_writer_rows_dead_lettered_total 2
+# HELP fi_collector_writer_batches_inserted_total Number of ClickHouse span batches whose insert completed successfully since the process started.
+# TYPE fi_collector_writer_batches_inserted_total counter
+fi_collector_writer_batches_inserted_total 6
+# HELP fi_collector_writer_batches_retried_total Number of ClickHouse span batch retry attempts since the process started.
+# TYPE fi_collector_writer_batches_retried_total counter
+fi_collector_writer_batches_retried_total 2
+# HELP fi_collector_writer_batches_failed_total Number of ClickHouse span batches that ended without a confirmed insert since the process started.
+# TYPE fi_collector_writer_batches_failed_total counter
+fi_collector_writer_batches_failed_total 1
+# HELP fi_collector_writer_queue_depth Span rows accepted by the writer and waiting to begin a ClickHouse flush.
+# TYPE fi_collector_writer_queue_depth gauge
+fi_collector_writer_queue_depth 7
+# HELP fi_collector_writer_last_batch_flush_duration_seconds Duration in seconds of the most recent ClickHouse span batch flush.
+# TYPE fi_collector_writer_last_batch_flush_duration_seconds gauge
+fi_collector_writer_last_batch_flush_duration_seconds 1.25
+# HELP fi_collector_writer_ingest_lag_seconds Age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty.
+# TYPE fi_collector_writer_ingest_lag_seconds gauge
+fi_collector_writer_ingest_lag_seconds 2.5
 # HELP fi_collector_writer_curated_rows_dead_lettered_total Curated rows written to the curated dead-letter file since the process started.
 # TYPE fi_collector_writer_curated_rows_dead_lettered_total counter
 fi_collector_writer_curated_rows_dead_lettered_total 3
@@ -145,9 +164,12 @@ fi_collector_auth_grpc_refused_missing_credentials_total 33
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
-# HELP fi_collector_usage_events_failed_total Usage events whose Redis write failed since the process started.
+# HELP fi_collector_usage_events_failed_total Usage events lost after a failed Redis write since the process started.
 # TYPE fi_collector_usage_events_failed_total counter
 fi_collector_usage_events_failed_total 3
+# HELP fi_collector_usage_events_kept Usage events that Redis did not take, waiting to be sent again.
+# TYPE fi_collector_usage_events_kept gauge
+fi_collector_usage_events_kept 9
 # HELP fi_collector_usage_events_written_total Usage events written to Redis since the process started.
 # TYPE fi_collector_usage_events_written_total counter
 fi_collector_usage_events_written_total 12345678901
@@ -158,14 +180,15 @@ fi_collector_usage_queue_depth 7
 
 func TestMetricsGolden(t *testing.T) {
 	var buf bytes.Buffer
-	// Once no row is parked or in flight (no series reports those), accepted
-	// rows reconcile: 4 inserted + 2 dead-lettered + 9 lost = 15.
+	// Once no row is parked or in flight, accepted rows reconcile: 4 inserted
+	// + 2 dead-lettered + 9 lost = 15.
 	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
+		BatchesInserted: 6, BatchesRetried: 2, BatchesFailed: 1,
 		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
 	authStats := auth.AuthSnapshot{Enabled: true,
 		HTTP: auth.RefusalCounts{InvalidKey: 21, ExpiredKey: 22, MissingCredentials: 23},
 		GRPC: auth.RefusalCounts{InvalidKey: 31, ExpiredKey: 32, MissingCredentials: 33}}
-	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
+	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Kept: 9, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000), chwriter.WriterMetrics{QueueDepth: 7, LastBatchFlushDurationSeconds: 1.25, IngestLagSeconds: 2.5})
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
@@ -180,6 +203,12 @@ func TestMetricsGolden(t *testing.T) {
 		"fi_collector_writer_rows_accepted_total":                  {kind: "counter", value: 15},
 		"fi_collector_writer_rows_inserted_total":                  {kind: "counter", value: 4},
 		"fi_collector_writer_rows_dead_lettered_total":             {kind: "counter", value: 2},
+		"fi_collector_writer_batches_inserted_total":               {kind: "counter", value: 6},
+		"fi_collector_writer_batches_retried_total":                {kind: "counter", value: 2},
+		"fi_collector_writer_batches_failed_total":                 {kind: "counter", value: 1},
+		"fi_collector_writer_queue_depth":                          {kind: "gauge", value: 7},
+		"fi_collector_writer_last_batch_flush_duration_seconds":    {kind: "gauge", value: 1.25},
+		"fi_collector_writer_ingest_lag_seconds":                   {kind: "gauge", value: 2.5},
 		"fi_collector_writer_curated_rows_dead_lettered_total":     {kind: "counter", value: 3},
 		"fi_collector_writer_curated_rows_lost_total":              {kind: "counter", value: 1},
 		"fi_collector_auth_enabled":                                {kind: "gauge", value: 1},
@@ -191,6 +220,7 @@ func TestMetricsGolden(t *testing.T) {
 		"fi_collector_auth_grpc_refused_missing_credentials_total": {kind: "counter", value: 33},
 		"fi_collector_usage_events_dropped_total":                  {kind: "counter", value: 5},
 		"fi_collector_usage_events_failed_total":                   {kind: "counter", value: 3},
+		"fi_collector_usage_events_kept":                           {kind: "gauge", value: 9},
 		"fi_collector_usage_events_written_total":                  {kind: "counter", value: 12345678901},
 		"fi_collector_usage_queue_depth":                           {kind: "gauge", value: 7},
 	}
@@ -212,6 +242,78 @@ func TestMetricsHelpIsEscaped(t *testing.T) {
 	if got := metrics["fi_collector_test_total"].help; got != `line one\nback\\slash` {
 		t.Fatalf("escaped HELP = %q", got)
 	}
+}
+
+func TestMetricsReportWriterBatchAndRuntimeMetrics(t *testing.T) {
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer clickhouse.Close()
+	writer, err := chwriter.New(chwriter.Config{URL: clickhouse.URL, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	writer.CountAccepted(2)
+	if err := writer.Insert(t.Context(), []map[string]any{{"n": 1}, {"n": 2}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	metricsHandler(writer, nil, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	for name, want := range map[string]float64{
+		"fi_collector_writer_batches_inserted_total": 1,
+		"fi_collector_writer_batches_retried_total":  0,
+		"fi_collector_writer_batches_failed_total":   0,
+		"fi_collector_writer_queue_depth":            0,
+	} {
+		if got, ok := metrics[name]; !ok || got.value != want {
+			t.Errorf("%s = %+v, want %v", name, got, want)
+		}
+	}
+	if metrics["fi_collector_writer_last_batch_flush_duration_seconds"].value <= 0 {
+		t.Error("last batch flush duration did not increase")
+	}
+	if metrics["fi_collector_writer_ingest_lag_seconds"].value < 0 {
+		t.Error("ingest lag became negative")
+	}
+	if err := writer.Insert(t.Context(), []map[string]any{{"n": 3}}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	metricsHandler(writer, nil, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics2, _ := parseExposition(t, rec.Body.String())
+	if metrics2["fi_collector_writer_batches_inserted_total"].value < metrics["fi_collector_writer_batches_inserted_total"].value {
+		t.Fatal("batch counter decreased between scrapes")
+	}
+}
+
+func TestMetricsHandlerConcurrentWriterState(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	handler := metricsHandler(writer, nil, nil, nil)
+	var group sync.WaitGroup
+	group.Add(2)
+	go func() {
+		defer group.Done()
+		for i := 0; i < 1000; i++ {
+			writer.CountAccepted(1)
+		}
+	}()
+	go func() {
+		defer group.Done()
+		for i := 0; i < 1000; i++ {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("metrics status = %d, want 200", rec.Code)
+			}
+		}
+	}()
+	group.Wait()
 }
 
 // A disabled emitter is a NoopUsageEmitter, which main passes on as a nil
@@ -238,7 +340,10 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_quota_checks_failed_open_total", "fi_collector_session_id_non_scalar_total",
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
-		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
+		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_batches_inserted_total",
+		"fi_collector_writer_batches_retried_total", "fi_collector_writer_batches_failed_total",
+		"fi_collector_writer_queue_depth", "fi_collector_writer_last_batch_flush_duration_seconds",
+		"fi_collector_writer_ingest_lag_seconds", "fi_collector_writer_curated_rows_dead_lettered_total",
 		"fi_collector_writer_curated_rows_lost_total", "fi_collector_auth_enabled",
 		"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
 		"fi_collector_auth_http_refused_missing_credentials_total",
@@ -252,7 +357,10 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total", "fi_collector_busy_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
-	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
+	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
+		"fi_collector_writer_batches_inserted_total", "fi_collector_writer_batches_retried_total",
+		"fi_collector_writer_batches_failed_total", "fi_collector_writer_queue_depth",
+		"fi_collector_writer_last_batch_flush_duration_seconds", "fi_collector_writer_ingest_lag_seconds"} {
 		if metrics[name].value != 0 {
 			t.Fatalf("%s = %v, want 0 for an idle writer", name, metrics[name].value)
 		}
@@ -345,7 +453,7 @@ func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
 			t.Fatal("a refused insert succeeded")
 		}
 	}
-	handler := adminHandler(writer, nil, nil, usageStub{Queued: 1, Written: 2, Failed: 3, Dropped: 4})
+	handler := adminHandler(writer, nil, nil, usageStub{Queued: 1, Kept: 5, Written: 2, Failed: 3, Dropped: 4})
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -368,6 +476,7 @@ func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
 		"fi_collector_usage_events_enabled":       1,
 		"fi_collector_usage_events_dropped_total": 4,
 		"fi_collector_usage_events_failed_total":  3,
+		"fi_collector_usage_events_kept":          5,
 		"fi_collector_usage_events_written_total": 2,
 		"fi_collector_usage_queue_depth":          1,
 		"fi_collector_start_time_seconds":         float64(processStart.Unix()),

@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -74,6 +75,8 @@ import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { saveCsv } from "../topicsCsv";
+import { setTopicsExploreOverride } from "../../topicsExploreFlag";
+import { setTopicsLiveOverride } from "../../topicsLiveFlag";
 import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
 import { trendValues } from "../topicTrendModel";
@@ -157,6 +160,8 @@ const withRun = (latest) =>
   });
 
 beforeEach(() => {
+  setTopicsExploreOverride(false);
+  setTopicsLiveOverride(false);
   state.byLens = {};
   state.lenses = [];
   state.sources = {};
@@ -177,6 +182,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  setTopicsExploreOverride(null);
+  setTopicsLiveOverride(null);
   window.sessionStorage.clear();
 });
 
@@ -1541,7 +1549,7 @@ describe("TopicsOverview row menu", () => {
     expect(screen.queryByText(/^Topic short/)).toBeNull();
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Open topic", "Explain in Reports", "Check every session"]);
+    ).toEqual(["Open topic", "Explain in Insights", "Check every session"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open topic" }));
     expect(screen.getByText(`Topic short/${TOPIC_ID}`)).toBeInTheDocument();
   });
@@ -1550,7 +1558,7 @@ describe("TopicsOverview row menu", () => {
     renderWithMenu();
     openMenu();
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+      screen.getByRole("menuitem", { name: "Explain in Insights" }),
     );
     await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/reports`));
     expect(collectRunUnits).toHaveBeenCalledWith(
@@ -1625,7 +1633,7 @@ describe("TopicsOverview row menu", () => {
     renderWithMenu();
     openMenu();
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+      screen.getByRole("menuitem", { name: "Explain in Insights" }),
     );
     const alert = await screen.findByRole("alert");
     expect(screen.queryByTestId("landed")).toBeNull();

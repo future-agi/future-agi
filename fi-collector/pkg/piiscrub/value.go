@@ -20,6 +20,11 @@ const valueMaxDepth = 200
 // pdata has no key rename; rebuilding a map takes one linear search per Put.
 const valueMaxRenamedMapKeys = 4096
 
+// valueMaxJSONLayers bounds the JSON encodings one string is decoded through,
+// counting a final array or object, as JSON_STRING_MAX_DEPTH does in the
+// backend scrubber. Text that still opens like JSON past it is refused.
+const valueMaxJSONLayers = 4
+
 var (
 	errValueNilCache    = errors.New("piiscrub: nil scan cache")
 	errValueTooDeep     = errors.New("piiscrub: value nested too deeply to scan")
@@ -183,10 +188,10 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 
 // leaf counts a text leaf as openString handles it: nothing for invalid
 // UTF-8, which is masked unscanned; the header of a media data URI as plain
-// text; a possible JSON array or object in full, once per project, even over
-// ScanTextMaxRunes; otherwise the text as plain text. A JSON document is an
-// overcount: the walk scans only its keys and leaves, and masks a refused
-// document without a scan.
+// text; a possible JSON array, object or string in full, once per project,
+// even over ScanTextMaxRunes; otherwise the text as plain text. JSON is an
+// overcount: the walk scans only its keys and decoded leaves, and masks a
+// refused document without a scan.
 func (d *ProjectDemand) leaf(text string, mode scanMode) int {
 	if !utf8.ValidString(text) {
 		return 0
@@ -194,8 +199,7 @@ func (d *ProjectDemand) leaf(text string, mode scanMode) int {
 	if header, _, ok := valueSplitMediaDataURI(text); ok {
 		return d.plain(header, mode)
 	}
-	// pyLoads skips the same four whitespace characters.
-	if body := strings.TrimLeft(text, " \t\n\r"); body != "" && (body[0] == '{' || body[0] == '[') {
+	if valueOpensJSON(strings.TrimSpace(text)) {
 		if !d.first(&d.docs[mode], text) {
 			return 0
 		}
@@ -570,41 +574,95 @@ func valueRenameKeys(keys, scanned []string, lexical bool) []string {
 	return names
 }
 
-// openString either yields a container to visit or the finished text. A
-// refused document can't safely be scanned as raw text: its leaves may use
-// JSON escapes. Scalars and syntactically invalid JSON are plain text.
-func (w *valueWalk) openString(text string, depth int) (doc *pyValue, repeated bool, out string, err error) {
+// valueOpensJSON reports whether trimmed text starts like a JSON array, object
+// or string, the values that can hold escaped text.
+func valueOpensJSON(body string) bool {
+	return body != "" && (body[0] == '{' || body[0] == '[' || body[0] == '"')
+}
+
+// valueDumps encodes v through the given number of JSON encodings, at least
+// one: the first writes v and each further one quotes the text before it.
+func valueDumps(v pyValue, layers int) string {
+	out := pyDumps(v)
+	for ; layers > 1; layers-- {
+		out = pyDumps(pyValue{kind: pyStr, s: out})
+	}
+	return out
+}
+
+// openString either yields a container to visit, with the number of JSON
+// encodings around it (its own included), or the finished text. A JSON string
+// is decoded first, up to valueMaxJSONLayers encodings: an escape such as \n
+// puts a letter directly before the next word and hides its boundary. Text
+// that decodes to clean text is returned as it came. A refused document can't
+// safely be scanned as raw text: its leaves may use JSON escapes. Other
+// scalars and syntactically invalid JSON are plain text.
+//
+// Surrounding white space is trimmed as the span converters trim it before
+// they decode, which is more than JSON allows.
+func (w *valueWalk) openString(text string, depth int) (doc *pyValue, layers int, repeated bool, out string, err error) {
 	if !utf8.ValidString(text) {
 		w.masked++
-		return nil, false, UnscannableValue, nil
+		return nil, 0, false, UnscannableValue, nil
 	}
-	if header, payload, ok := valueSplitMediaDataURI(text); ok {
-		scanned, err := w.scan(header)
-		if err != nil || scanned == UnscannableValue {
-			return nil, false, scanned, err
+	inner := text
+	for {
+		body := strings.TrimSpace(inner)
+		if layers > 0 && !valueOpensJSON(body) {
+			break
 		}
-		if scanned == header {
-			return nil, false, text, nil
+		if layers == valueMaxJSONLayers {
+			w.masked++
+			return nil, 0, false, UnscannableValue, nil
 		}
-		return nil, false, scanned + "," + payload, nil
+		v, repeated, err := pyLoads(body, valueMaxDepth-depth)
+		if errors.Is(err, errPyRefused) {
+			w.masked++
+			return nil, 0, false, UnscannableValue, nil
+		}
+		if err != nil || (v.kind != pyStr && v.kind != pyList && v.kind != pyObject) {
+			break
+		}
+		layers++
+		if v.kind != pyStr {
+			return &v, layers, repeated, "", nil
+		}
+		inner = v.s
 	}
-	v, repeated, err := pyLoads(text, valueMaxDepth-depth)
+	out, err = w.scanLeaf(inner)
 	switch {
-	case err == nil && (v.kind == pyList || v.kind == pyObject):
-		return &v, repeated, "", nil
-	case errors.Is(err, errPyRefused):
-		w.masked++
-		return nil, false, UnscannableValue, nil
+	case err != nil:
+		return nil, 0, false, "", err
+	case out == inner:
+		return nil, 0, false, text, nil
+	case layers > 0:
+		out = valueDumps(pyValue{kind: pyStr, s: out}, layers)
 	}
-	out, err = w.scan(text)
-	return nil, false, out, err
+	return nil, 0, false, out, nil
+}
+
+// scanLeaf scans text that is not JSON: only the header of a media data URI,
+// otherwise the whole text.
+func (w *valueWalk) scanLeaf(text string) (string, error) {
+	header, payload, ok := valueSplitMediaDataURI(text)
+	if !ok {
+		return w.scan(text)
+	}
+	scanned, err := w.scan(header)
+	if err != nil || scanned == UnscannableValue {
+		return scanned, err
+	}
+	if scanned == header {
+		return text, nil
+	}
+	return scanned + "," + payload, nil
 }
 
 // Visit parsed containers and strings containing further documents on one
 // explicit stack. A string frame remembers the revision at which its JSON
 // was opened, so only changed documents are encoded on the way back out.
 func (w *valueWalk) scrubString(text string, depth int) (string, error) {
-	root, repeated, out, err := w.openString(text, depth)
+	root, rootLayers, repeated, out, err := w.openString(text, depth)
 	if root == nil || err != nil {
 		return out, err
 	}
@@ -613,6 +671,7 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 		depth    int
 		next     int
 		doc      *pyValue // embedded JSON awaiting its final encoding
+		layers   int      // JSON encodings around doc
 		revision int
 	}
 	changes := 0
@@ -625,16 +684,16 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 		case pyStr:
 			if f.doc != nil {
 				if changes != f.revision {
-					v.s = pyDumps(*f.doc)
+					v.s = valueDumps(*f.doc, f.layers)
 				}
 				break
 			}
-			doc, duplicates, scanned, err := w.openString(v.s, f.depth)
+			doc, layers, duplicates, scanned, err := w.openString(v.s, f.depth)
 			if err != nil {
 				return "", err
 			}
 			if doc != nil {
-				f.doc, f.revision = doc, changes
+				f.doc, f.layers, f.revision = doc, layers, changes
 				if duplicates {
 					changes++
 				}
@@ -695,7 +754,7 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 	if changes == 0 && !repeated {
 		return text, nil
 	}
-	return pyDumps(*root), nil
+	return valueDumps(*root, rootLayers), nil
 }
 
 // Structured IDs also accept integral doubles, with the same length and

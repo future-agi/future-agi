@@ -37,7 +37,8 @@ export const sourceCapabilitiesKey = (envId) => [
 export const useEnvironmentSources = (envId) =>
   useQuery({
     queryKey: sourceSummaryKey(envId),
-    queryFn: async () => (await axios.get(sourcesPath(envId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(sourcesPath(envId), { signal })).data,
     enabled: Boolean(envId),
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -46,7 +47,8 @@ export const useEnvironmentSources = (envId) =>
 export const useSourceCapabilities = (envId) =>
   useQuery({
     queryKey: sourceCapabilitiesKey(envId),
-    queryFn: async () => (await axios.get(capabilitiesPath(envId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(capabilitiesPath(envId), { signal })).data,
     enabled: Boolean(envId),
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -78,7 +80,7 @@ export function useActiveEnvironmentSourceReview(envId) {
 export function useEnvironmentSourceReview(reviewId) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(reviewId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW &&
@@ -90,12 +92,13 @@ export function useEnvironmentSourceReview(reviewId) {
 
   return useQuery({
     queryKey: sourceReviewKey(reviewId),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(
           apiPath("/simulate/api/harness-source-reviews/{id}/", {
             id: reviewId,
           }),
+          { signal },
         )
       ).data,
     enabled: isEnabled,
@@ -103,12 +106,17 @@ export function useEnvironmentSourceReview(reviewId) {
     refetchOnMount: (query) => (query.state.status === "error" ? false : "always"),
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active: ["reading", "accepting"].includes(query.state.data?.state),
+    refetchInterval: (query) => {
+      const active = ["reading", "accepting"].includes(query.state.data?.state);
+      // With the socket up too: the server gives back a review whose worker was
+      // lost only when it is read.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(query, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
         signature: `${query.state.data?.state ?? ""}|${query.state.data?.updated_at ?? ""}`,
-      }),
+      });
+    },
   });
 }
 
@@ -131,7 +139,7 @@ export function useEnvironmentSourceGeneration(reviewId, initial) {
 
   return useQuery({
     queryKey,
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(
           apiPath(
@@ -140,6 +148,7 @@ export function useEnvironmentSourceGeneration(reviewId, initial) {
               id: reviewId,
             },
           ),
+          { signal },
         )
       ).data,
     enabled: isEnabled,

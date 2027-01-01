@@ -85,7 +85,8 @@ CAUSES = {
 MESSAGE = "Metrics schema not installed"
 COMMAND = "python -m tracer.services.derived_metrics.schema_install --apply"
 HINT = (
-    f"Run `{COMMAND}` in the backend image (Standalone: `docker compose exec app "
+    f"Run `{COMMAND}` in the backend image (Standalone: `docker compose exec "
+    f"--user 10001 app "
     f"{COMMAND}`; Distributed: `docker compose run --rm metrics-schema-bootstrap "
     "--apply`), or set METRICS_ENABLED=0."
 )

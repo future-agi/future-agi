@@ -11,8 +11,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// DefaultFailoverStatusCodes are HTTP status codes that trigger failover.
-var DefaultFailoverStatusCodes = []int{429, 500, 502, 503, 504}
+// DefaultFailoverStatusCodes are HTTP status codes that trigger failover. The
+// 401 to 404 are a provider that refuses the key, credit, access or model
+// (MatchesFailoverStatus): another provider or model can still answer. A 403 for
+// content moderation is about the input, so this list does not cover it
+// (isModerationRefusal): that takes a list that somebody wrote.
+var DefaultFailoverStatusCodes = []int{401, 402, 403, 404, 429, 500, 502, 503, 504}
 
 // Failover handles automatic provider failover on errors.
 type Failover struct {
@@ -20,7 +24,6 @@ type Failover struct {
 	router            *Router
 	retryer           *Retryer
 	cbReg             *CircuitBreakerRegistry
-	codes             map[int]bool
 	useCircuitBreaker func(string) bool
 	// orgBreakers holds BYOK breakers keyed by (org, provider). breakerScope is
 	// the org a request-scoped copy records into; empty means no org breaker.
@@ -109,6 +112,7 @@ var ErrHopSkipped = errors.New("routing: fallback hop skipped")
 type hopSkipped struct {
 	reason string
 	prev   error
+	free   bool // PassOver: it takes none of the run's attempts
 }
 
 func (e *hopSkipped) Error() string {
@@ -122,7 +126,7 @@ func (e *hopSkipped) Is(target error) bool { return target == ErrHopSkipped }
 func (e *hopSkipped) Unwrap() error        { return e.prev }
 
 // SkipHop is the error of a fallback hop refused for reason
-// (models.ReasonPolicy or models.ReasonSkippedInsufficientCredits) after
+// (models.ReasonPolicy, for one) after
 // prev, the previous attempt's error. A skip after a skip keeps the original
 // provider error.
 func SkipHop(prev error, reason string) error {
@@ -130,6 +134,23 @@ func SkipHop(prev error, reason string) error {
 		prev = before
 	}
 	return &hopSkipped{reason: reason, prev: prev}
+}
+
+// PassOver is the error of a target that is not asked after prev because it lacks a tool
+// of the request (refusal, LacksTool). It says nothing about the request and takes none of
+// the attempts. When it is the first target, the refusal stands until another one answers.
+func PassOver(prev, refusal error) error {
+	if prev == nil {
+		return refusal
+	}
+	skipped := SkipHop(prev, models.ReasonPolicy).(*hopSkipped)
+	skipped.free = true
+	return skipped
+}
+
+func isFree(err error) bool {
+	var s *hopSkipped
+	return errors.As(err, &s) && s.free || !IsHopSkipped(err) && LacksTool(err)
 }
 
 // SkippedHop reports whether err is a refused hop and, if so, why and the
@@ -145,18 +166,28 @@ func SkippedHop(err error) (reason string, prev error, ok bool) {
 // IsHopSkipped reports whether err is a refused hop.
 func IsHopSkipped(err error) bool { return errors.Is(err, ErrHopSkipped) }
 
-// NewFailover creates a failover handler with optional retry and circuit breaker.
-func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cbReg *CircuitBreakerRegistry) *Failover {
-	if len(cfg.OnStatusCodes) == 0 {
-		cfg.OnStatusCodes = DefaultFailoverStatusCodes
+// BudgetHopError resolves a skipped-hop error to rc.BudgetHopRefusal when a
+// failover run dispatched no target because no target had budget room.
+func BudgetHopError(rc *models.RequestContext, err error) error {
+	if rc == nil || rc.BudgetHopRefusal == nil {
+		return err
 	}
+	reason, prev, skipped := SkippedHop(err)
+	if !skipped || prev != nil {
+		return err
+	}
+	switch reason {
+	case models.ReasonSkippedBudget, models.ReasonSkippedInsufficientCredits, models.ReasonPolicy:
+		return rc.BudgetHopRefusal
+	}
+	return err
+}
+
+// NewFailover creates a failover handler with optional retry and circuit breaker.
+// With no cfg.OnStatusCodes, the default list applies (DefaultFailoverStatusCodes).
+func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cbReg *CircuitBreakerRegistry) *Failover {
 	if cfg.MaxAttempts <= 0 {
 		cfg.MaxAttempts = 3
-	}
-
-	codes := make(map[int]bool, len(cfg.OnStatusCodes))
-	for _, c := range cfg.OnStatusCodes {
-		codes[c] = true
 	}
 
 	f := &Failover{
@@ -164,7 +195,6 @@ func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cb
 		router:  router,
 		retryer: retryer,
 		cbReg:   cbReg,
-		codes:   codes,
 	}
 	if cbReg.IsEnabled() {
 		f.orgBreakers = cbReg.orgBreakers
@@ -274,15 +304,21 @@ func (f *Failover) IsEnabled() bool {
 }
 
 // ShouldFailover returns true if the error should trigger a failover
-// attempt: its status or its provider's own status is in the failover list,
-// or it is a provider timeout and on_timeout is set.
+// attempt: the failover list names its status (MatchesFailoverStatus), it is a
+// provider timeout and on_timeout is set, or the provider has no such tool (LacksTool).
 func (f *Failover) ShouldFailover(err error) bool {
+	if LacksTool(err) {
+		return true
+	}
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
 
-	var apiErr *models.APIError
-	if errors.As(err, &apiErr) && matchesStatus(f.codes, apiErr) {
+	codes := f.cfg.OnStatusCodes
+	if len(codes) == 0 && !isModerationRefusal(err) {
+		codes = DefaultFailoverStatusCodes
+	}
+	if MatchesFailoverStatus(codes, err) {
 		return true
 	}
 	return f.cfg.OnTimeout && isProviderTimeout(err)
@@ -443,9 +479,16 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		}
 
 		attempt++
-		callErr := f.callTarget(ctx, res, kind, prevErr, target, targetModel, call)
+		targetCtx := ctx
+		if after := moveOn(ctx); after != nil && attempt < f.cfg.MaxAttempts && f.hasAnother(model, target.ProviderID, excluded) {
+			targetCtx = WithMoveOn(ctx, func(err error) bool { return f.ShouldFailover(err) || after(err) })
+		}
+		callErr := f.callTarget(targetCtx, res, kind, prevErr, target, targetModel, call)
 		excluded[target.ProviderID] = true
 
+		if isFree(callErr) {
+			attempt--
+		}
 		if _, before, skipped := SkippedHop(callErr); skipped {
 			recLease.Abandon()
 			extraModelLease.Abandon()
@@ -504,6 +547,17 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 	return nil, nil, lastErr
 }
 
+// hasAnother reports whether the router could pick a target for model after
+// providerID: one that is healthy and not excluded.
+func (f *Failover) hasAnother(model, providerID string, excluded map[string]bool) bool {
+	for _, id := range f.router.PickableTargets(model, false, f.independentHealth) {
+		if id != providerID && !excluded[id] {
+			return true
+		}
+	}
+	return false
+}
+
 // callTarget calls one target, through the retryer when it is enabled, and
 // records each try: the first as kind, every later one as a retry. prevErr
 // is the error before the first try. It returns the last try's error.
@@ -517,9 +571,12 @@ func (f *Failover) callTarget(ctx context.Context, res *FailoverResult, kind mod
 	}
 
 	var started time.Time
+	tries := 0
 	try := func() error {
 		started = time.Now()
-		return call(attemptCtx, target.ProviderID, target.ModelOverride)
+		tryCtx := f.retryer.TryContext(attemptCtx, tries)
+		tries++
+		return call(tryCtx, target.ProviderID, target.ModelOverride)
 	}
 	onTry := func(n int, err error) {
 		k := kind

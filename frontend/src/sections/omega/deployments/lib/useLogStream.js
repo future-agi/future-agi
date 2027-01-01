@@ -22,7 +22,8 @@ import { isTransient } from "../api/queries";
  *
  * An open that fails transiently (the assertion refused with 401, or the
  * gateway unavailable) is tried again a few times with a growing pause before
- * the failure is shown; any other refusal is shown at once.
+ * the failure is shown; any other refusal is shown at once. One that stopped
+ * because Omega wanted a confirmation goes on once the person has confirmed.
  */
 const MAX_LINES = 5000;
 const RUNTIME_TAIL = 200;
@@ -47,7 +48,7 @@ export const LOG_STATE = Object.freeze({
 
 export function useLogStream(
   id,
-  { source = "build", revision, enabled = true } = {},
+  { source = "build", revision, replica, enabled = true } = {},
 ) {
   const api = useDeploymentsApi();
   const [lines, setLines] = useState([]);
@@ -91,6 +92,7 @@ export function useLogStream(
         current = api.logs(id, {
           source,
           revision,
+          replica,
           tail: source === "runtime" ? (first ? RUNTIME_TAIL : 0) : undefined,
           lastEventId:
             source === "build" && lastSeq !== null ? String(lastSeq) : null,
@@ -200,7 +202,7 @@ export function useLogStream(
       stopped = true;
       current?.close();
     };
-  }, [api, id, source, revision, enabled, attempt]);
+  }, [api, id, source, revision, replica, enabled, attempt]);
 
   const restart = useCallback(() => setAttempt((n) => n + 1), []);
 

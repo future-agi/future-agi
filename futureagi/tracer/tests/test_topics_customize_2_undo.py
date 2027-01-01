@@ -16,6 +16,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from tracer.models.topics import Topic, TopicEdit, TopicStatus, TopicTaxonomyVersion
+from tracer.services.topics import alerts
 from tracer.tests._topics import live, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -106,6 +107,41 @@ def test_undoing_a_rename_restores_the_name(auth_client, observe_project):
     recorded = TopicEdit.objects.get(op="undo")
     assert recorded.payload["edit_id"] == change["edit_id"]
     assert recorded.payload["op"] == "rename"
+
+
+def test_a_renamed_topics_alerts_carry_its_name(auth_client, observe_project):
+    """In Alerts and in its mails; one a person named keeps that name."""
+    refunds = topic(observe_project, "Refunds")
+
+    def alert(kind, **more):
+        return alerts.save_alert(
+            observe_project,
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            user=None,
+            topic=refunds,
+            lens="want",
+            kind=kind,
+            measure="resolution_rate",
+            threshold=0.9,
+            emails=["owner@example.com"],
+            **more,
+        )
+
+    above, own = alert("measure_above"), alert("measure_below", name="Page Sam")
+
+    def names():
+        above.refresh_from_db()
+        own.refresh_from_db()
+        return above.name, own.name
+
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="Returns"
+    )
+    assert names() == ("Topic · Returns · resolution rate back above 90%", "Page Sam")
+
+    undone(auth_client, observe_project, change)
+    assert names() == ("Topic · Refunds · resolution rate back above 90%", "Page Sam")
 
 
 def test_an_undo_that_keeps_the_version_drops_the_kept_split_suggestion(
@@ -312,9 +348,10 @@ def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, re
     assert set(resorts.calls[-1]["topic_ids"]) == set(change["topic_ids"])
 
 
-def test_undoing_a_move_puts_the_session_back_by_hand(
+def test_undoing_a_move_that_noted_the_topic_alone_puts_the_session_back_by_hand(
     auth_client, observe_project, facts
 ):
+    """A move saved before its sessions' whole place was noted with it."""
     orders = topic(observe_project, "Orders")
     refunds = topic(observe_project, "Refunds")
     facts.add_fact("s1", orders.id)
@@ -325,8 +362,16 @@ def test_undoing_a_move_puts_the_session_back_by_hand(
         session_id="s1",
         into=str(refunds.id),
     )
+    move = TopicEdit.objects.get(id=change["edit_id"])
+    old = TopicEdit.objects.create(
+        project=observe_project,
+        lens=move.lens,
+        op=move.op,
+        payload={k: v for k, v in move.payload.items() if k != "took"},
+        actor=move.actor,
+    )
 
-    body = undone(auth_client, observe_project, change)
+    body = undone(auth_client, observe_project, {"edit_id": str(old.id)})
 
     assert facts.assigned[-1] == ("s1", str(orders.id), "human", 0)
     # Moving sessions, and undoing it, keep the lens's version.

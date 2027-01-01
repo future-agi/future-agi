@@ -8,6 +8,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import UploadDropZone from "../UploadDropZone";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mockUpload = vi.fn();
 const mockStartScan = vi.fn();
@@ -47,6 +48,11 @@ describe("UploadDropZone", () => {
   beforeEach(() => {
     mockScan.mockReturnValue({ data: undefined, isError: false });
     auth.role = "Member";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockUpload.mockReset();
     mockStartScan.mockReset();
     mockStopScan.mockReset();
@@ -141,13 +147,26 @@ describe("UploadDropZone", () => {
     expect(onScanned).not.toHaveBeenCalled();
   });
 
-  it("won't let a viewer upload", () => {
+  it("won't let a viewer upload", async () => {
     auth.role = "Viewer";
-    render(<UploadDropZone onScanned={vi.fn()} />);
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    const { container } = render(<UploadDropZone onScanned={vi.fn()} />);
 
+    const browseButton = screen.getByRole("button", { name: "Browse folder" });
+    const zipButton = screen.getByRole("button", { name: "Choose a ZIP" });
+    expect(browseButton).toBeDisabled();
+    expect(zipButton).toBeDisabled();
+    expect(folderInput(container)).toBeNull();
+    fireEvent.mouseOver(browseButton.parentElement);
     expect(
-      screen.getByRole("button", { name: "Browse folder" }),
-    ).toBeDisabled();
+      await screen.findByText(
+        "You don't have permission to upload or connect agents.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("disables folder and ZIP upload controls and shows the reason when unavailableNote is set", () => {
@@ -439,5 +458,76 @@ describe("UploadDropZone", () => {
       screen.getByText("Choose a folder or drag & drop it here"),
     ).toBeInTheDocument();
     expect(onScanned).not.toHaveBeenCalled();
+  });
+
+  it("hands off backend uploaded.name alongside the original ZIP filename", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-zip-3",
+      name: "support-desk",
+      file_count: 3,
+      total_bytes: 512,
+    });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip-3" }),
+    );
+    const onScanned = vi.fn();
+    const { container } = render(<UploadDropZone onScanned={onScanned} />);
+    const zipInput = container.querySelector(
+      'input[type="file"][accept*=".zip"]',
+    );
+
+    fireEvent.change(zipInput, {
+      target: {
+        files: [
+          new File(["PK"], "support-desk.zip", { type: "application/zip" }),
+        ],
+      },
+    });
+
+    await waitFor(() => expect(onScanned).toHaveBeenCalled());
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: {
+        kind: "zip",
+        name: "support-desk.zip",
+        uploadedName: "support-desk",
+        files: 3,
+        bytes: 512,
+        sourceId: "src-zip-3",
+      },
+      scanId: "scan-zip-3",
+      kind: "zip",
+    });
+  });
+
+  it("hands off a plain folder literally named release.zip without stripping", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-rel",
+      name: "release.zip",
+      file_count: 1,
+      total_bytes: 1,
+    });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-rel" }),
+    );
+    const onScanned = vi.fn();
+    const { container } = render(<UploadDropZone onScanned={onScanned} />);
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("release.zip/main.py")] },
+    });
+
+    await waitFor(() => expect(onScanned).toHaveBeenCalled());
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: {
+        kind: "folder",
+        name: "release.zip",
+        uploadedName: "release.zip",
+        files: 1,
+        bytes: 1,
+        sourceId: "src-rel",
+      },
+      scanId: "scan-rel",
+      kind: "folder",
+    });
   });
 });

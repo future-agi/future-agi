@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: productindex
+version: 1.0.0
+name: ProductIndex
+description: 'Product research for AI agents: review-synthesized verdicts, specs, prices and seller quotes.'
+vendor:
+  name: ProductIndex
+  domains:
+  - productindex.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://productindex.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://productindex.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

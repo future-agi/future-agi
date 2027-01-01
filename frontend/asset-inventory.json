@@ -805,6 +805,7 @@
     "solar:smile-circle-linear",
     "solar:smile-circle-outline",
     "solar:sort-from-top-to-bottom-linear",
+    "solar:sort-horizontal-linear",
     "solar:sort-vertical-linear",
     "solar:soundwave-linear",
     "solar:speedometer-max-linear",
@@ -4827,11 +4828,6 @@
       "icon": "solar:close-linear",
       "file": "src/components/traceDetailDrawer/ConfirmAnnotationDelete.jsx",
       "line": 29
-    },
-    {
-      "icon": "solar:danger-triangle-linear",
-      "file": "src/components/traceDetailDrawer/ContentUnavailableChip.jsx",
-      "line": 33
     },
     {
       "icon": "solar:like-linear",

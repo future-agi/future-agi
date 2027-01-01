@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -50,7 +51,7 @@ func (src Source) Kind() string {
 		return src.CatalogSource
 	case src.Type == SourceOpenRouter:
 		return SourceOpenRouter
-	case src.Type == SourceVercel:
+	case config.IsVercel(src.Type):
 		return SourceVercel
 	default:
 		return SourceOpenAICompatible
@@ -221,6 +222,9 @@ type Refresher struct {
 	// time (or will not), so the first crawl picks from the live lists.
 	listed     chan struct{}
 	listedOnce sync.Once
+	// refreshMu runs one RefreshModels at a time. A list fetched before
+	// another refresh stored its own must not replace that newer list.
+	refreshMu sync.Mutex
 }
 
 // NewRefresher returns a refresher of sources into store, registered with
@@ -266,8 +270,10 @@ func (r *Refresher) Run(interval time.Duration) {
 // RefreshModels fetches the providers' model lists (and, for an OpenRouter
 // source, its ZDR list) once, and re-reads each static source. A provider
 // whose fetch or read fails keeps its previous snapshot. onUpdate runs once
-// if any version changed.
+// if any version changed. A refresh waits for the one before it to end.
 func (r *Refresher) RefreshModels(providerIDs ...string) {
+	r.refreshMu.Lock()
+	defer r.refreshMu.Unlock()
 	changed := false
 	for _, id := range providerIDs {
 		src, ok := r.sources[id]
@@ -289,17 +295,47 @@ func (r *Refresher) RefreshModels(providerIDs ...string) {
 				slog.Warn("catalog: zdr list unreadable, keeping the previous one", "provider", id, "error", err)
 			}
 		}
+		prevSold := managedBillableCount(r.store.Load(), id)
 		now := r.store.now()
 		if r.store.update(id, OriginLive, func(prev *Snapshot) *Snapshot {
 			return liveSnapshot(src, prev, models, zdr, now)
 		}) {
 			changed = true
 		}
-		slog.Info("catalog: refreshed", "provider", id, "models", len(models), "snapshot_id", r.store.Load().ID())
+		after := r.store.Load()
+		nextSold := managedBillableCount(after, id)
+		if prevSold > 0 && (prevSold-nextSold)*10 > prevSold {
+			slog.Error("catalog: refresh lowered billable models by more than 10%",
+				"provider", id,
+				"previous_billable", prevSold,
+				"current_billable", nextSold,
+				"drop_percent", (prevSold-nextSold)*100/prevSold,
+				"snapshot_id", after.ID())
+		}
+		slog.Info("catalog: refreshed", "provider", id, "models", len(models), "snapshot_id", after.ID())
 	}
 	if changed && r.onUpdate != nil {
 		r.onUpdate()
 	}
+}
+
+// managedBillableCount returns how many models in providerID's snapshot are
+// billable on managed credits.
+func managedBillableCount(c *Catalog, providerID string) int {
+	if c == nil {
+		return 0
+	}
+	snap := c.byProvider[providerID]
+	if snap == nil {
+		return 0
+	}
+	n := 0
+	for _, m := range snap.Models {
+		if m.ManagedBillable(snap.CatalogSource) {
+			n++
+		}
+	}
+	return n
 }
 
 // reload re-reads a static source as of now, reporting whether the catalog
@@ -331,9 +367,57 @@ func liveSnapshot(src Source, prev *Snapshot, models map[string]*Model, zdr map[
 	for id, m := range models {
 		if pm, ok := prev.Models[id]; ok && len(m.Endpoints) == 0 {
 			m.Endpoints, m.EndpointsFetchedAt, m.EndpointsOrigin = pm.Endpoints, pm.EndpointsFetchedAt, pm.EndpointsOrigin
+			if m.EndpointsOrigin == OriginBundled {
+				m.Endpoints = withModelSteps(m)
+			}
 		}
 	}
 	return next
+}
+
+// withModelSteps is m's bundled endpoints with what the bundled file lacks and
+// m's live listing has: the unknown-price mark, the price steps and the lines
+// beyond text. Most models keep these endpoints for good. The listing's prices
+// are those of its own endpoint, so an endpoint with another base price takes
+// them for the hold only and is charged at its own price.
+func withModelSteps(m *Model) []Endpoint {
+	eps := slices.Clone(m.Endpoints)
+	bundled := map[string][]Endpoint{} // two endpoints can have one ID: they keep their order
+	if all, err := BundledEndpoints(); err == nil {
+		for _, e := range all.ByModel[m.ID] {
+			bundled[e.ID] = append(bundled[e.ID], e)
+		}
+	}
+	for i := range eps {
+		e := &eps[i]
+		if b := bundled[e.ID]; len(b) > 0 { // not what an earlier refresh made of it
+			e.Prices, e.PriceTiers = b[0].Prices, b[0].PriceTiers
+			bundled[e.ID] = b[1:]
+		}
+		e.Prices.UnknownPrice = e.Prices.UnknownPrice || m.Prices.UnknownPrice
+		same := e.Prices.Prompt == m.Prices.Prompt && e.Prices.Completion == m.Prices.Completion
+		if len(e.PriceTiers) == 0 {
+			e.PriceTiers = slices.Clone(m.PriceTiers)
+			for t := range e.PriceTiers {
+				e.PriceTiers[t].UnknownCondition = e.PriceTiers[t].UnknownCondition || !same
+			}
+		}
+		full := e.Prices
+		for line, from := range map[*float64]float64{
+			&full.CacheWrite1h: m.Prices.CacheWrite1h, &full.Audio: m.Prices.Audio, &full.AudioCache: m.Prices.AudioCache,
+			&full.ImageToken: m.Prices.ImageToken, &full.ImageOutput: m.Prices.ImageOutput, &full.AudioOutput: m.Prices.AudioOutput} {
+			if *line == 0 {
+				*line = from
+			}
+		}
+		if same {
+			e.Prices = full
+		} else if full.ImageOutput != e.Prices.ImageOutput || full.AudioOutput != e.Prices.AudioOutput {
+			// The only two of these lines that a hold reads.
+			e.PriceTiers = append(slices.Clone(e.PriceTiers), PriceTier{UnknownCondition: true, Prices: full})
+		}
+	}
+	return eps
 }
 
 // RequestRefresh starts a model-list refresh of providerIDs (every source

@@ -5,16 +5,18 @@ name (their ``release`` column, from ``service.version``, ``release`` or
 A release found in the spans that a marker of the same name already records,
 landing within ``SAME_RELEASE`` of it, is that release: one change, the
 marker's, with the spans' ramp. Markers are read from Postgres; the spans'
-releases from ClickHouse, and when that read cannot answer the markers still
-do, so the lane never depends on it.
+releases from ClickHouse, and when that read cannot answer the lane reads
+unavailable and keeps its markers.
 """
 
 from datetime import timedelta
 
 import structlog
+from clickhouse_driver.errors import ErrorCodes
 
-from tracer.models.why import RELEASE, ChangeMarker
+from tracer.models.why import KIND_NOTE, RELEASE, ROLLBACK, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
+    clickhouse_error_code,
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.clickhouse.v2.query_builders.why_events import (
@@ -50,20 +52,35 @@ def _notes(metadata) -> dict:
     return {str(k): v for k, v in metadata.items() if isinstance(v, str)}
 
 
-def _span_releases(project, start, end, run) -> tuple[bool, list[tuple]]:
+def _unreadable(exc: Exception) -> bool:
+    """Whether the spans' releases cannot be read now: the read is out of
+    budget, or the spans table does not have the ``release`` column yet."""
+    return (
+        is_clickhouse_api_read_unavailable_error(exc)
+        or clickhouse_error_code(exc) == ErrorCodes.UNKNOWN_IDENTIFIER
+    )
+
+
+def is_rollback(event: dict) -> bool:
+    """Whether a release was sent as a rollback: its name is then the release
+    gone back to, not a new one."""
+    metadata = event.get("metadata")
+    return isinstance(metadata, dict) and metadata.get(KIND_NOTE) == ROLLBACK
+
+
+def _span_releases(project, start, end, run) -> tuple[bool, list[tuple]] | None:
     """Whether any span names a release, and ``(name, first hour, ramp)``
-    for each release new in the window. A read that cannot answer is no
-    release: the markers stay the lane's answer. With no ``run``, the spans
-    are not read."""
+    for each release new in the window; None when the read cannot answer.
+    With no ``run``, the spans are not read."""
     if run is None:
         return False, []
     try:
         rows = run(*release_ramp_query(project.id, start - lanes.LOOKBACK, end))
     except Exception as exc:
-        if not is_clickhouse_api_read_unavailable_error(exc):
+        if not _unreadable(exc):
             raise
         logger.info("why_release_ramp_unavailable", project_id=str(project.id))
-        return False, []
+        return None
     named = any(_release(row) for row in rows or [])
     if not named:
         return False, []
@@ -79,7 +96,8 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     events. Changes marked as expected are not releases, so they neither
     connect the lane nor show in it. More than ``lanes.MAX_NEW_KEYS``
     markers, or new releases in the spans, raise ``lanes.TooManyKeys``, so
-    the lane reads unavailable rather than showing part of the list.
+    the lane reads unavailable rather than showing part of the list. When the
+    spans cannot be read, ``lanes.PartlyRead`` carries the markers' events.
     """
     markers = ChangeMarker.no_workspace_objects.filter(
         project_id=project.pk, kind=RELEASE
@@ -94,8 +112,9 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         )
     if len(rows) > lanes.MAX_NEW_KEYS:
         raise lanes.TooManyKeys(f"more than {lanes.MAX_NEW_KEYS} release markers")
-    named, found = _span_releases(project, start, end, run)
-    if not has_markers and not named:
+    spans = _span_releases(project, start, end, run)
+    named, found = spans or (False, [])
+    if spans is not None and not has_markers and not named:
         return "", []
     # Each release keeps what CI sent with its marker (at most ten short text
     # values, checked when it was recorded): its notes, link and tool lists,
@@ -117,6 +136,8 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         }
         for row in rows
     ]
+    if spans is None:
+        raise lanes.PartlyRead("the spans' releases could not be read", events)
     # The releases a marked one says it replaced (its ``previous``, as CI
     # sends it): one ran before that marker, so spans that name it are not a
     # new release, however little of it the lookback holds.

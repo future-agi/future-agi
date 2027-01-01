@@ -188,6 +188,26 @@ class ModelConfigs:
         vertex_location="global",
     )
 
+    VERTEX_GEMINI_3_8_FLASH: Final[ModelConfig] = ModelConfig(
+        provider=LiteLlmProvider.VERTEX_AI.value,
+        model_name="vertex_ai/gemini-3.8-flash",
+        temperature=0.2,
+        max_tokens=50000,
+        supports_audio=True,
+        supports_pdf=True,
+        vertex_location="global",
+    )
+
+    VERTEX_GEMINI_4_NEON: Final[ModelConfig] = ModelConfig(
+        provider=LiteLlmProvider.VERTEX_AI.value,
+        model_name="vertex_ai/gemini-4-neon",
+        temperature=0.2,
+        max_tokens=50000,
+        supports_audio=True,
+        supports_pdf=True,
+        vertex_location="global",
+    )
+
     CLAUDE_4_5_SONNET_BEDROCK_ARN: Final[ModelConfig] = ModelConfig(
         provider=LiteLlmProvider.AWS_BEDROCK_ANTHROPIC.value,
         model_name=os.environ.get("BEDROCK_SONNET_ARN", ""),

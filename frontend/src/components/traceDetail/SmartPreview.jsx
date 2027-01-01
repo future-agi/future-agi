@@ -534,61 +534,75 @@ const RetrieverPreview = ({
             Retrieved Documents ({docs.length})
           </Typography>
           <Stack spacing={0.75}>
-            {docs.slice(0, 10).map((doc, i) => (
-              <Box
-                key={i}
-                sx={{
-                  border: "1px solid",
-                  borderColor: "status.success.border",
-                  borderRadius: "4px",
-                  bgcolor: "status.success.bg",
-                  p: 1,
-                }}
-              >
+            {docs.slice(0, 10).map((doc, i) => {
+              const isObj = doc !== null && typeof doc === "object";
+              const score = isObj ? doc.score : null;
+              const showScore =
+                typeof score === "number" || typeof score === "string";
+              const body = isObj
+                ? doc.content || doc.text || doc.page_content
+                : null;
+              const bodyText = isObj
+                ? body
+                  ? typeof body === "string"
+                    ? body
+                    : JSON.stringify(body)
+                  : JSON.stringify(doc)
+                : typeof doc === "string"
+                  ? doc
+                  : JSON.stringify(doc);
+
+              return (
                 <Box
-                  data-search-skip="true"
+                  key={i}
                   sx={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    mb: 0.25,
+                    border: "1px solid",
+                    borderColor: "status.success.border",
+                    borderRadius: "4px",
+                    bgcolor: "status.success.bg",
+                    p: 1,
                   }}
                 >
+                  <Box
+                    data-search-skip="true"
+                    sx={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      mb: 0.25,
+                    }}
+                  >
+                    <Typography
+                      sx={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "status.success.fg",
+                      }}
+                    >
+                      Document {i + 1}
+                    </Typography>
+                    {showScore && (
+                      <Typography
+                        sx={{ fontSize: 11, color: "status.success.fg" }}
+                      >
+                        Score:{" "}
+                        {typeof score === "number" ? score.toFixed(3) : score}
+                      </Typography>
+                    )}
+                  </Box>
                   <Typography
                     sx={{
                       fontSize: 11,
-                      fontWeight: 600,
-                      color: "status.success.fg",
+                      color: "text.primary",
+                      whiteSpace: "pre-wrap",
+                      maxHeight: 80,
+                      overflow: "auto",
                     }}
                   >
-                    Document {i + 1}
+                    {bodyText}
                   </Typography>
-                  {doc.score != null && (
-                    <Typography
-                      sx={{ fontSize: 11, color: "status.success.fg" }}
-                    >
-                      Score:{" "}
-                      {typeof doc.score === "number"
-                        ? doc.score.toFixed(3)
-                        : doc.score}
-                    </Typography>
-                  )}
                 </Box>
-                <Typography
-                  sx={{
-                    fontSize: 11,
-                    color: "text.primary",
-                    whiteSpace: "pre-wrap",
-                    maxHeight: 80,
-                    overflow: "auto",
-                  }}
-                >
-                  {doc.content ||
-                    doc.text ||
-                    doc.page_content ||
-                    JSON.stringify(doc)}
-                </Typography>
-              </Box>
-            ))}
+              );
+            })}
             {docs.length > 10 && (
               <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 +{docs.length - 10} more documents
@@ -729,15 +743,18 @@ const AgentPreview = ({
         return { userMessage: input, agentConfig: null };
       }
     }
-    if (typeof parsed !== "object")
+    if (!parsed || typeof parsed !== "object")
       return { userMessage: String(parsed), agentConfig: null };
 
     // Gemini ADK: input has {model, config, contents}
     if (parsed.contents && Array.isArray(parsed.contents)) {
-      const userMsgs = parsed.contents.filter((c) => c.role === "user");
+      const userMsgs = parsed.contents.filter((c) => c?.role === "user");
       const lastUser = userMsgs[userMsgs.length - 1];
-      const userText =
-        lastUser?.parts?.map((p) => p.text || "").join("\n") || null;
+      const userText = Array.isArray(lastUser?.parts)
+        ? lastUser.parts
+            .map((p) => (typeof p?.text === "string" ? p.text : ""))
+            .join("\n") || null
+        : null;
       return {
         userMessage: userText,
         agentConfig: {
@@ -749,7 +766,7 @@ const AgentPreview = ({
 
     // OpenAI Agents: input might be a messages array
     if (Array.isArray(parsed) && parsed[0]?.role) {
-      const userMsgs = parsed.filter((m) => m.role === "user");
+      const userMsgs = parsed.filter((m) => m?.role === "user");
       const lastUser = userMsgs[userMsgs.length - 1];
       return { userMessage: lastUser?.content || null, agentConfig: null };
     }
@@ -778,12 +795,19 @@ const AgentPreview = ({
         return output;
       }
     }
-    if (typeof parsed !== "object") return String(parsed);
+    if (!parsed || typeof parsed !== "object") return String(parsed);
     // Gemini: {content: {role: "model", parts: [{text}]}}
-    if (parsed.content?.parts)
-      return parsed.content.parts.map((p) => p.text || "").join("\n");
+    if (Array.isArray(parsed.content?.parts))
+      return parsed.content.parts
+        .map((p) => (typeof p?.text === "string" ? p.text : ""))
+        .join("\n");
     if (parsed.content?.role)
-      return parsed.content.parts?.[0]?.text || JSON.stringify(parsed.content);
+      return (
+        (Array.isArray(parsed.content.parts) &&
+          typeof parsed.content.parts[0]?.text === "string" &&
+          parsed.content.parts[0].text) ||
+        JSON.stringify(parsed.content)
+      );
     // OpenAI: {role, content}
     if (parsed.content && typeof parsed.content === "string")
       return parsed.content;
@@ -899,7 +923,7 @@ const AgentPreview = ({
       {/* Agent config summary (if detected) */}
       {agentConfig && (
         <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
-          {agentConfig.tools > 0 && (
+          {typeof agentConfig.tools === "number" && agentConfig.tools > 0 && (
             <Box
               sx={{
                 display: "flex",
@@ -923,7 +947,7 @@ const AgentPreview = ({
               </Typography>
             </Box>
           )}
-          {agentConfig.model && (
+          {typeof agentConfig.model === "string" && agentConfig.model && (
             <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               Model: {agentConfig.model}
             </Typography>

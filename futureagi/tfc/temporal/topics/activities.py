@@ -156,16 +156,19 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
     # The scope's own dates, when it has them, say nothing about a month.
     own_dates = len(discover.scope_with_window(scope, window)) == len(scope)
     spend = Spend()
+    basic = config is None or config.basic_only
     try:
         found = discover.discover(
             str(project.id),
             lenses=(config.lenses if config else None) or list(BUILTIN_LENSES),
             scope_filters=scope,
             window=window,
+            agent_description=config.agent_description if config else "",
             redact_pii=bool(config and config.redact_pii),
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,
-            basic_only=config is None or config.basic_only,
+            basic_only=basic,
+            reading_model=(config.reading_model if config else "") or "fast",
             spend=spend,
         )
     except discover.EmbeddingsUnavailable:
@@ -178,10 +181,27 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
         if isinstance(exc, InsightModelSetupError) or exc.code:
             raise _failure(NO_MODEL_CODE) from None
         raise _failure("model_unavailable") from None
+    if config is not None and not config.basic_only:
+        try:
+            from ee.agenthub.topics import billing
+        except ImportError:
+            # Nothing is billed without the billing module (``enable._charge``).
+            pass
+        else:
+            # Before the result is kept: a preview kept is never run again. The
+            # id follows the preview, so a retried step is charged once.
+            billing.charge_units(
+                project.organization,
+                project,
+                found["summarised"],
+                spend,
+                f"preview:{input.preview_id}",
+            )
     setup_preview.finish(
         input.preview_id,
         found,
         sessions_per_month=None if own_dates else found["population"],
+        judged=not basic,
     )
     logger.info(
         "topics_setup_previewed",

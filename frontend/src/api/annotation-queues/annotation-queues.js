@@ -22,6 +22,7 @@ import {
   AUTOMATION_RULE_LIST_PAGE_SIZE,
   readAutomationRulePage,
 } from "./automation-rule-list-read";
+import { rememberRuleRun, ruleRunProblem } from "./rule-run-problem";
 
 const QUEUE_ENTRY_CONSUMED_FIELDS = [
   "queue",
@@ -239,7 +240,11 @@ export const annotationQueueKeys = {
   progress: (queueId) => ["annotation-queues", "progress", queueId],
   analytics: (queueId) => ["annotation-queues", "analytics", queueId],
   agreement: (queueId) => ["annotation-queues", "agreement", queueId],
-  pairwiseResults: (queueId) => ["annotation-queues", "pairwise-results", queueId],
+  pairwiseResults: (queueId) => [
+    "annotation-queues",
+    "pairwise-results",
+    queueId,
+  ],
 };
 
 // ---------------------------------------------------------------------------
@@ -811,6 +816,25 @@ export const useRemoveQueueItem = () => {
   });
 };
 
+/** How many answers go, and how many stay, when these items are removed: read
+ * anew each time somebody is asked. */
+export const useQueueRemovalCounts = (queueId, itemIds, { enabled }) =>
+  useQuery({
+    queryKey: ["queue-removal-counts", queueId, itemIds],
+    queryFn: () =>
+      axios
+        .post(annotationQueueEndpoints.bulkRemoveItems(queueId), {
+          item_ids: itemIds,
+          dry_run: true,
+        })
+        .then((response) => response.data?.result),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
 export const useBulkRemoveQueueItems = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1224,32 +1248,59 @@ export const useAddQueuePairs = () => {
   return useMutation({
     mutationFn: ({ queueId, pairs }) =>
       axios.post(annotationQueueEndpoints.addPairs(queueId), { pairs }),
+    // The dialogs that add a pair show the reason beside the form.
+    meta: { errorHandled: true },
     onSuccess: (_, { queueId }) => {
       queryClient.invalidateQueries({ queryKey: queueItemKeys.all(queueId) });
       queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
-      queryClient.invalidateQueries({ queryKey: annotateKeys.nextItem(queueId) });
+      queryClient.invalidateQueries({
+        queryKey: annotateKeys.nextItem(queueId),
+      });
     },
   });
 };
 
-export const usePairwiseResults = (queueId, options = {}) =>
+export const PAIRWISE_RESULTS_PAGE_SIZE = 20;
+
+export const usePairwiseResults = (queueId, { page = 1, ...options } = {}) =>
   useQuery({
-    queryKey: annotationQueueKeys.pairwiseResults(queueId),
-    queryFn: () => axios.get(annotationQueueEndpoints.pairwiseResults(queueId)),
+    queryKey: [...annotationQueueKeys.pairwiseResults(queueId), page],
+    queryFn: () =>
+      axios.get(annotationQueueEndpoints.pairwiseResults(queueId), {
+        params: { page, limit: PAIRWISE_RESULTS_PAGE_SIZE },
+      }),
     select: (d) => extractData(d),
     enabled: !!queueId,
     staleTime: 0,
+    placeholderData: keepPreviousData,
+    // The results show their own error.
+    meta: { errorHandled: true },
     ...options,
   });
 
 export const useSubmitPairwise = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ queueId, itemId, choice, comment }) =>
+    mutationFn: ({
+      queueId,
+      itemId,
+      choice,
+      comment,
+      exclude,
+      excludeReviewStatus,
+      includeCompleted,
+    }) =>
       axios.post(annotationQueueEndpoints.submitPairwise(queueId, itemId), {
         choice,
         comment,
+        // The answer names the next item, as for complete and skip.
+        ...(exclude ? { exclude } : {}),
+        ...(excludeReviewStatus
+          ? { exclude_review_status: excludeReviewStatus }
+          : {}),
+        ...(includeCompleted ? { include_completed: true } : {}),
       }),
+    meta: { errorHandled: true },
     onSuccess: (_, variables) => {
       invalidateAnnotateItem(queryClient, variables.queueId, variables.itemId);
       queryClient.invalidateQueries({
@@ -1734,8 +1785,10 @@ export const useUpdateAutomationRule = () => {
         queryKey: automationRuleKeys.all(variables.queueId),
       });
     },
-    onError: () => {
-      enqueueSnackbar("Failed to update rule", { variant: "error" });
+    onError: (error) => {
+      enqueueSnackbar(extractErrorMessage(error, "Failed to update rule"), {
+        variant: "error",
+      });
     },
   });
 };
@@ -1811,6 +1864,8 @@ export const useEvaluateRule = () => {
       const status = response?.status;
       const data = response?.data || {};
       if (status === 202) {
+        // Its result comes by mail, so the sign of an earlier run goes away.
+        rememberRuleRun(queryClient, variables.ruleId, null);
         enqueueSnackbar(
           data.message ||
             "We're preparing your data — you'll get an email when it's ready.",
@@ -1821,10 +1876,15 @@ export const useEvaluateRule = () => {
         if (result?.error) {
           enqueueSnackbar(result.error, { variant: "error" });
         } else {
-          enqueueSnackbar(
-            `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
-            { variant: "success" },
-          );
+          const counts = `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`;
+          const problem = ruleRunProblem(result, variables.rule);
+          rememberRuleRun(queryClient, variables.ruleId, problem);
+          if (problem)
+            enqueueSnackbar(`${counts}. ${problem.message}`, {
+              variant: problem.variant,
+              autoHideDuration: 8000,
+            });
+          else enqueueSnackbar(counts, { variant: "success" });
           invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }
@@ -1866,9 +1926,14 @@ export const useExportToDataset = () => {
       axios.post(annotationQueueEndpoints.exportToDataset(queueId), data),
     onSuccess: (data) => {
       const result = data?.data?.result || data?.data;
+      const created = result?.rows_created || 0;
+      const refused = result?.rows_refused || 0;
+      const base = `${created} rows exported to dataset "${result?.dataset_name}"`;
       enqueueSnackbar(
-        `${result?.rows_created || 0} rows exported to dataset "${result?.dataset_name}"`,
-        { variant: "success" },
+        refused > 0
+          ? `${base}. ${refused} item${refused === 1 ? " was" : "s were"} not exported because their full content is unavailable.`
+          : base,
+        { variant: refused > 0 ? "warning" : "success" },
       );
     },
     onError: (error) => {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -16,13 +17,53 @@ import (
 // to anything else (icons, _meta) is not. A virtual server's overrides never
 // change it: it is taken from the upstream's own definition.
 
+// toolMembers and annotationMembers are the members of a tool definition that
+// Tool and ToolAnnotations decode.
+var (
+	toolMembers       = []string{"name", "title", "description", "inputSchema", "outputSchema", "annotations", "icons", "_meta"}
+	annotationMembers = []string{"title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
+)
+
+// unambiguousTool returns the members of a tool definition, or an error when
+// one is a known member in another letter case ("Annotations"). A revision
+// hashes the exact names, but encoding/json fills a struct field from any case:
+// such a member would change what the gateway acts on and leave the revision,
+// and so the tool's approval, as it was.
+func unambiguousTool(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var fields, annotations map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if err := refuseCaseVariants(fields, toolMembers); err != nil {
+		return nil, err
+	}
+	// Annotations of another shape are the typed decoder's to refuse.
+	if json.Unmarshal(fields["annotations"], &annotations) == nil {
+		if err := refuseCaseVariants(annotations, annotationMembers); err != nil {
+			return nil, fmt.Errorf("annotations: %w", err)
+		}
+	}
+	return fields, nil
+}
+
+func refuseCaseVariants(object map[string]json.RawMessage, known []string) error {
+	for key := range object {
+		for _, name := range known {
+			if key != name && strings.EqualFold(key, name) {
+				return fmt.Errorf("member %q is %q in another letter case", key, name)
+			}
+		}
+	}
+	return nil
+}
+
 // canonicalTool returns a tool definition's name and canonical form: the
 // projection ToolsHash describes, as JSON with no insignificant whitespace,
 // object keys sorted bytewise at every depth, number literals kept as
 // written and HTML escaping off.
 func canonicalTool(raw json.RawMessage) (string, []byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	fields, err := unambiguousTool(raw)
+	if err != nil {
 		return "", nil, err
 	}
 	proj := make(map[string]any, len(probeToolFields))

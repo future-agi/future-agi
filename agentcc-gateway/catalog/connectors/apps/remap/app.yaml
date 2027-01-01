@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: remap
+version: 1.0.0
+name: REMAP
+description: 'Up to 90% fewer tokens: deterministic, declared tool calls, each with a receipt and an audit trail.'
+vendor:
+  name: REMAP
+  domains:
+  - mdil.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://remap.mdil.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://remap.mdil.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

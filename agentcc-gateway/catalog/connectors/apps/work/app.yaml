@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: work
+version: 1.0.0
+name: CreationLoop work
+description: Your agent clocks in, delivers work and keeps records on CreationLoop after one passkey approval.
+vendor:
+  name: CreationLoop work
+  domains:
+  - creationloop.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://creationloop.ai/claim/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://creationloop.ai/claim/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

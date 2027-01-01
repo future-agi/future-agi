@@ -7,11 +7,17 @@ Orchestrates:
 Queries live in tracer/queries/trace_scanner.py and tracer/queries/scan_clustering.py.
 """
 
+from enum import StrEnum
 from typing import List
 
 import structlog
 
 from agentic_eval.core.embeddings.serving_client import serving_available
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 
 # Activity-aware stub: used inside Temporal trace-scanner activities.
 from tfc.ee_stub import _ee_activity_stub as _ee_stub
@@ -23,22 +29,23 @@ except ImportError:
     TraceScanner = _ee_stub("TraceScanner")
 from tracer.ee_boundary import distill_scan_briefs
 from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.queries.scan_baseline import (
+    find_nearest_success_trace,
+    get_cluster_trace_embeddings,
+)
 from tracer.queries.scan_clustering import (
-    merge_duplicate_clusters,
     assign_to_cluster,
     create_cluster,
     delete_centroid,
     embed_texts,
     find_nearest_centroid,
-    find_nearest_success_trace,
-    get_cluster_trace_embeddings,
     get_trace_input_data,
     get_unclustered_issues,
+    merge_duplicate_clusters,
     store_trace_input_embeddings,
 )
 from tracer.queries.trace_scanner import (
     apply_sampling,
-    content_refusal_is_terminal,
     fetch_trace_data,
     filter_already_scanned,
     get_scan_config,
@@ -53,17 +60,117 @@ logger = structlog.get_logger(__name__)
 # activity timeout (the scanner makes one LLM call per trace, serially).
 _SCAN_WRITE_CHUNK = 5
 
-# The terminal reason for a trace whose span content could not be read.
-CONTENT_UNAVAILABLE_REASON = "scan: content_unavailable"
+
+def _resolve_scanner_org_id(project_id: str) -> str | None:
+    """Look up the organization id for a project without workspace scoping."""
+    from tracer.models.project import Project
+
+    row = (
+        Project.no_workspace_objects.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return str(row) if row else None
 
 
-def _content_refusal_is_terminal() -> bool:
-    """Whether a trace refused for unreadable content may get a terminal row.
+class ScannerAdmission(StrEnum):
+    """Whether an org may run Error Feed scans. Compare with ``is``: every member
+    is truthy."""
 
-    Same rule the sweep's max-lag abandon uses in ``mark_traces_failed``: not
-    while the trajectory store is KILLED, nor when the read state is unknown.
+    ALLOWED = "allowed"
+    # The platform answered no: feature not included, pause, unpaid invoice, quota.
+    DENIED = "denied"
+    # Nobody answered (Redis, database or entitlement service away). Says nothing
+    # about the org, so its traces must stay due for a later sweep.
+    ERROR = "error"
+
+
+# ``check_usage`` refuses with these when it could not read a pause.
+_UNANSWERED_USAGE_CODES = frozenset(
+    {"BUDGET_CHECK_UNAVAILABLE", "PAUSE_CHECK_UNAVAILABLE"}
+)
+
+
+def check_scanner_admission(org_id: str, *, project_id: str) -> ScannerAdmission:
+    """Say whether the org may run Error Feed trace scans.
+
+    Verifies both the ``ERROR_FEED`` feature entitlement and
+    ``TRACE_ERROR_ANALYSIS`` usage admission (budget pause, unpaid invoice,
+    exhausted balance/allowance). Only ALLOWED may scan. A check that failed is
+    ERROR, never DENIED, and does not raise.
     """
-    return content_refusal_is_terminal()
+    from tfc.ee_gating import (
+        EEFeature,
+        FeatureUnavailable,
+        check_ee_feature,
+        entitlements_unavailable,
+    )
+
+    try:
+        check_ee_feature(EEFeature.ERROR_FEED, org_id=org_id)
+    except FeatureUnavailable as exc:
+        if entitlements_unavailable(exc):
+            logger.warning(
+                "trace_scanner_admission_unavailable",
+                project_id=project_id,
+                org_id=org_id,
+                check="feature",
+                reason=str(getattr(exc, "detail", exc)),
+            )
+            return ScannerAdmission.ERROR
+        logger.info(
+            "trace_scanner_feature_denied",
+            project_id=project_id,
+            org_id=org_id,
+            reason=str(getattr(exc, "detail", exc)),
+        )
+        return ScannerAdmission.DENIED
+    except Exception:  # noqa: BLE001 - a failed check is an outcome of its own
+        logger.exception(
+            "trace_scanner_admission_unavailable",
+            project_id=project_id,
+            org_id=org_id,
+            check="feature",
+        )
+        return ScannerAdmission.ERROR
+
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return ScannerAdmission.ALLOWED
+
+    try:
+        usage_check = check_usage(org_id, BillingEventType.TRACE_ERROR_ANALYSIS.value)
+    except Exception:  # noqa: BLE001 - a failed check is an outcome of its own
+        logger.exception(
+            "trace_scanner_admission_unavailable",
+            project_id=project_id,
+            org_id=org_id,
+            check="usage",
+        )
+        return ScannerAdmission.ERROR
+    if not usage_check.allowed:
+        if usage_check.error_code in _UNANSWERED_USAGE_CODES:
+            logger.warning(
+                "trace_scanner_admission_unavailable",
+                project_id=project_id,
+                org_id=org_id,
+                check="usage",
+                error_code=usage_check.error_code,
+                reason=usage_check.reason,
+            )
+            return ScannerAdmission.ERROR
+        logger.info(
+            "trace_scanner_usage_denied",
+            project_id=project_id,
+            org_id=org_id,
+            error_code=getattr(usage_check, "error_code", None),
+            reason=getattr(usage_check, "reason", None),
+        )
+        return ScannerAdmission.DENIED
+
+    return ScannerAdmission.ALLOWED
 
 
 def scan_and_write(
@@ -100,27 +207,24 @@ def scan_and_write(
         logger.info("all_traces_already_scanned", project_id=project_id)
         return []
 
+    # Admission: verify ERROR_FEED entitlement and usage allowance before fetching
+    # spans or invoking the scanner model.
+    org_id = getattr(config, "org_id", None) or _resolve_scanner_org_id(project_id)
+    if (
+        org_id is None
+        or check_scanner_admission(org_id, project_id=project_id)
+        is not ScannerAdmission.ALLOWED
+    ):
+        return []
+
     # Fetch
-    refused: list[str] = []
-    traces_data = fetch_trace_data(trace_ids, project_id, refused=refused)
+    traces_data = fetch_trace_data(trace_ids, project_id)
 
     if mark_unresolved:
         resolved = {td.trace_id for td in traces_data}
-        held = set(refused)
-        unresolved = [
-            t for t in map(str, trace_ids) if t not in resolved and t not in held
-        ]
+        unresolved = [t for t in map(str, trace_ids) if t not in resolved]
         if unresolved:
             mark_traces_failed(unresolved, project_id, "scan: no span data resolved")
-        # A trace refused because a span's full content could not be read gets
-        # a terminal row with that reason, unless the refusal is temporary: under
-        # the kill switch every compacted side reads as unavailable, and a FAILED
-        # row written then would retire the trace for good once the switch is
-        # released. Those traces are left for a later sweep.
-        if refused and _content_refusal_is_terminal():
-            mark_traces_failed(
-                list(dict.fromkeys(refused)), project_id, CONTENT_UNAVAILABLE_REASON
-            )
 
     if not traces_data:
         logger.warning("no_trace_data_found", trace_ids=trace_ids)
@@ -131,13 +235,33 @@ def scan_and_write(
     # scanning the whole batch (the old behavior) meant a large/slow batch that
     # exceeded the activity time_limit wrote NOTHING — silent data loss under
     # high sampling/volume.
-    scanner = TraceScanner()
+    # Each sub-chunk is billed as soon as it is written, with a scanner of its own
+    # for its cost: what an earlier try has written is not scanned again, so usage
+    # reported only at the end would be lost with a batch that does not finish.
     results: List[ScanResult] = []
     written = 0
     for i in range(0, len(traces_data), _SCAN_WRITE_CHUNK):
+        if (
+            i > 0
+            and check_scanner_admission(org_id, project_id=project_id)
+            is not ScannerAdmission.ALLOWED
+        ):
+            logger.info(
+                "trace_scanner_stopped_mid_batch",
+                project_id=project_id,
+                org_id=org_id,
+                scanned_so_far=len(results),
+                remaining=len(traces_data) - i,
+            )
+            break
         chunk = traces_data[i : i + _SCAN_WRITE_CHUNK]
+        scanner = TraceScanner()
         chunk_results = scanner.scan_batch([t.to_dict() for t in chunk])
-        written += write_scan_results(chunk_results, project_id, config.scan_version)
+        stored: list[str] = []
+        written += write_scan_results(
+            chunk_results, project_id, config.scan_version, stored=stored
+        )
+        _emit_scanner_billing(scanner, project_id, chunk_results, stored)
         results.extend(chunk_results)
 
     logger.info(
@@ -149,51 +273,42 @@ def scan_and_write(
         project_id=project_id,
     )
 
-    _emit_scanner_billing(scanner, project_id, results)
-
     return results
 
 
 def _emit_scanner_billing(
-    scanner: TraceScanner, project_id: str, results: list
+    scanner: TraceScanner, project_id: str, results: list, stored: list[str]
 ) -> None:
-    """Emit a single TRACE_ERROR_ANALYSIS usage event for this scan batch.
+    """Emit one TRACE_ERROR_ANALYSIS usage event for these scanned traces.
 
-    Cost is taken from the agentcc gateway (`x-agentcc-cost` response header)
-    aggregated on the scanner, converted USD → AI credits via the billing
-    config. Billing failures never break the scan pipeline.
+    ``traces_scanned`` is the quantity where Error Feed is priced per trace: the
+    traces in ``stored``, whose result was written. A scan that could not be
+    completed writes nothing and is made again, so it does not count.
+
+    ``amount`` is the quantity on the plans that count AI credits: the cost from
+    the agentcc gateway (`x-agentcc-cost` response header), aggregated on the
+    scanner. It is 0 when the gateway names no cost; the traces count all the same.
 
     Emits unconditionally across deployment modes — matches the existing
     pattern used by tracer/tasks/error_analysis.py. The emitter is Redis-
-    backed and fire-and-forget, safe to call in any env.
+    backed and fire-and-forget, safe to call in any env. Billing failures never
+    break the scan pipeline.
     """
     try:
         cost_usd = float(getattr(scanner, "total_cost_usd", 0.0) or 0.0)
-        if cost_usd <= 0:
+        if cost_usd <= 0 and not stored:
             return
 
         from tracer.models.project import Project
 
         try:
             from ee.usage.schemas.event_types import BillingEventType
-        except ImportError:
-            BillingEventType = None
-        try:
             from ee.usage.schemas.events import UsageEvent
-        except ImportError:
-            UsageEvent = None
-        try:
             from ee.usage.services.config import BillingConfig
-        except ImportError:
-            BillingConfig = None
-        try:
             from ee.usage.services.emitter import emit
-        except ImportError:
-            emit = None
-        try:
             from ee.usage.utils.event_properties import token_usage_properties
         except ImportError:
-            token_usage_properties = lambda token_usage: {}
+            return
 
         project = (
             Project.objects.select_related("organization").filter(id=project_id).first()
@@ -201,7 +316,19 @@ def _emit_scanner_billing(
         if not project or not project.organization:
             return
 
-        credits = BillingConfig.get().calculate_ai_credits(cost_usd)
+        # calculate_ai_credits answers 1 credit for a cost of 0.
+        credits = (
+            BillingConfig.get().calculate_ai_credits(cost_usd) if cost_usd > 0 else 0.0
+        )
+        # The traces belong to the id. A scan that stored nothing has one of its own:
+        # when a second try stores the same traces, that is not the same usage.
+        counted = stored or [
+            "none_stored",
+            *(str(result.trace_id) for result in results),
+        ]
+        event_id = activity_event_id(
+            scheduled_activity(), "trace_scanner", project_id, *sorted(counted)
+        )
         emit(
             UsageEvent(
                 org_id=str(project.organization.id),
@@ -210,12 +337,14 @@ def _emit_scanner_billing(
                 properties={
                     "source": "trace_scanner",
                     "source_id": str(project_id),
-                    "traces_scanned": len(results),
+                    "workspace_id": str(getattr(project, "workspace_id", None) or ""),
+                    "traces_scanned": len(stored),
                     "issues_found": sum(len(r.issues) for r in results),
                     "raw_cost_usd": str(cost_usd),
                     "model": scanner.model_config.model_name,
                     **token_usage_properties(getattr(scanner, "token_usage", {})),
                 },
+                **usage_event_id_kwargs(event_id),
             )
         )
     except Exception:

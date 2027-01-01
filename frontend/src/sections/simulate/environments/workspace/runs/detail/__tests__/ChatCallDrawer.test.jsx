@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mocks = vi.hoisted(() => ({
   runTraces: vi.fn(() => ({ projectId: null, traces: [], isError: false })),
@@ -57,6 +58,14 @@ const { STATUS_META } = await import("../../runs.constants");
 const { TRIAL_CHANGES_COPY } = await import("../trialChanges.constants");
 
 describe("ChatCallDrawer share", () => {
+  beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
+  });
+
   it("opens the share dialog for the call execution", async () => {
     const user = userEvent.setup();
     render(
@@ -75,6 +84,29 @@ describe("ChatCallDrawer share", () => {
     expect(dialog).toHaveAttribute("data-resource-id", "call-execution-1");
 
     await user.click(screen.getByRole("button", { name: "close share" }));
+    expect(screen.queryByTestId("share-dialog")).not.toBeInTheDocument();
+  });
+
+  it("locks Share call with ViewerLock and prevents opening ShareDialog for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    const user = userEvent.setup();
+    render(
+      <ChatCallDrawer
+        task={{ id: "call-execution-1", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const shareButton = screen.getByRole("button", { name: "Share call" });
+    expect(shareButton).toBeDisabled();
+    await user.hover(shareButton.parentElement);
+    expect(
+      await screen.findByText("You don't have permission to share calls."),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("share-dialog")).not.toBeInTheDocument();
   });
 });
@@ -118,6 +150,48 @@ describe("ChatCallDrawer outcome reason", () => {
     expect(screen.getByText(reason)).toBeInTheDocument();
     expect(screen.queryByText(/simulator/i)).not.toBeInTheDocument();
   });
+
+  it("renders evidence_missing artifact copy without blaming the simulated caller", () => {
+    const reason =
+      "This trial couldn't be scored because required tool evidence wasn't captured.";
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-evidence-missing",
+          status: "error",
+          failureDomain: "artifact",
+          failureCode: "evidence_missing",
+          outcomeReason: reason,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Evidence missing · not scored"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/simulated caller/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/simulator policy/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps simulated caller copy for real simulator-policy failures", () => {
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-caller-off-script",
+          status: "error",
+          failureDomain: "simulator",
+          failureCode: "caller_off_script",
+          outcomeReason: "Caller went off script",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Simulated caller · not scored"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/simulator policy/i)).toBeInTheDocument();
+  });
 });
 
 describe("ChatCallDrawer tabs", () => {
@@ -148,6 +222,40 @@ describe("ChatCallDrawer tabs", () => {
       />,
     );
     expect(screen.getByRole("tab", { name: "Evals (1)" })).toBeInTheDocument();
+  });
+
+  it("says there are no messages instead of printing an empty list", async () => {
+    render(
+      <ChatCallDrawer
+        task={{ id: "call-execution-9", status: "error" }}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+    expect(screen.queryByText("[]")).toBeNull();
+    // Once in the transcript on the left, once in the tab.
+    expect(
+      screen.getAllByText("No messages captured for this conversation."),
+    ).toHaveLength(2);
+  });
+
+  it("does not say there are no messages while the call still loads", async () => {
+    mocks.loading = true;
+    try {
+      render(
+        <ChatCallDrawer
+          task={{ id: "call-execution-9", status: "completed" }}
+          onClose={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+      expect(screen.queryByText("[]")).toBeNull();
+      expect(
+        screen.queryByText("No messages captured for this conversation."),
+      ).toBeNull();
+    } finally {
+      mocks.loading = false;
+    }
   });
 
   it("names a call's outcome instead of printing its raw status", async () => {
@@ -599,7 +707,10 @@ describe("ChatCallDrawer transcript search", () => {
         onClose={vi.fn()}
       />,
     );
-    await user.type(screen.getByPlaceholderText("Search transcript"), "ships");
+    await user.type(
+      screen.getByPlaceholderText("Search transcript"),
+      "ships{Enter}",
+    );
     expect(document.querySelector("mark")).toHaveTextContent("ships");
     await user.click(screen.getByRole("tab", { name: "Participants" }));
     await user.click(screen.getByRole("tab", { name: "Transcript" }));
@@ -891,6 +1002,202 @@ describe("ChatCallDrawer provider, words, and tool calls", () => {
     expect(screen.getByText("Provider :").parentElement).toHaveTextContent(
       "Provider :retell",
     );
+
+    mocks.callDetail = {
+      ...mocks.callDetail,
+      provider: "others",
+      providerLabel: "Chat endpoint",
+    };
+    rerender(
+      <ChatCallDrawer
+        task={{
+          id: "chat-call-endpoint",
+          status: "completed",
+          provider: "others",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Provider :").parentElement).toHaveTextContent(
+      "Provider :Chat endpoint",
+    );
     mocks.callDetail = null;
+  });
+});
+
+describe("ChatCallDrawer required vs optional evaluations", () => {
+  it("shows distinct Required and Optional indicators in both the failed banner and Evals tab from mapped call detail", async () => {
+    const { mapCallDetail } = await import(
+      "src/api/simulate-environments/runDetail"
+    );
+    mocks.callDetail = mapCallDetail({
+      id: "chat-call-req-opt",
+      simulation_call_type: "text",
+      transcript: [],
+      recordings: {},
+      evaluations: [
+        {
+          id: "ev-req-fail",
+          name: "task_completion",
+          score: 0.6,
+          passed: false,
+          required: true,
+          pass_threshold: 0.7,
+          status: "completed",
+          reason: "Did not complete refund",
+        },
+        {
+          id: "ev-opt-fail",
+          name: "conciseness",
+          score: 0.3,
+          passed: false,
+          required: false,
+          optional: true,
+          pass_threshold: 0.5,
+          status: "completed",
+          reason: "Response was verbose",
+        },
+        {
+          id: "ev-req-pass",
+          name: "policy_compliance",
+          score: 1,
+          passed: true,
+          required: true,
+          status: "completed",
+          reason: "Followed policy",
+        },
+      ],
+      eval_metrics: {
+        "ev-req-fail": {
+          id: "ev-req-fail",
+          name: "task_completion",
+          value: 0.6,
+          type: "Score",
+          reason: "Did not complete refund",
+        },
+        "ev-opt-fail": {
+          id: "ev-opt-fail",
+          name: "conciseness",
+          value: 0.3,
+          type: "Score",
+          reason: "Response was verbose",
+        },
+        "ev-req-pass": {
+          id: "ev-req-pass",
+          name: "policy_compliance",
+          value: 1,
+          type: "Score",
+          reason: "Followed policy",
+        },
+      },
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "chat-call-req-opt",
+          status: "failed",
+          requiredEvalsFailed: ["task_completion"],
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/task_completion failed/)).toBeInTheDocument();
+    expect(screen.getByText(/conciseness failed/)).toBeInTheDocument();
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
+
+    await user.click(screen.getByRole("tab", { name: "Evals (3)" }));
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(3);
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(2);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
+    mocks.callDetail = null;
+  });
+
+  it("preserves Required vs Optional indicators on the list-derived fallback before call detail loads", async () => {
+    const { mapCallRow } = await import(
+      "src/api/simulate-environments/runCalls"
+    );
+    mocks.callDetail = null;
+    const task = mapCallRow(
+      {
+        id: "chat-call-fallback",
+        outcome: "failed",
+        required_evals_failed: ["task_completion"],
+        evaluations: [
+          {
+            id: "ev-req-fail",
+            name: "task_completion",
+            score: 0.6,
+            passed: false,
+            required: true,
+            pass_threshold: 0.7,
+            reason: "Missed step",
+          },
+          {
+            id: "ev-opt-pass",
+            name: "tone",
+            score: 0.9,
+            passed: true,
+            required: false,
+            optional: true,
+            pass_threshold: 0.5,
+            reason: "Polite",
+          },
+        ],
+      },
+      [
+        { id: "ev-req-fail", name: "task_completion" },
+        { id: "ev-opt-pass", name: "tone" },
+      ],
+    );
+
+    const user = userEvent.setup();
+    render(<ChatCallDrawer task={task} onClose={vi.fn()} />);
+
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    await user.click(screen.getByRole("tab", { name: "Evals (2)" }));
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(2);
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
+  });
+
+  it("leaves a failed evaluation unmarked when it is not required but can still fail the call", async () => {
+    const { mapCallRow } = await import(
+      "src/api/simulate-environments/runCalls"
+    );
+    mocks.callDetail = null;
+    const evaluations = [
+      {
+        id: "ev-tone",
+        name: "tone",
+        score: 0.2,
+        passed: false,
+        required: false,
+        optional: false,
+        pass_threshold: 0.5,
+        reason: "Curt",
+      },
+    ];
+    const task = mapCallRow(
+      {
+        id: "chat-call-any-fails",
+        outcome: "failed",
+        required_evals_failed: [],
+        evaluations,
+      },
+      [{ id: "ev-tone", name: "tone" }],
+    );
+
+    const user = userEvent.setup();
+    render(<ChatCallDrawer task={task} onClose={vi.fn()} />);
+
+    expect(screen.getByText(/tone failed/)).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Evals (1)" }));
+    expect(screen.getByText("pass ≥ 50%")).toBeInTheDocument();
+    expect(screen.queryByTestId("optional-eval-marker")).toBeNull();
+    expect(screen.queryByTestId("required-eval-marker")).toBeNull();
   });
 });

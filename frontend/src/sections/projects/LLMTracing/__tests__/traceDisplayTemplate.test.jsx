@@ -1,6 +1,12 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from "src/utils/test-utils";
 
 import {
   buildCreateSavedViewPayload,
@@ -15,6 +21,7 @@ import {
 } from "../TraceCustomDisplaySection";
 import {
   extractTraceFields,
+  matchesDisplayTemplate,
   renderTraceWithTemplate,
   validateDisplayTemplate,
 } from "../traceDisplayTemplate";
@@ -49,11 +56,13 @@ const SAMPLE_LIST_ROW = {
 
 const SAMPLE_DETAIL_PAYLOAD = {
   trace: { id: "tr_detail_99", name: "rag.answer", status: "OK" },
-  summary: { total_latency: 815, total_tokens: 142 },
+  summary: { total_duration_ms: 1234, total_tokens: 142 },
   span: {
     name: "rag.answer",
-    status_code: "OK",
-    attributes: {
+    status: "OK",
+    latency_ms: 1234,
+    span_attributes: {
+      "customer.tier": "gold",
       "llm.model_name": "openai/gpt-4o-mini",
       "input.value": "What is our SLA?",
       "output.value": "99.95% uptime.",
@@ -83,6 +92,55 @@ describe("traceDisplayTemplate engine & safe fallback", () => {
     expect(detailFields.model).toBe("openai/gpt-4o-mini");
     expect(detailFields.input).toBe("What is our SLA?");
     expect(detailFields.output).toBe("99.95% uptime.");
+    expect(detailFields.latency).toBe(1234);
+  });
+
+  it("renders identical output for trace list rows and trace detail payloads", () => {
+    const flatListRow = {
+      trace_id: "tr_detail_99",
+      trace_name: "rag.answer",
+      status: "OK",
+      latency: 1234,
+      "customer.tier": "gold",
+    };
+    const structuredCfg = {
+      enabled: true,
+      mode: "structured",
+      fields: ["customer.tier", "latency"],
+      fallback_mode: "raw",
+    };
+    const listStructured = renderTraceWithTemplate(flatListRow, structuredCfg);
+    const detailStructured = renderTraceWithTemplate(
+      SAMPLE_DETAIL_PAYLOAD,
+      structuredCfg,
+    );
+    expect(listStructured.usedFallback).toBe(false);
+    expect(detailStructured.usedFallback).toBe(false);
+    expect(detailStructured.rendered).toBe(listStructured.rendered);
+    expect(detailStructured.rendered).toBe("customer.tier: gold · latency: 1234");
+
+    const templateCfg = {
+      enabled: true,
+      mode: "template",
+      template: "Tier {{customer.tier}} in {{latency}}ms",
+      fallback_mode: "raw",
+    };
+    const listTemplate = renderTraceWithTemplate(flatListRow, templateCfg);
+    const detailTemplate = renderTraceWithTemplate(
+      SAMPLE_DETAIL_PAYLOAD,
+      templateCfg,
+    );
+    expect(listTemplate.usedFallback).toBe(false);
+    expect(detailTemplate.usedFallback).toBe(false);
+    expect(detailTemplate.rendered).toBe("Tier gold in 1234ms");
+    expect(listTemplate.rendered).toBe("Tier gold in 1234ms");
+
+    expect(
+      matchesDisplayTemplate(SAMPLE_DETAIL_PAYLOAD, {
+        match_field: "customer.tier",
+        match_value: "gold",
+      }),
+    ).toBe(true);
   });
 
   it("falls back safely to raw trace for missing, invalid, unmatched, or throwing render paths", () => {
@@ -276,6 +334,57 @@ describe("ViewConfigModal custom display template editor, preview, and persisten
     expect(payload.id).toBe("view-42");
     expect(payload.config.display_template.template).toBe("{{name}} ({{latency}})");
   });
+
+  it("adds a field typed after a comma at the end of Trace fields", async () => {
+    renderModal({
+      mode: "edit",
+      // A list row (SavedViewListSerializer).
+      initialValues: {
+        id: "7d1e5a90-2b3c-4d5e-8f60-718293a4b5c6",
+        name: "Fields View",
+        tab_type: "traces",
+        visibility: "personal",
+        position: 1,
+        icon: null,
+        created_by: {
+          id: "8e1d2c3b-4a59-4687-90ab-cdef01234567",
+          name: "Owner",
+          email: "owner@example.com",
+        },
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-02T10:00:00Z",
+        config: {
+          display: { viewMode: "graph" },
+          // Every key validate_display_template stores.
+          display_template: {
+            enabled: true,
+            mode: "structured",
+            template: "",
+            fields: ["name", "latency"],
+            match_field: "",
+            match_value: "",
+            fallback_mode: "raw",
+          },
+        },
+      },
+    });
+
+    const input = screen.getByLabelText("Trace fields");
+    expect(input).toHaveValue("name, latency");
+
+    await userEvent.type(input, ", ");
+    expect(input).toHaveValue("name, latency, ");
+    await userEvent.type(input, "model");
+    expect(input).toHaveValue("name, latency, model");
+
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+    expect(mockUpdate.mock.calls[0][0].config.display_template.fields).toEqual([
+      "name",
+      "latency",
+      "model",
+    ]);
+  });
 });
 
 describe("Trace list and detail surfaces render custom templates with safe fallback", () => {
@@ -328,6 +437,22 @@ describe("Trace list and detail surfaces render custom templates with safe fallb
     expect(card).toHaveTextContent("name: rag.answer");
     expect(card).toHaveTextContent("model: openai/gpt-4o-mini");
     expect(card).toHaveTextContent("output: 99.95% uptime.");
+    expect(screen.queryByTestId("trace-detail-template-fallback")).toBeNull();
+
+    rerender(
+      <TraceCustomDisplayCard
+        traceData={SAMPLE_DETAIL_PAYLOAD}
+        displayTemplate={{
+          enabled: true,
+          mode: "structured",
+          fields: ["customer.tier", "latency"],
+          fallback_mode: "raw",
+        }}
+      />,
+    );
+    const detailCard = screen.getByTestId("trace-detail-custom-display");
+    expect(detailCard).toHaveTextContent("customer.tier: gold");
+    expect(detailCard).toHaveTextContent("latency: 1234");
     expect(screen.queryByTestId("trace-detail-template-fallback")).toBeNull();
 
     rerender(

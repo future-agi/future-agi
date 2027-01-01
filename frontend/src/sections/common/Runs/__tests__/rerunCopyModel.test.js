@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import {
   RERUN_TOOLTIP,
+  experimentLabel,
+  experimentText,
   leaderboardRerunBody,
   leaderboardRerunFailedBody,
   nextRunLabel,
@@ -15,6 +17,7 @@ import {
   rerunSomeBody,
   startedRunsOf,
   startedToast,
+  waitingRerunText,
 } from "../rerunCopyModel";
 
 const a = { label: "#1A", attempts_count: 1 };
@@ -36,7 +39,7 @@ describe("W1-1 rerun copy", () => {
       "Every run runs again on every row (248 rows) as a new run: #1A·2 and #1B·2. #1A and #1B keep their results.",
     );
     expect(rerunFailedBody({ rowNoun: "row", runs: [a] })).toBe(
-      "Only the rows that failed a check or errored run again, in a new run #1A·2. The rows that passed are carried over from #1A, so #1A·2 is complete and #1A stays as it was.",
+      "Only the rows that failed a check or errored run again, in a new run #1A·2. The rows that passed are left out of it. #1A keeps its results.",
     );
     expect(
       rerunChangedBody({
@@ -57,13 +60,64 @@ describe("W1-1 rerun copy", () => {
       "Every row runs again in a new run and is scored again. This run keeps its results.",
     );
     expect(leaderboardRerunFailedBody()).toBe(
-      "Only rows that failed a check, errored or were stopped run again, in a new run. Rows that passed are carried over.",
+      "Only rows that failed a check, errored or were stopped run again, in a new run. Rows that passed are left out of it and keep their results.",
     );
     expect(
       rerunSomeBody({ rowNoun: "row", allLine: "20 rows", runs: [a] }),
     ).toBe(
       "#1A run again on every row (20 rows) as new runs: #1A·2. #1A keeps its results. The other runs keep theirs: Future AGI cannot start them again.",
     );
+  });
+
+  it("runs named as the server does (#14) promise no number", () => {
+    const runs = [{ label: "#14" }, { label: "#13" }];
+    const [one] = runs;
+    const said = [
+      rerunAllBody({ allLine: "4 rows", runs }),
+      rerunSomeBody({ runs }),
+      rerunFailedBody({ runs }),
+      rerunFailedBody({ runs: [one] }),
+      rerunChangedBody({ runs }),
+      rerunRunBody(one),
+    ];
+    expect(said).toEqual([
+      "Every run runs again on every row (4 rows) as a new run. #14 and #13 keep their results.",
+      "#14 and #13 run again on every row as new runs. #14 and #13 keep their results. The other runs keep theirs: Future AGI cannot start them again.",
+      "Only the rows that failed a check or errored run again, in new runs. The rows that passed are left out of them. #14 and #13 keep their results.",
+      "Only the rows that failed a check or errored run again, in a new run. The rows that passed are left out of it. #14 keeps its results.",
+      "Each runs again on every row as a new run; the other runs keep their results.",
+      "Every example runs again in a new run. #14 keeps its results.",
+    ]);
+    expect(experimentText("Two endpoints")).toBe("“Two endpoints”");
+    expect(experimentText(" ")).toBe("this experiment");
+  });
+
+  it("never leaves a hole where the server gave no number", () => {
+    // The experiment page of an experiment the server has not numbered.
+    const unnumbered = [{ run_id: "r1", name: "gpt-4o" }];
+    const bodies = [
+      rerunAllBody({ allLine: "3 rows", runs: unnumbered }),
+      rerunSomeBody({ runs: unnumbered }),
+      rerunFailedBody({ runs: unnumbered }),
+      rerunFailedBody({ runs: [a, ...unnumbered] }),
+      rerunChangedBody({ runs: unnumbered }),
+      rerunRunBody(unnumbered[0]),
+    ];
+    bodies.forEach((body) =>
+      expect(body).not.toMatch(/undefined|: \.|, \.|\(\)|^ | {2}|\. keep/),
+    );
+    expect(bodies[0]).toBe(
+      "Every run runs again on every row (3 rows) as a new run. The current runs keep their results.",
+    );
+    // One run without a number: no run is named, not only the numbered one.
+    expect(bodies[3]).toBe(
+      "Only the rows that failed a check or errored run again, in new runs. The rows that passed are left out of them. The current runs keep their results.",
+    );
+    expect(experimentLabel({ ordinal: 3, name: "x" })).toBe("experiment #3");
+    expect(experimentLabel({ ordinal: null, name: "Nightly" })).toBe(
+      "“Nightly”",
+    );
+    expect(experimentLabel()).toBe("this experiment");
   });
 
   it("the toasts", () => {
@@ -87,6 +141,16 @@ describe("W1-1 rerun copy", () => {
         data: { result: "Re-Run has started for the experiments." },
       }),
     ).toEqual({ runIds: [], labels: [] });
+  });
+
+  it("repeats the server's words only for a rerun that waits", () => {
+    const message = "The rerun starts when it finishes.";
+    const text = (result) => waitingRerunText({ data: { result } });
+    expect(text({ message, workflow_id: "rerun-1-after-9f" })).toBe(message);
+    expect(text({ message, run_ids: ["rerun-1-after-9f"] })).toBe(message);
+    expect(text({ message, workflow_id: "rerun-1-9f" })).toBe("");
+    expect(text("Re-Run has started for the experiments.")).toBe("");
+    expect(waitingRerunText(undefined)).toBe("");
   });
 
   it("never says the internal word on screen", () => {

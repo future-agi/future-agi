@@ -6,7 +6,7 @@ from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
 )
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import WorkspaceMembership, admitted_seat_level
 from accounts.utils import build_invite_links
 from tfc.constants.levels import Level
 
@@ -22,6 +22,16 @@ _ALLOWED_SORT_FIELDS = {
     "date_joined",
     "created_at",
 }
+
+
+def listed_seat_level(seat, org_level) -> int:
+    """The level the member lists show for a seat, which their edit forms send
+    back. Below organization Admin, a seat that ranks as Workspace Admin only by
+    an old organization role text ("Owner", "Admin") shows what it gives."""
+    level: int = seat.level_or_legacy
+    if org_level < Level.ADMIN and level >= Level.WORKSPACE_ADMIN:
+        return admitted_seat_level(seat)
+    return level
 
 
 def _member_row(
@@ -217,7 +227,7 @@ def _explicit_members(workspace, organization):
                 row_id=user.id,
                 name=user.name,
                 email=user.email,
-                ws_level=ws_mem.level_or_legacy,
+                ws_level=listed_seat_level(ws_mem, org_level),
                 org_level=org_level,
                 status="Active",
                 created_at=(

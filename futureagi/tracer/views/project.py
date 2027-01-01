@@ -3,6 +3,7 @@ from datetime import timedelta
 from functools import wraps
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, models, transaction
 from django.db.models import Count
 from django.http import Http404
@@ -62,6 +63,7 @@ from tracer.serializers.project import (
     ProjectDetailResponseSerializer,
     ProjectGraphDataQuerySerializer,
     ProjectGraphDataResponseSerializer,
+    ProjectIdListQuerySerializer,
     ProjectIdListResponseSerializer,
     ProjectListQuerySerializer,
     ProjectListResponseSerializer,
@@ -84,6 +86,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     enforce_exact_graph_data_contract,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
@@ -150,12 +153,15 @@ from tracer.utils.project_tags import (
     PreparedTagOps,
     apply_project_tag_ops,
     prepare_project_tag_ops,
+    tag_identity,
     tag_validation_error,
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
 logger = structlog.get_logger(__name__)
+
+DUPLICATE_PROJECT_NAME_MESSAGE = "A project with this name already exists."
 
 
 def sdk_key_snippets():
@@ -529,15 +535,37 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         return super().update(request, *args, **kwargs)
 
+    def _publish_collector_invalidation(self, project) -> None:
+        """Schedule collector cache invalidation for *project* on commit."""
+        project_id = getattr(project, "id", None)
+        if not project_id:
+            return
+        project_ids = [str(project_id)]
+        org_raw = getattr(project, "organization_id", None)
+        ws_raw = getattr(project, "workspace_id", None)
+        org_id = str(org_raw) if org_raw else None
+        ws_id = str(ws_raw) if ws_raw else None
+        try:
+            transaction.on_commit(
+                lambda: project_deletion.publish_project_invalidation(
+                    project_ids,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            )
+        except Exception:  # noqa: BLE001 - the saved project stands either way
+            logger.warning("collector_cache_invalidation_failed", exc_info=True)
+
     def perform_update(self, serializer):
         """Refuse a reserved name; invalidate the PII cache on a metadata change
-        and the collector's project cache on a trace_type change."""
+        and the collector's project cache on a trace_type or name change."""
         if (
             agent_id_in_simulation_project_name(serializer.validated_data.get("name"))
             is not None
         ):
             raise ValidationError({"name": [RESERVED_PROJECT_NAME_MESSAGE]})
         previous_trace_type = serializer.instance.trace_type
+        previous_name = serializer.instance.name
         next_trace_type = serializer.validated_data.get(
             "trace_type", previous_trace_type
         )
@@ -548,19 +576,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             raise PermissionDenied("Only admins can change an Observe project's type.")
         instance = serializer.save()
-        if instance.trace_type != previous_trace_type:
-            # The collector caches each project's trace_type; drop it on commit,
-            # the same way a delete does, so the next ingest reads the new one.
-            project_ids = [str(instance.id)]
-            org_id = str(instance.organization_id) if instance.organization_id else None
-            ws_id = str(instance.workspace_id) if instance.workspace_id else None
-            transaction.on_commit(
-                lambda: project_deletion.publish_project_invalidation(
-                    project_ids,
-                    organization_id=org_id,
-                    workspace_id=ws_id,
-                )
-            )
+        if instance.trace_type != previous_trace_type or instance.name != previous_name:
+            # The collector caches each project's name and trace_type; drop it
+            # on commit, the same way a delete does, so the next ingest reads
+            # the new values.
+            self._publish_collector_invalidation(instance)
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 
@@ -667,20 +687,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 if serializer.validated_data.get("trace_type") == "experiment":
                     # The collector briefly caches that a name has no Experiment
                     # project; drop that on commit so the new one is seen at once.
-                    project_ids = [str(project.id)]
-                    org_id = (
-                        str(project.organization_id)
-                        if project.organization_id
-                        else None
-                    )
-                    ws_id = str(project.workspace_id) if project.workspace_id else None
-                    transaction.on_commit(
-                        lambda: project_deletion.publish_project_invalidation(
-                            project_ids,
-                            organization_id=org_id,
-                            workspace_id=ws_id,
-                        )
-                    )
+                    self._publish_collector_invalidation(project)
 
                 return self._gm.success_response(
                     {
@@ -832,7 +839,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             serializer = ProjectNameUpdateSerializer(data=request.data)
             if serializer.is_valid():
-                validated_data = serializer.data
+                validated_data = serializer.validated_data
                 project_id = validated_data["project_id"]
                 new_name = validated_data["name"]
                 sampling_rate = validated_data.get("sampling_rate")
@@ -845,6 +852,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 if not project:
                     return self._gm.not_found(get_error_message("PROJECT_NOT_FOUND"))
 
+                if (
+                    isinstance(project, Project)
+                    and new_name != project.name
+                    and Project.has_live_name_conflict(project, new_name)
+                ):
+                    return self._gm.bad_request(DUPLICATE_PROJECT_NAME_MESSAGE)
+
                 # Update project name
                 old_name = project.name
                 project.name = new_name
@@ -854,23 +868,39 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         "sampling_contact_attribute"
                     ]
                     update_fields.append("sampling_contact_attribute")
-                project.save(update_fields=update_fields)
+                pii_keys = (
+                    "pii_redaction_enabled",
+                    "pii_redaction_mode",
+                    "pii_custom_rules",
+                )
+                pii_updates = {
+                    key: validated_data[key]
+                    for key in pii_keys
+                    if key in validated_data
+                }
+                if pii_updates:
+                    project.metadata = {**(project.metadata or {}), **pii_updates}
+                    update_fields.append("metadata")
+                try:
+                    if isinstance(project, Project):
+                        with transaction.atomic():
+                            project.save(update_fields=update_fields)
+                    else:
+                        project.save(update_fields=update_fields)
+                except (IntegrityError, DjangoValidationError) as exc:
+                    if (
+                        isinstance(exc, IntegrityError)
+                        and "unique_project_per_org_type" in str(exc)
+                    ) or (
+                        isinstance(project, Project)
+                        and new_name != old_name
+                        and Project.has_live_name_conflict(project, new_name)
+                    ):
+                        return self._gm.bad_request(DUPLICATE_PROJECT_NAME_MESSAGE)
+                    raise
                 self._invalidate_pii_cache(project, [old_name, new_name])
-                if old_name != new_name and project.trace_type == "experiment":
-                    project_ids = [str(project.id)]
-                    org_id = (
-                        str(project.organization_id)
-                        if project.organization_id
-                        else None
-                    )
-                    ws_id = str(project.workspace_id) if project.workspace_id else None
-                    transaction.on_commit(
-                        lambda: project_deletion.publish_project_invalidation(
-                            project_ids,
-                            organization_id=org_id,
-                            workspace_id=ws_id,
-                        )
-                    )
+                if old_name != new_name:
+                    self._publish_collector_invalidation(project)
 
                 response_message = "Project name updated successfully"
                 response_data = {
@@ -1528,15 +1558,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         code="service_unavailable",
                     )
                 )
+            # An organization Admin or Owner may read with no workspace selected.
+            workspace = getattr(request, "workspace", None)
             builder = UserListQueryBuilderV2(
                 organization_id=_org_id,
-                workspace_id=str(request.workspace.id),
+                workspace_id=str(workspace.id) if workspace else None,
                 project_id=project_id,
                 filters=filters,
                 end_user_id=end_user_id,
-                include_null_workspace=bool(
-                    getattr(request.workspace, "is_default", False)
-                ),
+                include_null_workspace=bool(getattr(workspace, "is_default", False)),
             )
             query, params = builder.build()
             result = analytics.execute_ch_query(
@@ -1757,6 +1787,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             organization_id=graph_organization_id,
                             workspace_id=str(workspace_id) if workspace_id else None,
                         )
+                    except AnnotationLabelNotAvailableError:
+                        raise
                     except Exception as e:
                         logger.exception(
                             "ClickHouse user annotation graph failed",
@@ -1781,6 +1813,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # Fallback: empty
             return finish(
                 self._gm.success_response({"metric_name": metric_id, "data": []})
+            )
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
             )
         except GraphActionUnavailable:
             if deadline_injected:
@@ -1967,15 +2003,44 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "User graph data could not be loaded"
             )
 
-    @validated_request(responses={200: ProjectIdListResponseSerializer})
+    @validated_request(
+        query_serializer=ProjectIdListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+        responses={200: ProjectIdListResponseSerializer},
+    )
     @action(detail=False, methods=["get"])
     def list_project_ids(self, request, *args, **kwargs):
         """
         List project ids for a given project.
         """
         try:
+            # When tags_only=true, return distinct project tags across the
+            # scoped queryset in one lightweight read without ClickHouse stats.
+            if request.query_params.get("tags_only") == "true":
+                seen: set = set()
+                tags: list = []
+                rows = self.get_queryset().order_by().values_list("tags", flat=True)
+                for project_tags in rows.iterator():
+                    for tag in project_tags if isinstance(project_tags, list) else ():
+                        try:
+                            key = tag_identity(tag)
+                        except TypeError:
+                            continue
+                        if key not in seen:
+                            seen.add(key)
+                            tags.append(tag)
+                return self._gm.success_response({"projects": [], "tags": tags})
             projects = self.get_queryset().values("id", "name", "trace_type")
-            return self._gm.success_response({"projects": list(projects)})
+            limit = request.validated_query_data.get("limit")
+            if limit is None:
+                return self._gm.success_response({"projects": list(projects)})
+            limited_rows = list(projects[: limit + 1])
+            return self._gm.success_response(
+                {
+                    "projects": limited_rows[:limit],
+                    "has_more": len(limited_rows) > limit,
+                }
+            )
         except Exception as e:
             logger.exception(f"Error in listing projects: {str(e)}")
 

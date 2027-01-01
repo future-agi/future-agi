@@ -38,6 +38,7 @@ from simulate.services.call_evidence import (
     in_workspace,
     read_call_evidence,
 )
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 
 logger = structlog.get_logger(__name__)
 
@@ -509,7 +510,7 @@ def check_before_launch(
         "questions": counted,
         "answers": sum(one["ready"] for one in counted),
         # The answers with a price per answer; None where they are not billed.
-        "credits_estimate": _credits(sum(priced)) if priced else None,
+        "credits_estimate": _credits(sum(priced), organization) if priced else None,
         # Questions billed on what they use, with no price before they run.
         "priced_by_use": [q.name for q in questions if q.priced_by_use],
     }
@@ -619,12 +620,16 @@ def _count(
     }
 
 
-def _credits(answers: int) -> float | None:
+def _credits(answers: int, organization: Any = None) -> float | None:
     """What the answers cost on Instant Eval's price, or None where it is not billed."""
     from tracer.services import instant_eval_run
 
     try:
-        rate = instant_eval_run.credits_per_answer()
+        rate = (
+            instant_eval_run.credits_per_answer_for_org(organization)
+            if organization is not None
+            else instant_eval_run.credits_per_answer()
+        )
     except instant_eval_run.CreditCheckUnavailable:
         return None
     return None if rate is None else round(answers * rate, 2)
@@ -677,6 +682,7 @@ def _check_by_use(organization: Any, model: str) -> None:
         )
     check = _usage_check(organization, model)
     if check is not None and not getattr(check, "allowed", True):
+        record_usage_limit_denial(organization.id, check)
         raise LaunchRefused(
             "usage_limit",
             "Your organization has reached its usage limit for this eval's model.",
@@ -780,7 +786,7 @@ def _check_credits(organization: Any, answers: int) -> None:
     from tracer.services import instant_eval_run
 
     try:
-        rate = instant_eval_run.credits_per_answer()
+        rate = instant_eval_run.credits_per_answer_for_org(organization)
         credits = None if rate is None else round(answers * rate, 2)
         refused = instant_eval_run.check_credits(organization, credits)
     except instant_eval_run.CreditCheckUnavailable:
@@ -793,11 +799,17 @@ def _check_credits(organization: Any, answers: int) -> None:
         from tracer.views.instant_eval_scale import CREDIT_MESSAGES
 
         code = getattr(refused, "error_code", None) or "INSTANT_EVAL_CREDITS"
+        # In the $1 credits the run page shows; ``credits`` are cents.
+        needed = (
+            "more credits"
+            if credits is None
+            else f"about {credits / 100:g} credits, more"
+        )
         raise LaunchRefused(
             code,
             CREDIT_MESSAGES.get(code)
-            or getattr(refused, "reason", None)
-            or f"This ask needs about {credits:g} credits, more than your "
-            "organization has left this month.",
+            # The free tier's own reason names cents as credits.
+            or (code != "FREE_TIER_LIMIT" and getattr(refused, "reason", None))
+            or f"This ask needs {needed} than your organization has left this month.",
             credits_estimate=credits,
         )

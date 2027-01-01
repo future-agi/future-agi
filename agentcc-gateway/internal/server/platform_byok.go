@@ -17,7 +17,7 @@ import (
 // (auth_platform_byok -> key_auth_platform_byok), that authorizes an org-bound
 // platform gateway key to supply a per-request provider key over the internal
 // URL. The control plane reserves the auth_ prefix so tenants can never set it.
-const platformByokMetadata = "key_auth_platform_byok"
+const platformByokMetadata = models.MetadataKeyPlatformBYOK
 
 // platformProviderHintHeader optionally names the provider (e.g. "openai",
 // "anthropic") that a per-request provider key belongs to when the requested
@@ -171,8 +171,10 @@ func normalizePlatformProviderID(raw string) string {
 }
 
 // resolveProviderWithPlatformKey builds a transient provider bound to the
-// caller's org using the authorized per-request provider key. The provider is
-// closed automatically when the request context finishes.
+// caller's org using the authorized per-request provider key. The org's
+// provider lock and data policy hold on it when the org extends them to every
+// endpoint (orgPolicyRefusal). The provider is closed automatically when the
+// request context finishes.
 func (h *Handlers) resolveProviderWithPlatformKey(
 	_ context.Context,
 	rc *models.RequestContext,
@@ -211,6 +213,11 @@ func (h *Handlers) resolveProviderWithPlatformKey(
 	rc.Metadata["org_provider"] = "true"
 	if rc.Request != nil {
 		rc.Request.Model = upstreamModel
+	}
+	if orgCfg.ProviderRulesOnAllEndpoints() {
+		if apiErr := h.orgPolicyRefusal(rc, orgCfg, providerID, upstreamModel, p); apiErr != nil {
+			return nil, "", apiErr
+		}
 	}
 	// Dispatch entries (runNonStream, openRoutedStream) fix the fallback route
 	// as their first statement before any attempt (fallback_plan.go).

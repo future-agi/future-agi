@@ -146,8 +146,9 @@ if [ -f "$dir/settings" ]; then . "$dir/settings"; fi
 if [ "$name" = docker-compose ]; then words="compose $*"; else words="$*"; fi
 
 # One call at a time: the index and the match count are read and written under this lock.
+# The shell makes it: `mkdir` lets two win at once on Ubuntu 26.04.
 tries=0
-while ! mkdir "$dir/lock" 2>/dev/null; do
+while ! (set -C; : > "$dir/lock") 2>/dev/null; do
   tries=$((tries + 1))
   if [ "$tries" -gt 3000 ]; then
     echo "fault injector: $dir/lock stays taken" >&2
@@ -193,7 +194,7 @@ pgid=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
 joined=$(printf '%s\037' "$@")
 header=$(@PYTHON@ -I @OBSERVER@) || exit 95
 printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$index" "$name" "$action" "${pgid:-?}" "$header" "$joined" >> "$dir/calls"
-rmdir "$dir/lock"
+rm -f "$dir/lock"
 
 fail() {
   if [ -n "${FAGI_FAULT_STDOUT:-}" ]; then printf '%s\n' "$FAGI_FAULT_STDOUT"; fi
@@ -580,9 +581,14 @@ def _is_backfill_exec(call: Call) -> bool:
     if call.kind != "compose-exec":
         return False
     _, sub = compose_words(call.words)
+    prefixes = (
+        ["exec", "-T", "--user", "10001", "-e", "SERVICE_TYPE=bootstrap",
+         "-e", "STARTUP_DB_MUTATION_MODE=operator"],
+        ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap",
+         "-e", "STARTUP_DB_MUTATION_MODE=operator"],
+    )
     return (
-        len(sub) >= 11
-        and sub[:6] == ["exec", "-T", "-e", "SERVICE_TYPE=bootstrap", "-e", "STARTUP_DB_MUTATION_MODE=operator"]
+        any(sub[:len(prefix)] == prefix for prefix in prefixes)
         and sub[-4:] == ["python", "manage.py", "harness_versions_backfill", "--auto"]
     )
 

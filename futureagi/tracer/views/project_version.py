@@ -1,8 +1,9 @@
 import ast
 import io
-import json
 import statistics
+from collections.abc import Iterable, Mapping
 from itertools import islice
+from typing import Any, cast
 
 import pandas as pd
 import structlog
@@ -22,6 +23,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.db.models.constants import LOOKUP_SEP
 from django.db.models.fields import CharField
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, Concat, JSONObject, Round
@@ -40,6 +42,7 @@ from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
 from tfc.routers import primary_required, uses_db
+from tfc.utils.api_contracts import read_only_post
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_rows_q,
@@ -61,6 +64,7 @@ from tracer.serializers.project_version import (
 )
 from tracer.services.analysis_retention import (
     fence_analysis_sources,
+    read_session_aliases,
     retire_instant_tasks_for_spans,
 )
 from tracer.services.clickhouse.v2 import get_reader, span_writer
@@ -111,14 +115,90 @@ def _parse_zero_based_pagination(
     raw_page_size: int | str | None,
     *,
     default_page_size: int = 30,
+    max_page_size: int | None = None,
 ) -> tuple[int, int]:
     """Parse zero-based ``page_number`` and clamp ``page_size`` to API bounds."""
     try:
         page_number = max(0, int(raw_page_number)) if raw_page_number is not None else 0
     except (TypeError, ValueError):
         page_number = 0
-    page_size = clamp_page_size(raw_page_size, default=default_page_size)
+    page_size = clamp_page_size(
+        raw_page_size, default=default_page_size, max_page_size=max_page_size
+    )
     return page_number, page_size
+
+
+def _referenced_fields(conditions: Q) -> set[str]:
+    """Names of the fields and annotations that ``conditions`` look up."""
+    names: set[str] = set()
+    for child in conditions.children:
+        if isinstance(child, Q):
+            names |= _referenced_fields(child)
+        elif isinstance(child, tuple):
+            names.add(child[0].split(LOOKUP_SEP)[0])
+    return names
+
+
+def _run_ids_q(run_ids: list) -> Q:
+    """Match spans of ``run_ids``, where None stands for spans without a run."""
+    condition = Q(project_version_id__in=[i for i in run_ids if i is not None])
+    if None in run_ids:
+        condition |= Q(project_version_id__isnull=True)
+    return condition
+
+
+def _sort_rollup_name(column_id: str, col_type: str) -> str | None:
+    """Name of the rollup a score sort reads, or None for any other column.
+
+    A column is ``<id>``, or ``<id>**<choice>`` for the share of one choice.
+    """
+    score_id, *choices = column_id.split("**")
+    if len(choices) > 1 or choices == [""]:
+        return None
+    if col_type == ColType.EVAL_METRIC.value:
+        return f"metric_{score_id}"
+    if col_type == ColType.ANNOTATION_RUNS.value:
+        return f"annotation_{score_id}"
+    if col_type == ColType.ANNOTATION.value and not choices:
+        return f"annotation_{score_id}"
+    return None
+
+
+def _run_rank(winner_config: dict[str, Any], run_id: Any) -> int:
+    """Rank of a run in the winner config, or 0 for a run without one."""
+    rank: int = winner_config.get(str(run_id), {}).get("rank", 0)
+    return rank
+
+
+def _filter_and_sort_by_rank(
+    rows: Iterable[Mapping[str, Any]],
+    winner_config: dict[str, Any],
+    rank_filters: list[dict[str, Any]],
+    directions: list[str],
+) -> list[dict[str, Any]]:
+    """Filter and sort runs by rank. Runs of equal rank keep their given order."""
+    ranked: list[dict[str, Any]] = [
+        {**row, "rank": _run_rank(winner_config, row["project_version_id"])}
+        for row in rows
+    ]
+    # NORMAL reads the rank from the row itself, whichever family was sent.
+    ranked = FilterEngine(ranked).apply_filters(
+        [
+            {
+                "column_id": "rank",
+                "filter_config": {
+                    **rank_filter["filter_config"],
+                    "col_type": ColType.NORMAL.value,
+                },
+            }
+            for rank_filter in rank_filters
+        ]
+    )
+    for direction in directions:
+        ranked = sorted(
+            ranked, key=lambda row: row["rank"], reverse=direction == "desc"
+        )
+    return ranked
 
 
 def _get_request_organization(request):
@@ -213,13 +293,29 @@ def _retire_version_only_span_evaluations(
 
 @primary_required
 def _soft_delete_project_version_tree(project_versions):
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
     from tracer.views.trace import _soft_delete_trace_tree
 
     project_versions = list(project_versions)
     if not project_versions:
         return []
+    # A ClickHouse read, so before the projects are locked. A trace added to
+    # another session meanwhile leaves that session to the queued retry.
+    session_ids = list(
+        Trace.no_workspace_objects.using("default")
+        .filter(
+            project_version_id__in=[version.id for version in project_versions],
+            session_id__isnull=False,
+        )
+        .order_by()
+        .values_list("session_id", flat=True)
+        .distinct()
+    )
+    session_aliases = read_session_aliases(session_ids)
 
-    with transaction.atomic(using="default"):
+    with cooperative_pg_response_writer(), transaction.atomic(using="default"):
         # Bulk requests must acquire every project fence before any child lock.
         list(
             Project._base_manager.using("default")
@@ -236,7 +332,7 @@ def _soft_delete_project_version_tree(project_versions):
         )
         # Reuse retirement-before-eval-sweep ordering and the same transaction;
         # capture trace/session lineage before the source rows are tombstoned.
-        _soft_delete_trace_tree(traces)
+        _soft_delete_trace_tree(traces, session_aliases=session_aliases)
         retired_trace_ids = [trace.id for trace in traces]
         # The trace tree advanced the analysis epoch of each of these projects.
         fenced_project_ids = {trace.project_id for trace in traces}
@@ -699,6 +795,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error updating Project Version Winner: {get_error_message('ERROR_UPDATING_PROJECT_VERSION_WINNNER')}"
             )
 
+    # The CSV of the runs the page already shows; nothing is stored.
+    @read_only_post
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
         try:
@@ -773,7 +871,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 deleted=False,
             ).select_related("eval_template")
 
-            # Add annotations for each eval metric dynamically
+            # Each rollup is a set of correlated subqueries. They are collected
+            # here and attached only to the runs of the requested page.
+            rollups: dict[str, Case] = {}
+
+            # Add a rollup for each eval metric dynamically
             for config in eval_configs:
                 choices = (
                     config.eval_template.choices
@@ -827,8 +929,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     .values("float_score", "bool_score", "str_list_score")[:1]
                 )
 
-                base_query = base_query.annotate(
-                    **{
+                rollups.update(
+                    {
                         f"metric_{config.id}": Case(
                             When(
                                 Exists(
@@ -981,8 +1083,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     )[:1]
                 )
 
-                base_query = base_query.annotate(
-                    **{
+                rollups.update(
+                    {
                         f"annotation_{label.id}": Case(
                             When(
                                 Exists(
@@ -1042,11 +1144,17 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            # Apply filters
-            filter_params = validated_data.get("filters", [])
+            # Apply filters. Rank lives in the winner config and not in a database
+            # column, so its filters are applied to the ordered run ids below.
+            rank_filters = []
+            filter_params = []
+            for filter_param in validated_data.get("filters", []):
+                if filter_param.get("column_id") == "rank":
+                    rank_filters.append(filter_param)
+                else:
+                    filter_params.append(filter_param)
+            combined_filter_conditions = Q()
             if filter_params:
-                combined_filter_conditions = Q()
-
                 # System metrics filters
                 system_filter_conditions = (
                     FilterEngine.get_filter_conditions_for_system_metrics(filter_params)
@@ -1092,14 +1200,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 if annotation_filter_conditions.children:
                     combined_filter_conditions &= annotation_filter_conditions
 
-                # Apply combined filters
-                if combined_filter_conditions.children:
-                    base_query = base_query.filter(combined_filter_conditions)
-
             # Apply sorting
             sort_params = validated_data.get("sort_params", [])
+            sort_conditions = []
+            rank_directions = []
             if sort_params:
-                sort_conditions = []
                 for sort_param in sort_params:
                     column_id = str(sort_param.get("column_id"))
                     direction = sort_param.get("direction", "asc")
@@ -1127,7 +1232,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                         sort_conditions.append(sort_field)
                         logger.debug(f"System metric sort field: {sort_field}")
 
-                    elif column_id is not None and column_id != "rank":
+                    elif column_id == "rank":
+                        rank_directions.append(direction)
+
+                    else:
+                        if _sort_rollup_name(column_id, col_type) not in rollups:
+                            return self._gm.bad_request(
+                                {"sort_params": [f"Unknown sort column: {column_id}"]}
+                            )
+
                         if "**" in column_id:
                             # Handle metric choice sorting (e.g., metric_123**choice)
                             parts = column_id.split("**")
@@ -1170,7 +1283,21 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
                 if sort_conditions:
                     logger.debug(f"Final sort conditions: {sort_conditions}")
-                    base_query = base_query.order_by(*sort_conditions)
+
+            # Choosing the page needs only the rollups a filter or a sort reads.
+            referenced = _referenced_fields(combined_filter_conditions) | {
+                condition.removeprefix("-").split(LOOKUP_SEP)[0]
+                for condition in sort_conditions
+            }
+            base_query = base_query.annotate(
+                **{
+                    name: rollups.pop(name)
+                    for name in list(rollups)
+                    if name in referenced
+                }
+            )
+            if combined_filter_conditions.children:
+                base_query = base_query.filter(combined_filter_conditions)
 
             # Get winner config
             winner_config = {}
@@ -1191,28 +1318,29 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             start = page_number * page_size
             end = start + page_size
 
-            # Get total count and paginated results
-            base_query.count()
+            # The run id settles ties, so pages neither repeat nor skip a run.
+            page_query = base_query.order_by(*sort_conditions, "project_version_id")
+            run_rows = page_query.values("project_version_id")
+            if rank_filters or rank_directions:
+                # Rank decides which runs a page holds, so every selected run is
+                # ranked ahead of the slice. The other sorts order equal ranks.
+                ranked_rows = _filter_and_sort_by_rank(
+                    run_rows, winner_config, rank_filters, rank_directions
+                )
+                page_rows: Iterable[Mapping[str, Any]] = ranked_rows[start:end]
+            else:
+                page_rows = list(run_rows[start:end])
+            page_ids = [row["project_version_id"] for row in page_rows]
 
-            # # Log all available columns for sorting
-            # if results := base_query.order_by('project_version_id').first():
-            #     available_columns = list(results.keys())
-            #     logger.info(f"Available columns for sorting in base_query: {available_columns}")
-
-            #     # Log column values as well
-            #     logger.info("Sample column values from first result:")
-            #     for column, value in results.items():
-            #         logger.info(f"  {column}: {value} (type: {type(value).__name__})")
-
-            #     # Also log eval config IDs and annotation label IDs for reference
-            #     eval_config_ids = [config.id for config in eval_configs]
-            #     annotation_label_ids = [label.id for label in annotation_labels]
-            #     logger.info(f"Eval config IDs (use as metric_<id>): {eval_config_ids}")
-            #     logger.info(f"Annotation label IDs (use as annotation_<id>): {annotation_label_ids}")
-            # else:
-            #     logger.info("No results found in base_query to show available columns")
-
-            results = base_query[start:end]
+            # The filters stay on: one on a span column also decides which spans
+            # the averages cover.
+            run_query = base_query.filter(_run_ids_q(page_ids)).annotate(**rollups)
+            # The query is grouped with values(), so each row is a dict.
+            run_values = cast(Iterable[dict[str, Any]], run_query)
+            rows_by_id = {row["project_version_id"]: row for row in run_values}
+            results = [
+                rows_by_id[run_id] for run_id in page_ids if run_id in rows_by_id
+            ]
 
             # Process results into final format
             table_data = []
@@ -1220,7 +1348,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 version_id = str(result["project_version_id"])
                 row = {
                     "id": version_id,
-                    "rank": winner_config.get(version_id, {}).get("rank", 0),
+                    "rank": _run_rank(winner_config, version_id),
                     "avg_cost": result["row_avg_cost"],
                     "avg_latency": result["row_avg_latency_ms"],
                     "run_name": result["run_name"],
@@ -1248,26 +1376,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
                 table_data.append(row)
 
-            # Apply filters and sorting for rank column
-            if filter_params:
-                for filter_param in filter_params:
-                    if filter_param.get("column_id") == "rank":
-                        filter_engine = FilterEngine(table_data)
-                        table_data = filter_engine.apply_filters([filter_param])
-
-            if sort_params:
-                for sort_param in sort_params:
-                    column_id = str(sort_param.get("column_id"))
-                    direction = sort_param.get("direction", "asc")
-
-                    if column_id == "rank":
-                        table_data = sorted(
-                            table_data,
-                            key=lambda x: x.get("rank", 0),
-                            reverse=(direction == "desc"),
-                        )
-
             df = pd.DataFrame(table_data).map(escape_csv_formula)
+            df.columns = [escape_csv_formula(column) for column in df.columns]
 
             # Convert to CSV buffer
             buffer = io.BytesIO()
@@ -1514,9 +1624,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Pinned to the version's project: the same trace id can exist in
             # another project, whose spans must not enter these metrics.
             # Only scalar metrics are read here (latency, cost, tokens and the
-            # parent/trace ids): no content and no trajectory pointer column
-            # is projected and nothing is hydrated, so an items_v1 span whose
-            # items are not readable yet cannot fail the run's insights.
+            # parent/trace ids).
             #
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original

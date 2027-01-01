@@ -20,6 +20,7 @@ from tracer.utils.normalization import (
 )
 from tracer.utils.normalization.details import store_details
 from tracer.utils.otel import _convert_single_span, calculate_cost
+from tracer.utils.skill_files_read import stored_events
 from tracer.utils.trace_ingestion import _parse_otel_request
 from tracer.views.otlp import (
     OTLPExportResult,
@@ -65,6 +66,25 @@ def test_none_suppresses_all_accounting_aliases_and_fallback():
     assert "gen_ai.cost.total" not in attrs  # not fake explicit USD zero
     assert attrs["fi.source.summary.gen_ai.cost.total"] == 17
     assert attrs["fi.cost.kind"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("attributes", "held"),
+    [
+        ({"fi.usage.contribution": "none"}, False),
+        ({"fi.usage.contribution": "additive"}, False),
+        ({"fi.usage.contribution": "turn"}, True),
+        ({"fi.usage.contribution": ""}, True),
+        ({"fi.usage.contribution": 123}, True),
+        ({"fi.usage.contribution": True}, True),
+        (
+            {"fi.usage.contribution": "additive", "fi.usage.plan.id": "p1"},
+            True,
+        ),
+    ],
+)
+def test_admission_matches_supported_usage_contributions(attributes, held):
+    assert requires_immutable_admission(attributes) is held
 
 
 def test_parent_only_usage_without_summary_profile_is_not_discarded():
@@ -231,6 +251,94 @@ def test_existing_python_event_content_is_not_removed_for_unqualified_producers(
     before = copy.deepcopy(span["events"])
     store_details(span)
     assert span["events"] == before
+
+
+def test_unqualified_otlp_events_keep_exception_and_custom_attributes():
+    def kv(key, value):
+        if isinstance(value, bool):
+            return {"key": key, "value": {"bool_value": value}}
+        if isinstance(value, int):
+            return {"key": key, "value": {"int_value": str(value)}}
+        return {"key": key, "value": {"string_value": value}}
+
+    stacktrace = (
+        "Traceback (most recent call last):\n"
+        '  File "agent_run.py", line 413, in lookup_inventory\n'
+        "RuntimeError: Inventory DB connection refused\n"
+    )
+    payload = {
+        "resource_spans": [
+            {
+                "resource": {
+                    "attributes": [
+                        kv("project_name", "test"),
+                        kv("project_type", "observe"),
+                    ]
+                },
+                "scope_spans": [
+                    {
+                        "scope": {"name": "fi_instrumentation", "version": "1.5.2"},
+                        "spans": [
+                            {
+                                "trace_id": "0123456789abcdef0123456789abcdef",
+                                "span_id": "0000000000000001",
+                                "name": "lookup_inventory",
+                                "start_time_unix_nano": "1792024600000000000",
+                                "end_time_unix_nano": "1792024601000000000",
+                                "attributes": [kv("gen_ai.span.kind", "TOOL")],
+                                "events": [
+                                    {
+                                        "name": "inventory_query_started",
+                                        "time_unix_nano": "1792024600100000000",
+                                        "attributes": [
+                                            kv("sku", "SKU-1042"),
+                                            kv("units", 42),
+                                            kv("in_stock", True),
+                                        ],
+                                    },
+                                    {
+                                        "name": "exception",
+                                        "time_unix_nano": "1792024600200000000",
+                                        "attributes": [
+                                            kv("exception.type", "RuntimeError"),
+                                            kv(
+                                                "exception.message",
+                                                "Inventory DB connection refused",
+                                            ),
+                                            kv("exception.stacktrace", stacktrace),
+                                            kv("exception.escaped", "False"),
+                                        ],
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    parsed = _parse_otel_request(payload)
+    normalize_span_attributes(parsed)
+    project = SimpleNamespace(id="project", trace_type="observe")
+    with patch("tracer.utils.otel.calculate_cost_from_tokens", return_value=0):
+        converted = _convert_single_span(
+            parsed[0], {("test", "org", "observe"): project}, {}, "org"
+        )
+    events = stored_events(converted["observation_span"]["span_events"])
+    assert len(events) == 2
+    assert events[0]["name"] == "inventory_query_started"
+    assert events[0]["attributes"] == {
+        "sku": "SKU-1042",
+        "units": 42,
+        "in_stock": True,
+    }
+    assert events[1]["name"] == "exception"
+    assert events[1]["attributes"] == {
+        "exception.type": "RuntimeError",
+        "exception.message": "Inventory DB connection refused",
+        "exception.stacktrace": stacktrace,
+        "exception.escaped": "False",
+    }
 
 
 @pytest.mark.parametrize(

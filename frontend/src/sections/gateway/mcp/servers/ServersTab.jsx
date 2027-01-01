@@ -15,6 +15,7 @@ import {
   useMCPTools,
   useRemoveMCPServer,
 } from "../hooks/useMCPConfig";
+import { useMCPCredentials } from "../hooks/useMCPCredentials";
 import {
   HOSTED_UNAVAILABLE_MESSAGE,
   HOSTED_UNAVAILABLE_TITLE,
@@ -24,8 +25,10 @@ import {
 import FilterSelect from "../components/FilterSelect";
 import McpIcon from "../components/McpIcon";
 import { hasStoredCredential, stripSecrets } from "../utils";
+import { catalogTag } from "../virtual/virtualServers";
 import AddMCPServerDialog from "./AddMCPServerDialog";
 import { REGISTRY_PREFILL_STATE } from "./registryPrefill";
+import { removeServerMessage, virtualServersWith } from "./removeServer";
 import ServerCatalog from "./ServerCatalog";
 import ServerDrawer from "./ServerDrawer";
 import ToolsGrid from "./ToolsGrid";
@@ -44,6 +47,25 @@ import {
 } from "./catalog";
 
 const EMPTY_FILTERS = { search: "", status: "", auth: "" };
+
+// Where agents get the servers' tools, by the organization's saved access
+// (resolveVirtualServer in the gateway's hook_vserver.go): the tools of the
+// default virtual server at /mcp; with none, every server's under the access
+// default "allow", except those added from the connector catalog; else none.
+function toolReach(mcp) {
+  const isDefault = (server) => server?.access?.default_for_org === true;
+  if (Object.values(mcp?.virtual_servers || {}).some(isDefault)) {
+    return "The organization's MCP endpoint serves the tools of its default virtual server. Agents get any other server's tools through a virtual server that includes it.";
+  }
+  if (mcp?.access?.default !== "allow") {
+    return "The organization's MCP endpoint serves no tools by default. Agents get a server's tools through a virtual server that includes it, or at the endpoint once that virtual server is the Organization default.";
+  }
+  const reach =
+    "Each server's tools reach agents as <server>__<tool> at the organization's MCP endpoint; virtual servers narrow them per agent.";
+  return Object.values(mcp.servers || {}).some((server) => catalogTag(server))
+    ? `${reach} Agents get a connector's tools through its own virtual server only.`
+    : reach;
+}
 
 // The org's MCP servers as a catalog: a card per server with its health,
 // auth and tools, filters for connection status and auth, a detail drawer,
@@ -94,15 +116,29 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const [removeId, setRemoveId] = useState(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const removeMutation = useRemoveMCPServer();
+  // The vault is asked only when a server refers to a credential in it.
+  // Without its answer a card still says "Stored credential", so a failed read
+  // is not reported here.
+  const usesVault =
+    !runtimeOff &&
+    Object.values(config?.mcp?.servers || {}).some(
+      (server) => server?.credential?.credential_id,
+    );
+  const vaultRows = useMCPCredentials({
+    gatewayId,
+    enabled: usesVault,
+    meta: { errorHandled: true },
+  }).data?.rows;
 
-  // This API serves no credential vault (agentcc/urls_mcp_credentials.py has
-  // no routes), so a server's auth is read from its inline config only.
+  // A server's credential kind and header come from the vault's metadata,
+  // never its value; without a vault they are read from its inline config.
   // While the status read fails, a card's health says the status is unknown,
   // as the banner does, not "Not connected".
   const rows = useMemo(
     () =>
-      serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, [], {
+      serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, vaultRows, {
         statusRead: !statusError,
+        tools: mcpTools,
       }).map((row) =>
         runtimeOff
           ? {
@@ -116,10 +152,11 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
             }
           : row,
       ),
-    [config, mcpStatus, statusError, runtimeOff],
+    [config, mcpStatus, vaultRows, statusError, mcpTools, runtimeOff],
   );
   const shown = useMemo(() => filterServers(rows, filters), [rows, filters]);
   const open = rows.find((row) => row.id === openId) || null;
+  const takenIds = useMemo(() => rows.map((row) => row.id), [rows]);
 
   const openAdd = () => {
     if (!canEdit || hostedClosed) return;
@@ -143,7 +180,14 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     const next = new URLSearchParams(searchParams);
     next.delete("add");
     setSearchParams(next, { replace: true });
-  }, [wantsAdd, searchParams, setSearchParams, canEdit, registryEntry]);
+  }, [
+    wantsAdd,
+    searchParams,
+    setSearchParams,
+    canEdit,
+    hostedClosed,
+    registryEntry,
+  ]);
 
   // Saving under an ID the org already has would replace that server, so a
   // registry entry whose ID is taken leaves the ID for the user to choose.
@@ -186,10 +230,8 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           setConfirmRemove(false);
           if (openId === serverId) setOpenId(null);
         },
-        onError: () => {
-          enqueueSnackbar("Failed to remove server", { variant: "error" });
-          setConfirmRemove(false);
-        },
+        // useRemoveMCPServer toasts the failure with the server's reason.
+        onError: () => setConfirmRemove(false),
       },
     );
   };
@@ -231,7 +273,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         ))}
       </Box>
     );
-  } else if (hostedClosed) {
+  } else if (hostedClosed && empty) {
     body = (
       <GatewayEmptyState
         icon="mcp"
@@ -320,7 +362,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         <Typography typography="s2" color="text.secondary">
           {runtimeOff
             ? MCP_SAVED_SERVER_NOTICE
-            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}`}
+            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}. ${toolReach(config?.mcp)}`}
         </Typography>
       )}
 
@@ -341,6 +383,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
       <ServerDrawer
         runtimeOff={runtimeOff}
         row={open}
+        usedBy={open ? virtualServersWith(config?.mcp, open.id) : []}
         tools={mcpTools || []}
         toolsLoading={toolsLoading}
         toolsError={toolsError}
@@ -359,6 +402,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         gatewayId={gatewayId}
         editServer={editServer}
         prefill={dialogPrefill}
+        takenIds={takenIds}
       />
 
       <ConfirmDialog
@@ -367,7 +411,10 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         onConfirm={remove}
         title="Remove server?"
         showClose
-        message={`This removes "${removeId}" from the saved configuration and revokes its stored credentials.`}
+        message={removeServerMessage(
+          removeId,
+          virtualServersWith(config?.mcp, removeId),
+        )}
         confirmLabel="Remove server"
         confirmColor="error"
         isLoading={removeMutation.isPending}

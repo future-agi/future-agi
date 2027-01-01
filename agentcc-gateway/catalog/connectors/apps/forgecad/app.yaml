@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: forgecad
+version: 1.0.0
+name: ForgeCAD
+description: Build, check, and export parametric CAD models in your ForgeCAD Projects from your AI agent.
+vendor:
+  name: ForgeCAD
+  domains:
+  - forgecad.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://forgecad.io/docs/ai-agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://forgecad.io/docs/ai-agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

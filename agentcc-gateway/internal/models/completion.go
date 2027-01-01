@@ -1,6 +1,25 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
+
+// IsLegacyCompletionModel reports whether model only exposes the legacy
+// /v1/completions endpoint and rejects /v1/chat/completions. Accepts bare or
+// provider-prefixed model IDs (e.g. "openai/gpt-3.5-turbo-instruct").
+func IsLegacyCompletionModel(model string) bool {
+	bare := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndexByte(bare, '/'); idx >= 0 {
+		bare = bare[idx+1:]
+	}
+	switch bare {
+	case "gpt-3.5-turbo-instruct", "gpt-3.5-turbo-instruct-0914",
+		"davinci-002", "babbage-002", "text-davinci-003", "code-davinci-002":
+		return true
+	}
+	return false
+}
 
 // CompletionRequest represents an OpenAI-compatible legacy text completion request.
 // This is the /v1/completions format (prompt-based, not message-based).
@@ -41,14 +60,7 @@ func (r *CompletionRequest) PromptString() string {
 	// Try string array — join with newlines.
 	var arr []string
 	if err := json.Unmarshal(r.Prompt, &arr); err == nil {
-		result := ""
-		for i, p := range arr {
-			if i > 0 {
-				result += "\n"
-			}
-			result += p
-		}
-		return result
+		return strings.Join(arr, "\n")
 	}
 
 	return string(r.Prompt)
@@ -111,12 +123,7 @@ func CompletionResponseFromChat(chatResp *ChatCompletionResponse) *CompletionRes
 		// Extract text content from the message.
 		text := ""
 		if c.Message.Content != nil {
-			var s string
-			if err := json.Unmarshal(c.Message.Content, &s); err == nil {
-				text = s
-			} else {
-				text = string(c.Message.Content)
-			}
+			text = AnswerText(c.Message.Content)
 		}
 
 		choices[i] = CompletionChoice{

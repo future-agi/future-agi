@@ -1,5 +1,6 @@
 """R-16, R-17: attempt identities and usage units, with mocked emission."""
 
+import sys
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -9,6 +10,8 @@ import pytest
 from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
 from ee.jev.metering import build_usage_events, usage_event_id
 from ee.usage.schemas.event_types import BillingEventType
+from evaluations.tests.activity_usage_support import given_ids, ids_by_run, in_activity
+from evaluations.usage_step import scheduled_activity
 
 pytestmark = pytest.mark.requires_ee
 
@@ -77,6 +80,84 @@ def test_usage_events_are_accepted_by_the_billing_consumer():
 def test_flat_price_ignores_token_counts():
     # Bring your own key: the eval costs the same however many tokens it used.
     assert instance().cost["total_cost"] == 0
+
+
+def test_v2_credits_per_answer_uses_usd_rate_instead_of_run_count(monkeypatch):
+    """Pricing V2's ``per_call`` field is a run quantity, never dollars."""
+    from ee.jev import metering
+
+    config = SimpleNamespace(
+        # An AI provider's markup, which the flat judge fee must not carry.
+        calculate_ai_credits=lambda usd: float(usd) * 1.2 * 100,
+        get_eval_per_run_fee=lambda: 0.0005,
+        # This deliberately looks like the old broken path.  A value of one
+        # here must not become 100 credits.
+        get_call_type=lambda _name: SimpleNamespace(per_call=1),
+    )
+    from ee.usage.services.config import BillingConfig
+
+    monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: config))
+    monkeypatch.setattr(
+        "ee.usage.services.metering.get_cached_plan", lambda _org_id: "developer"
+    )
+    monkeypatch.setattr(metering, "_v2_eval_judge_usd_rate", lambda: 0.001)
+
+    assert metering.credits_per_answer(SimpleNamespace(id="org-v2")) == 0.1
+
+
+@pytest.mark.parametrize("error", ["validation", "database", "interface"])
+def test_an_unreadable_plan_is_charged_the_eval_fee(monkeypatch, error):
+    """The plan lookup failing must not drop the run's usage event."""
+    from django.core.exceptions import ValidationError
+    from django.db import DatabaseError, InterfaceError
+
+    from ee.jev import metering
+    from ee.usage.services.config import BillingConfig
+
+    raised = {
+        "validation": ValidationError("not an organization's id"),
+        "database": DatabaseError("down"),
+        "interface": InterfaceError("connection already closed"),
+    }[error]
+    config = SimpleNamespace(
+        calculate_ai_credits=lambda usd: float(usd) * 100,
+        get_eval_per_run_fee=lambda: 0.0005,
+    )
+    monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: config))
+    monkeypatch.setattr(
+        "ee.usage.services.metering.get_cached_plan", Mock(side_effect=raised)
+    )
+
+    assert metering.credits_per_answer("org") == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("takes_a_path", [True, False])
+def test_v2_eval_judge_rate_reads_first_usd_tier(monkeypatch, settings, takes_a_path):
+    """From the configured catalog, whose path the loader's one-path cache is
+    kept under; a loader that takes no path is asked without it."""
+    from ee.jev import metering
+
+    settings.BILLING_CONFIG_PATH = "/configured/billing.yaml"
+    paths = []
+
+    catalog = SimpleNamespace(
+        usage_rates={
+            "eval_judge_runs": SimpleNamespace(tiers=[SimpleNamespace(usd=0.001)])
+        }
+    )
+    pricing_v2 = SimpleNamespace(
+        load_catalog=(lambda path=None: paths.append(path) or catalog)
+        if takes_a_path
+        else (lambda: catalog)
+    )
+    billing = SimpleNamespace(pricing_v2=pricing_v2)
+    cloud = SimpleNamespace(billing=billing)
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pricing_v2)
+
+    assert metering._v2_eval_judge_usd_rate() == pytest.approx(0.001)
+    assert paths == (["/configured/billing.yaml"] if takes_a_path else [])
 
 
 @pytest.mark.parametrize(("markup", "credits"), [("1.2", 0.06), ("1.0", 0.05)])
@@ -267,6 +348,34 @@ def test_tracer_eval_billing_emits_the_jev_events_for_a_jev_run():
     assert [event["amount"] for event in events] == [0, 0.06]
 
 
+def test_emit_jev_usage_forwards_workspace_id_as_extra_property():
+    from sdk.utils.helpers import _emit_jev_usage
+
+    evaluator = instance()
+    with patch("sdk.utils.helpers._emit_jev_usage_billed", return_value=0.06) as billed:
+        assert (
+            _emit_jev_usage(
+                evaluator, org_id="org-1", run_id="run-1", workspace_id="ws-1"
+            )
+            is True
+        )
+        billed.assert_called_once_with(
+            evaluator,
+            org_id="org-1",
+            run_id="run-1",
+            extra_properties={"workspace_id": "ws-1"},
+        )
+
+    with patch("sdk.utils.helpers._emit_jev_usage_billed", return_value=0.06) as billed:
+        assert _emit_jev_usage(evaluator, org_id="org-1", run_id="run-1") is True
+        billed.assert_called_once_with(
+            evaluator,
+            org_id="org-1",
+            run_id="run-1",
+            extra_properties=None,
+        )
+
+
 def test_emit_jev_usage_leaves_other_evaluators_to_the_caller():
     from sdk.utils.helpers import _emit_jev_usage
 
@@ -348,3 +457,82 @@ def test_resolve_charge_event_id_fence_binds_concurrent_retries_to_one_id():
         assert second == first
     finally:
         rds.delete(fence_key)
+
+
+def _bill_a_span(target_id="span-1", config_id="config-1"):
+    from tracer.utils.eval import _emit_eval_billing
+
+    _emit_eval_billing(
+        org_id="org",
+        api_call_type="turing_large_evaluator",
+        source_id="eval",
+        target_type="span",
+        result=SimpleNamespace(
+            model_used="jev-1.14.0", cost={}, token_usage={}, evaluator=instance()
+        ),
+        custom_eval_config=SimpleNamespace(id=config_id, model=None),
+        ws_id=None,
+        # Each try logs its call anew.
+        api_call_log_row=SimpleNamespace(log_id=str(uuid.uuid4())),
+        target_id=target_id,
+    )
+
+
+def _bill_a_cell(row_id="row-1", column_id="column-1"):
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner.user_eval_metric_id = "metric-1"
+    runner.user_eval_metric = SimpleNamespace(
+        id="metric-1", model="jev-latest", config=None, template=None
+    )
+    runner.organization_id = "org"
+    runner.eval_template = SimpleNamespace(eval_type="llm")
+    runner.source, runner.source_id = "dataset", "dataset-1"
+    runner.replace_column_id = runner.usage_column_id = column_id
+    runner.usage_scope = scheduled_activity()
+    runner._emit_cell_usage(
+        instance(),
+        SimpleNamespace(log_id=str(uuid.uuid4())),
+        SimpleNamespace(id=row_id),
+    )
+
+
+@pytest.fixture
+def jev_events():
+    events = []
+    with (
+        patch("ee.usage.services.config.BillingConfig.get") as billing,
+        patch("ee.usage.services.emitter.emit", events.append),
+    ):
+        billing.return_value.get_eval_per_run_fee.return_value = 0.0005
+        billing.return_value.calculate_ai_credits.return_value = 0.06
+        yield events
+
+
+@pytest.mark.parametrize("bill", [_bill_a_span, _bill_a_cell])
+def test_a_task_that_runs_again_reports_the_same_jev_events(jev_events, bill):
+    """Its first try can end after its events and before its result."""
+    ids = ids_by_run(bill, jev_events)
+    assert len(ids.first_try) == 2  # one per attempt: refused, then answered
+    assert ids.first_try == ids.second_try
+    assert ids.first_try.isdisjoint(ids.scheduled_once_more | ids.new_run)
+    assert ids.scheduled_once_more.isdisjoint(ids.new_run)
+
+
+@pytest.mark.parametrize("bill", [_bill_a_span, _bill_a_cell])
+def test_other_jev_runs_of_one_activity_never_share_an_id(jev_events, bill):
+    def several():
+        for one in "ab":
+            for other in "ab":
+                bill(one, other)
+
+    in_activity(several)
+    assert len(given_ids(jev_events)) == len(jev_events) == 8
+
+
+@pytest.mark.parametrize("bill", [_bill_a_span, _bill_a_cell])
+def test_jev_runs_outside_a_task_are_each_billed(jev_events, bill):
+    bill()
+    bill()
+    assert len(given_ids(jev_events)) == len(jev_events) == 4

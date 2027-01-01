@@ -56,7 +56,15 @@ test('OBS-E2E-022: selecting projects and confirming bulk-delete removes them', 
   await test.step('UI: filter to the prefix and select every row on the page', async () => {
     await page.goto('/dashboard/observe', { waitUntil: 'domcontentloaded' });
     await expect(page.getByPlaceholder('Search')).toBeVisible({ timeout: UI_READY });
+    // Both projects are already on the unfiltered list, so seeing them does not
+    // mean the search applied. It applies 500 ms after the last key and clears
+    // the selection (ObserveListView.jsx selectionScope), so select only once
+    // the filtered list was requested.
+    const filtered = page.waitForResponse(
+      (r) => r.url().includes(PROJECT_LIST_PATH) && r.url().includes(`name=${encodeURIComponent(prefix)}`) && r.ok(),
+      { timeout: UI_READY });
     await page.getByPlaceholder('Search').fill(prefix);
+    await filtered;
     await expect(page.getByText(alpha)).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(beta)).toBeVisible({ timeout: UI_READY });
     // MUI DataGrid header select-all; scoped so it can't match a row checkbox.

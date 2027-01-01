@@ -233,6 +233,7 @@ const JSON_TYPES = new Set([
   "array",
 ]);
 const NUMBER_TYPES = new Set(["float", "integer"]);
+const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
 
 /**
  * W3-2 Reject on paste: indexes of mapped rows that break the dataset's
@@ -244,12 +245,21 @@ const NUMBER_TYPES = new Set(["float", "integer"]);
  */
 export function schemaRejected(rows = [], columns = [], schema = null) {
   if (enforceModeOf(schema) !== "reject" || !schema?.declared) return [];
-  const cols = columns.map((c) => ({
-    id: c.id ?? c.field,
-    name: nameOf(c),
-    json: JSON_TYPES.has(String(c.data_type ?? "").toLowerCase()),
-    number: NUMBER_TYPES.has(String(c.data_type ?? "").toLowerCase()),
-  }));
+  const declaredProps = schema.declared?.properties ?? {};
+  const cols = columns.map((c) => {
+    const dataType = String(c.data_type ?? c.dataType ?? "").toLowerCase();
+    const name = nameOf(c);
+    const propType = declaredProps[name]?.type;
+    const schemaTypes = Array.isArray(propType) ? propType : [propType];
+    return {
+      id: c.id ?? c.field,
+      name,
+      json: JSON_TYPES.has(dataType),
+      number: NUMBER_TYPES.has(dataType),
+      boolean:
+        BOOLEAN_TYPES.has(dataType) || schemaTypes.includes("boolean"),
+    };
+  });
   const out = [];
   rows.forEach((r, index) => {
     const byName = {};

@@ -28,7 +28,7 @@ export const HEADER_TEXT_PX = {
   "Billing mode": 83,
   "Cache hits": 72,
   Channel: 57,
-  Cooldown: 69,
+  Cooldown: 50,
   Cost: 33,
   "Cost / request": 96,
   "Credential type": 104,
@@ -62,10 +62,7 @@ export const HEADER_TEXT_PX = {
   Service: 52,
   Session: 54,
   "Session ID": 72,
-  // Not browser-measured: the measured "Service" (52) with its "c" taken
-  // out and "t" and "y" added, at Inter 500 14 px (about 56.7 px), rounded
-  // up plus 3 px.
-  Severity: 60,
+  Severity: 41,
   Share: 40,
   Started: 50,
   State: 36,

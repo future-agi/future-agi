@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: autonomous-claude-code-codex-routine
+version: 1.0.0
+name: AgentSky — Autonomous Claude Code & Codex Cloud
+description: Run Claude Code, Codex & Gemini 24/7 on cloud VMs with scheduled routines and Mac CLI handoff.
+vendor:
+  name: AgentSky — Autonomous Claude Code & Codex Cloud
+  domains:
+  - agentsky.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://agentsky.dev/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentsky.dev/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -2,6 +2,7 @@
 model is stubbed; nothing leaves the process)."""
 
 import copy
+import json
 import re
 
 import pytest
@@ -79,6 +80,8 @@ REPLY = {
     "signals": {"reasked": 1, "corrected": "no", "left_mid": False},
     "no_tool": True,
     "silent_failure": "false",
+    "feeling": "frustrated",
+    "feeling_quote": "Can I talk to a person?",
 }
 
 
@@ -145,9 +148,17 @@ class TestReading:
         summarise.summarise(CONTENT, LENSES)
 
         prompt = calls[0]["user"]
-        line = f'"{lens_id}": "answer": "{facets.LENSES[key].instruction}"'
-        assert line in prompt
-        assert '"q1": question: "What was the user\'s goal?"' in prompt
+        # As the object to write, so that a small model writes one.
+        asks = facets.LENSES[key].instruction
+        if lens_id == "feel":
+            # Topics groups by it only where the user's words show a feeling;
+            # a report asks for every conversation, as it always has.
+            assert "none" not in asks and not facets.LENSES[key].exclude
+            asks += summarise._ALSO_ASKED["feel"]
+            assert asks.endswith("show no feeling about it, answer exactly 'none'.")
+        line = f'"{lens_id}": {{"answer": "{asks}"'
+        assert f'{line}, "label": 2-5 word label for the answer}}' in prompt
+        assert '"q1" (question: "What was the user\'s goal?"): {"answer": ' in prompt
         assert 'exactly one of ["Free", "Pro", "Enterprise", "Other"]' in prompt
         assert calls[0]["system"] == facets._system("sessions", "")
 
@@ -235,6 +246,23 @@ class TestReading:
         # One call at the lenses' cap, never a retry with more room.
         assert sent == [summarise.max_tokens_for(len(LENSES))]
         assert spend.calls == 1
+
+    def test_a_larger_model_is_asked_once_more_with_more_room(self, monkeypatch):
+        sent = []
+
+        def complete(messages, model, max_tokens, temperature):
+            sent.append(max_tokens)
+            reply = json.dumps(REPLY) if len(sent) > 1 else ""
+            return reply, 0.0, 10, 20
+
+        monkeypatch.setattr(llm, "_complete", complete)
+        monkeypatch.setattr(llm, "model_for", lambda tier: "thinking-model")
+
+        reading = summarise.summarise(CONTENT, LENSES, tier=llm.THINKING)
+
+        room = summarise.max_tokens_for(len(LENSES))
+        assert sent == [room, min(room * 2, 8000)]
+        assert reading["lenses"]["want"]["answer"]
 
     def test_signals_parse_to_zero_or_one(self, monkeypatch):
         _stub(monkeypatch, REPLY)
@@ -347,8 +375,80 @@ class TestReading:
         assert reading["failure_mode"] == "none"
         assert reading["unbacked_failure"] == "no_quote"
         assert reading["dropped_quotes"] == 1
-        # The lens answers stay as the model wrote them.
+        # Nothing is left of it to sort or to count.
+        assert reading["lenses"]["short"] == {"answer": "", "label": ""}
+        assert reading["broke_turn"] is None
+
+    @pytest.mark.parametrize(
+        ("answer", "label"),
+        [
+            ("none", "No shortfall"),
+            ("None.", "none"),
+            ("ninguno", "Sin fallos"),
+            ("没有问题", "无"),
+            ("", ""),
+            # Named, though the reply itself says there was no failure.
+            ("Agent was a little slow", "Slow"),
+        ],
+    )
+    def test_no_problem_is_always_kept_as_a_blank(self, monkeypatch, answer, label):
+        reply = copy.deepcopy(REPLY)
+        reply.update(failure_present=False, failure_mode="none", evidence=[])
+        reply["lenses"]["short"] = {"answer": answer, "label": label}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["failure_present"] is False
+        assert reading["lenses"]["short"] == {"answer": "", "label": ""}
+
+    def test_a_failure_that_stands_is_named_even_if_the_lens_says_none(
+        self, monkeypatch
+    ):
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["short"] = {"answer": "none", "label": "None"}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["failure_present"] is True
+        assert reading["lenses"]["short"]["answer"] == "cannot change address"
+
+    def test_a_question_that_does_not_apply_is_a_blank(self, monkeypatch):
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["q1"] = {"answer": "Not applicable.", "label": "N/A"}
+        # An answer of its own, which a project may well ask for.
+        reply["lenses"]["q2"] = {"answer": "No", "label": "Free"}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        assert reading["lenses"]["c_goal"] == {"answer": "", "label": ""}
+        assert reading["lenses"]["c_plan"] == {"answer": "No", "label": "Free"}
+
+    def test_lenses_written_beside_the_others_are_read(self, monkeypatch):
+        """A small model closes "lenses" too early and writes the rest of
+        them next to it."""
+        reply = copy.deepcopy(REPLY)
+        for key in ("short", "feel", "q1"):
+            reply[key] = reply["lenses"].pop(key)
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
         assert reading["lenses"]["short"]["label"] == "Address change refused"
+        assert reading["lenses"]["c_goal"]["label"] == "New delivery address"
+
+    def test_a_list_question_that_does_not_apply_keeps_its_label(self, monkeypatch):
+        """A list lens sorts by its label, so it never comes back without one."""
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["q2"] = {"answer": "not applicable", "label": "N/A"}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        kept = {"answer": "not applicable", "label": "Other"}
+        assert reading["lenses"]["c_plan"] == kept
 
     def test_one_fast_call_with_room_for_every_lens(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
@@ -359,9 +459,14 @@ class TestReading:
         assert len(calls) == 2
         assert all(call["tier"] == llm.FAST for call in calls)
         assert all(call["attempts"] == 1 for call in calls)
-        # One lens gets what an Insights reading gets.
-        assert calls[0]["max_tokens"] == 900
-        assert 900 < calls[1]["max_tokens"] <= summarise.MAX_TOKENS
+        # One lens gets what an Insights reading gets, and room to think: a
+        # reply cut short is lost, as there is no second call.
+        thinking = summarise.THINKING_TOKENS
+        assert thinking >= 1500
+        assert calls[0]["max_tokens"] == 900 + thinking
+        assert (
+            900 + thinking < calls[1]["max_tokens"] <= summarise.MAX_TOKENS + thinking
+        )
         # Every lens the cap allows gets its full room.
         most = summarise.MAX_LENSES
         room = summarise.max_tokens_for(most) - summarise.max_tokens_for(most - 1)
@@ -538,6 +643,23 @@ class TestText:
 
         assert calls == []
 
+    @pytest.mark.parametrize("redact_pii", [True, False])
+    def test_half_an_emoji_does_not_cost_a_session_its_reading(
+        self, monkeypatch, scanner, redact_pii
+    ):
+        """What a sender's own cut leaves of an emoji can't be encoded: the
+        scanner takes no such text, and no model call can carry it."""
+        calls = _stub(monkeypatch, REPLY)
+        content = "[Turn 1] User: Great \ud83d\nAssistant: Thanks, \U0001f600."
+
+        summarise.summarise(content, LENSES, redact_pii=redact_pii)
+        assert summarise._redacted(content)
+
+        prompt = calls[0]["user"]
+        assert "User: Great ?\nAssistant: Thanks, \U0001f600." in prompt
+        for text in [prompt, *scanner]:
+            text.encode("utf-8")
+
     @pytest.mark.parametrize("limit", [26, 22])
     def test_what_a_cut_field_kept_of_a_value_is_redacted(
         self, monkeypatch, scanner, limit
@@ -575,7 +697,7 @@ class TestText:
         step = {
             "observation_type": "tool",
             "name": "send_payment",
-            "input": f'{{"to": "{value}"}}',
+            "input": f'{{"to": "{value}", "memo": "{"rent " * 40}"}}',
             "output": "sent",
         }
         line = _step_line(step, chars)
@@ -586,7 +708,11 @@ class TestText:
 
         prompt = calls[0]["user"]
         assert value[:4] not in prompt
-        assert 'Tool send_payment {"to": <REDACTED>… -> sent' in prompt
+        left_out = len(step["input"]) - chars
+        assert (
+            f'Tool send_payment {{"to": <REDACTED> [{left_out} characters left out '
+            "by this analysis] -> sent"
+        ) in prompt
 
     @pytest.mark.parametrize(
         ("line", "masked"),
@@ -600,6 +726,21 @@ class TestText:
             (
                 "Step check_v2 (llm) -> ERROR 502…",
                 "Step check_v2 (llm) -> ERROR <REDACTED>…",
+            ),
+            # A message cut in its middle: what is left on either side.
+            (
+                "User: Pay 4111 11 [90 characters left out by this analysis] "
+                "1111 thanks",
+                "User: Pay <REDACTED> [90 characters left out by this analysis] "
+                "<REDACTED> thanks",
+            ),
+            (
+                "User: Hello [90 characters left out by this analysis] and bye.",
+                "User: Hello [90 characters left out by this analysis] and bye.",
+            ),
+            (
+                'Tool pay {"to": [90 characters left out by this analysis] -> 4417',
+                'Tool pay {"to": [90 characters left out by this analysis] -> 4417',
             ),
             # Who speaks, a step's name, capitals alone, a word with no value
             # in it and the engine's notes are kept.
@@ -767,8 +908,9 @@ class TestText:
 
     def test_long_text_is_clipped_at_a_line_with_the_cut_marked(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
-        # 90 lines of 100 characters, then the line after character 9,000.
-        content = ("y" * 99 + "\n") * 90 + "PAST THE CLIP\n" + "z" * 500
+        # Lines of 100 characters up to the budget, then the line after it.
+        lines = summarise.SESSION_CHARS // 100
+        content = ("y" * 99 + "\n") * lines + "PAST THE CLIP\n" + "z" * 500
 
         summarise.summarise(content, LENSES)
 
@@ -783,7 +925,7 @@ class TestText:
     def test_the_notes_marking_what_was_left_out_fit_on_top(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
         note = "[… 3 turns omitted …]"
-        own = ("y" * 99 + "\n") * 89 + "y" * 100
+        own = ("y" * 99 + "\n") * (summarise.SESSION_CHARS // 100 - 1) + "y" * 100
         content = f"{own[:4000]}\n{note}\n{own[4002:]}"
         assert len(content) - len(note) == summarise.SESSION_CHARS
 
@@ -822,14 +964,19 @@ def _build_prompt_before(
         f'"lens_answer": "{lens_text}"',
         '"topic": "2-5 word label for the lens answer"',
         f'"outcome": one of {list(OUTCOMES)}',
-        '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very positive)',
+        '"sentiment": the user\'s sentiment from 1 (very negative) to 5 (very '
+        "positive) as their own words show it, or null when they show none",
         '"failure_present": true only if the content shows the agent made a '
-        "mistake, broke a stated policy, ignored the user or failed to help",
-        '"failure_basis": how the content shows it: "contradicted" (a tool result '
-        'or error says otherwise than the agent), "shown" (the mistake itself is '
-        "in the content: an ignored request, a repeated answer, a wrong action) "
-        'or "unsupported" (you only cannot see where a statement came from, '
-        'which is not a failure); "none" when there is no failure',
+        "mistake, broke a stated policy, ignored the user or failed to help; not "
+        "for a matter of taste or a mistake you are not sure of",
+        '"failure_basis": how the content shows it: "contradicted" (a tool '
+        "result or error, the user's own words or text, or another statement of "
+        'the agent says otherwise), "wrong" (plainly untrue or unworkable '
+        "whoever says it: general knowledge, arithmetic, the rules of a language "
+        'or format, code that cannot work), "shown" (the mistake itself is in '
+        "the content: an ignored request, a repeated answer, a wrong action) or "
+        '"unsupported" (you only cannot see where a statement came from, which '
+        'is not a failure); "none" when there is no failure',
         '"failure_mode": "a few words, or \'none\'"',
         '"language": the user\'s language, e.g. "English"',
         '"evidence": up to 3 {"quote": "words copied exactly, character for '
@@ -856,6 +1003,11 @@ def _build_prompt_before(
     content = _CONTENT_TAG_BEFORE.sub("&lt;", content)
     return (
         f"<content>\n{content}\n</content>{guidance}\n\n"
+        # Said since then, on purpose, and to a report's reading only.
+        "Where the user asked for a code block or a numbered list and the agent's "
+        "text has no ``` or numbers, it was not given: that is a mistake to name. "
+        "What the user says of a message's layout counts like anything else they "
+        "say.\n\n"
         "Return a JSON object with these keys:\n- " + "\n- ".join(fields)
     )
 

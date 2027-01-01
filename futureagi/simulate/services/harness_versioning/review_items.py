@@ -222,19 +222,32 @@ def rule_key(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
+def contract_list_items(contract: Any) -> dict[str, list[Item | None]]:
+    """The contract's tool and rule lists entry by entry, in order: each entry's item, None for an entry that is
+    no item."""
+    if not isinstance(contract, dict):
+        return {"tool": [], "rule": []}
+    return {
+        "tool": [
+            Item("tool", str(tool["name"]), "contract.json", tool)
+            if isinstance(tool, dict) and tool.get("name")
+            else None
+            for tool in contract.get("tools") or []
+        ],
+        "rule": [
+            Item("rule", rule_key(str(rule)), "contract.json", rule)
+            if rule is not None
+            else None
+            for rule in contract.get("hard_constraints") or []
+        ],
+    }
+
+
 def _contract_items(contract: Any) -> list[Item]:
     if not isinstance(contract, dict):
         return []
-    items = [
-        Item("tool", str(tool["name"]), "contract.json", tool)
-        for tool in contract.get("tools") or []
-        if isinstance(tool, dict) and tool.get("name")
-    ]
-    items += [
-        Item("rule", rule_key(str(rule)), "contract.json", rule)
-        for rule in contract.get("hard_constraints") or []
-        if rule is not None
-    ]
+    listed = contract_list_items(contract)
+    items = [one for one in [*listed["tool"], *listed["rule"]] if one is not None]
     items += [
         Item("contract_field", field, "contract.json", value)
         for field, value in contract.items()

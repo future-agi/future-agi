@@ -327,9 +327,13 @@ class TestEpochWebsocketNotifications:
 class TestEnvironmentWebsocketNotifications:
     """Tests for Channel-layer Environment status notification helpers."""
 
+    @patch(
+        "simulate.utils.websocket_notifications._environment_agent_id",
+        return_value=None,
+    )
     @patch("simulate.utils.websocket_notifications.get_channel_layer")
     def test_notify_environment_update_publishes_to_workspace_group_only(
-        self, mock_get_layer
+        self, mock_get_layer, _mock_agent_id
     ):
         import uuid
         from unittest.mock import AsyncMock
@@ -375,9 +379,13 @@ class TestEnvironmentWebsocketNotifications:
             },
         )
 
+    @patch(
+        "simulate.utils.websocket_notifications._environment_agent_id",
+        return_value=None,
+    )
     @patch("simulate.utils.websocket_notifications.get_channel_layer")
     def test_notify_environment_update_null_workspace_publishes_to_org_group_only(
-        self, mock_get_layer
+        self, mock_get_layer, _mock_agent_id
     ):
         from unittest.mock import AsyncMock
 

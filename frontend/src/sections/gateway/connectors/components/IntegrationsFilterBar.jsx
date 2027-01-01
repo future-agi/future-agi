@@ -250,6 +250,12 @@ LayoutModeToggle.propTypes = {
   onLayoutChange: PropTypes.func,
 };
 
+const SORT_OPTIONS = [
+  { id: "popular", label: "Popular" },
+  { id: "tools", label: "Most Tools" },
+  { id: "az", label: "A–Z" },
+];
+
 export default function IntegrationsFilterBar({
   filters,
   onChange,
@@ -268,6 +274,10 @@ export default function IntegrationsFilterBar({
   scopeFilter = "all",
   onScopeFilterChange,
   scopeCounts,
+  hideCategoryRow = false,
+  sortMode = null,
+  onSortChange,
+  onAddCustomMcp,
 }) {
   const set = (patch) => onChange({ ...filters, ...patch });
   const searchInput = useRef(null);
@@ -279,12 +289,14 @@ export default function IntegrationsFilterBar({
   const selectedMore = more.find(({ id }) => filters.category === id);
   const availabilityOptions = canConnect ? AVAILABILITY : AVAILABILITY.slice(1);
   const focusSearch = () => searchInput.current?.focus();
+
   const hasActiveFilter = Boolean(
     filters.search?.trim() ||
       filters.category ||
       filters.auth ||
       filters.availability ||
-      filters.view !== "all",
+      filters.view !== "all" ||
+      scopeFilter !== "all",
   );
 
   return (
@@ -358,10 +370,9 @@ export default function IntegrationsFilterBar({
                     <Iconify icon="solar:magnifer-linear" width={14} />
                   </IconButton>
                 ),
-                endAdornment: (
+                endAdornment: filters.search ? (
                   <IconButton
                     aria-label="Clear search"
-                    disabled={!filters.search}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       set({ search: "" });
@@ -370,11 +381,32 @@ export default function IntegrationsFilterBar({
                     sx={{
                       ...ADORNMENT,
                       mr: -1,
-                      visibility: filters.search ? "visible" : "hidden",
                     }}
                   >
                     <Iconify icon="solar:close-circle-linear" width={15} />
                   </IconButton>
+                ) : (
+                  // `/` focuses the page's search (GlobalKeyboard); Cmd/Ctrl+K
+                  // is the command palette's.
+                  <Box
+                    component="kbd"
+                    aria-hidden="true"
+                    sx={{
+                      px: 0.75,
+                      py: 0.2,
+                      borderRadius: 0.75,
+                      border: "1px solid",
+                      borderColor: "divider",
+                      bgcolor: "background.neutral",
+                      color: "text.secondary",
+                      typography: "s3",
+                      fontFamily: "inherit",
+                      whiteSpace: "nowrap",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    /
+                  </Box>
                 ),
               }}
               sx={{
@@ -431,6 +463,19 @@ export default function IntegrationsFilterBar({
             value={filters.auth}
             onChange={(auth) => set({ auth })}
           />
+          {typeof onAddCustomMcp === "function" && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              data-testid="filter-bar-add-custom-mcp-btn"
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+              onClick={onAddCustomMcp}
+              sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+            >
+              Add Custom MCP
+            </Button>
+          )}
         </Box>
       </Box>
 
@@ -484,7 +529,8 @@ export default function IntegrationsFilterBar({
           })}
       </Box>
 
-      {/* Modern pill category filter strip */}
+      {/* Modern pill category filter strip (hidden when desktop left rail owns Categories) */}
+      {!hideCategoryRow && (
       <Box
         role="group"
         aria-label="Category"
@@ -584,9 +630,10 @@ export default function IntegrationsFilterBar({
           </>
         )}
       </Box>
+      )}
 
-      {/* Scope filter pill bar for connected apps */}
-      {connectedCount > 0 && onScopeFilterChange && (
+      {/* Scope filter pill bar for connected apps (hidden when sidebar rail shows scope) */}
+      {!hideCategoryRow && connectedCount > 0 && onScopeFilterChange && (
         <Box
           role="group"
           aria-label="Connection scope"
@@ -679,7 +726,46 @@ export default function IntegrationsFilterBar({
             </Button>
           )}
         </Box>
-        <LayoutModeToggle layout={layout} onLayoutChange={onLayoutChange} />
+        <Box
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "nowrap",
+            flexShrink: 0,
+          }}
+        >
+          {sortMode && typeof onSortChange === "function" && (
+            <TextField
+              select
+              size="small"
+              value={sortMode}
+              onChange={(event) => onSortChange(event.target.value)}
+              SelectProps={{
+                renderValue: (id) =>
+                  `Sort: ${SORT_OPTIONS.find((opt) => opt.id === id)?.label ?? "Popular"}`,
+                SelectDisplayProps: {
+                  "aria-label": "Sort connectors",
+                  "data-testid": "connectors-sort-select",
+                },
+                MenuProps: MENU,
+              }}
+              sx={{
+                ...FIELD,
+                minWidth: 144,
+                width: "auto",
+                flexShrink: 0,
+              }}
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <MenuItem key={opt.id} value={opt.id} sx={MENU_OPTION}>
+                  {opt.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          <LayoutModeToggle layout={layout} onLayoutChange={onLayoutChange} />
+        </Box>
       </Box>
 
       {tierShared && (
@@ -725,4 +811,8 @@ IntegrationsFilterBar.propTypes = {
     personal: PropTypes.number,
     workspace: PropTypes.number,
   }),
+  hideCategoryRow: PropTypes.bool,
+  sortMode: PropTypes.oneOf(["popular", "tools", "az"]),
+  onSortChange: PropTypes.func,
+  onAddCustomMcp: PropTypes.func,
 };

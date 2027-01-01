@@ -1,6 +1,7 @@
-// the script run, waiting-run and upload doors are controlled by one
-// publish switch (sdkRunner.js, default true). Switch on: each door opens its
-// working run_and_upload script flow. Switch off: Your code falls back to
+// the run, waiting-run and upload doors are controlled by one
+// publish switch (sdkRunner.js, default true). Switch on: each door shows its
+// short CLI or SDK command, with the full run_and_upload script behind it.
+// Switch off: Your code falls back to
 // YourCodeRunnerPanel and every other door holds with the fallback guidance.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,7 +27,9 @@ import {
   SDK_RUN_COMMANDS_MIN_VERSION,
   SDK_INSTALL_LINE,
   sdkRunCodeCommand,
+  sdkShortInstall,
   sdkWaitingRunCommands,
+  sdkWaitingShortCommand,
   sdkUploadCommand,
   UPLOAD_LINE_FIELDS,
 } from "../sdkRunner";
@@ -70,14 +73,53 @@ describe("the publish switch", () => {
   });
 });
 
-describe("command shapes", () => {
+describe("the short way to start a waiting run", () => {
+  const ids = { runId: RUN, datasetId: "ds-1", experimentId: "exp-1" };
+  it("is one fagi command that names the run", () => {
+    expect(sdkWaitingShortCommand(ids)).toEqual({
+      way: "cli",
+      command: `fagi eval run --dataset-id ds-1 --run-id ${RUN} agent.py:target`,
+      install: "npm i -g @future-agi/cli",
+      fileName: null,
+    });
+  });
+  it("is the short script for TypeScript, several tries and picked rows", () => {
+    expect(sdkWaitingShortCommand({ ...ids, lang: "typescript" })).toEqual({
+      way: "script",
+      command: "npx tsx run_experiment.ts",
+      install: "npm i @future-agi/sdk@latest",
+      fileName: "run_experiment.ts",
+    });
+    [{ tries: 3 }, { rowIds: ["r1"] }].forEach((more) =>
+      expect(sdkWaitingShortCommand({ ...ids, ...more })).toEqual({
+        way: "script",
+        command: "python run_experiment.py",
+        install: "pip install -U futureagi",
+        fileName: "run_experiment.py",
+      }),
+    );
+  });
+  it("installs only the SDK, also from a pinned wheel", () => {
+    const pinned = {
+      install:
+        'pip install -U "futureagi @ https://x.example/a.whl" fi-instrumentation-otel requests',
+      label: "RC",
+    };
+    expect(sdkShortInstall(pinned)).toEqual({
+      install: 'pip install -U "futureagi @ https://x.example/a.whl"',
+      label: "RC",
+    });
+  });
+});
+
+describe("full script command shapes", () => {
   it("run: invokes run_and_upload.py or run_and_upload.ts with --agent and optional --run", () => {
     expect(sdkRunCodeCommand()).toBe(
       "python run_and_upload.py --agent agent.py:target",
     );
-    expect(
-      sdkRunCodeCommand({ target: "agent.py:graph", runId: RUN }),
-    ).toBe(`python run_and_upload.py --agent agent.py:graph --run ${RUN}`);
+    expect(sdkRunCodeCommand({ target: "agent.py:graph", runId: RUN })).toBe(
+      `python run_and_upload.py --agent agent.py:graph --run ${RUN}`,
+    );
     expect(sdkRunCodeCommand({ lang: "typescript" })).toBe(
       "npx tsx run_and_upload.ts --agent src/app.ts:target",
     );
@@ -123,20 +165,30 @@ describe("command shapes", () => {
   });
 });
 
-describe("switch on: every door offers its script command", () => {
+describe("switch on: every door offers its command", () => {
   beforeEach(() => {
     sw.on = true;
   });
-  it("a waiting run prints run and retry-failed forms for its run id", () => {
-    const wait = waitingOf(CODE_RUN, { entryId: "langgraph", mode: "local" });
-    expect(wait.command).toMatch(
+  it("a waiting run prints one fagi command, and the full script's lines behind it", () => {
+    const wait = waitingOf(
+      CODE_RUN,
+      { entryId: "langgraph", mode: "local" },
+      { datasetId: "ds-1" },
+    );
+    expect(wait.way).toBe("cli");
+    expect(wait.command).toBe(
+      `fagi eval run --dataset-id ds-1 --run-id ${RUN} agent.py:target`,
+    );
+    expect(wait.standalone.command).toMatch(
       new RegExp(`^python run_and_upload\\.py --agent \\S+ --run ${RUN}$`),
     );
-    expect(wait.resumeCommand).toBe(
-      wait.command.replace("--run", "--rows failed --run"),
+    expect(wait.standalone.resumeCommand).toBe(
+      wait.standalone.command.replace("--run", "--rows failed --run"),
     );
     expect(wait.unavailable).toBeNull();
-    expect(terminalCommandOf(CODE_RUN)).toBe(wait.command);
+    expect(terminalCommandOf(CODE_RUN, { datasetId: "ds-1" })).toBe(
+      wait.command,
+    );
   });
   it("the Your code card and the Upload results tile can be picked", () => {
     expect(cardUnavailableReason(stepCard("code"))).toBeNull();
@@ -171,7 +223,7 @@ describe("switch off: gate holds Upload results and waiting runs while Your code
   it("a waiting run holds with guidance and prints no command", () => {
     const wait = waitingOf(CODE_RUN, { entryId: "langgraph", mode: "local" });
     expect(wait.command).toBeNull();
-    expect(wait.resumeCommand ?? null).toBeNull();
+    expect(wait.standalone).toBeNull();
     expect(wait.unavailable).toBe(NEEDS_CLI);
   });
   it("the Your code card opens its fallback panel; Upload results is offered directly", () => {

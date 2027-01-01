@@ -94,6 +94,43 @@ const twentyModels = () => ({
   ),
 });
 
+async function groupedChartsWithPayload(dimension, payload, theme = LIGHT) {
+  charts.props = [];
+  usage.grouped = {
+    group_by: dimension,
+    groups: {
+      [payload]: BUCKETS.map((bucket) => ({
+        bucket,
+        request_count: 3,
+        total_tokens: 30,
+      })),
+      safe: BUCKETS.map((bucket) => ({
+        bucket,
+        request_count: 2,
+        total_tokens: 20,
+      })),
+    },
+  };
+  const view = render(
+    <ThemeProvider theme={theme}>
+      <UsageCharts
+        start="2026-10-14T10:00:00Z"
+        end="2026-10-21T10:00:00Z"
+        granularity="hour"
+      />
+    </ThemeProvider>,
+  );
+  await userEvent.click(
+    screen.getByRole("button", {
+      name: dimension[0].toUpperCase() + dimension.slice(1),
+    }),
+  );
+  const last = charts.props.slice(-2);
+  usage.grouped = null;
+  view.unmount();
+  return last;
+}
+
 async function groupedCharts(theme = LIGHT) {
   charts.props = [];
   usage.grouped = twentyModels();
@@ -135,6 +172,24 @@ describe("Grouped usage charts", () => {
     expect(tokens.options.colors).toEqual(requests.options.colors);
   });
 
+  it.each(["model", "application", "service"])(
+    "escapes %s names in legends and tooltip titles",
+    async (dimension) => {
+      const payload = "<img src=x onerror=alert(1)>";
+      const escaped = "&lt;img src=x onerror=alert(1)&gt;";
+      const [requests, tokens] = await groupedChartsWithPayload(
+        dimension,
+        payload,
+      );
+      for (const chart of [requests, tokens]) {
+        expect(chart.options.legend.formatter(payload)).toBe(escaped);
+        expect(chart.options.tooltip.y.title.formatter(payload)).toBe(
+          `${escaped}: `,
+        );
+      }
+    },
+  );
+
   it("colour each group with a distinct FA hue and Other in neutral grey", async () => {
     for (const theme of [LIGHT, DARK]) {
       const [requests] = await groupedCharts(theme);
@@ -167,6 +222,9 @@ describe("Requests and Tokens over time: the count axis", () => {
     const tokens = tokenChart();
     const requests = charts.props.find((p) => p !== tokens);
     for (const chart of [requests, tokens]) {
+      expect(chart.options.tooltip.x.formatter(Date.parse(BUCKETS[0]))).toMatch(
+        /^Oct 20, \d{2}:\d{2}$/,
+      );
       const label = chart.options.yaxis.labels.formatter;
       expect(
         [0, 0.4, 0.8, 1, 1.2, 2, 3.0000000000000004].map((v) => label(v)),

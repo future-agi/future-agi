@@ -24,11 +24,14 @@ import {
   fmtScore,
   ptsBetween,
 } from "src/sections/common/format/fmt";
+import { evaluatorLabel } from "src/sections/common/format/evaluatorLabel";
 import { choiceLabel } from "src/sections/common/Metrics/metricFormat";
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
 import { runSpokenName } from "src/sections/common/Runs/runLabel";
 import { VOCAB } from "src/sections/common/vocab";
 import { baselineRoleOf } from "./verdictScope";
 import {
+  pairTrials,
   ptsDelta,
   SUCCESS_NEEDS_PASS_FAIL,
 } from "src/sections/common/Runs/runNumbers";
@@ -167,6 +170,40 @@ export function metricDefsOf(matrix) {
     (matrix?.summary?.metrics ?? [])
       .filter((d) => d?.key)
       .map((d) => [d.key, d]),
+  );
+}
+
+const bareEvalId = (key) => String(key).replace(/^eval:/, "");
+// An evaluator nothing names: its id is never shown.
+const BARE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+
+// Trial payloads can name a shared key, the evaluator name, or a run-local
+// metric ID. Resolve them to the definition before falling back to words.
+export function evaluatorDefinition(key, defs) {
+  const id = bareEvalId(key);
+  return (
+    defs?.[key] ??
+    defs?.[id] ??
+    defs?.[`eval:${id}`] ??
+    Object.values(defs ?? {}).find((d) =>
+      [
+        d?.id,
+        d?.eval_id,
+        d?.name,
+        ...Object.values(d?.local_metric_ids ?? {}),
+      ].some((alias) => alias != null && bareEvalId(alias) === id),
+    )
+  );
+}
+
+export function matrixEvaluatorName(key, names, defs) {
+  const id = bareEvalId(key);
+  return (
+    evaluatorLabel(evaluatorDefinition(key, defs)) ||
+    names?.[key] ||
+    names?.[id] ||
+    names?.[`eval:${id}`] ||
+    evaluatorLabel(id)
   );
 }
 
@@ -334,13 +371,15 @@ export function columnStats(matrix, runId, baselineId) {
   let worse = 0;
   const betterRows = [];
   const worseRows = [];
+  const triesOf = pairTrials(matrix, baselineId, runId);
   if (baselineId && baselineId !== runId && !noPassFail && baseCounts)
     rows.forEach((r) => {
       const a = r.cells?.[baselineId];
       const b = r.cells?.[runId];
       if (!a || !b) return;
-      const ra = rowPassRate(a.trials ?? []);
-      const rb = rowPassRate(b.trials ?? []);
+      const tries = triesOf(a, b);
+      const ra = rowPassRate(tries.base);
+      const rb = rowPassRate(tries.cand);
       if (ra == null || rb == null) return;
       if (rb > ra) {
         better += 1;
@@ -537,8 +576,11 @@ const NONE_LABEL = {
   failed_eval: "No failed eval",
 };
 
-/** Group value of a matrix row (`failed_eval` = its most frequent failed eval). */
-export function rowGroupValue(row, group, runIds) {
+/**
+ * Group value of a matrix row (`failed_eval` = its most frequent failed eval).
+ * `evalName` names a failed eval, so the runs' own ids of one eval count as one.
+ */
+export function rowGroupValue(row, group, runIds, evalName = (key) => key) {
   if (!group || group === "none") return null;
   if (group === "failed_eval") {
     const counts = new Map();
@@ -546,6 +588,7 @@ export function rowGroupValue(row, group, runIds) {
       (row.cells?.[id]?.failed_evals ?? []).forEach((evals) =>
         (Array.isArray(evals) ? evals.slice(0, 1) : [evals])
           .filter(Boolean)
+          .map(evalName)
           .forEach((e) => counts.set(e, (counts.get(e) ?? 0) + 1)),
       ),
     );
@@ -700,10 +743,12 @@ export function buildMatrixModel(matrix, opts = {}) {
     runIds.includes(opts.candidateId)
       ? opts.candidateId
       : null;
+  const triesOf = pairTrials(matrix, baselineId, candId);
   const candWorse = (r) => {
     if (!candId || !baselineId) return false;
-    const c = rateOf(r, candId);
-    const b = rateOf(r, baselineId);
+    const tries = triesOf(r.cells?.[baselineId], r.cells?.[candId]);
+    const c = rowPassRate(tries.cand);
+    const b = rowPassRate(tries.base);
     return c != null && b != null && c < b - 1e-9;
   };
   const ordered =
@@ -737,17 +782,20 @@ export function buildMatrixModel(matrix, opts = {}) {
   let groups = null;
   if (group !== "none") {
     const map = new Map();
+    const evalName = (key) => {
+      const name = matrixEvaluatorName(key, metricNames, metricDefs);
+      return BARE_ID.test(name) ? "A check" : name;
+    };
+    const groupOf = (r) => rowGroupValue(r, group, runIds, evalName);
     // Group order: first appearance in row-number order (stable across sorts).
     [...rows]
       .sort((a, b) => a.n - b.n)
       .forEach((r) => {
-        const key = rowGroupValue(r, group, runIds);
+        const key = groupOf(r);
         if (!map.has(key)) map.set(key, { key, all: [], rows: [] });
         map.get(key).all.push(r);
       });
-    visible.forEach((r) =>
-      map.get(rowGroupValue(r, group, runIds))?.rows.push(r),
-    );
+    visible.forEach((r) => map.get(groupOf(r))?.rows.push(r));
     const worseIn = (g) => g.rows.filter(candWorse).length;
     groups = [...map.values()]
       .filter((g) => g.rows.length)
@@ -902,27 +950,36 @@ export function bootstrapCi(cells, { resamples = 2000, seed = 1 } = {}) {
 
 /** `Claude Code` · `LangGraph support agent` · `Support Agent v3` · `v3.1`. */
 export function agentShortName(run) {
-  const c = run?.config ?? {};
+  const r = withRecordedTarget(run);
+  const c = r?.config ?? {};
+  const t = r?.target ?? {};
   if (c.harness?.name) return c.harness.name;
   if (c.code) {
     // IT-R3 finalize + L7b absent-sweep: a code run is named by its run name
     // (`LangGraph support agent`, `CrewAI support crew`, as the column and the
     // Summary do), so a verdict reads `#2C LangGraph support agent …`, never
     // the kind (`your … agent`). Only an unnamed run falls back to the kind.
-    if (run?.name) return runSpokenName(run);
+    if (r?.name) return runSpokenName(r);
     const fw = String(c.code.framework ?? "").split(" ")[0];
     return fw ? `your ${fw} agent` : "your code";
   }
-  if (c.agent?.name)
+  const agentName = c.agent?.name ?? t.graph_name;
+  if (agentName)
     return [
-      c.agent.name,
-      String(c.agent.version ?? "").replace(/\s*\(.*\)$/, ""),
+      agentName,
+      String(c.agent?.version ?? t.version_name ?? "").replace(
+        /\s*\(.*\)$/,
+        "",
+      ),
     ]
       .filter(Boolean)
       .join(" ");
-  if (c.prompt?.name)
-    return [c.prompt.name, c.prompt.version].filter(Boolean).join(" ");
-  return run?.name ?? run?.label ?? "this run";
+  const promptName = c.prompt?.name ?? t.prompt_name;
+  if (promptName)
+    return [promptName, c.prompt?.version ?? t.prompt_version_name]
+      .filter(Boolean)
+      .join(" ");
+  return r?.name ?? r?.label ?? "this run";
 }
 
 /** The agent version name of an iteration (`v3.1`), else its short name. */

@@ -35,9 +35,10 @@ const (
 	defaultSettlementRetryBackoffBase = 2 * time.Second
 	defaultSettlementRetryBackoffMax  = 2 * time.Minute
 	defaultSettlementRetryOpTimeout   = 5 * time.Second
+	// SettlementRetryMaxAge is how long a failed settlement is sent again.
 	// Strictly below SettledMarkerTTL (7d) so an ambiguous settle can never
 	// replay after the ledger's idempotency marker expires.
-	defaultSettlementRetryMaxAge   = 24 * time.Hour
+	SettlementRetryMaxAge          = 24 * time.Hour
 	settlementMarkerAgeGuard       = 24 * time.Hour
 	defaultSettlementRetryMaxQueue = 10_000
 )
@@ -128,7 +129,7 @@ func NewSettlementRetryQueue(replayer SettlementReplayer, opts SettlementRetryOp
 	maxAgeLimit := SettledMarkerTTL - settlementMarkerAgeGuard
 	maxAge := opts.MaxAge
 	if maxAge <= 0 {
-		maxAge = defaultSettlementRetryMaxAge
+		maxAge = SettlementRetryMaxAge
 	}
 	if maxAge > maxAgeLimit {
 		maxAge = maxAgeLimit
@@ -278,7 +279,7 @@ func (q *SettlementRetryQueue) Enqueue(orgID, holdID string, rec Settlement, las
 	if !exists && len(q.pending) >= q.maxQueue {
 		q.mu.Unlock()
 		slog.Error(q.component+": pending settlement retry queue full; dropping failed settlement",
-			"org_id", orgID, "hold_id", holdID, "billed_micros", rec.BilledMicros, "max_queue", q.maxQueue)
+			"org_id", orgID, "hold_id", holdID, "kind", rec.Kind, "billed_micros", rec.BilledMicros, "max_queue", q.maxQueue)
 		return
 	}
 	firstSeen := now
@@ -617,7 +618,7 @@ func (q *SettlementRetryQueue) expiredReason(item pendingSettlementItem, now tim
 
 func (q *SettlementRetryQueue) dropItem(ctx context.Context, store PendingSettlementStore, item pendingSettlementItem, reason string) {
 	slog.Error(q.component+": dropping expired pending settlement after replay bounds exceeded",
-		"org_id", item.orgID, "hold_id", item.holdID, "billed_micros", item.rec.BilledMicros,
+		"org_id", item.orgID, "hold_id", item.holdID, "kind", item.rec.Kind, "billed_micros", item.rec.BilledMicros,
 		"attempts", item.attempts, "reason", reason, "last_error", item.lastError)
 	q.mu.Lock()
 	delete(q.pending, item.key)
@@ -643,7 +644,9 @@ type fileSpoolEnvelope struct {
 }
 
 // NewFileSettlementSpool creates (if needed) and returns a file-backed spool
-// under dir.
+// under dir. It verifies dir is writable so read-only mounts and unprivileged
+// container filesystems fail fast at startup rather than on the first failed
+// settlement.
 func NewFileSettlementSpool(dir string) (*FileSettlementSpool, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -652,7 +655,28 @@ func NewFileSettlementSpool(dir string) (*FileSettlementSpool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create settlement spool dir: %w", err)
 	}
+	probe, err := os.CreateTemp(dir, ".settle-probe-*.tmp")
+	if err != nil {
+		return nil, fmt.Errorf("settlement spool dir not writable: %w", err)
+	}
+	probePath := probe.Name()
+	closeErr := probe.Close()
+	removeErr := os.Remove(probePath)
+	if closeErr != nil {
+		return nil, fmt.Errorf("close settlement spool write probe: %w", closeErr)
+	}
+	if removeErr != nil {
+		return nil, fmt.Errorf("remove settlement spool write probe: %w", removeErr)
+	}
 	return &FileSettlementSpool{dir: dir}, nil
+}
+
+// Dir returns the directory backing this settlement spool.
+func (s *FileSettlementSpool) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
 }
 
 func (s *FileSettlementSpool) pathFor(key string) string {

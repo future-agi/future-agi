@@ -22,6 +22,7 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import DashboardDetailView from "../DashboardDetailView";
+import { DASHBOARD_QUERY_STALE_TIME_MS } from "../hooks/useDashboardWidgetQueryCache";
 import {
   resolveGlobalDateRange,
   toTimeRangePayload,
@@ -41,6 +42,10 @@ vi.mock("../hooks/useCanEditDashboard", () => ({
 }));
 vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+}));
+vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
+  ...(await importOriginal()),
+  viewerTimeZone: () => "America/Los_Angeles",
 }));
 
 const server = setupServer();
@@ -83,6 +88,7 @@ beforeAll(() => loadOpenApiContract());
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
 beforeEach(() => {
+  window.history.replaceState({}, "", "/");
   requests = [];
   navigateSpy.mockClear();
   client = new QueryClient({
@@ -141,6 +147,7 @@ afterEach(() => {
   client.clear();
   server.resetHandlers();
   vi.useRealTimers();
+  window.history.replaceState({}, "", "/");
 });
 
 async function openDashboard(dashboardWidget = widget, ...otherWidgets) {
@@ -259,6 +266,37 @@ describe("dashboard date request integration", () => {
     },
   );
 
+  it("sends the viewer zone for a saved Today widget, and date-bar bounds without it", async () => {
+    await openDashboard({
+      ...widget,
+      query_config: { ...widget.query_config, time_range: { preset: "today" } },
+    });
+    expect(requests[0].body.time_range).toEqual({
+      preset: "today",
+      timezone: "America/Los_Angeles",
+    });
+    const now = new Date();
+    const nov21 = new Date("2026-11-21T12:00:00Z");
+    const sameLocalDay =
+      now.getFullYear() === nov21.getFullYear() &&
+      now.getMonth() === nov21.getMonth() &&
+      now.getDate() === nov21.getDate();
+    vi.setSystemTime(sameLocalDay ? new Date("2026-11-22T12:00:00Z") : nov21);
+    fireEvent.click(screen.getByText("Today", { exact: true }));
+    await advance(500);
+    // Advancing to another calendar day rolls the Today cache scope over,
+    // refetching the saved Today widget before the debounced date-bar range commits.
+    expect(requests).toHaveLength(3);
+    expect(requests[1].body.time_range).toEqual({
+      preset: "today",
+      timezone: "America/Los_Angeles",
+    });
+    expect(requests[2].body.time_range).toEqual(
+      toTimeRangePayload(resolveGlobalDateRange("today", null)),
+    );
+    expect(requests[2].body.time_range).not.toHaveProperty("timezone");
+  });
+
   it("applies custom Done immediately and cancels a pending preset", async () => {
     await openDashboard();
     fireEvent.click(screen.getByText("30D", { exact: true }));
@@ -272,6 +310,13 @@ describe("dashboard date request integration", () => {
     expect(requests).toHaveLength(2);
     fireEvent.click(screen.getByText("Nov 01 - Nov 01", { exact: true }));
     expect(screen.getByLabelText("End Date")).toHaveValue("2026-11-01");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await advance(0);
+    // Exact unchanged custom bounds hit the 60s query cache instead of
+    // re-issuing a duplicate POST immediately.
+    expect(requests).toHaveLength(2);
+    await advance(DASHBOARD_QUERY_STALE_TIME_MS);
+    fireEvent.click(screen.getByText("Nov 01 - Nov 01", { exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await advance(0);
     expect(requests).toHaveLength(3);
@@ -425,6 +470,22 @@ describe("dashboard date request integration", () => {
     view.unmount();
     await advance(500);
     expect(requests).toHaveLength(1);
+    window.history.replaceState({}, "", "/");
+    const reopened = render(
+      <QueryClientProvider client={client}>
+        <DashboardDetailView />
+      </QueryClientProvider>,
+    );
+    await advance(0);
+    // Reopening within the 60s stale window reuses the cached saved range
+    // without re-sending the query or applying the cancelled 30D preset.
+    expect(requests).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("42");
+    expect(screen.getByText("Default").closest(".MuiChip-root")).toHaveClass(
+      "MuiChip-filled",
+    );
+    reopened.unmount();
+    await advance(DASHBOARD_QUERY_STALE_TIME_MS);
     render(
       <QueryClientProvider client={client}>
         <DashboardDetailView />

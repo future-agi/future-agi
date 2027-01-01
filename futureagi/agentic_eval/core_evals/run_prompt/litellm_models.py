@@ -1,4 +1,5 @@
 import os
+import re
 from typing import Any
 
 import structlog
@@ -6,7 +7,10 @@ from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from tfc.middleware.workspace_context import (
@@ -235,6 +239,9 @@ class LiteLLMModelManager:
             if str(m.get("model_name") or "").strip().lower()
             in _RETIRED_MODEL_IDS_LOWER
         ]
+        # Not in RETIRED_MODEL_IDS: a customer whose own listing at the provider
+        # has one of these is still offered it.
+        self._hidden_models.extend(RETIRED_MODELS)
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
@@ -305,6 +312,19 @@ class LiteLLMModelManager:
         existing_by_name = {
             m.get("model_name"): m for m in self.models if isinstance(m, dict)
         }
+        # A provider lists "tts-1" where the bundled row is "openai/tts-1". That
+        # is one model: it keeps the bundled name and row, which has the voices,
+        # and a saved reference to the bare id still resolves.
+        listed: list[Any] = []
+        for entry in discovered:
+            name = entry.get("model_name")
+            bundled = existing_by_name.get(f"{entry.get('providers')}/{name}")
+            if bundled is not None and name not in existing_by_name:
+                self._hidden_models.append({**bundled, "model_name": name})
+                entry = {**entry, "model_name": bundled["model_name"]}
+            listed.append(entry)
+        discovered = listed
+
         merged: list[Any] = []
         seen: set[str] = set()
 
@@ -347,6 +367,18 @@ class LiteLLMModelManager:
                     enriched["pricing"] = bundled["pricing"]
                 merged.append(enriched)
             else:
+                if entry.get("mode") == "tts":
+                    # A dated id ("tts-1-1106") has the voices of its base model.
+                    base = re.sub(r"-(?:\d{4}|\d{4}-\d{2}-\d{2})$", "", name)
+                    base_row = existing_by_name.get(base) or existing_by_name.get(
+                        f"{entry.get('providers')}/{base}"
+                    )
+                    if base_row is not None:
+                        entry = {
+                            "supported_voices": base_row.get("supported_voices", []),
+                            "supported_formats": base_row.get("supported_formats", []),
+                            **entry,
+                        }
                 merged.append(entry)
 
         self.models = merged

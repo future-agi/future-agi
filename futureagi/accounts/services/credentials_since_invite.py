@@ -6,8 +6,7 @@ shown they read the address's mail (a completed password reset), they are
 offered the API keys the account made since that password was set, and the MCP
 access tokens of the older token endpoint stored on connection rows, each with
 a way to revoke it. Connections made from MCP apps through the OAuth provider
-are kept only in the cache and are not listed or revoked here. Nothing is
-turned off on its own.
+are not listed or revoked here. Nothing is turned off on its own.
 
 Revoking uses the paths that already exist: an API key is disabled the way the
 keys page and the ``revoke_api_key`` tool disable one, and an MCP grant's access
@@ -19,8 +18,8 @@ from typing import Any
 
 import structlog
 from asgiref.sync import async_to_sync
-from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -94,6 +93,19 @@ def _api_keys(user: User, since: datetime.datetime) -> QuerySet:
     )
 
 
+def _live_endpoint_families() -> QuerySet:
+    """Refresh grants the older token endpoint can still renew. Its clients
+    are listed in ``MCPOAuthClient``. App connections use other clients and are
+    not listed or revoked here."""
+    from mcp_server.models.oauth_client import MCPOAuthClient
+    from mcp_server.models.oauth_refresh_token import MCPOAuthRefreshFamily
+
+    return MCPOAuthRefreshFamily.objects.filter(
+        revoked_at__isnull=True,
+        client_id__in=MCPOAuthClient.objects.values("client_id"),
+    )
+
+
 def _mcp_grants(user: User, since: datetime.datetime) -> QuerySet:
     # Imported here: mcp_server depends on accounts.
     from mcp_server.models.connection import MCPConnection
@@ -104,7 +116,10 @@ def _mcp_grants(user: User, since: datetime.datetime) -> QuerySet:
     )
     return MCPConnection.no_workspace_objects.filter(
         user=user, created_at__gte=since
-    ).exclude(no_access, no_refresh)
+    ).filter(
+        ~Q(no_access, no_refresh)
+        | Exists(_live_endpoint_families().filter(connection=OuterRef("pk")))
+    )
 
 
 def list_credentials(user: User) -> dict[str, Any]:
@@ -180,10 +195,12 @@ def _revoke_access_token(token: str, expires_at, user_id, org_id) -> None:
 
 
 def _revoke_mcp_grant(connection_id) -> bool:
-    """Revoke the grant's access token, then drop the tokens the connection
-    stores. The token endpoint refreshes only a refresh token stored on a
-    connection, so without it the grant cannot be renewed."""
+    """Revoke the grant's access token and active endpoint refresh families,
+    then clear the tokens the connection stores. App connections are not listed
+    or revoked here."""
     from mcp_server.models.connection import MCPConnection
+    from mcp_server.models.oauth_refresh_token import MCPOAuthRefreshFamily
+    from mcp_server.refresh_tokens import CONNECTION_REVOKED, mark_ended_grants
 
     with transaction.atomic():
         grant = (
@@ -191,8 +208,22 @@ def _revoke_mcp_grant(connection_id) -> bool:
             .filter(pk=connection_id)
             .first()
         )
-        if grant is None or not (
-            grant.oauth_token_encrypted or grant.oauth_refresh_token_encrypted
+        if grant is None:
+            return False
+        now = timezone.now()
+        ended = (
+            _live_endpoint_families()
+            .filter(connection_id=grant.pk)
+            .update(revoked_at=now, revoked_reason=CONNECTION_REVOKED)
+        )
+        if ended:
+            mark_ended_grants(
+                MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).filter(
+                    connection_id=grant.pk, revoked_at=now
+                )
+            )
+        if not (
+            ended or grant.oauth_token_encrypted or grant.oauth_refresh_token_encrypted
         ):
             return False
         if grant.oauth_token_encrypted:

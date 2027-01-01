@@ -1,11 +1,12 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import ConfirmDeleteDatasets from "../ConfirmDeleteDatasets";
 import { datasetDeleteDependencies, deleteConfirmCopy } from "../datasetList";
 import { deleteConfirmCopy as baseHeaderDeleteConfirmCopy, deleteConfirmCopyWithDependencies as headerDeleteConfirmCopy } from "src/sections/develop-detail/DevelopBar/deleteConfirmCopy";
 import { fetchDatasetDeleteDependencies } from "../hooks/useDatasetDeleteDependencies";
+import { isSurfaceShown, setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
 vi.mock("src/utils/axios", async (original) => {
   const actual = await original();
@@ -28,6 +29,64 @@ const REAL_DEV_DATASET_ROW = {
   source: "build",
   updated_at: "2026-12-10T10:00:00Z",
 };
+
+// The launch guard refuses the leaderboards route (no lane has claimed it), so
+// asking for it made every delete warn about leaderboards nobody can have.
+describe("deleting a dataset in a build without leaderboards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    axios.get.mockImplementation(async (url) => {
+      if (url !== endpoints.develop.datasetRuns.list(DS_UI_ID))
+        throw new Error(`Unexpected GET ${url}`);
+      return {
+        data: {
+          status: true,
+          result: { results: [], count: 0, has_more: false, offset: 0 },
+        },
+      };
+    });
+  });
+  afterEach(() => setLaunchOverrideForTest(null));
+
+  it("counts no leaderboards and never asks for them", async () => {
+    // The surface says shown; only the route says whether it can be read.
+    expect(isSurfaceShown("exp.leaderboards")).toBe(true);
+    expect(
+      await fetchDatasetDeleteDependencies([REAL_DEV_DATASET_ROW]),
+    ).toEqual({ leaderboards: 0, results: 0 });
+    expect(axios.get.mock.calls.map(([url]) => url)).toEqual([
+      endpoints.develop.datasetRuns.list(DS_UI_ID),
+    ]);
+  });
+
+  it("still says so when the stored results can't be counted", async () => {
+    axios.get.mockRejectedValue(new Error("Network unavailable"));
+    expect(
+      await fetchDatasetDeleteDependencies([REAL_DEV_DATASET_ROW]),
+    ).toEqual({ leaderboards: 0, results: null });
+  });
+
+  it("does not warn about an empty dataset", async () => {
+    render(
+      <ConfirmDeleteDatasets
+        open
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        isLoading={false}
+        datasets={[{ ...REAL_DEV_DATASET_ROW, derived_datasets: 0 }]}
+      />,
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    // The warning waits for the counts: let them arrive first.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      screen.queryByTestId("dataset-delete-impact-warning"),
+    ).not.toBeInTheDocument();
+  });
+});
 
 describe("dataset deletion confirmation dependencies (real dev contract)", () => {
   beforeEach(() => {
@@ -96,7 +155,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     });
     expect(listCopy.blocked).toBe(false);
     expect(listCopy.hasUnknownDownstream).toBe(false);
-    expect(listCopy.body).toBe("You can undo for 10 seconds.");
+    expect(listCopy.body).toBe("You can undo for a few seconds.");
 
     const headerCopy = headerDeleteConfirmCopy([item], {
       leaderboards: 0,
@@ -109,7 +168,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     expect(baseHeaderDeleteConfirmCopy([item]).body).toBe("This action cannot be undone.");
   });
 
-  it("warns about discovered leaderboards, stored results, and blocking experiments on both list and header copy", () => {
+  it("warns about discovered leaderboards, stored results, and the experiments deleted with the dataset on both list and header copy", () => {
     const items = [
       {
         ...REAL_DEV_DATASET_ROW,
@@ -127,7 +186,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
       },
     ];
     const copy = deleteConfirmCopy(items, { leaderboards: 5, results: 20 });
-    expect(copy.blocked).toBe(true);
+    expect(copy.blocked).toBe(false);
     expect(copy.dependencies).toEqual({
       experiments: 3,
       versions: 6,
@@ -135,7 +194,9 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
       leaderboards: 5,
       results: 20,
     });
-    expect(copy.body).toMatch(/3 experiments/);
+    expect(copy.body).toMatch(
+      /^3 experiments on these datasets will be deleted too\. /,
+    );
     expect(copy.body).toMatch(/5 leaderboards/);
     expect(copy.body).toMatch(/20 stored results/);
     expect(copy.body).toMatch(/Export/i);
@@ -148,6 +209,16 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     expect(headerCopy.body).toMatch(/1 leaderboard/);
     expect(headerCopy.body).toMatch(/1 stored result/);
     expect(headerCopy.body).toMatch(/Export/i);
+
+    const headerWithExperiments = headerDeleteConfirmCopy([items[0]], {
+      leaderboards: 0,
+      results: 0,
+    });
+    expect(headerWithExperiments.title).toBe('Delete "Alpha"?');
+    expect(headerWithExperiments.body).toMatch(
+      /^2 experiments on this dataset will be deleted too\. /,
+    );
+    expect(headerWithExperiments.blocked).toBe(false);
   });
 
   it("discovers real workspace leaderboards and stored results via origin/dev APIs and renders them in ConfirmDeleteDatasets", async () => {

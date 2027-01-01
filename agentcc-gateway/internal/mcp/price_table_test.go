@@ -71,8 +71,11 @@ func (t *stubPriceMetaTenancy) ReloadStatic(config.MCPConfig) {}
 
 func TestManagedToolPriceTableDefaultsAndRefresh(t *testing.T) {
 	tbl := DefaultManagedToolPriceTable()
-	if got := tbl.Count(); got != 26 {
-		t.Fatalf("default price table count = %d, want 26", got)
+	if got := tbl.Count(); got != 35 {
+		t.Fatalf("default price table count = %d, want 35", got)
+	}
+	if _, ok := tbl.Lookup("google-maps", "search_places"); !ok {
+		t.Fatalf("expected google-maps default price card")
 	}
 	card, ok := tbl.Lookup("fagi.exa", "search")
 	if !ok {

@@ -245,7 +245,50 @@ describe("disconnecting an account in the drawer", () => {
     await waitFor(() => expect(within(drawer).queryByText(GATEWAY)).toBeNull());
   });
 
-  it("names the organization's account, not the admin's own, when the gateway has not confirmed its disconnect", async () => {
+  it.each([
+    ["by the label it has", LABEL, LABEL],
+    ["by the app when it has none", "", `${SLATE_NAME} account`],
+  ])(
+    "names the organization's account %s, not the admin's own, when the gateway has not confirmed its disconnect",
+    async (_how, label, name) => {
+      api.catalog = catalogWith(
+        slateApp({
+          servers: [
+            slateServer({
+              connected: true,
+              credential_mode: "shared",
+              connect_url: SLATE_SIGN_IN,
+              accounts: [slateAccount({ mine: false, scope: "shared", label })],
+            }),
+          ],
+        }),
+      );
+      api.remove = vi.fn(async () =>
+        answer({ gateway_synced: false, cleanup_pending: true }),
+      );
+      renderPage();
+      await userEvent.click(await screen.findByTestId(`row-${SLATE}`));
+      const drawer = await screen.findByRole("dialog");
+      const accounts = within(drawer).getByRole("region", { name: "Accounts" });
+      await userEvent.click(
+        within(accounts).getByRole("button", { name: `Disconnect ${name}` }),
+      );
+      const confirm = (
+        await screen.findByText(
+          `Disconnect the organization's ${SLATE_NAME} account?`,
+        )
+      ).closest('[role="dialog"]');
+      await userEvent.click(
+        within(confirm).getByRole("button", { name: "Disconnect" }),
+      );
+      const alert = await accountsAlert(drawer, "Disconnect not finished");
+      expect(alert).toHaveTextContent(
+        `Disconnect not finishedThe organization's ${SLATE_NAME} account is not fully disconnected yet: agents may still use it until Future AGI finishes removing it; use Retry disconnect.`,
+      );
+    },
+  );
+
+  it("names the organization's account when its disconnect fails and the API says nothing", async () => {
     api.catalog = catalogWith(
       slateApp({
         servers: [
@@ -253,20 +296,21 @@ describe("disconnecting an account in the drawer", () => {
             connected: true,
             credential_mode: "shared",
             connect_url: SLATE_SIGN_IN,
-            accounts: [slateAccount({ mine: false, scope: "shared" })],
+            accounts: [
+              slateAccount({ mine: false, scope: "shared", label: "" }),
+            ],
           }),
         ],
       }),
     );
-    api.remove = vi.fn(async () =>
-      answer({ gateway_synced: false, cleanup_pending: true }),
-    );
+    api.remove = vi.fn(() => Promise.reject({ statusCode: 500 }));
     renderPage();
     await userEvent.click(await screen.findByTestId(`row-${SLATE}`));
     const drawer = await screen.findByRole("dialog");
-    const accounts = within(drawer).getByRole("region", { name: "Accounts" });
     await userEvent.click(
-      within(accounts).getByRole("button", { name: `Disconnect ${LABEL}` }),
+      within(drawer).getByRole("button", {
+        name: `Disconnect ${SLATE_NAME} account`,
+      }),
     );
     const confirm = (
       await screen.findByText(
@@ -276,9 +320,9 @@ describe("disconnecting an account in the drawer", () => {
     await userEvent.click(
       within(confirm).getByRole("button", { name: "Disconnect" }),
     );
-    const alert = await accountsAlert(drawer, "Disconnect not finished");
+    const alert = await accountsAlert(drawer, "could not be disconnected");
     expect(alert).toHaveTextContent(
-      `Disconnect not finishedThe organization's ${SLATE_NAME} account is not fully disconnected yet: agents may still use it until Future AGI finishes removing it; use Retry disconnect.`,
+      `The organization's ${SLATE_NAME} account could not be disconnected.`,
     );
   });
 });

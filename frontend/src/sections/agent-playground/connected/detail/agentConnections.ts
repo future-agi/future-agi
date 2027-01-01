@@ -1,4 +1,5 @@
-import { sourceLabel } from "../connectedAgentLabels";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 
 export type ConnectionAgentCategory =
   | "hosted"
@@ -60,6 +61,7 @@ export interface ConnectionVersion {
   id?: string;
   label?: string;
   apiKey?: string | null;
+  chatTransport?: string | null;
   source?: {
     kind?: string;
     repository?: string;
@@ -99,6 +101,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   github: "GitHub",
   archive: "Code upload",
   phone: "Phone",
+  chat_endpoint: "Chat endpoint",
   mcp: "MCP",
 };
 
@@ -242,6 +245,14 @@ export function currentHostedTargetId(
   return (agent.assistantId || version?.config?.assistant_id || "").trim();
 }
 
+export function currentEndpointMaskedKey(
+  agent: ConnectionAgent,
+  version?: ConnectionVersion | null,
+): string | null {
+  const key = version?.apiKey || agent.apiKey || null;
+  return key && key.trim() ? key.trim() : null;
+}
+
 export function currentHostedMaskedKey(
   agent: ConnectionAgent,
   version?: ConnectionVersion | null,
@@ -251,19 +262,60 @@ export function currentHostedMaskedKey(
     const lk = agent.livekitApiKey || version?.config?.livekit_api_key || null;
     return lk && lk.trim() ? lk.trim() : null;
   }
-  const key = version?.apiKey || agent.apiKey || null;
-  return key && key.trim() ? key.trim() : null;
+  return currentEndpointMaskedKey(agent, version);
 }
 
-export function isValidEndpointUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
+const DEFAULT_ENDPOINT_PORTS: Record<string, string> = {
+  "http:": "80",
+  "https:": "443",
+  "ws:": "80",
+  "wss:": "443",
+};
+
+const authorityOf = (raw: string): string => {
+  const withoutScheme = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  return withoutScheme.split(/[/?#]/, 1)[0] ?? "";
+};
+
+const effectiveEndpointPort = (parsed: URL): string =>
+  parsed.port || DEFAULT_ENDPOINT_PORTS[parsed.protocol] || "";
+
+export function isSameEndpointOrigin(
+  currentUrl?: string | null,
+  nextUrl?: string | null,
+): boolean {
+  const first = String(currentUrl || "").trim();
+  const second = String(nextUrl || "").trim();
+  if (!first || !second) return false;
+  if (first === second) return true;
+  if (first.includes("\\") || second.includes("\\")) return false;
+  if (authorityOf(first).includes("@") || authorityOf(second).includes("@")) {
+    return false;
+  }
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    const a = new URL(first);
+    const b = new URL(second);
+    if (!a.hostname || !b.hostname) return false;
+    return (
+      a.protocol === b.protocol &&
+      a.hostname === b.hostname &&
+      effectiveEndpointPort(a) === effectiveEndpointPort(b)
+    );
   } catch {
     return false;
   }
+}
+
+export function isEndpointKeyReentryError(error: unknown): boolean {
+  return /enter the api key again/i.test(errorMessage(error, ""));
+}
+
+export function endpointTransportOf(
+  currentUrl?: string | null,
+): "http" | "websocket" {
+  return /^wss?:\/\//i.test(String(currentUrl || "").trim())
+    ? "websocket"
+    : "http";
 }
 
 export function moveSecretValues(

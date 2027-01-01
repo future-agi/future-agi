@@ -2,7 +2,13 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import AllActionForm from "../AllActionForm";
 
@@ -53,7 +59,7 @@ vi.mock("src/utils/axios", () => ({
 afterEach(cleanup);
 
 describe("AllActionForm Operator role option", () => {
-  it("exposes Operator in the org role dropdown and Workspace Operator in the workspace role dropdown", async () => {
+  it("exposes Operator in the org role dropdown, syncs Workspace Operator as the workspace role, and lists Workspace Operator in the workspace dropdown", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -68,14 +74,30 @@ describe("AllActionForm Operator role option", () => {
       </QueryClientProvider>,
     );
 
+    const wsInput = screen.getByLabelText(/Workspace role/i);
+    expect(wsInput).toHaveValue("Workspace Member");
+
     const orgInput = screen.getByLabelText(/Organization role/i);
     fireEvent.click(orgInput);
-    const operatorOption = await screen.findByText("Operator");
+    const operatorOption = await screen.findByRole("menuitem", {
+      name: "Operator",
+    });
     expect(operatorOption).toBeInTheDocument();
     fireEvent.click(operatorOption);
 
-    const wsInput = screen.getByLabelText(/Workspace role/i);
+    await waitFor(() => expect(wsInput).toHaveValue("Workspace Operator"));
+    expect(
+      screen.queryByTestId("invite-role-elevation-warning"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("invite-effective-access-preview"),
+    ).toHaveTextContent(
+      /Organization:\s*Operator.*Selected workspaces:\s*Workspace Operator/,
+    );
+
     fireEvent.click(wsInput);
-    expect(await screen.findByText("Workspace Operator")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("menuitem", { name: "Workspace Operator" }),
+    ).toBeInTheDocument();
   });
 });

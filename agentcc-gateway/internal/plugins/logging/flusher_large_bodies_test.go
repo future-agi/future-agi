@@ -26,7 +26,9 @@ type bodyLimitedSink struct {
 	down    bool
 	posts   int
 	refused int
-	bodies  map[string]string
+	// received counts log entries, also those that came twice.
+	received int
+	bodies   map[string]string
 }
 
 func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
@@ -56,6 +58,7 @@ func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
 		if err := json.Unmarshal(raw, &batch); err != nil {
 			t.Errorf("decode batch: %v", err)
 		}
+		s.received += len(batch.Logs)
 		for _, l := range batch.Logs {
 			s.bodies[l.RequestID] = string(l.RequestBody) + string(l.ResponseBody)
 		}
@@ -64,7 +67,8 @@ func newBodyLimitedSink(t *testing.T) *bodyLimitedSink {
 	return s
 }
 
-// largeChatRecord is a chat call with a 200 KB prompt and a 200 KB answer.
+// largeChatRecord is a chat call with a 200 KB prompt and a 200 KB answer. They
+// are written in escapes, so the backend can store them (limitBodies).
 func largeChatRecord(i int) TraceRecord {
 	return TraceRecord{
 		RequestID: fmt.Sprintf("req-%d", i),
@@ -78,8 +82,8 @@ func largeChatRecord(i int) TraceRecord {
 }
 
 var (
-	largePrompt = strings.Repeat("p", 200<<10)
-	largeAnswer = strings.Repeat("a", 200<<10)
+	largePrompt = strings.Repeat(`\u0070`, 200<<10/6)
+	largeAnswer = strings.Repeat(`\u0061`, 200<<10/6)
 )
 
 func (s *bodyLimitedSink) requireWholeTexts(t *testing.T, count int) {

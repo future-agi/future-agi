@@ -1,6 +1,6 @@
-import requests
-import time
 import structlog
+
+from ._http import tts_get, tts_post
 
 logger = structlog.get_logger(__name__)
 
@@ -233,10 +233,12 @@ def cartesia_speech_response(run_prompt_instance, start_time, api_key):
         payload["language"] = cfg.get("language")
 
     logger.info(
-        f"Cartesia AI TTS request initiated - voice: {voice_id}, input_length: {len(input_text)}"
+        "Cartesia AI TTS request initiated",
+        voice=voice_id,
+        input_length=len(input_text),
     )
 
-    response = requests.post(url, json=payload, headers=headers)
+    response = tts_post(url, "Cartesia", json=payload, headers=headers)
     response.raise_for_status()
 
     audio_bytes = response.content
@@ -254,7 +256,7 @@ def validate_cartesia_voice(voice_id, api_key):
         "Authorization": f"Bearer {api_key}",
         "Cartesia-Version": "2025-04-16",  # Updated to latest API version
     }
-    response = requests.get(url, headers=headers)
+    response = tts_get(url, "Cartesia", headers=headers)
 
     if response.status_code == 200:
         return True

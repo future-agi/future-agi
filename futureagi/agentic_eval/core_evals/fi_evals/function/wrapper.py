@@ -567,6 +567,7 @@ class CustomCodeEval(FunctionEvaluator):
         *,
         language: str | None = None,
         code_provenance: str | None = None,
+        pass_threshold: float | None = None,
     ):
         """
         Initialize the Custom code evaluator.
@@ -576,9 +577,12 @@ class CustomCodeEval(FunctionEvaluator):
             display_name (str | None): Optional display name.
             language (str | None): Explicit language ('python' or 'javascript').
             code_provenance (str | None): Selected-code provenance.
+            pass_threshold (float | None): The lowest score that passes, for a
+                Pass/Fail evaluation. None: any score above 0 passes.
         """
         self._language = language
         self._code_provenance = code_provenance
+        self._pass_threshold = pass_threshold
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
             function_arguments={
@@ -591,13 +595,39 @@ class CustomCodeEval(FunctionEvaluator):
         from .functions import custom_code_eval
 
         if operator is custom_code_eval:
+            from agentic_eval.core_evals.fi_utils.sandbox import CODE_PROVENANCE_SYSTEM
+
+            from .internal_service_code import (
+                builtin_for_internal_service_code,
+                refuse_internal_service_code,
+            )
+
+            code = self._function_arguments["code"]
+            if self._code_provenance == CODE_PROVENANCE_SYSTEM:
+                # Our own code that needs model serving: the backend can reach
+                # it, the sandbox cannot. User code always runs as written.
+                builtin = builtin_for_internal_service_code(code)
+                if builtin is not None:
+                    from .embedding_evals import score_builtin
+
+                    return score_builtin(builtin, kwargs)
+            else:
+                refuse_internal_service_code(code)
             return operator(
-                code=self._function_arguments["code"],
+                code=code,
                 language=self._language,
                 _code_provenance=self._code_provenance,
                 _input_data=kwargs,
             )
         return super()._invoke_operator(operator, **kwargs)
+
+    def is_failure(self, eval_response) -> bool | None:
+        # The sandbox turns True and False into 1.0 and 0.0. 0 fails at every
+        # threshold, so a returned False never passes, even at threshold 0.
+        failure = super().is_failure(eval_response)
+        if failure is False and self._pass_threshold is not None:
+            return bool(eval_response["result"] < self._pass_threshold)
+        return failure
 
 
 class JsonSchema(FunctionEvaluator):

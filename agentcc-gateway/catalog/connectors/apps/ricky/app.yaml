@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ricky
+version: 1.0.0
+name: Ricky
+description: 'Customer inbox and CRM for WhatsApp, Instagram and Messenger: contacts, conversations, reports.'
+vendor:
+  name: Ricky
+  domains:
+  - getricky.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://getricky.ai/en/docs/configuracion/conector
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getricky.ai/en/docs/configuracion/conector
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

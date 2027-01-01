@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 import tracer.serializers.monitor as _monitor_serializers
+from accounts.permissions import refuse_support_session
 from accounts.utils import resolve_org_role
 from omega_rollout import products as rollout_products
 from omega_rollout.enforce import require_product
@@ -271,6 +272,7 @@ class OmegaDeploymentObserveView(DeploymentsRolloutWall):
         ),
     )
     def post(self, request, deployment_id):
+        refuse_support_session(request)
         if not DEPLOYMENT_ID_PATTERN.match(deployment_id):
             return self._gm.bad_request(
                 get_error_message("OMEGA_DEPLOYMENT_OBSERVE_INVALID_ID")

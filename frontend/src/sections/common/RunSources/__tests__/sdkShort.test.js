@@ -1,0 +1,429 @@
+// The short ways to run your own code: `fagi` commands and the two short SDK
+// scripts. The scripts are compiled and run here (Python against a stand-in
+// `fi` package, TypeScript through node against a stand-in SDK), because a
+// snippet that only looks right is what people paste.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  cliCommands,
+  cliSignIn,
+  codeLit,
+  shellArg,
+  shortScript,
+  shortWayFor,
+  shortWayGapsLine,
+} from "../snippets/sdkShort";
+
+const IDS = {
+  datasetId: "d5a1e7c2-0b3f-4a8d-9e61-1c2b3a4d5e06",
+  datasetName: "Support tickets",
+  experimentId: "e0000000-0000-4000-8000-000000000004",
+  runLabel: "#4A",
+  inputColumn: "question",
+  evals: ["Tone", "Is it correct"],
+  baseUrl: "http://localhost:8000",
+};
+const RUN = "a6000000-0000-4000-8000-00000000004a";
+const DEFAULT_APP = globalThis.location?.origin || "https://app.futureagi.com";
+// Quotes, a backslash, newlines, the line separators that end a `//` comment,
+// a direction override, shell syntax, and text that must survive as it is.
+const NASTY =
+  "Ti\"ck\\et's\n\u2028process.exit(9)//\u202e $(touch pwned) `id` #{x} 日本 👩‍💻";
+const EVIL = {
+  ...IDS,
+  datasetName: NASTY,
+  experimentId: NASTY,
+  runLabel: NASTY,
+  inputColumn: NASTY,
+  evals: [NASTY],
+};
+
+const lines = (code) => code.replace(/\n$/, "").split("\n");
+
+let dir;
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "sdk-short-"));
+  // 150 rows, at most 100 a page, as the SDK serves them
+  mkdirSync(join(dir, "fi/platform"), { recursive: true });
+  writeFileSync(join(dir, "fi/__init__.py"), "");
+  writeFileSync(
+    join(dir, "fi/platform/__init__.py"),
+    `import json, os
+
+COLUMN = json.loads(os.environ["TEST_COLUMN"])
+
+
+class _Datasets:
+    def get_examples(self, dataset_id, *, limit=20, offset=0):
+        assert 1 <= limit <= 200
+        ids = [f"r{i}" for i in range(150)][offset:offset + limit]
+        return {
+            "examples": [{"row_id": i, "values": {} if i == "r2" else {COLUMN: i}} for i in ids],
+            "has_more": offset + len(ids) < 150,
+        }
+
+
+class _Experiments:
+    def upload_results(self, items, **kwargs):
+        with open(os.environ["TEST_OUT"], "w", encoding="utf8") as f:
+            json.dump({"items": items, "kwargs": kwargs, "base": os.environ.get("FI_BASE_URL")}, f)
+        res = {"run_id": kwargs.get("run_id") or "new-run", "uploaded_count": len(items)}
+        if os.environ.get("TEST_APP_URL"):
+            res["app_url"] = os.environ["TEST_APP_URL"]
+        return res
+
+
+class Client:
+    def __init__(self):
+        self.datasets, self.experiments = _Datasets(), _Experiments()
+`,
+  );
+  const sdk = join(dir, "node_modules/@future-agi/sdk");
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(
+    join(sdk, "package.json"),
+    '{"name":"@future-agi/sdk","type":"module","main":"index.js"}',
+  );
+  writeFileSync(
+    join(sdk, "index.js"),
+    `import { writeFileSync } from "node:fs";
+const column = JSON.parse(process.env.TEST_COLUMN);
+export class Client {
+  datasets = {
+    getExamples: async () => ({
+      examples: Array.from({ length: 150 }, (_, i) => ({ row_id: "r" + i, values: { [column]: "r" + i } })),
+    }),
+  };
+  experiments = {
+    uploadResults: async (items, kwargs) => {
+      writeFileSync(process.env.TEST_OUT, JSON.stringify({ items, kwargs, base: process.env.FI_BASE_URL }));
+      return {
+        run_id: kwargs.runId ?? "new-run",
+        ...(process.env.TEST_APP_URL ? { app_url: process.env.TEST_APP_URL } : {}),
+      };
+    },
+  };
+}
+`,
+  );
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Run a generated script and give back what it uploaded. */
+function runScript(script, column = IDS.inputColumn, env = {}) {
+  const file = join(dir, script.fileName);
+  const out = join(dir, "out.json");
+  rmSync(out, { force: true });
+  writeFileSync(file, script.code);
+  const ts = script.lang === "typescript";
+  const { FI_BASE_URL: _unset, ...shell } = process.env;
+  const res = spawnSync(
+    ts ? process.execPath : "python3",
+    ts ? ["--no-warnings", "--experimental-strip-types", file] : [file],
+    {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...shell,
+        NODE_OPTIONS: "",
+        TEST_COLUMN: JSON.stringify(column),
+        TEST_OUT: out,
+        ...env,
+      },
+    },
+  );
+  expect(res.stderr).toBe("");
+  expect(res.status).toBe(0);
+  return {
+    stdout: res.stdout,
+    ...JSON.parse(
+      spawnSync("cat", [out], { encoding: "utf8", maxBuffer: 1 << 24 }).stdout,
+    ),
+  };
+}
+
+describe("run_experiment.py and run_experiment.ts stay short", () => {
+  const worst = { ...IDS, tries: 3, collectorUrl: "http://localhost:4318" };
+  const everyShape = [
+    {},
+    IDS,
+    worst,
+    EVIL,
+    { ...worst, runId: RUN, rowIds: ["r1", "r2"] },
+    { ...worst, runIdEnv: "FI_EVALUATION_RUN_ID" },
+  ];
+  it("Python is at most 35 lines and TypeScript at most 45, whatever is filled in", () => {
+    everyShape.forEach((ids) => {
+      expect(lines(shortScript({ ...ids }).code).length).toBeLessThanOrEqual(
+        35,
+      );
+      expect(
+        lines(shortScript({ lang: "typescript", ...ids }).code).length,
+      ).toBeLessThanOrEqual(45);
+    });
+  });
+  it("uses the SDK client, never raw HTTP", () => {
+    const py = shortScript(IDS).code;
+    expect(py).toContain("from fi.platform import Client");
+    expect(py).toContain("client.datasets.get_examples(DATASET_ID, limit=100");
+    expect(py).toContain("client.experiments.upload_results(");
+    expect(py).toContain("def run_agent(row):");
+    expect(py).not.toMatch(/requests|urllib|http\.client|X-Api-Key/);
+    const ts = shortScript({ lang: "typescript", ...IDS }).code;
+    expect(ts).toContain('import { Client } from "@future-agi/sdk";');
+    expect(ts).toContain("client.datasets.getExamples(DATASET_ID)");
+    expect(ts).toContain("client.experiments.uploadResults(");
+    expect(ts).not.toMatch(/fetch\(|axios|X-Api-Key/);
+  });
+  it("names the install line, the run command and the version it needs", () => {
+    expect(shortScript(IDS)).toMatchObject({
+      fileName: "run_experiment.py",
+      install: "pip install -U futureagi",
+      runCommand: "python run_experiment.py",
+      needs: "Needs futureagi newer than 0.9.0.",
+    });
+    expect(shortScript({ lang: "typescript", ...IDS })).toMatchObject({
+      fileName: "run_experiment.ts",
+      install: "npm i @future-agi/sdk@latest",
+      runCommand: "npx tsx run_experiment.ts",
+      needs: "Needs @future-agi/sdk newer than 0.4.0.",
+    });
+    expect(shortScript(IDS).code).toContain("(newer than 0.9.0)");
+    expect(shortScript({ lang: "typescript", ...IDS }).code).toContain(
+      "(newer than 0.4.0)",
+    );
+  });
+  it("never carries a key", () => {
+    const keys = {
+      apiKey: "fi_test_placeholder",
+      secretKey: "fs_test_placeholder",
+    };
+    ["python", "typescript"].forEach((lang) =>
+      expect(shortScript({ lang, ...IDS, ...keys, keys }).code).not.toMatch(
+        /_test_placeholder/,
+      ),
+    );
+  });
+  it("sets FI_BASE_URL only when the install is not the SDK's default", () => {
+    const at = (baseUrl) => shortScript({ ...IDS, baseUrl }).code;
+    expect(at("http://localhost:8000/")).toContain(
+      'os.environ.setdefault("FI_BASE_URL", "http://localhost:8000")',
+    );
+    expect(at("https://api.futureagi.com")).not.toContain("FI_BASE_URL");
+    expect(at("")).not.toContain("FI_BASE_URL");
+  });
+  it("sets FI_TRACES_URL default for traced agents when collectorUrl is a valid http(s) origin", () => {
+    const ts = shortScript({
+      lang: "typescript",
+      ...IDS,
+      collectorUrl: "http://localhost:4318/",
+    }).code;
+    expect(ts).toContain(
+      'process.env.FI_TRACES_URL ??= "http://localhost:4318"; // for a traced agent',
+    );
+    const py = shortScript({
+      ...IDS,
+      collectorUrl: "http://localhost:4318/",
+    }).code;
+    expect(py).toContain(
+      'os.environ.setdefault("FI_TRACES_URL", "http://localhost:4318")  # for a traced agent',
+    );
+    ["YOUR_FI_TRACES_URL", "ftp://collector:4318", ""].forEach((bad) => {
+      expect(
+        shortScript({ lang: "typescript", ...IDS, collectorUrl: bad }).code,
+      ).not.toContain("FI_TRACES_URL");
+      expect(shortScript({ ...IDS, collectorUrl: bad }).code).not.toContain(
+        "FI_TRACES_URL",
+      );
+    });
+  });
+});
+
+describe.each(["python", "typescript"])("the %s script runs", (lang) => {
+  const ts = lang === "typescript";
+  const arg = (snake) =>
+    ts ? snake.replace(/_(\w)/g, (_, c) => c.toUpperCase()) : snake;
+
+  it("sends every row of the dataset to a new run in the experiment", () => {
+    const out = runScript(shortScript({ lang, ...IDS }));
+    expect(out.items).toHaveLength(150);
+    expect(out.items[149]).toEqual({ row_id: "r149", output: "Echo: r149" });
+    expect(out.kwargs).toEqual({
+      [arg("dataset_id")]: IDS.datasetId,
+      [arg("experiment_id")]: IDS.experimentId,
+      name: "#4A",
+      metadata: { evals: IDS.evals },
+    });
+    expect(out.base).toBe("http://localhost:8000");
+    expect(out.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: ${DEFAULT_APP}/dashboard/develop/${IDS.datasetId}?tab=experiments&run=new-run\n`,
+    );
+  });
+  it("prints the server's app_url when returned, or falls back to the configured appUrl origin", () => {
+    const serverUrl =
+      "http://localhost:3100/dashboard/develop/ds-9?tab=experiments&run=new-run";
+    const fromServer = runScript(
+      shortScript({ lang, ...IDS }),
+      IDS.inputColumn,
+      { TEST_APP_URL: serverUrl },
+    );
+    expect(fromServer.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: ${serverUrl}\n`,
+    );
+    const customOrigin = runScript(
+      shortScript({ lang, ...IDS, appUrl: "http://localhost:3100/" }),
+    );
+    expect(customOrigin.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: http://localhost:3100/dashboard/develop/${IDS.datasetId}?tab=experiments&run=new-run\n`,
+    );
+    const badOrigin = runScript(
+      shortScript({ lang, ...IDS, appUrl: 'http://evil" + pwned' }),
+    );
+    expect(badOrigin.stdout).toBe(
+      `Uploaded 150 results to run new-run\nResults: ${DEFAULT_APP}/dashboard/develop/${IDS.datasetId}?tab=experiments&run=new-run\n`,
+    );
+  });
+  it("leaves an address set in the shell alone", () => {
+    const env = { FI_BASE_URL: "https://eval.example" };
+    expect(
+      runScript(shortScript({ lang, ...IDS }), IDS.inputColumn, env).base,
+    ).toBe("https://eval.example");
+  });
+  it("fills an existing run by its id alone (the dataset id would create it again)", () => {
+    const out = runScript(shortScript({ lang, ...IDS, runId: RUN }));
+    expect(out.kwargs).toEqual({ [arg("run_id")]: RUN });
+  });
+  it("makes every try, on the picked rows only", () => {
+    const out = runScript(
+      shortScript({
+        lang,
+        ...IDS,
+        runId: RUN,
+        tries: 2,
+        rowIds: ["r1", "r120"],
+      }),
+    );
+    expect(out.items.map((i) => [i.row_id, i.trial_number])).toEqual([
+      ["r1", 1],
+      ["r1", 2],
+      ["r120", 1],
+      ["r120", 2],
+    ]);
+  });
+  it("reads the run's id from the environment in CI", () => {
+    const out = runScript(
+      shortScript({ lang, ...IDS, runIdEnv: "FI_EVALUATION_RUN_ID" }),
+      IDS.inputColumn,
+      { FI_EVALUATION_RUN_ID: RUN },
+    );
+    expect(out.kwargs).toEqual({ [arg("run_id")]: RUN });
+  });
+  it("keeps a hostile name as data: it neither breaks nor adds code", () => {
+    const out = runScript(shortScript({ lang, ...EVIL }), NASTY);
+    expect(out.items[0]).toEqual({ row_id: "r0", output: "Echo: r0" });
+    expect(out.kwargs.name).toBe(NASTY);
+    expect(out.kwargs.metadata).toEqual({ evals: [NASTY] });
+    expect(out.kwargs[arg("experiment_id")]).toBe(NASTY);
+  });
+});
+
+it("a row whose agent raises is uploaded with its error (Python)", () => {
+  const { items } = runScript(shortScript(IDS));
+  expect(items[2]).toEqual({ row_id: "r2", error: "KeyError('question')" });
+  expect(items[3]).toEqual({ row_id: "r3", output: "Echo: r3" });
+});
+
+describe("codeLit and shellArg", () => {
+  it("leaves no raw control, separator or direction character in code", () => {
+    expect(codeLit(NASTY)).not.toMatch(/[\n\u2028\u2029\u202e]/);
+    expect(JSON.parse(codeLit(NASTY))).toBe(NASTY);
+  });
+  it("is one literal shell word on one line", () => {
+    ["#4A", "a b", "it's", "$HOME", "`id`", "$(id)", "a;b", "=x", "~", ""]
+      .concat(NASTY)
+      .forEach((v) => {
+        const word = shellArg(v);
+        expect(word).not.toMatch(/[\n\u202e]/);
+        const res = spawnSync("sh", ["-c", `printf '%s|' ${word} end`], {
+          encoding: "utf8",
+        });
+        const seen = v
+          .replace(/\u202e/g, "")
+          .replace(/[\n\u2028]+/g, " ")
+          .trim();
+        expect(res.stdout).toBe(`${seen}|end|`);
+      });
+    expect(shellArg("agent.py:target")).toBe("agent.py:target");
+  });
+});
+
+describe("cliCommands", () => {
+  it("fills the ids the page knows", () => {
+    expect(cliCommands(IDS)).toEqual({
+      local: `fagi eval run --dataset-id ${IDS.datasetId} --experiment-id ${IDS.experimentId} agent.py:target`,
+      localPython: `python -m fi.experiments run agent.py:target --dataset-id ${IDS.datasetId} --experiment-id ${IDS.experimentId} --upload`,
+      platform: `fagi experiments run --dataset ${IDS.datasetId} --name '#4A' --source prompt:PROMPT_ID@VERSION:MODEL --eval Tone --eval 'Is it correct' --wait`,
+      upload: `fagi experiments upload --file results.jsonl --dataset ${IDS.datasetId} --experiment-id ${IDS.experimentId} --wait`,
+    });
+  });
+  it("without ids it prints words to replace, and always an --eval (fagi requires one)", () => {
+    const c = cliCommands();
+    expect(c.local).toBe(
+      "fagi eval run --dataset-id DATASET_ID agent.py:target",
+    );
+    expect(c.platform).toContain("--eval EVAL_NAME");
+    Object.values(c).forEach((line) => {
+      expect(line).not.toMatch(/[<>]|undefined|null/);
+      expect(line).not.toContain("\n");
+    });
+  });
+  it("names an existing run by its id alone, and offers no command that creates it again", () => {
+    const c = cliCommands({ ...IDS, runId: RUN });
+    expect(c.local).toBe(
+      `fagi eval run --dataset-id ${IDS.datasetId} --run-id ${RUN} agent.py:target`,
+    );
+    expect(c.upload).toBe(
+      `fagi experiments upload --file results.jsonl --run-id ${RUN} --wait`,
+    );
+    expect(c.localPython).toBeNull();
+  });
+  it("passes an evaluator name fagi would misread as JSON", () => {
+    expect(cliCommands({ evals: ["a=b, c"] }).platform).toContain(
+      `--eval '{"template":"a=b, c","name":"a=b, c"}'`,
+    );
+  });
+  it("signs in at this install's address", () => {
+    expect(cliSignIn({ baseUrl: "https://api.futureagi.com" })).toBe(
+      "fagi auth login",
+    );
+    expect(cliSignIn({ baseUrl: "http://localhost:8000" })).toBe(
+      "fagi auth login --base-url http://localhost:8000",
+    );
+  });
+});
+
+describe("which short way starts a run", () => {
+  it("is the CLI for one Python try on every row, else the script", () => {
+    expect(shortWayFor()).toBe("cli");
+    expect(shortWayFor({ lang: "python", tries: 1, rowIds: [] })).toBe("cli");
+    expect(shortWayFor({ lang: "typescript" })).toBe("script");
+    expect(shortWayFor({ tries: 3 })).toBe("script");
+    expect(shortWayFor({ rowIds: ["r1"] })).toBe("script");
+  });
+  it("says which settings of the form it leaves out", () => {
+    const limits = { concurrency: 4, maxCostUsd: 2, timeoutS: 90 };
+    expect(shortWayGapsLine({ way: "cli", tries: 3, limits })).toBe(
+      "This run's settings for tries, rows at a time, cost cap and time limit apply only with the standalone script.",
+    );
+    expect(shortWayGapsLine({ way: "sdk", tries: 3 })).toBeNull();
+    expect(
+      shortWayGapsLine({ way: "sdk", params: { model: "gpt-4.1-mini" } }),
+    ).toBe(
+      "This run's settings for changed params apply only with the standalone script.",
+    );
+  });
+});

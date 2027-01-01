@@ -102,7 +102,8 @@ def test_post_codex_oauth_account_normalizes_and_persists():
         resp = AccountPoolsCollectionView.as_view()(req)
     assert resp.status_code == 201
     sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
-    assert sent_body["provider"] == "openai-codex"
+    # A key that may use "openai" may use the account; the login keeps its kind.
+    assert sent_body["provider"] == "openai"
     assert sent_body["oauth_provider"] == "openai-codex"
     mock_persist.assert_called_once()
     assert mock_persist.call_args.args[:2] == ("org-1", "acc_codex_1")
@@ -219,6 +220,35 @@ def test_patch_and_delete_sync_persisted_record():
     )
 
 
+@pytest.mark.parametrize(
+    ("disconnected_here", "answer"),
+    [(1, (200, {"id": "acc_lost", "status": "deleted"})), (0, (404, {"error": "x"}))],
+)
+def test_disconnect_of_an_account_the_gateway_lost_answers_what_was_done(
+    disconnected_here, answer
+):
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (404, {"error": "x"})
+    req = factory.delete("/agentcc/account-pools/acc_lost")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            "agentcc.views.account_pools._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(
+            "agentcc.views.account_pools.gateway_client.get_gateway_client",
+            return_value=gw,
+        ),
+        patch(
+            "agentcc.views.account_pools.soft_delete_persisted_account",
+            return_value=disconnected_here,
+        ),
+    ):
+        resp = AccountPoolsDetailView.as_view()(req, account_id="acc_lost")
+    assert (resp.status_code, resp.data) == answer
+
+
 def test_persistence_encrypt_decrypt_roundtrip():
     blob = _encrypt_payload({"access_token": "tok_secret_123"})
     assert b"tok_secret_123" not in blob
@@ -258,6 +288,7 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                 "avg_latency_ms": 300.0,
                 "unique_users": 2,
                 "unique_api_keys": 1,
+                "active_accounts": 1,
             }
 
         def values(self, *fields):
@@ -270,9 +301,11 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1500,
                         "cost_usd": 0.02,
                         "errors": 1,
+                        "cached_tokens": 200,
+                        "last_used": now,
                         "sample_provider": "openai-codex",
                         "sample_label": "Team Codex",
-                        "sample_scope": "workspace",
+                        "sample_scope": "workspace_pool",
                     }
                 ]
             elif fields == ("_acc_id", "_eff_model"):
@@ -291,6 +324,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1200,
                         "cost_usd": 0.015,
                         "errors": 0,
+                        "cached_tokens": 200,
+                        "last_used": now,
                         "account_count": 1,
                     },
                     {
@@ -299,6 +334,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 300,
                         "cost_usd": 0.005,
                         "errors": 1,
+                        "cached_tokens": 0,
+                        "last_used": now,
                         "account_count": 1,
                     },
                 ]
@@ -310,6 +347,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1500,
                         "cost_usd": 0.02,
                         "errors": 1,
+                        "cached_tokens": 0,
+                        "last_used": now,
                         "account_count": 1,
                     }
                 ]
@@ -397,10 +436,13 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
         "avg_latency_ms": 300.0,
         "unique_users": 2,
         "unique_api_keys": 1,
+        "active_accounts": 1,
     }
     assert resp.data["by_account"][0]["account_pool_id"] == "acc_codex_1"
     assert resp.data["by_account"][0]["top_model"] == "gpt-5.3-codex"
     assert resp.data["by_account"][0]["error_rate_pct"] == 50.0
+    assert resp.data["by_account"][0]["error_count"] == 1
+    assert [row["error_count"] for row in resp.data["by_user"]] == [0, 1]
     assert resp.data["by_api_key"][0]["name"] == "Alpha Key"
     assert resp.data["by_api_key"][0]["account_count"] == 1
     assert resp.data["by_user"][0]["email"] == "alice@example.com"
@@ -429,6 +471,12 @@ def test_analytics_sql_queries_compile_with_group_by_distinct_and_limits():
         base_sql = str(qs.query)
         assert "user_id" in base_sql
         assert "account_pool_id" in base_sql
+        # Shared accounts are everything not marked "personal" (including the
+        # gateway's "workspace_pool" scope and blank legacy scopes).
+        assert ("personal" in base_sql) == (scope_key in ("personal", "workspace"))
+        if scope_key in ("personal", "workspace"):
+            scope_clause = base_sql.split("personal")[0].rsplit("AND ", 1)[-1]
+            assert ("NOT (" in scope_clause) == (scope_key == "workspace")
 
         empty_text = Value("", output_field=TextField())
         acc_sql = str(
@@ -690,7 +738,7 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     gw = MagicMock()
     gw.account_pools_request.side_effect = [
         (200, {"strategy": "round_robin", "fallback_to_byok": True}),  # GET
-        (200, {}),  # replayed PUT
+        (200, {}),  # replayed POST
     ]
     stored = {"fallback_to_byok": False, "allow_shared_codex_subscriptions": True}
     req = factory.get("/agentcc/account-pools/policy")
@@ -699,10 +747,48 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     assert resp.status_code == 200
     assert resp.data["fallback_to_byok"] is False
     assert resp.data["allow_shared_codex_subscriptions"] is True
-    put_call = gw.account_pools_request.call_args_list[1]
-    assert put_call.args[0] == "PUT"
+    replay = gw.account_pools_request.call_args_list[1]
+    # The gateway routes GET and POST here, no PUT (routes_account_pools.go).
+    assert replay.args == ("POST", "/-/account-pools/policy")
     # The Django-owned flag is never sent to the gateway.
-    assert put_call.kwargs["json_body"] == {"fallback_to_byok": False}
+    assert replay.kwargs["json_body"] == {"fallback_to_byok": False}
+
+
+def test_policy_get_replays_nothing_for_a_row_with_only_the_codex_flag():
+    # What a row saved up to v1.68.0 holds: the gateway refused the forwarded
+    # PUT, so only the flag Django keeps itself was ever stored.
+    gw = MagicMock()
+    gateway_policy = {
+        "strategy": "cache_sticky_balanced",
+        "managed_prompt_caching": True,
+        "soft_balance_cap_pct": 80,
+        "sticky_affinity_ttl_sec": 600,
+        "fallback_to_byok": True,
+    }
+    gw.account_pools_request.return_value = (200, gateway_policy)
+    stored = {"allow_shared_codex_subscriptions": True}
+    req = factory.get("/agentcc/account-pools/policy")
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
+    assert resp.data == {**gateway_policy, **stored}
+    assert gw.account_pools_request.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "choice", [{"strategy": "least_utilized"}, {"fallback_to_byok": False}]
+)
+def test_policy_put_from_the_console_reaches_the_gateway_and_is_saved(choice):
+    gw = MagicMock()
+    answer = {"strategy": "cache_sticky_balanced", "fallback_to_byok": True, **choice}
+    gw.account_pools_request.return_value = (200, answer)
+    req = factory.put("/p", choice, format="json")
+    resp, persist_policy, _ = _call(AccountPoolsPolicyView, req, gw, role="admin")
+    assert resp.status_code == 200
+    assert resp.data == answer
+    call = gw.account_pools_request.call_args
+    assert call.args == ("POST", "/-/account-pools/policy")
+    assert call.kwargs["json_body"] == choice
+    persist_policy.assert_called_once_with("org-1", choice)
 
 
 def test_policy_get_skips_replay_when_gateway_already_matches():
@@ -817,6 +903,27 @@ def test_oauth_start_reports_missing_client_so_ui_can_open_client_form():
     assert resp.data["error"]["code"] == "oauth_client_not_configured"
 
 
+def test_oauth_start_passes_on_what_the_gateway_store_needs():
+    """The 503 of a gateway that cannot write its account store, word for word
+    (accountpool/handlers.go): no rule for sign-in errors may reword it."""
+    error = {
+        "code": "pool_store_unavailable",
+        "message": "This gateway has no writable place to keep connected accounts. "
+        "Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, "
+        "then restart it.",
+        "type": "account_pool_error",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (503, {"error": error})
+    req = factory.post(
+        "/s", {"provider": "anthropic-oauth", "scope": "personal"}, format="json"
+    )
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+
+    assert resp.status_code == 503
+    assert resp.data == {"error": error}
+
+
 def test_oauth_start_replays_persisted_client_config_and_retries_once():
     gw = MagicMock()
     gw.account_pools_request.side_effect = [
@@ -886,24 +993,28 @@ def test_refresh_rejection_asks_to_reconnect_oauth_not_fix_api_key():
     assert "reconnect" in resp.data["error"]["message"].lower()
 
 
-def test_refresh_persists_only_models_reported_by_gateway():
+def test_refresh_persists_only_models_the_gateway_discovered():
     gw = MagicMock()
-    gw.account_pools_request.return_value = (200, {"account": {"models": ["live-1"]}})
+    found = {"discovered_models": ["live-1"], "models_verified": True}
+    gw.account_pools_request.return_value = (
+        200,
+        {"account": {"models": ["live-1", "fallback-1"], **found}},
+    )
     req = factory.post("/r", {}, format="json")
     with patch(f"{_VIEWS}.update_persisted_account") as upd:
         resp, _, _ = _call(AccountPoolsOAuthRefreshView, req, gw, account_id="acc_1")
     assert resp.status_code == 200
-    upd.assert_called_once_with("org-1", "acc_1", {"models": ["live-1"]})
+    upd.assert_called_once_with("org-1", "acc_1", found)
 
 
 def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gateway():
-    def rec(account_id, creds, auth_type="oauth"):
+    def rec(account_id, creds, auth_type="oauth", scope="workspace"):
         return SimpleNamespace(
             gateway_account_id=account_id,
             provider="openai-codex",
             label=account_id,
             auth_type=auth_type,
-            scope="personal",
+            scope=scope,
             owner_user_id="u1",
             models_list=[],
             paused=False,
@@ -920,6 +1031,8 @@ def test_rehydrate_replays_only_oauth_accounts_with_credentials_missing_in_gatew
         rec("present", token),
         rec("no-creds", b""),
         rec("api", token, auth_type="api_key"),
+        # A member's own login is never replayed by an admin's visit.
+        rec("of-a-member", token, scope="personal"),
         rec("lost", token),
     ]
     client = MagicMock()
@@ -956,6 +1069,31 @@ def test_rehydrate_replays_oauth_client_configs_with_secret():
     sent = client.account_pools_request.call_args.kwargs["json_body"]
     assert sent["client_secret"] == "shh"
     assert sent["provider"] == "anthropic"
+
+
+@pytest.mark.parametrize("gateway_status", [200, 403])
+def test_rehydrate_policy_posts_saved_values_to_gateway(gateway_status):
+    stored = {
+        "strategy": "priority",
+        "fallback_to_byok": False,
+        "allow_shared_codex_subscriptions": True,
+    }
+    headers = {"X-Org-Id": "org-1"}
+    client = MagicMock()
+    client.account_pools_request.return_value = (gateway_status, {})
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        effective = persistence.rehydrate_org_policy_to_gateway(
+            client, "org-1", headers, {"strategy": "round_robin"}
+        )
+    client.account_pools_request.assert_called_once_with(
+        "POST",
+        "/-/account-pools/policy",
+        headers=headers,
+        json_body={"strategy": "priority", "fallback_to_byok": False},
+        timeout=5.0,
+    )
+    # The saved values are returned whether or not the gateway accepts them.
+    assert effective == {"strategy": "priority", "fallback_to_byok": False}
 
 
 def test_persist_pool_policy_merges_partial_updates():
@@ -1102,7 +1240,7 @@ def test_explicit_user_models_preserved_separately_from_discovery_and_rehydrate(
         provider="openai-codex",
         label="Explicit Models Account",
         auth_type="oauth",
-        scope="personal",
+        scope="workspace",
         owner_user_id="user-1",
         models_list=["custom-user-model"],
         user_models=["custom-user-model"],

@@ -35,10 +35,24 @@ import {
   useStartSetupPreview,
 } from "../../api/configApi";
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
+import { estimateAsUsd } from "../creditUnit";
 import { compactCount } from "../liveModel";
-import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
+import {
+  AgentDescription,
+  CountBars,
+  DailyBars,
+  InfoTip,
+  StepHeading,
+} from "./customizeParts";
+import {
+  describedBody,
+  isVoiceUnitConfig,
+  readLabel,
+  unitChoicesFor,
+} from "./settingsModel";
 import {
   PREVIEW_PATIENCE_MS,
+  previewJudged,
   setupFound,
   setupWeek,
   topicCount,
@@ -81,12 +95,36 @@ const HOW_EXAMPLE = {
 const NOT_BILLED =
   "This deployment does not bill credits. Your model provider bills the reads.";
 
+// What the free preview leaves out: it groups by shared words, without a
+// model, so nothing in it says how a session ended.
+function NotJudged({ units }) {
+  return (
+    <Typography variant="s1" color="text.secondary">
+      {`A free preview: it groups ${units.many} by the words they share. How each one ended is not judged here. AI-assisted reading names the topics and judges that.`}
+    </Typography>
+  );
+}
+NotJudged.propTypes = { units: PropTypes.object.isRequired };
+
 // The preview of the first screen: the sample's topics as outcome bars,
-// with the first thing Topics would flag called out.
+// with the first thing Topics would flag called out. One read without a
+// model has no outcomes to colour or flag: plain bars with their counts.
 function FirstScreen({ preview, units }) {
   const found = setupFound(preview);
+  if (found.length === 0) {
+    const sampled = preview?.sampled ?? 0;
+    return (
+      <Alert severity="info">
+        {sampled === 0
+          ? `No ${units.many} from the last 30 days to preview yet. You can still set up Topics — it will sort new ${units.many} as they arrive.`
+          : `No recurring topics found in this sample of ${formatCount(sampled)} ${units.many}. You can still set up Topics to sort incoming ${units.many}.`}
+      </Alert>
+    );
+  }
   const max = Math.max(1, ...found.map((t) => t.sessions));
-  const finding = preview?.first_finding;
+  const judged = previewJudged(preview);
+  const finding = judged ? preview?.first_finding : null;
+  const colour = judged ? ", colour is how they ended" : "";
   return (
     <Box sx={{ ...panelSx, p: 2 }}>
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1.5 }}>
@@ -94,7 +132,7 @@ function FirstScreen({ preview, units }) {
           Preview: What users want
         </Typography>
         <InfoTip
-          title={`From a sample of ${formatCount(preview?.sampled ?? SAMPLE)} ${units.many}. Length is ${units.many}, colour is how they ended. Turned on, Topics counts every ${units.one}, not a sample.`}
+          title={`From a sample of ${formatCount(preview?.sampled ?? SAMPLE)} ${units.many}. Length is ${units.many}${colour}. Turned on, Topics counts every ${units.one}, not a sample.`}
         />
         <Box sx={{ flex: 1 }} />
         <OutcomeLegend topics={found} soft live />
@@ -111,6 +149,11 @@ function FirstScreen({ preview, units }) {
             {finding.text}
           </Typography>
         </Stack>
+      )}
+      {!judged && (
+        <Box sx={{ mb: 1.5 }}>
+          <NotJudged units={units} />
+        </Box>
       )}
       <Stack gap={1}>
         {found.map((topic) => (
@@ -133,7 +176,9 @@ function FirstScreen({ preview, units }) {
               sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
             >
               {topic.outcomes
-                ? formatPercent(topic.outcomes.resolved / (topic.sessions || 1))
+                ? formatPercent(
+                    (topic.outcomes.resolved ?? 0) / (topic.sessions || 1),
+                  )
                 : formatCount(topic.sessions)}
             </Typography>
           </Box>
@@ -155,7 +200,10 @@ function HowCards({ preview, units }) {
   const example = sampled.length === 0;
   const found = example ? HOW_EXAMPLE.topics : sampled;
   const top = found[0]?.name;
-  const max = Math.max(1, ...found.slice(0, 3).map((t) => t.sessions));
+  // How a session ends is drawn from the sample only when it was judged.
+  const endings = example || !previewJudged(preview);
+  const ended = (endings ? HOW_EXAMPLE.topics : found).slice(0, 3);
+  const max = Math.max(1, ...ended.map((t) => t.sessions));
   const cards = [
     {
       title: `Reads every ${units.one}`,
@@ -174,7 +222,7 @@ function HowCards({ preview, units }) {
     },
     {
       title: "Groups them into topics",
-      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 10 minutes.`,
+      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 15 minutes.`,
       body: (
         <Stack direction="row" flexWrap="wrap" gap={0.75}>
           {found.slice(0, 5).map((t) => (
@@ -191,14 +239,15 @@ function HowCards({ preview, units }) {
     {
       title: "Shows how each ends",
       help: "One bar per topic: length is how many, colour is how it ended.",
+      example: endings,
       // An example's bars carry no counts to point at.
       body: (
         <Stack
           gap={0.75}
-          aria-hidden={example || undefined}
-          sx={example ? { pointerEvents: "none" } : undefined}
+          aria-hidden={endings || undefined}
+          sx={endings ? { pointerEvents: "none" } : undefined}
         >
-          {found.slice(0, 3).map((t) => (
+          {ended.map((t) => (
             <OutcomeBar key={t.name} topic={t} max={max} soft units={units} />
           ))}
         </Stack>
@@ -220,7 +269,7 @@ function HowCards({ preview, units }) {
             <Typography variant="m3" sx={{ fontWeight: 600 }}>
               {c.title}
             </Typography>
-            {example && (
+            {(c.example ?? example) && (
               <Typography variant="s3" color="text.secondary">
                 Example
               </Typography>
@@ -280,6 +329,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // turned off and on again was AI-assisted); a new one starts on Basic.
   const savedMode = config.reading_mode;
   const [mode, setMode] = useState(savedMode === "model" ? "model" : "basic");
+  const [about, setAbout] = useState(config.agent_description ?? "");
   const [consent, setConsent] = useState(false);
   // Consent is asked once, when AI-assisted is newly picked.
   const needsConsent = mode === "model" && savedMode !== "model";
@@ -346,9 +396,10 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // Basic reads with local embeddings: only AI-assisted costs credits.
   const showCredits =
     mode === "model" && Number.isFinite(month) && Number.isFinite(perWeek);
-  const unitWord = capitalised(unit);
-  const unitChoices =
-    config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
+  const isVoice = isVoiceUnitConfig(config);
+  const unitChoices = unitChoicesFor(config);
+  const selectedMany = unit === (config.unit ?? "sessions") ? units.many : unit;
+  const unitWord = capitalised(selectedMany);
   // The Environment menu: every environment the spans name lately, and the
   // one saved, so it stays picked when it has gone quiet.
   const named = (environments.data ?? []).map((item) => item.value);
@@ -356,7 +407,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const environmentChoices = [
     ...new Set([...named, ...(saved ? [saved] : [])]),
   ];
-  const readLabel = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
+  const readSummary = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
 
   const next = async () => {
     setChanging(false);
@@ -389,6 +440,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       const saved = await save.mutateAsync({
         project_id: projectId,
         reading_mode: readingMode,
+        ...describedBody(config, about, readingMode === "basic"),
       });
       if (saved?.reading_mode && saved.reading_mode !== readingMode)
         throw new Error("Reading mode was not confirmed. Refresh and retry.");
@@ -467,13 +519,13 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             </Button>
             {Number.isFinite(perWeek) && (
               <Typography variant="s1" color="text.secondary">
-                {`~${formatCount(Math.ceil(perWeek))} credits a week`}
+                {`${estimateAsUsd(perWeek)} a week`}
               </Typography>
             )}
             {notBilled && (
               <Stack direction="row" alignItems="center" gap={0.5}>
                 <Typography variant="s1" color="text.secondary">
-                  No credits on this deployment
+                  Not billed on this deployment
                 </Typography>
                 <InfoTip title={NOT_BILLED} />
               </Stack>
@@ -517,9 +569,15 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const found = setupFound(data);
   const max = Math.max(1, ...found.map((t) => t.sessions));
   const sampled = formatCount(data?.sampled ?? SAMPLE);
-  const foundText = found.length
-    ? `Found ${topicCount(found.length)} in a sample of ${sampled}`
-    : undefined;
+  let foundText;
+  if (found.length) {
+    foundText = `Found ${topicCount(found.length)} in a sample of ${sampled}`;
+  } else if (data?.status === "done") {
+    foundText =
+      (data?.sampled ?? 0) === 0
+        ? `No ${selectedMany} to preview yet`
+        : `No topics in a sample of ${sampled}`;
+  }
   return (
     <Stack
       component="section"
@@ -538,7 +596,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       <Step
         n={1}
         title="What we read"
-        summary={readLabel}
+        summary={readSummary}
         state={step === 1 ? "open" : "done"}
         onEdit={() => setStep(1)}
       >
@@ -552,7 +610,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               />
             </Box>
             <Typography variant="s1" sx={{ flex: 1, fontWeight: 500 }}>
-              {readLabel}
+              {readSummary}
             </Typography>
             <Button
               size="small"
@@ -574,8 +632,8 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 onChange={(_, value) => value && setUnit(value)}
               >
                 {unitChoices.map((u) => (
-                  <ToggleButton key={u} value={u}>
-                    {capitalised(u)}
+                  <ToggleButton key={u} value={u} disabled={isVoice}>
+                    {readLabel(u, config)}
                   </ToggleButton>
                 ))}
               </ToggleButtonGroup>
@@ -616,7 +674,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
           {reading && (
             <Stack gap={1} role="status">
               <Typography variant="s1">
-                {`Reading a sample of ${SAMPLE} ${unit}…`}
+                {`Reading a sample of ${SAMPLE} ${selectedMany}…`}
               </Typography>
               <LinearProgress aria-label="Reading a sample" />
               {slow && (
@@ -642,42 +700,65 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 : `${startError || "The preview could not finish."} You can turn Topics on without it.`}
             </Alert>
           )}
-          {!reading && !failed && data?.status === "done" && (
-            <Box sx={{ ...panelSx, p: 1.5 }}>
-              <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1 }}>
-                <Typography variant="s1" sx={{ fontWeight: 600 }}>
-                  {`${topicCount(found.length)} · ${formatCount(data.sampled ?? SAMPLE)} ${unit}`}
-                </Typography>
-                <Box sx={{ flex: 1 }} />
-                <OutcomeLegend topics={found} soft live />
-              </Stack>
-              <Stack gap={0.75}>
-                {found.map((topic) => (
-                  <Box
-                    key={topic.name}
-                    sx={{
-                      display: "grid",
-                      gridTemplateColumns: "150px minmax(0,1fr) 48px",
-                      alignItems: "center",
-                      gap: 1,
-                    }}
-                  >
-                    <Typography variant="s1" noWrap title={topic.name}>
-                      {topic.name}
-                    </Typography>
-                    <OutcomeBar topic={topic} max={max} soft units={units} />
-                    <Typography
-                      variant="s1"
-                      color="text.secondary"
-                      sx={{ textAlign: "right" }}
-                    >
-                      {formatCount(topic.sessions)}
-                    </Typography>
+          {!reading &&
+            !failed &&
+            data?.status === "done" &&
+            found.length === 0 && (
+              <Alert severity="info">
+                {(data?.sampled ?? 0) === 0
+                  ? `No ${selectedMany} from the last 30 days to preview yet. You can still turn Topics on — it will sort new ${selectedMany} as they arrive.`
+                  : `No recurring topics found in this sample of ${formatCount(data.sampled)} ${selectedMany}. You can still turn Topics on to sort incoming ${selectedMany}.`}
+              </Alert>
+            )}
+          {!reading &&
+            !failed &&
+            data?.status === "done" &&
+            found.length > 0 && (
+              <Box sx={{ ...panelSx, p: 1.5 }}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  gap={1}
+                  sx={{ mb: 1 }}
+                >
+                  <Typography variant="s1" sx={{ fontWeight: 600 }}>
+                    {`${topicCount(found.length)} · ${formatCount(data.sampled ?? SAMPLE)} ${selectedMany}`}
+                  </Typography>
+                  <Box sx={{ flex: 1 }} />
+                  <OutcomeLegend topics={found} soft live />
+                </Stack>
+                {!previewJudged(data) && (
+                  <Box sx={{ mb: 1 }}>
+                    <NotJudged units={units} />
                   </Box>
-                ))}
-              </Stack>
-            </Box>
-          )}
+                )}
+                <Stack gap={0.75}>
+                  {found.map((topic) => (
+                    <Box
+                      key={topic.name}
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: "150px minmax(0,1fr) 48px",
+                        alignItems: "center",
+                        gap: 1,
+                      }}
+                    >
+                      <Typography variant="s1" noWrap title={topic.name}>
+                        {topic.name}
+                      </Typography>
+                      <OutcomeBar topic={topic} max={max} soft units={units} />
+                      <Typography
+                        variant="s1"
+                        color="text.secondary"
+                        sx={{ textAlign: "right" }}
+                      >
+                        {formatCount(topic.sessions)}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              </Box>
+            )}
           <Box>
             <Button
               variant="contained"
@@ -696,18 +777,18 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             <Stack direction="row" gap={3} alignItems="flex-end">
               <Box>
                 <Typography variant="m1" component="p">
-                  {formatCount(Math.ceil(month))}
+                  {estimateAsUsd(month)}
                 </Typography>
                 <Typography variant="s3" color="text.secondary">
-                  credits to sort the last 30 days
+                  to sort the last 30 days
                 </Typography>
               </Box>
               <Box>
                 <Typography variant="m1" component="p">
-                  {formatCount(Math.ceil(perWeek))}
+                  {estimateAsUsd(perWeek)}
                 </Typography>
                 <Typography variant="s3" color="text.secondary">
-                  credits a week after that
+                  a week after that
                 </Typography>
               </Box>
             </Stack>
@@ -729,6 +810,13 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               label="AI-assisted"
             />
           </RadioGroup>
+          {mode === "model" && (
+            <AgentDescription
+              value={about}
+              onChange={setAbout}
+              one={units.one}
+            />
+          )}
           {needsConsent && (
             <FormControlLabel
               control={
@@ -742,7 +830,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             />
           )}
           <Typography variant="s1" color="text.secondary">
-            {`Sorts the last 30 days of ${unit}, then each new one about 10 minutes after it ends.`}
+            {`Sorts the last 30 days of ${selectedMany}, then each new one within about 15 minutes after it ends.`}
           </Typography>
           {found.length > 0 && (
             <CountBars

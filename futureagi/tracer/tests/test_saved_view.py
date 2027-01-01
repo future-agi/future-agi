@@ -294,6 +294,85 @@ class TestSavedViewCreate:
         assert response.status_code == 200
         assert response.json()["result"]["tab_type"] == "voice"
 
+    @pytest.mark.django_db
+    def test_trace_drawer_default_is_stored_beside_the_list_default(
+        self, auth_client, project
+    ):
+        """The trace drawer's display for everyone is a view of its own, so
+        setting it leaves the person's "Default View" of the list alone."""
+
+        def create(name, tab_type, display):
+            response = auth_client.post(
+                f"{BASE_URL}/",
+                {
+                    "project_id": str(project.id),
+                    "name": name,
+                    "tab_type": tab_type,
+                    "visibility": "project",
+                    "config": {"display": display, "filters": []},
+                },
+                format="json",
+            )
+            assert response.status_code == 200, response.json()
+            return response.json()["result"]
+
+        listed = create("Default View", "traces", {"viewMode": "graph"})
+        drawer = create(
+            "Default trace drawer view", "trace_drawer", {"viewMode": "timeline"}
+        )
+        assert drawer["tab_type"] == "trace_drawer"
+        # The drawer goes by the time a default was set.
+        assert drawer["updated_at"]
+
+        response = auth_client.get(f"{BASE_URL}/", {"project_id": str(project.id)})
+        views = {v["id"]: v for v in response.json()["result"]["custom_views"]}
+        assert views[listed["id"]]["config"]["display"] == {"viewMode": "graph"}
+        assert views[drawer["id"]]["visibility"] == "project"
+        assert views[drawer["id"]]["config"]["display"] == {"viewMode": "timeline"}
+
+    @pytest.mark.django_db
+    def test_trace_drawer_default_keeps_its_span_filters(self, auth_client, project):
+        """The drawer's filter rows are no list filters, so they are stored as
+        part of its display, when a default is set and when it is replaced."""
+
+        def display(value):
+            row = {
+                "field": "status",
+                "fieldName": "Status",
+                "fieldType": "categorical",
+                "operator": "equals",
+                "value": [value],
+            }
+            return {"viewMode": "timeline", "spanTypeFilter": None, "filters": [row]}
+
+        def stored():
+            response = auth_client.get(f"{BASE_URL}/", {"project_id": str(project.id)})
+            [view] = response.json()["result"]["custom_views"]
+            return view["config"]
+
+        response = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Default trace drawer view",
+                "tab_type": "trace_drawer",
+                "visibility": "project",
+                "config": {"display": display("ERROR")},
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        assert stored() == {"display": display("ERROR")}
+
+        view_id = response.json()["result"]["id"]
+        response = auth_client.put(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"visibility": "project", "config": {"display": display("OK")}},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        assert stored() == {"display": display("OK")}
+
     # -----------------------------------------------------------------
     # Duplicate-name rejection
     # -----------------------------------------------------------------
@@ -1624,3 +1703,66 @@ class TestSavedViewDisplayTemplate:
             format="json",
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_rejects_display_template_on_spans_view(self, auth_client, project):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Spans View With Template",
+                "tab_type": "spans",
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}} -> {{output}}",
+                    }
+                },
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not SavedView.objects.filter(
+            project=project, name="Spans View With Template"
+        ).exists()
+
+    @pytest.mark.parametrize("tab_type", ["spans", "voice"])
+    def test_update_rejects_display_template_on_non_trace_view(
+        self, auth_client, project, tab_type
+    ):
+        create_resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": f"{tab_type} view",
+                "tab_type": tab_type,
+                "config": {"display": {"viewMode": "graph"}},
+            },
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_200_OK, create_resp.json()
+        view_id = create_resp.json()["result"]["id"]
+
+        reject_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}}",
+                    }
+                }
+            },
+            format="json",
+        )
+        assert reject_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        # A stale template can still be cleared.
+        clear_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": None}},
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.json()
+        assert clear_resp.json()["result"]["config"]["display_template"] is None

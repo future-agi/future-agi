@@ -56,6 +56,14 @@ from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
 )
+from simulate.services.hosted_harness_read_scrub import (
+    HELD_SECRETS_WITHHELD_MARKER,
+    ReadScrubContext,
+    resolve_job_read_scrub_context,
+    resolve_version_runtime_read_scrub_context,
+    scrub_diagnostics_document,
+    scrub_sandbox_log_steps,
+)
 
 DEFAULT_LOG_LIMIT = 2000
 MAX_LOG_LIMIT = 5000
@@ -155,6 +163,22 @@ _TIME_ONLY_PREFIX_RE = re.compile(
 _LEVEL_PREFIX_RE = re.compile(
     r"^\[?(?P<level>DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL|FATAL)\]?[:\s]+(?P<rest>.*)$",
     re.IGNORECASE,
+)
+# PostgreSQL log lines (after optional timestamp stripping) use optional
+# ``[TZ] [pid] [user@db]`` followed by an uppercase colon-terminated severity
+# token (e.g. ``UTC [16155] LOG:  background worker ...``). Keeping this
+# case-sensitive and colon-terminated prevents ordinary sentences starting with
+# ``Log ...`` or ``BUILD LOG: ...`` from being misclassified as info.
+_PG_LEVEL_PREFIX_RE = re.compile(
+    r"^(?:(?:(?:[A-Z]{2,5}|[+-]\d{2}:?\d{2})\s+)?\[\d+\]\s+(?:[^\s:]+\s+)?)?"
+    r"(?P<level>DEBUG[1-5]?|INFO|LOG|NOTICE|DETAIL|HINT|WARNING|ERROR|FATAL|PANIC):\s+(?P<rest>.*)$"
+)
+# These tokens say nothing about how serious the line is: PostgreSQL reports a
+# crashed server process under ``LOG:``, so the message text decides the level.
+_PG_NEUTRAL_LEVELS = frozenset({"log", "notice", "detail", "hint"})
+_PG_LAUNCHER_SHUTDOWN_RE = re.compile(
+    r'background worker "logical replication launcher" \(PID \d+\)'
+    r" exited with exit code 1"
 )
 _SOURCE_PREFIX_RE = re.compile(
     r"^\[(?P<source>agent|system|world)\]\s+(?P<rest>.*)$", re.IGNORECASE
@@ -348,21 +372,32 @@ def _clone_steps(steps: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 def _load_cached_diagnostics(
     object_key: str,
     sha256: str | None = None,
+    *,
+    scrub_ctx: ReadScrubContext | None = None,
 ) -> dict[str, Any] | None:
     """Load a diagnostics snapshot from S3 with a thread-safe entry- and byte-bounded
-    LRU cache keyed by ``(object_key, sha256)`` so repeated polling avoids re-downloading."""
+    LRU cache keyed by ``(object_key, sha256)`` so repeated polling avoids re-downloading.
+
+    When ``scrub_ctx`` carries held secret values or marks them unavailable,
+    returns a freshly scrubbed copy without polluting the shared cache."""
     key = str(object_key or "").strip()
     if not key:
         return None
     digest = str(sha256 or "").strip()
     cache_key = (key, digest) if digest else None
+    loaded: dict[str, Any] | None = None
     if cache_key is not None:
-        cached = _diagnostics_doc_cache.get(cache_key)
-        if cached is not None:
-            return cached
-    loaded = load_sandbox_diagnostics(key)
-    if loaded is not None and cache_key is not None:
-        _diagnostics_doc_cache.put(cache_key, loaded, _estimate_doc_bytes(loaded))
+        loaded = _diagnostics_doc_cache.get(cache_key)
+    if loaded is None:
+        loaded = load_sandbox_diagnostics(key)
+        if loaded is not None and cache_key is not None:
+            _diagnostics_doc_cache.put(cache_key, loaded, _estimate_doc_bytes(loaded))
+    if (
+        loaded is not None
+        and scrub_ctx is not None
+        and (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+    ):
+        return scrub_diagnostics_document(loaded, scrub_ctx)
     return loaded
 
 
@@ -863,15 +898,33 @@ def _format_ts(
     return "", None
 
 
+def _split_pg_level(line: str) -> tuple[str | None, str]:
+    """The severity a PostgreSQL line states, if it states one, and its message."""
+    match = _PG_LEVEL_PREFIX_RE.match(line)
+    if match is None:
+        return None, line
+    level = match.group("level").lower()
+    return None if level in _PG_NEUTRAL_LEVELS else level, match.group("rest")
+
+
 def _normalize_level(raw: str | None, message: str = "") -> str:
     token = str(raw or "").strip().lower()
-    if token in {"debug", "trace"}:
+    if not token and message:
+        text = message.strip()
+        iso_match = _ISO_TS_PREFIX_RE.match(text)
+        if iso_match:
+            text = iso_match.group("rest")
+        pg_level, text = _split_pg_level(text)
+        if _PG_LAUNCHER_SHUTDOWN_RE.fullmatch(text.strip()):
+            return "info"
+        token = pg_level or ""
+    if token in {"debug", "debug1", "debug2", "debug3", "debug4", "debug5", "trace"}:
         return "debug"
     if token in {"info", "notice"}:
         return "info"
     if token in {"warn", "warning"}:
         return "warn"
-    if token in {"error", "err", "critical", "fatal"}:
+    if token in {"error", "err", "critical", "fatal", "panic"}:
         return "error"
     if _ERROR_LINE_RE.search(message):
         return "error"
@@ -969,6 +1022,8 @@ def _parse_log_line(
     if level_match:
         explicit_level = level_match.group("level")
         rest = level_match.group("rest")
+    else:
+        explicit_level, rest = _split_pg_level(rest)
 
     source = default_source
     source_match = _SOURCE_PREFIX_RE.match(rest)
@@ -2205,9 +2260,23 @@ def build_job_sandbox_logs(
         )
 
     events, events_clipped = _load_attempt_events(attempt, filters=active_filters)
+    scrub_ctx = resolve_job_read_scrub_context(
+        job,
+        attempt_id=attempt.id if attempt is not None else None,
+        has_attempt=attempt is not None,
+    )
     diag_key = attempt.diagnostics_object_key if attempt is not None else None
     diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    diagnostics = (
+        _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+        if diag_key
+        else None
+    )
+    cache_diag_key = (
+        None
+        if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+        else diag_key
+    )
 
     started_at = (
         _parse_dt(sandbox_runtime.get("started_at"))
@@ -2231,11 +2300,30 @@ def build_job_sandbox_logs(
         events,
         origin=started_at,
         finished_at=finished_at,
-        diagnostics_object_key=diag_key,
+        diagnostics_object_key=cache_diag_key,
         diagnostics_sha256=diag_sha,
         audience=audience,
         attempt=attempt,
     )
+
+    if not raw_steps and scrub_ctx.held_values_unavailable and diagnostics is not None:
+        raw_steps = [
+            _phase_step(
+                step_id="raw",
+                name="Raw sandbox log",
+                status="done",
+                start_ms=None,
+                duration_ms=_duration_ms_between(started_at, finished_at),
+                entries=[
+                    _make_entry(
+                        entry_id="withheld-1",
+                        message=HELD_SECRETS_WITHHELD_MARKER,
+                        level="info",
+                        source="system",
+                    )
+                ],
+            )
+        ]
 
     if not raw_steps:
         reason = "not_started" if attempt is None else "diagnostics_unavailable"
@@ -2250,6 +2338,7 @@ def build_job_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     trial_metadata = _job_trial_metadata(
         job, trial_keys=_referenced_trial_keys(raw_steps)
     )
@@ -2633,13 +2722,28 @@ def build_trial_sandbox_logs(
     job_origin: datetime | None = call_start
     events_clipped = False
 
+    scrub_ctx = resolve_job_read_scrub_context(
+        job,
+        attempt_id=attempt.id if attempt is not None else None,
+        has_attempt=attempt is not None,
+    )
+
     if job is not None:
         events, events_clipped = _load_attempt_events(
             attempt, filters=active_filters, trial_scoped=True
         )
         diag_key = attempt.diagnostics_object_key if attempt is not None else None
         diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
-        diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+        diagnostics = (
+            _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+            if diag_key
+            else None
+        )
+        cache_diag_key = (
+            None
+            if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+            else diag_key
+        )
         job_origin = (
             _parse_dt(sandbox_runtime.get("started_at"))
             or (attempt.created_at if attempt is not None else None)
@@ -2662,7 +2766,7 @@ def build_trial_sandbox_logs(
             events,
             origin=job_origin,
             finished_at=_parse_dt(sandbox_runtime.get("ended_at")) or job.terminal_at,
-            diagnostics_object_key=diag_key,
+            diagnostics_object_key=cache_diag_key,
             diagnostics_sha256=diag_sha,
         )
         for step in job_steps:
@@ -2790,6 +2894,7 @@ def build_trial_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     turn_error_markers = _correlate_turn_error_markers(raw_steps, call)
     finalized = finalize_steps(
         raw_steps,
@@ -3036,18 +3141,25 @@ def _readiness_check_line(
 ) -> tuple[str, str]:
     """One log line (message, level) for a stored readiness check.
 
-    Stored checks carry ``id``/``label``/``status`` (passed, failed or skipped)
-    and closed-set reason codes, never free-text details. A failed check gets
-    the same secret-safe reason the version check shows, so the row says what
-    failed and what to do; a skipped check is not an error.
+    Stored checks carry ``id``/``label``/``status`` (``passed``/``pass``,
+    ``warn``/``warning``, ``failed``/``block``, or ``skipped``) and closed-set
+    reason codes. A warning may also carry a ``detail`` sentence, which is
+    printed. A failed check gets the same secret-safe reason the version check
+    shows, so the row says what failed and what to do; passed, skipped, and
+    warning checks are not errors.
     """
     from simulate.services.agent_version_steps import preflight_failure_message
 
     legacy_message = str(check.get("message") or "").strip()
-    status = str(check.get("status") or "")
-    passed = check.get("ok") is True or status == "passed"
+    status = str(check.get("status") or "").strip().lower()
+    passed = check.get("ok") is True or status in {"passed", "pass"}
+    warned = not passed and status in {"warn", "warning"}
     if legacy_message:
-        return legacy_message, "info" if passed or status == "skipped" else "error"
+        if passed or status == "skipped":
+            return legacy_message, "info"
+        if warned:
+            return legacy_message, "warn"
+        return legacy_message, "error"
     label = (
         str(check.get("label") or check.get("name") or "").strip()
         or str(check.get("id") or "").replace("_", " ").strip().capitalize()
@@ -3057,6 +3169,15 @@ def _readiness_check_line(
         return f"Check passed: {label}", "info"
     if status == "skipped":
         return f"Check skipped: {label}", "info"
+    if warned:
+        detail = str(check.get("detail") or "").strip()
+        reason_code = str(check.get("reason_code") or "").strip()
+        if detail:
+            return f"Check warning: {label}. {detail}", "warn"
+        if reason_code:
+            readable = reason_code.replace("_", " ").strip()
+            return f"Check warning: {label} ({readable})", "warn"
+        return f"Check warning: {label}", "warn"
     # Report-wide ``error``/``missing`` describe the whole run, not this check:
     # drop them so the reason names this check's own problem.
     scoped = {k: v for k, v in report.items() if k not in ("error", "missing")}
@@ -3261,13 +3382,15 @@ def build_scan_sandbox_logs(
     else:
         # Honest phase records backed by real AgentScan columns + S3 log.
         if source:
-            repo_desc = str(
-                source.get("repository")
-                or source.get("archive_artifact_id")
-                or source.get("kind")
-                or "source"
-            )
-            commit = str(source.get("commit_sha") or "")[:12]
+            kind = str(source.get("kind") or "").strip()
+            upload_id = str(source.get("archive_artifact_id") or "").strip()
+            if upload_id or kind.lower() == "archive":
+                # An upload has no commit, and its id means nothing to the reader.
+                repo_desc, commit = "your upload", ""
+            else:
+                repository = str(source.get("repository") or "").strip()
+                repo_desc = repository or kind or "source"
+                commit = str(source.get("commit_sha") or "").strip()[:12]
             fetching_now = live and sandbox_started_at is None and not sandbox_id
             src_msg = (
                 f"Fetching {repo_desc}"
@@ -3500,12 +3623,26 @@ def build_version_preflight_sandbox_logs(
     stale_attempt = live and _from_an_earlier_attempt(meta, runtime.preflighted_at)
     if stale_attempt:
         meta = {}
+    from simulate.services.harness_agent_versions import (
+        SIMULATION_RUNNER_UNAVAILABLE_CODE,
+        SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+        simulation_runner_queue_excluded,
+    )
+
     if (
         runtime.preflight_status == Status.PENDING
         and not meta
         and runtime.check_started_at is None
         and not report
     ):
+        if simulation_runner_queue_excluded():
+            return build_unavailable_sandbox_logs(
+                scope="connect",
+                title=title,
+                reason=SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+                live=False,
+                host=host,
+            )
         return build_unavailable_sandbox_logs(
             scope="connect",
             title=title,
@@ -3532,9 +3669,19 @@ def build_version_preflight_sandbox_logs(
             kept_days=DEFAULT_KEPT_DAYS,
         )
 
+    scrub_ctx = resolve_version_runtime_read_scrub_context(version, runtime)
     diag_key = str(meta.get("object_key") or "")
     diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    diagnostics = (
+        _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+        if diag_key
+        else None
+    )
+    cache_diag_key = (
+        None
+        if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+        else diag_key
+    )
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -3553,6 +3700,19 @@ def build_version_preflight_sandbox_logs(
     sandbox_id = str(
         (diagnostics or {}).get("sandbox_id") or meta.get("sandbox_id") or ""
     )
+    if (
+        live
+        and not sandbox_id
+        and diagnostics is None
+        and simulation_runner_queue_excluded()
+    ):
+        return build_unavailable_sandbox_logs(
+            scope="connect",
+            title=title,
+            reason=SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+            live=False,
+            host=host,
+        )
     exit_code = (diagnostics or {}).get("exit_code")
     if exit_code is None:
         exit_code = meta.get("exit_code")
@@ -3563,7 +3723,7 @@ def build_version_preflight_sandbox_logs(
 
     entry_steps, has_markers, _ = _parsed_diagnostics_steps(
         diagnostics,
-        object_key=diag_key,
+        object_key=cache_diag_key,
         sha256=diag_sha,
         origin=started_at,
         default_status=default_status,
@@ -3597,6 +3757,16 @@ def build_version_preflight_sandbox_logs(
             else None
         )
         has_phase_records = bool(reading or checks or source_scan or report.get("step"))
+        not_started_errors = (SIMULATION_RUNNER_UNAVAILABLE_CODE, "check_not_started")
+        preflight_not_started = (
+            not sandbox_id
+            and diagnostics is None
+            and (
+                bool(report.get("skipped"))
+                or report.get("reason") == SIMULATION_RUNNER_UNAVAILABLE_CODE
+                or report.get("error") in not_started_errors
+            )
+        )
 
         if not has_phase_records and entry_steps:
             raw_step = entry_steps[0]
@@ -3604,22 +3774,18 @@ def build_version_preflight_sandbox_logs(
                 raw_step["duration_ms"] = _duration_ms_between(started_at, finished_at)
             raw_steps.append(raw_step)
         else:
-            if started_at is not None or sandbox_id:
+            if sandbox_id:
                 ts, ts_ms = _format_ts(started_at, started_at)
                 raw_steps.append(
                     _phase_step(
                         step_id="start-sandbox",
                         name="Start sandbox",
-                        status="done" if not live or sandbox_id else "running",
+                        status="done",
                         start_ms=ts_ms,
                         entries=[
                             _make_entry(
                                 entry_id="pf-start",
-                                message=(
-                                    "Sandbox started"
-                                    if sandbox_id
-                                    else "Preflight sandbox started"
-                                ),
+                                message="Sandbox started",
                                 level="info",
                                 source="system",
                                 ts=ts,
@@ -3629,7 +3795,7 @@ def build_version_preflight_sandbox_logs(
                         ],
                     )
                 )
-            if runtime.source:
+            if runtime.source and not preflight_not_started:
                 src_label = str(
                     (runtime.source or {}).get("repository")
                     or runtime.source_kind
@@ -3732,6 +3898,19 @@ def build_version_preflight_sandbox_logs(
                         abs_dt=finished_at,
                     )
                 )
+            if live and not sandbox_id and not read_entries and started_at is not None:
+                ts, ts_ms = _format_ts(started_at, started_at)
+                read_entries.append(
+                    _make_entry(
+                        entry_id="pf-queued",
+                        message="Preflight check queued",
+                        level="info",
+                        source="system",
+                        ts=ts,
+                        ts_ms=ts_ms,
+                        abs_dt=started_at,
+                    )
+                )
             if read_entries or live:
                 raw_steps.append(
                     _phase_step(
@@ -3775,6 +3954,7 @@ def build_version_preflight_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     finalized = finalize_steps(
         raw_steps,
         started_at=started_at,
@@ -3941,9 +4121,19 @@ def build_epoch_sandbox_logs(
             kept_days=DEFAULT_KEPT_DAYS,
         )
 
+    scrub_ctx = resolve_job_read_scrub_context(getattr(fix_run, "environment", None))
     diag_key = str(meta.get("object_key") or "")
     diag_sha = str(meta.get("sha256") or "") or None
-    diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
+    diagnostics = (
+        _load_cached_diagnostics(diag_key, diag_sha, scrub_ctx=scrub_ctx)
+        if diag_key
+        else None
+    )
+    cache_diag_key = (
+        None
+        if (scrub_ctx.secret_values or scrub_ctx.held_values_unavailable)
+        else diag_key
+    )
 
     started_at = (
         _parse_dt((diagnostics or {}).get("started_at"))
@@ -3976,7 +4166,7 @@ def build_epoch_sandbox_logs(
 
     entry_steps, has_markers, _ = _parsed_diagnostics_steps(
         diagnostics,
-        object_key=diag_key,
+        object_key=cache_diag_key,
         sha256=diag_sha,
         origin=started_at,
         default_status=default_status,
@@ -4202,6 +4392,7 @@ def build_epoch_sandbox_logs(
             host=host,
         )
 
+    raw_steps = scrub_sandbox_log_steps(raw_steps, scrub_ctx)
     finalized = finalize_steps(
         raw_steps,
         started_at=started_at,

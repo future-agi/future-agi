@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: helmroom
+version: 1.0.0
+name: Helmroom
+description: Local multi-agent command room for Captains, nested crewmates, and shared workspaces.
+vendor:
+  name: Helmroom
+  domains:
+  - helmroom.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://helmroom.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://helmroom.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

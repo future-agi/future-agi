@@ -18,6 +18,7 @@ from temporalio.common import RetryPolicy
 
 # Import types only (no Django imports allowed in workflow sandbox)
 from tfc.temporal.evaluations.types import (
+    EVALUATION_ACTIVITY_TIMEOUT,
     RunEvaluationBatchWorkflowInput,
     RunEvaluationBatchWorkflowOutput,
     RunEvaluationWorkflowInput,
@@ -65,7 +66,7 @@ class RunEvaluationWorkflow:
         result = await workflow.execute_activity(
             "run_single_evaluation_activity",
             RunSingleEvaluationInput(evaluation_id=input.evaluation_id),
-            start_to_close_timeout=timedelta(hours=12),
+            start_to_close_timeout=EVALUATION_ACTIVITY_TIMEOUT,
             heartbeat_timeout=timedelta(minutes=5),
             retry_policy=EVALUATION_RETRY_POLICY,
         )
@@ -107,7 +108,7 @@ class RunEvaluationBatchWorkflow:
                     result = await workflow.execute_activity(
                         "run_single_evaluation_activity",
                         RunSingleEvaluationInput(evaluation_id=eval_id),
-                        start_to_close_timeout=timedelta(hours=12),
+                        start_to_close_timeout=EVALUATION_ACTIVITY_TIMEOUT,
                         heartbeat_timeout=timedelta(minutes=5),
                         retry_policy=EVALUATION_RETRY_POLICY,
                     )

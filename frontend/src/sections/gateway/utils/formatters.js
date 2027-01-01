@@ -23,7 +23,7 @@ export const EMPTY = "\u2014";
 export function formatNumber(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
   return num.toLocaleString();
@@ -46,6 +46,19 @@ export function formatCost(value) {
 
 export function formatCostCell(value) {
   return formatExactCost(denoise(value));
+}
+
+/**
+ * An average cost before it is formatted: three significant digits, and never
+ * fewer than cents. A quotient's digits need not end. For averages only: an
+ * amount that was charged is shown exactly.
+ */
+export function roundAverageCost(value) {
+  if (value == null || value === "") return value;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount === 0) return value;
+  const places = 2 - Math.floor(Math.log10(Math.abs(amount)));
+  return amount.toFixed(Math.min(20, Math.max(2, places)));
 }
 
 /** Exact primary text leaves no concealed digits requiring a tooltip. */
@@ -85,6 +98,41 @@ export function isUnpriced(log) {
   return Number(log.cost) === 0;
 }
 
+/** What a request's cost reads while the log does not have it yet. */
+export const COST_PENDING = "Cost not known yet";
+
+/** Whether the log does not have the request's cost yet (only a real `true`). */
+export function isCostPending(log) {
+  return log?.metadata?.cost_pending === true;
+}
+
+/** Why a request's cost is unknown, or null when it is known. */
+export function unknownCostText(log) {
+  if (isCostPending(log)) return COST_PENDING;
+  return isUnpriced(log) ? NO_PRICE : null;
+}
+
+/**
+ * Whether a request's cost is a control-plane estimate: the gateway tagged it
+ * unpriced (blocking own-key budgets count it conservatively rather than using
+ * this estimate), while the control plane recorded a positive cost from its
+ * catalogue. A cost that is not known yet is no estimate.
+ */
+export function isEstimatedCost(log) {
+  if (!log || isCostPending(log)) return false;
+  const taggedUnpriced = [
+    log?.cost_source,
+    log?.metadata?.cost_source,
+    log?.billing?.cost_source,
+  ].includes(UNPRICED_COST_SOURCE);
+  if (!taggedUnpriced) return false;
+  const n = Number(log.cost);
+  return Number.isFinite(n) && n > 0;
+}
+
+export const ESTIMATED_COST_HINT =
+  "Estimated cost from the control plane catalogue; blocking budgets count unpriced own-key calls conservatively until a model price override is set.";
+
 // A floor: the priced part of a total some of whose requests had no price.
 const AT_LEAST = "\u2265\u00a0";
 
@@ -107,9 +155,20 @@ export function unpricedNote(unpriced, requests) {
   return `${counted} had no price found`;
 }
 
+/** "3 of 6 requests used an estimated cost"; "1 request ..." when the count is not known. */
+export function estimatedNote(estimated, requests) {
+  const n = Number(estimated) || 0;
+  const total = requests == null || requests === "" ? null : Number(requests);
+  const counted = Number.isFinite(total)
+    ? `${n.toLocaleString()} of ${total.toLocaleString()} requests`
+    : `${n.toLocaleString()} ${n === 1 ? "request" : "requests"}`;
+  return `${counted} used an estimated cost`;
+}
+
 /**
  * How a cost total reads when the gateway may have found no price for some
- * of its requests (the API's unpriced_requests: each is summed as 0).
+ * of its requests (the API's unpriced_requests: each is summed as 0), or when
+ * the control plane filled in estimated prices (estimated_cost_requests).
  * Unknown is not free:
  * - every request unpriced: EMPTY, titled NO_PRICE, as a Logs row reads;
  * - some, with a priced part of 0: EMPTY too ("≥ $0.00" says nothing),
@@ -118,15 +177,19 @@ export function unpricedNote(unpriced, requests) {
  *   none; floored to ledger precision below a dollar, cents above, regardless of the
  *   cell or custom display format (never "≥ <$0.0001");
  * - none: the amount (`cell`: formatCostCell, titled with the exact amount).
+ * When estimated > 0, the rendered figure is marked with "(est.)" and its
+ * title notes that part (or all) of the figure is an estimate while blocking
+ * budgets count unpriced own-key calls conservatively.
  * `format` replaces a fully priced amount's format (a non-zero amount it
  * rounds to zero uses shared display); `of` names the figure in the title
  * ("total", "average", "estimate"). Returns { text, title, unknown }.
  */
 export function costTotal(
   value,
-  { unpriced, requests, cell = false, format, of = "total" } = {},
+  { unpriced, estimated, requests, cell = false, format, of = "total" } = {},
 ) {
   const n = Number(unpriced) || 0;
+  const est = Number(estimated) || 0;
   const total = requests == null || requests === "" ? null : Number(requests);
   const known = Number.isFinite(total);
   if (n > 0 && known && n >= total) {
@@ -148,14 +211,29 @@ export function costTotal(
     };
   }
   if (n > 0) {
+    const baseTitle = `${unpricedNote(n, total)}, so this ${of} counts only the priced ones.`;
     return {
-      text: `${AT_LEAST}${boundCost(amount)}`,
-      title: `${unpricedNote(n, total)}, so this ${of} counts only the priced ones.`,
+      text:
+        est > 0
+          ? `${AT_LEAST}${boundCost(amount)} (est.)`
+          : `${AT_LEAST}${boundCost(amount)}`,
+      title:
+        est > 0
+          ? `${baseTitle} ${estimatedNote(est, total)} (blocking budgets count unpriced own-key calls conservatively).`
+          : baseTitle,
       unknown: false,
     };
   }
   // Callers may no longer silently replace money with a rounded custom label.
   const shown = cell ? formatCostCell(value) : formatCost(value);
+  if (est > 0) {
+    const scope = known && est >= total ? `this ${of}` : `part of this ${of}`;
+    return {
+      text: `${shown} (est.)`,
+      title: `${estimatedNote(est, total)}, so ${scope} is an estimate; blocking budgets count unpriced own-key calls conservatively.`,
+      unknown: false,
+    };
+  }
   return {
     text: shown,
     title: cell && !format ? costTooltip(value) : null,
@@ -194,21 +272,28 @@ export function formatChartCost(value, { compact = false } = {}) {
 export function formatPercent(value, decimals = 1) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   return `${num.toFixed(decimals)}%`;
 }
 
 export function formatLatency(ms) {
   if (ms == null) return EMPTY;
   const num = Number(ms);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1000) return `${(num / 1000).toFixed(2)}s`;
   return `${Math.round(num)}ms`;
 }
 
+function validDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatDate(dateStr) {
-  if (!dateStr) return EMPTY;
-  return new Date(dateStr).toLocaleDateString("en-US", {
+  const date = validDate(dateStr);
+  if (!date) return EMPTY;
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -216,8 +301,9 @@ export function formatDate(dateStr) {
 }
 
 export function formatDateTime(dateStr) {
-  if (!dateStr) return EMPTY;
-  return new Date(dateStr).toLocaleDateString("en-US", {
+  const date = validDate(dateStr);
+  if (!date) return EMPTY;
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -247,9 +333,12 @@ export function formatDuration(ms) {
     .join(" ");
 }
 
-export function formatTokens(value) {
+/** A whole count with grouping ("1,234"); EMPTY when it is not a number. */
+export function formatCount(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   return num.toLocaleString();
 }
+
+export const formatTokens = formatCount;

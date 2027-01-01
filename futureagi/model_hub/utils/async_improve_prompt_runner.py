@@ -5,7 +5,12 @@ from channels.db import database_sync_to_async
 from django.db import close_old_connections
 
 from accounts.models import Organization
-from model_hub.utils.direct_prompt_settlement import direct_job, run_direct
+from evaluations.usage_step import single_run_event_id
+from model_hub.utils.direct_prompt_settlement import (
+    direct_job,
+    failure_reason,
+    run_direct,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.ee_stub import _ee_stub
 
@@ -190,12 +195,14 @@ async def improve_prompt_async(
             ):
                 emit(
                     UsageEvent(
+                        event_id=single_run_event_id(),
                         org_id=str(organization_id),
                         event_type=BillingEventType.AI_PROMPT_IMPROVEMENT,
                         amount=credits,
                         properties={
                             "source": "run_prompt_improve",
                             "source_id": str(improve_id),
+                            "workspace_id": str(workspace_id or ""),
                             "raw_cost_usd": str(actual_cost),
                             **llm_usage_properties(prompt_generator),
                         },
@@ -207,7 +214,7 @@ async def improve_prompt_async(
     except Exception as e:
         logger.exception(f"Error in improve_prompt_async: {e}")
         await ws_manager.send_improve_prompt_error_message(
-            improve_id=improve_id, error=str(e)
+            improve_id=improve_id, error=failure_reason(e)
         )
     finally:
         await database_sync_to_async(close_old_connections)()

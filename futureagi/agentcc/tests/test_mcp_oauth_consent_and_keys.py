@@ -11,6 +11,9 @@ from django.core.management import call_command
 from django.db import IntegrityError
 from django.test import Client
 
+from accounts.models import OrgApiKey
+from accounts.models.workspace import Workspace
+from accounts.services.sos_service import start_sos_session
 from agentcc.mcp_oauth import keys, tokens
 from agentcc.models.mcp_oauth import (
     AgentccMCPOAuthConsent,
@@ -22,6 +25,7 @@ from agentcc.services.gateway_admin import mcp_oauth as gateway_mcp_oauth
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.tests import mcp_oauth_helpers as h
 from tfc.constants.levels import Level
+from tfc.tests.sign_in import SignedInClient
 
 pytestmark = pytest.mark.django_db
 
@@ -106,6 +110,55 @@ def test_consent_list_and_delete_enforce_org_and_user_isolation(settings):
         ).count()
         == 0
     )
+
+
+def test_only_the_persons_own_sign_in_reads_or_decides_a_consent_request(settings):
+    h.configure(settings)
+    h.preregistered()
+    org = h.new_org("Sign-in Org")
+    h.org_with_virtual_server(org, h.VS_A)
+    alice, _ = h.member(org, name="Alice")
+    _, bob_api = h.member(org, name="Bob")
+    workspace = Workspace.no_workspace_objects.get(organization=org, is_default=True)
+    key = OrgApiKey.no_workspace_objects.create(
+        name="alice-key",
+        organization=org,
+        workspace=workspace,
+        type="user",
+        user=alice,
+        enabled=True,
+    )
+    with_key = SignedInClient()
+    with_key.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    access = start_sos_session(alice, source="test")["access"]
+    support = SignedInClient()
+    support.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {access}",
+        HTTP_X_ORGANIZATION_ID=str(org.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    _, challenge = h.pkce()
+    path = h.consent_path(h.start(Client(), challenge))
+
+    for client, code in (
+        (with_key, "api_key_not_allowed"),
+        (support, "support_session"),
+    ):
+        for response in (
+            client.get(path),
+            client.post(path, {"decision": "approve"}, format="json"),
+        ):
+            assert response.status_code == 403, response.content
+            assert response.json()["code"] == code
+    assert not AgentccMCPOAuthConsent.objects.filter(organization=org).exists()
+
+    # The refused calls did not claim the request: another person still opens it.
+    assert bob_api.get(path).status_code == 200
+
+    # Listing one's own consents keeps the reach it had.
+    listed = with_key.get("/agentcc/mcp-oauth/consents/")
+    assert listed.status_code == 200, listed.content
+    assert listed.json()["result"] == []
 
 
 def test_signing_key_encrypted_at_rest_rotation_and_jwks_excludes_private_members():

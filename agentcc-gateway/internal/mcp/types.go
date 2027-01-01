@@ -439,11 +439,15 @@ func keepRaw(b []byte) json.RawMessage {
 	return append(json.RawMessage(nil), b...)
 }
 
-// UnmarshalJSON decodes a tool and keeps its raw bytes.
+// UnmarshalJSON decodes a tool and keeps its raw bytes. It refuses a definition
+// that this decoder and a revision would read as two different ones.
 func (t *Tool) UnmarshalJSON(b []byte) error {
 	type plain Tool
 	if string(b) == "null" {
 		return nil // as json.Unmarshal itself treats null
+	}
+	if _, err := unambiguousTool(b); err != nil {
+		return err
 	}
 	var v plain
 	if err := json.Unmarshal(b, &v); err != nil {

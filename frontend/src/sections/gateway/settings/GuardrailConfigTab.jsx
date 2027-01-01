@@ -40,6 +40,11 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
+import {
+  badCheckTimeout,
+  CHECK_TIMEOUT_HINT,
+  WHOLE_NUMBER_HINT,
+} from "./valueProblems";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -52,8 +57,12 @@ import { BUILT_IN_CHECKS } from "../guardrails/catalog/builtin-checks";
 import {
   listEntryAsCheck,
   ruleAsCheck,
+  sectionHasChecks,
 } from "../guardrails/catalog/rule-model";
-import { storedThreshold } from "../guardrails/catalog/form-model";
+import {
+  startingConfig,
+  storedThreshold,
+} from "../guardrails/catalog/form-model";
 import { fieldRowSx } from "../components/frame/fieldRow";
 
 // The settings a built-in check cannot run without, as the Guardrails page
@@ -391,6 +400,7 @@ const GuardrailConfigTab = ({
     storedTimeout !== undefined &&
     storedTimeout !== null &&
     storedTimeout !== "";
+  const timeoutBad = badCheckTimeout(config, saved);
 
   const handlePipelineChange = (field, value) => {
     onChange({ ...config, [field]: value });
@@ -433,9 +443,11 @@ const GuardrailConfigTab = ({
       handleEdit(checkName, meta);
       return;
     }
+    const starting = startingConfig(meta);
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
+      ...(starting ? { config: starting } : {}),
     };
     const { provider: _legacyProvider, ...cleanExisting } = existing;
     onChange({
@@ -453,7 +465,18 @@ const GuardrailConfigTab = ({
   const handleResetCheck = (checkName) => {
     const updated = { ...checks };
     delete updated[checkName];
-    onChange({ ...config, checks: updated });
+    const next = { ...config, checks: updated };
+    // Of a section stored as rules, a draft without checks is read from its
+    // `rules` again: without its last rule it needs an empty list there.
+    const stored = saved ?? guardrails;
+    if (
+      Object.keys(updated).length === 0 &&
+      stored?.rules?.length > 0 &&
+      !sectionHasChecks(stored)
+    ) {
+      next.rules = [];
+    }
+    onChange(next);
   };
 
   // Turns a stored-only check off in the draft and changes nothing else it is
@@ -812,6 +835,8 @@ const GuardrailConfigTab = ({
             label="Timeout (ms)"
             type="number"
             value={timeoutSet ? storedTimeout : ""}
+            error={timeoutBad}
+            helperText={timeoutBad ? WHOLE_NUMBER_HINT : CHECK_TIMEOUT_HINT}
             InputLabelProps={{ shrink: true }}
             onChange={(e) => {
               if (e.target.value === "") {
@@ -842,8 +867,9 @@ const GuardrailConfigTab = ({
           </Typography>
         )}
         <Typography typography="s2" color="text.secondary" sx={{ mt: 1 }}>
-          Fail open never applies to a check that rewrites the request: if one
-          does not finish, the request is refused.
+          Fail open never applies to a check that rewrites the request, or to a
+          blocking check whose key or settings are wrong: the request is
+          refused.
         </Typography>
       </Section>
 

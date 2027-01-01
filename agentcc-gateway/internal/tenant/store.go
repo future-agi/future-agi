@@ -1,6 +1,7 @@
 package tenant
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
@@ -18,6 +20,10 @@ import (
 // for concurrent use.
 type Store struct {
 	initialSyncComplete atomic.Bool
+	orgConfigsLoaded    atomic.Bool // see OrgConfigsLoaded
+	syncMu              sync.Mutex  // one control-plane load at a time (SyncFromControlPlane)
+	syncOversize        bool        // the last load was above orgSyncWarnBytes; guarded by syncMu
+	syncMaxBytes        int         // the most bytes of one load (SetOrgSyncMaxBytes); guarded by syncMu
 	metadataWarnings    map[string]bool
 	mu                  sync.RWMutex
 	configs             map[string]*storedConfig
@@ -29,6 +35,12 @@ type Store struct {
 	onChange            func(orgID string)           // optional callback fired when an org config changes
 	observers           map[*configObserver]struct{} // synchronous lifecycle invalidation; guarded by mu
 
+	// onUsageState is what OnUsageState set; guarded by syncMu.
+	onUsageState func(ctx context.Context, mark string)
+
+	// settings answers SettingsReady for an org without a config here.
+	settings settingsState
+
 	// redactors caches the per-org privacy.Redactor built from configs.
 	// It lives here rather than in the plugins that use it so that every
 	// path which changes a config also drops the stale redactor — a missed
@@ -38,7 +50,8 @@ type Store struct {
 	// Guarded by mu, like configs. A separately synchronized cache is not
 	// enough: a build that reads a config, loses the CPU, and stores after an
 	// invalidation has already run caches a redactor older than the store.
-	redactors map[string]*privacy.Redactor
+	redactors       map[string]*privacy.Redactor
+	providerIndexes map[string]*orgProviderIndex
 
 	// Pushes (Set, Delete, LoadBulk) are numbered: gen is the last number
 	// given, pushedGen the number of the last push that set or deleted each
@@ -56,14 +69,34 @@ type Store struct {
 // NewStore creates a new empty tenant config store.
 func NewStore() *Store {
 	s := &Store{
+		syncMaxBytes:     config.DefaultOrgSyncMaxBytes,
 		configs:          make(map[string]*storedConfig),
 		metadataWarnings: make(map[string]bool),
 		configHash:       make(map[string][32]byte),
 		redactors:        make(map[string]*privacy.Redactor),
+		providerIndexes:  make(map[string]*orgProviderIndex),
 		pushedGen:        make(map[string]uint64),
 	}
 	s.self = s
 	return s
+}
+
+// SetOrgSyncMaxBytes sets the most bytes of org configs that one control-plane
+// load may read. NewStore sets config.DefaultOrgSyncMaxBytes; main sets
+// config's EffectiveOrgSyncMaxBytes.
+func (s *Store) SetOrgSyncMaxBytes(n int) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.syncMaxBytes = n
+}
+
+// OnUsageState sets what every control-plane load calls with the mark that the
+// control plane keeps in the Redis it writes usage pauses to
+// (usageStateHeader), empty when it sent none. Call before the first load.
+func (s *Store) OnUsageState(fn func(ctx context.Context, mark string)) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.onUsageState = fn
 }
 
 // Generation is the number of the last push (Set, Delete or LoadBulk). A
@@ -148,12 +181,45 @@ func (s *Store) SetReturningApplied(orgID string, cfg *OrgConfig) (bool, error) 
 	if cur, ok := s.configs[orgID]; ok && cur.present && isStaleConfigPush(cur.ordinary, cfg) {
 		return false, nil
 	}
+	s.setLocked(orgID, cfg)
+	return true, nil
+}
+
+func (s *Store) setLocked(orgID string, cfg *OrgConfig) {
 	clear(s.metadataWarnings)
 	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
+	delete(s.providerIndexes, orgID)
 	s.pushed(orgID)
-	return true, nil
+}
+
+// addFetched stores the config of one org that has none here, fetched from the
+// control plane after push number fetchedAt (Generation). What came for the org
+// since then stays as it is: a config, or a push that deleted it. It is numbered
+// like a push, so a load that began before leaves it alone (MergeFetched), and
+// fires the onChange callback like a load.
+func (s *Store) addFetched(orgID string, cfg *OrgConfig, fetchedAt uint64) error {
+	cameSince := func() bool {
+		entry := s.configs[orgID]
+		return entry != nil && entry.present || s.loadedGen > fetchedAt || s.pushedGen[orgID] > fetchedAt
+	}
+	if life := s.mutationLifecycle(); life != nil {
+		_, err := s.putNative(life, orgID, cfg, []string{orgID}, cameSince)
+		return err
+	}
+	s.mu.Lock()
+	if cameSince() {
+		s.mu.Unlock()
+		return nil
+	}
+	s.setLocked(orgID, cfg)
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb(orgID)
+	}
+	return nil
 }
 
 // Delete removes the org config for the given org ID.
@@ -166,6 +232,7 @@ func (s *Store) Delete(orgID string) error {
 	delete(s.configs, orgID)
 	delete(s.configHash, orgID)
 	delete(s.redactors, orgID)
+	delete(s.providerIndexes, orgID)
 	s.pushed(orgID)
 	s.mu.Unlock()
 	return nil
@@ -247,6 +314,7 @@ func (s *Store) LoadBulkReturningRemoved(configs map[string]*OrgConfig) ([]strin
 	// LoadBulk replaces every config and deliberately fires no onChange, so
 	// nothing downstream would otherwise learn these redactors are stale.
 	clear(s.redactors)
+	clear(s.providerIndexes)
 	s.gen++
 	s.loadedGen = s.gen
 	for orgID := range previous {
@@ -327,6 +395,7 @@ func (s *Store) MergeFetched(parsedConfigs map[string]*OrgConfig, allOrgIDs map[
 
 	for _, orgID := range changed {
 		delete(s.redactors, orgID)
+		delete(s.providerIndexes, orgID)
 	}
 
 	// Pushes numbered at or before fetchedAt leave the guard: it holds a push only
@@ -385,6 +454,7 @@ func (s *Store) SuspendUnbuilt(unbuilt []string, parsedConfigs map[string]*OrgCo
 	}
 	for _, orgID := range changed {
 		delete(s.redactors, orgID)
+		delete(s.providerIndexes, orgID)
 	}
 	cb := s.onChange
 	for _, orgID := range changed {
@@ -446,8 +516,8 @@ func (s *Store) Redactor(orgID string) *privacy.Redactor {
 		mode = privacy.ModePatterns
 	}
 	redactor := privacy.New(mode, patterns)
-	if redactor.Mode() != mode {
-		slog.Warn("privacy: an org redaction pattern does not compile, redacting all content", "org_id", orgID)
+	if redactor.PatternCount() < len(patterns) {
+		slog.Warn("privacy: an org redaction pattern does not compile and masks nothing", "org_id", orgID)
 	}
 	s.redactors[orgID] = redactor
 	return redactor
@@ -488,6 +558,13 @@ func (s *Store) GetProviderConfig(orgID, providerName string) *ProviderConfig {
 // InitialSyncComplete is true only after a complete control-plane bulk read.
 // Pushes and partially parsed lists cannot establish hosted readiness.
 func (s *Store) InitialSyncComplete() bool { return s.initialSyncComplete.Load() }
+
+// OrgConfigsLoaded reports whether a control-plane load has been applied: from
+// then on the store holds the control plane's orgs. Unlike InitialSyncComplete
+// it does not wait for an org whose config could not be built or parsed, so
+// one broken org does not keep a gateway from serving the others. It stays
+// true once set. A nil store has no org configs to load.
+func (s *Store) OrgConfigsLoaded() bool { return s == nil || s.orgConfigsLoaded.Load() }
 
 // MetadataSchema returns only the org's synced schema; it never borrows another org's.
 func (s *Store) MetadataSchema(orgID string) *MetadataSchema {

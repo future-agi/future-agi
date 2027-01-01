@@ -339,6 +339,7 @@ const LabelPanel = forwardRef(function LabelPanel(
     onViewingAnnotatorChange,
     isAnnotatorSwitchPending = false,
     submitLabel = "Submit & Next",
+    sidesSwapped = false,
   },
   ref,
 ) {
@@ -530,7 +531,6 @@ const LabelPanel = forwardRef(function LabelPanel(
         return annotation;
       });
     if (annotationsList.length > 0) {
-      onDirtyChange?.(false);
       onSubmit({ annotations: annotationsList, itemNotes });
     }
   }, [
@@ -538,7 +538,6 @@ const LabelPanel = forwardRef(function LabelPanel(
     labelNotes,
     onSubmit,
     labels,
-    onDirtyChange,
     readOnly,
     detailBelongsToItem,
   ]);
@@ -1187,7 +1186,11 @@ const LabelPanel = forwardRef(function LabelPanel(
       </Stack>
 
       {/* Annotation History */}
-      <AnnotationHistory queueId={queueId} itemId={itemId} />
+      <AnnotationHistory
+        queueId={queueId}
+        itemId={itemId}
+        swapped={sidesSwapped}
+      />
 
       {/* Submit (hidden in read-only mode) */}
       {!readOnly && (
@@ -1263,6 +1266,8 @@ LabelPanel.propTypes = {
   onViewingAnnotatorChange: PropTypes.func,
   isAnnotatorSwitchPending: PropTypes.bool,
   submitLabel: PropTypes.string,
+  /** The item shows A and B exchanged (blindSides.js), for its history. */
+  sidesSwapped: PropTypes.bool,
 };
 
 export default LabelPanel;

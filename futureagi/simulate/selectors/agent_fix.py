@@ -144,6 +144,7 @@ from simulate.services.harness_usage import (
     check_harness_action,
     credits_decimal,
     epoch_org_limits,
+    shown_credits,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -164,6 +165,7 @@ from simulate.services.hosted_harness_ingestion import (
 )
 from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
+from simulate.services.run_limit_unit import shown_credit_places
 from simulate.services.run_results_v3_scoring import (
     ERRORED_CALL_STATUSES,
     HARNESS_ERROR,
@@ -2786,7 +2788,9 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
     baseline = reusable_recheck_baseline(fix_run, current_version["id"], keys)
     steps = 1 if baseline is not None else 2
     per_exec = effective_usd_per_execution(fix_run)
-    estimated_credits = round(float(len(keys) * steps * per_exec), 2)
+    estimated_credits = round(
+        float(len(keys) * steps * per_exec), shown_credit_places()
+    )
     return {
         "reuses_baseline": baseline is not None,
         "baseline_run_id": baseline.test_execution_id if baseline is not None else None,
@@ -3702,16 +3706,23 @@ VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
 RECHECK_Q = Q(request__recheck__source_fix_run_id__isnull=False)
 ENGINE_SLOT_Q = ~(VERIFY_CHANGE_Q | RECHECK_Q)
 
-# Platform-fault failure codes excluded from the org's monthly run quota (matches OUR_FAILURES).
+# Platform-fault failure codes excluded from the org's monthly run quota.
+# Matches frontend OUR_FAILURES (frontend/src/api/simulate-environments/fixRuns.js),
+# plus "fix_queue_timeout" which the frontend special-cases separately.
 PLATFORM_FAILURE_CODES = frozenset(
     {
         "fix_engine_failed",
         "fix_engine_died",
+        "fix_recheck_prepare_failed",
+        "fix_sandbox_failed",
+        "fix_sandbox_unavailable",
+        "fix_verify_unavailable",
         "fix_watch_failed",
         "fix_workflow_lost",
         "fix_dispatch_failed",
         "fix_variations_failed",
         "fix_variations_timeout",
+        "public_base_url_missing",
         "scheduler_unavailable",
         "fix_queue_timeout",
     }
@@ -3801,7 +3812,7 @@ def org_epoch_quotas(
     """Build the serialized org quota snapshot for launch options."""
     resolved_limits = limits or epoch_org_limits(str(organization_id))
     resolved_usage = usage or org_epoch_quota_usage(organization_id)
-    spent_credits = credits_decimal(resolved_usage.monthly_spend_usd)
+    spent_credits = shown_credits(resolved_usage.monthly_spend_usd)
     remaining_credits: float | None = None
     if resolved_limits.monthly_spend_credits >= 0:
         remaining_credits = float(

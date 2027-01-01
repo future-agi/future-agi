@@ -4,6 +4,10 @@ export const BUSY_STATUSES = ["queued", "building", "deploying"];
 
 export const isBusy = (status) => BUSY_STATUSES.includes(status);
 
+/** What a deployment is after a delete that stopped half way (holdState.js). */
+export const UNDELETED = "undeleted";
+export const UNDELETED_LABEL = "Not fully deleted";
+
 const STATUS_LABELS = {
   queued: "Queued",
   building: "Building",
@@ -11,16 +15,33 @@ const STATUS_LABELS = {
   live: "Live",
   failed: "Failed",
   superseded: "Superseded",
+  cancelled: "Cancelled",
+  staged: "Staged",
+  paused: "Paused",
+  stopped: "Stopped",
+  [UNDELETED]: UNDELETED_LABEL,
 };
 
 export const STOPPED_LABEL = "Stopped";
+export const PAUSED_LABEL = "Paused";
+// The list does not say whether a paused deployment is on its way down or up.
+export const CHANGING_LABEL = "Updating";
 
-export const statusLabel = (status, { stopped } = {}) =>
-  stopped ? STOPPED_LABEL : STATUS_LABELS[status] || "Unknown";
+export const statusLabel = (status, { stopped, paused } = {}) => {
+  if (stopped) return STOPPED_LABEL;
+  if (paused) return isBusy(status) ? CHANGING_LABEL : PAUSED_LABEL;
+  return STATUS_LABELS[status] || "Unknown";
+};
 
-/** A stopped deployment keeps its status; its record (`stopped`) says so. */
+/**
+ * A stopped or paused deployment keeps its status; its record (`stopped`,
+ * `suspended`) says so.
+ */
 export const deploymentStatusLabel = (deployment) =>
-  statusLabel(deployment?.status, { stopped: deployment?.stopped });
+  statusLabel(deployment?.status, {
+    stopped: deployment?.stopped,
+    paused: deployment?.suspended,
+  });
 
 const HEALTH_LABELS = {
   ok: "Healthy",
@@ -36,9 +57,22 @@ const ACTION_LABELS = {
   deploy: "Deploy",
   rollback: "Rollback",
   token_rotation: "Token rotation",
+  restart: "Restart",
+  promote: "Promotion",
+  push: "Push to a registry",
+  suspend: "Pause",
+  unsuspend: "Start again",
 };
 
 export const actionLabel = (action) => ACTION_LABELS[action] || action;
+
+// The server ends these with the outcome "live" as well, though no revision
+// goes live by them.
+const NOT_GOING_LIVE = new Set(["suspend", "push"]);
+
+/** How a history entry ended: the server's own word, "live" only if it went live. */
+export const outcomeLabel = ({ action, outcome }) =>
+  outcome === "live" && NOT_GOING_LIVE.has(action) ? "done" : outcome;
 
 /** "3 min ago", "in 2 h", "just now"; falls back to the date for old times. */
 export function relativeTime(iso, now = Date.now()) {

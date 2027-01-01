@@ -6,9 +6,10 @@ from rest_framework import status
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from common.utils.page_limits import API_MAX_PAGE_SIZE
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+
+SMALL_CAP = 20
 
 
 def _seed_team_members(organization: Organization, count: int) -> None:
@@ -54,20 +55,21 @@ class TestManageTeamPaginationClamping:
     """Verify page_size and page clamping on GET /accounts/team/users/."""
 
     def test_clamps_oversized_page_size_and_isolates_tenant(
-        self, auth_client, organization
+        self, auth_client, organization, monkeypatch
     ):
-        _seed_team_members(organization, API_MAX_PAGE_SIZE + 5)
+        monkeypatch.setattr("common.utils.page_limits.API_MAX_PAGE_SIZE", SMALL_CAP)
+        _seed_team_members(organization, SMALL_CAP + 5)
         outsider = _seed_other_org_user()
 
         response = auth_client.get(
             "/accounts/team/users/",
-            {"page": 1, "page_size": API_MAX_PAGE_SIZE + 500},
+            {"page": 1, "page_size": SMALL_CAP + 500},
         )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
-        assert result["total"] == API_MAX_PAGE_SIZE + 6
-        assert len(result["results"]) == API_MAX_PAGE_SIZE
+        assert result["total"] == SMALL_CAP + 6
+        assert len(result["results"]) == SMALL_CAP
         returned_emails = {row["email"] for row in result["results"]}
         assert outsider.email not in returned_emails
 

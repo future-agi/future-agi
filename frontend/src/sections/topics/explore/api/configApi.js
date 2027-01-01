@@ -93,21 +93,26 @@ export function topicsModeFrom({ config, configError, hasReport, loading }) {
   }
 }
 
-export async function fetchTopicsConfig(projectId, signal) {
+export async function fetchTopicsConfig(projectId, signal, options = {}) {
   return result(
     await axios.get(apiPath("/tracer/topics/config/"), {
       params: { project_id: projectId },
       signal,
+      ...options,
     }),
   );
 }
 
 /** E01: the project's Topics settings and what Topics has done so far. */
-export function useTopicsConfig(projectId) {
+export function useTopicsConfig(projectId, requestOptions) {
   const fallback = useTopicsRefetchInterval(projectId);
   return useQuery({
+    // requestOptions only tunes Axios handling (e.g. upgradeRefusalHandled),
+    // never the response shape, so callers share one cached config key.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps
     queryKey: topicsKeys.config(projectId),
-    queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal),
+    queryFn: ({ signal }) =>
+      fetchTopicsConfig(projectId, signal, requestOptions),
     enabled: Boolean(projectId),
     retry: (failures, error) =>
       !NOT_RETRIED.has(errorStatus(error)) && failures < 2,

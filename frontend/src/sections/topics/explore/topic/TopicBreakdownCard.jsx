@@ -14,6 +14,7 @@ import {
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicConcentration } from "../api/topicApi";
 import { metric } from "../exploreModel";
+import { isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
 import { SIGNALS, SIGNAL_LIFT, didTip } from "./topicPageModel";
 
@@ -168,8 +169,9 @@ BarRow.propTypes = {
   onOpen: PropTypes.func,
 };
 
-// The card's answer, top right: "v2.4 61% vs 88%", the worse part in red,
-// else "No clear gap".
+// The card's answer, top right: "v2.4: 61% vs 88%", the worse part in red,
+// else "No clear gap". The colon keeps a value that is a number apart from
+// its rate ("1: 56%", not "1 56%").
 function Answer({ group, unit, units }) {
   const incidence = group.kind === "incidence";
   const worst = group.worst;
@@ -193,23 +195,28 @@ function Answer({ group, unit, units }) {
           sx={{ whiteSpace: "nowrap" }}
         >
           <Box component="span" sx={{ color: "error.main", fontWeight: 600 }}>
-            {worst.label} {value}
+            {`${worst.label}: ${value}`}
           </Box>
           {rest ? ` vs ${rest}` : ""}
         </Typography>
       </Tooltip>
     );
   }
-  if (group.folded || !group.values?.length) return null;
+  if (!group.values?.length) return null;
+  // Nothing tells a gap in money, time or a score from chance.
+  const tested = incidence || isTested(null, unit);
+  const tip = tested
+    ? "No value is clearly worse."
+    : "Nothing tests a gap in this measure, so no value is called worse.";
   return (
-    <Tooltip title="No value is clearly worse." arrow describeChild>
+    <Tooltip title={tip} arrow describeChild>
       <Typography
         variant="s1"
         color="text.secondary"
         data-testid="group-answer"
         sx={{ whiteSpace: "nowrap" }}
       >
-        No clear gap
+        {tested ? "No clear gap" : "Not tested"}
       </Typography>
     </Tooltip>
   );
@@ -268,14 +275,14 @@ GroupBars.propTypes = {
   onOpenValue: PropTypes.func,
 };
 
-// "Differs per topic · use Split by": an attribute with a different top
-// values in every topic can't be compared across the project here.
+// "Differs per topic · use Split by": the server draws no values for an
+// attribute that names a user, one value for nearly every session.
 function FoldedNote({ label }) {
   return (
     <Tooltip
       arrow
       describeChild
-      title={`${label} has a different top 10 in every topic, so its values cannot be compared across the project here. Pick it in Split by on the overview to see it topic by topic.`}
+      title={`${label} has a different top 10 in every topic. Pick it in Split by on the overview to see it topic by topic.`}
     >
       <Typography variant="s1" color="text.secondary">
         Differs per topic · use Split by
@@ -348,15 +355,16 @@ export function GroupCard({
         </Typography>
       ) : !shown ? (
         <Skeleton variant="rounded" height={96} />
-      ) : shown.folded ? (
-        <FoldedNote label={label} />
       ) : shown.values?.length ? (
+        // The topic's own top values, whatever other topics hold.
         <GroupBars
           group={{ ...shown, property }}
           unit={unit}
           units={units}
           onOpenValue={onOpenValue}
         />
+      ) : shown.folded ? (
+        <FoldedNote label={label} />
       ) : (
         <Typography variant="s1" color="text.secondary">
           {shown.note || `No values of ${label} on these ${units}`}
@@ -381,6 +389,15 @@ GroupCard.propTypes = {
   onOpenValue: PropTypes.func,
 };
 
+// In the whole points shown ("8%" against "5%" is +3), so a chip and its
+// colour agree with the numbers beside it. Null with no average.
+const LIFT = Math.round(SIGNAL_LIFT * 100);
+const gapOf = (signal) =>
+  Number.isFinite(signal?.rate) && Number.isFinite(signal.project_rate)
+    ? Math.round(signal.rate * 100) - Math.round(signal.project_rate * 100)
+    : null;
+const isLifted = (signal) => (gapOf(signal) ?? 0) >= LIFT;
+
 // "Re-asked 16% +7": each behaviour signal in this topic against every
 // session in scope, the gap red at 5 points or more above the average.
 function SignalsGrid({ signals }) {
@@ -396,13 +413,9 @@ function SignalsGrid({ signals }) {
         .filter(([key]) => Number.isFinite(signals[key]?.rate))
         .map(([key, label]) => {
           const { rate, project_rate: usual } = signals[key];
-          // In the whole points shown ("8%" against "5%" is +3), so the
-          // chip and its colour agree with the numbers beside it.
-          const gap = Number.isFinite(usual)
-            ? Math.round(rate * 100) - Math.round(usual * 100)
-            : null;
+          const gap = gapOf(signals[key]);
           const points = gap == null ? null : Math.abs(gap);
-          const lifted = gap != null && gap >= Math.round(SIGNAL_LIFT * 100);
+          const lifted = isLifted(signals[key]);
           const tip =
             points == null
               ? null
@@ -471,7 +484,13 @@ function CrossLens({ items, lens, units, onOpenTopic }) {
           item.usual_share > 0
             ? ` · ${(item.share / item.usual_share).toFixed(1)}x its share across all ${units}`
             : "";
-        const tip = `${item.name} · ${formatCount(item.sessions)} ${units} (${metric(item.share, "pct")})${ratio}. Click to open it.`;
+        const tip = (
+          <>
+            {`${item.name} · ${formatCount(item.sessions)} ${units} (${metric(item.share, "pct")})${ratio}`}
+            <br />
+            Click to open
+          </>
+        );
         // On a request topic a far-over failure is bad news (red); on a
         // falls-short topic a far-over request is only where it happens.
         const color = item.high
@@ -480,7 +499,14 @@ function CrossLens({ items, lens, units, onOpenTopic }) {
             : "primary.main"
           : "status.neutral.border";
         return (
-          <Tooltip key={item.topic_id} title={tip} arrow describeChild>
+          <Tooltip
+            key={item.topic_id}
+            title={tip}
+            arrow
+            describeChild
+            disableInteractive
+            placement="top-start"
+          >
             <ButtonBase
               onClick={() => onOpenTopic?.(item)}
               disabled={!onOpenTopic}
@@ -570,7 +596,7 @@ export default function Breakdown({
       ? didTip(units, silent)
       : current === "cross"
         ? "Share of this topic. Click a row to open it."
-        : `The attributes that explain the most. Red = clearly worse than the rest, on 30 or more ${units}. Any attribute can be picked from the dropdowns.`;
+        : `The attributes that explain the most. Red = clearly worse than the rest, by more than chance gives, on 30 or more ${units}. Any attribute can be picked from the dropdowns.`;
   return (
     <Stack gap={1.5} sx={section} component="section" aria-label="Breakdown">
       <Stack {...row}>
@@ -604,6 +630,12 @@ export default function Breakdown({
               <Box sx={{ ...swatch, bgcolor: "primary.main" }} />
               Topic
             </Stack>
+            {Object.keys(SIGNALS).some((key) => isLifted(signals[key])) && (
+              <Stack direction="row" alignItems="center" gap={0.5}>
+                <Box sx={{ ...swatch, bgcolor: "error.main" }} />
+                {`Topic, ${LIFT} or more points above average`}
+              </Stack>
+            )}
             <Stack direction="row" alignItems="center" gap={0.5}>
               <Box sx={{ ...swatch, bgcolor: "text.disabled" }} />
               Average

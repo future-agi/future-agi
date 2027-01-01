@@ -1,7 +1,7 @@
 """The Topics landing's Explore views worked out ahead by the topic sweep,
 beside Who is hit hardest's copies (``hurt_snapshot``).
 
-A first open of What moved, What to fix first, Struggles with no error,
+A first open of What moved, What to fix first, Struggles with few errors,
 Evals vs users, Where the money goes or Who is hit hardest's pair grid
 reads the rows for seconds, and so does the first read of a grouping's
 topic rows and change cards in a new hour. The landing's window ends on the
@@ -27,7 +27,7 @@ from datetime import datetime
 
 import structlog
 
-from tracer.services.topics import explore
+from tracer.services.topics import explore, freshness
 
 logger = structlog.get_logger(__name__)
 
@@ -93,10 +93,12 @@ def lenses(config) -> list[str]:
     return sorted(found, key=lambda lens: lens != "want")
 
 
+@freshness.fresh()
 def warm(project, config, now: datetime, *, deadline: float) -> int:
     """Reads the landing's Explore views ahead and keeps them; how many
-    answers were kept. ``deadline`` is a ``time.monotonic()`` value. Never
-    raises."""
+    answers were kept. The rows and cards are read as they are now, never
+    answered with the build before (``freshness.fresh``). ``deadline`` is a
+    ``time.monotonic()`` value. Never raises."""
     from tracer.services.topics.explore import hurt_snapshot
 
     basic = getattr(config, "reading_mode", "") == hurt_snapshot.BASIC_MODE
@@ -258,7 +260,7 @@ def _read_one(project, view_id, lens, window, default, unit) -> int:
             topic_id=None,
             params=params,
         )
-        if key is None or explore.kept(key) is not None:
+        if key is None or explore.kept(key, project) is not None:
             return 0
         out = explore.run(
             view,

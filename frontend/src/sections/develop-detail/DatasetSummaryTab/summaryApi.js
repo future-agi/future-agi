@@ -148,9 +148,15 @@ export function flattenEvalStats(stats) {
             : null),
         mean: passFail ? null : r.mean ?? null,
         histogram: r.histogram ?? [],
-        scored: r.scored ?? r.total_cells ?? null,
+        // total_cells also counts errored and waiting rows.
+        scored:
+          r.scored ??
+          (passFail && r.output?.pass_count != null
+            ? r.output.pass_count + (r.output.fail_count ?? 0)
+            : r.total_cells) ??
+          null,
         totalRows: r.total_rows ?? null,
-        errors: r.errors ?? null,
+        errors: r.errors ?? (passFail ? r.output?.error_count : null) ?? null,
         failing:
           r.below_threshold ?? (passFail ? r.output?.fail_count : null) ?? null,
         failingFilters: r.failing_filters ?? [],

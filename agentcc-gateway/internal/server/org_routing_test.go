@@ -330,8 +330,9 @@ func TestOrgComplexityTier(t *testing.T) {
 
 	t.Run("a provider-qualified model is never remapped", func(t *testing.T) {
 		g.chat(t, "cheap/m")
-		if got := g.ups["cheap"].lastModel(); got != "cheap/m" {
-			t.Fatalf("cheap/m reached the upstream as %q, want it unmapped (cheap/m)", got)
+		// The provider lists it as "m": that is the model, and not a tier's.
+		if got := g.ups["cheap"].lastModel(); got != "m" {
+			t.Fatalf("cheap/m reached the upstream as %q, want it unmapped (m)", got)
 		}
 	})
 
@@ -520,6 +521,8 @@ var routingKeyOwners = map[string]string{
 	"max_total_attempts":       "G16",
 	"retry_budget":             "G16",
 	"rollout":                  "G9",
+
+	"provider_rules_all_endpoints": "existing: TestOrgRulesHoldOnEveryEndpoint, TestOrgRulesHoldOnChatAndMessagesUnlessExtended",
 }
 
 // routingKeysAwaitingRuling are parsed and change nothing, and no lane in

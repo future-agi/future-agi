@@ -14,18 +14,24 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from tfc.constants.roles import RolePermissions
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
-from tracer.utils.workspace_scope import project_workspace_scope_q
+from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.utils.workspace_scope import (
+    project_queryset_for_request,
+    project_workspace_scope_q,
+)
 
 logger = structlog.get_logger(__name__)
 
 ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
+    402: ApiErrorResponseSerializer,
     403: ApiErrorResponseSerializer,
     404: ApiErrorResponseSerializer,
     500: ApiErrorResponseSerializer,
@@ -42,6 +48,7 @@ class TriggerAnalysisSerializer(serializers.Serializer):
     trace_id = serializers.CharField(max_length=255)
     project_id = serializers.UUIDField()
     widgets = WidgetAnalysisSerializer(many=True)
+    rerun = serializers.BooleanField(required=False, default=False)
 
 
 class ImagineAnalysisQuerySerializer(serializers.Serializer):
@@ -66,12 +73,59 @@ class ImagineAnalysisResponseSerializer(serializers.Serializer):
     result = ImagineAnalysisResultSerializer()
 
 
+def _check_imagine_analysis_admission(org_id: str):
+    """Verify Falcon AI entitlement and usage allowance before starting analysis."""
+    from tfc.ee_gating import EEFeature, check_ee_feature
+
+    check_ee_feature(EEFeature.FALCON_AI, org_id=org_id)
+    try:
+        from ee.usage.exceptions import UsageLimitExceeded
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return None
+
+    usage_check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT)
+    if not usage_check.allowed:
+        return UsageLimitExceeded(usage_check)
+    return None
+
+
+def _user_can_write(user, organization, workspace) -> bool:
+    """Return True when the caller has write access in the view's workspace."""
+    if workspace is not None:
+        return bool(user.can_write_to_workspace(workspace))
+    return bool(
+        user.get_organization_role(organization) in RolePermissions.WRITE_ACCESS_ROLES
+    )
+
+
+def _configured_widget_prompts(saved_view: SavedView) -> dict[str, str]:
+    """Return widget_id -> prompt mappings stored on a saved view's config."""
+    config = saved_view.config if isinstance(saved_view.config, dict) else {}
+    widgets = config.get("widgets")
+    if not isinstance(widgets, list):
+        return {}
+    prompts: dict[str, str] = {}
+    for widget in widgets:
+        if not isinstance(widget, dict):
+            continue
+        widget_id = widget.get("id")
+        dynamic = widget.get("dynamicAnalysis")
+        if not isinstance(widget_id, str) or not isinstance(dynamic, dict):
+            continue
+        prompt = dynamic.get("prompt")
+        if isinstance(prompt, str) and prompt.strip():
+            prompts[widget_id] = prompt
+    return prompts
+
+
 class ImagineAnalysisView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
     def _get_scoped_saved_view(self, request, saved_view_id, project_id=None):
-        queryset = SavedView.objects.select_related("project").filter(
+        queryset = SavedView.objects.select_related("project", "workspace").filter(
             id=saved_view_id,
             project__deleted=False,
         )
@@ -88,7 +142,9 @@ class ImagineAnalysisView(APIView):
         """Whether the trace sits in the saved view's project and the caller's scope.
 
         The scope is the one the trace pages use: the caller's organization
-        and, within it, the caller's workspace.
+        and, within it, the caller's workspace. Checks Postgres first and falls
+        back to ClickHouse for collector-ingested traces that have no Postgres
+        Trace row.
         """
         try:
             trace_uuid = uuid.UUID(str(trace_id))
@@ -102,8 +158,31 @@ class ImagineAnalysisView(APIView):
             project_id=saved_view.project_id,
             project__deleted=False,
         )
-        found: bool = traces.exists()
-        return found
+        if traces.exists():
+            return True
+        project_in_scope = (
+            project_queryset_for_request(request)
+            .filter(id=saved_view.project_id)
+            .exists()
+        )
+        if not project_in_scope or not collector_tombstones.clickhouse_reads_enabled():
+            return False
+        canonical_trace_id = str(trace_uuid)
+        try:
+            live = collector_tombstones.live_span_counts(
+                saved_view.project_id,
+                [canonical_trace_id],
+                server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse read
+            logger.warning(
+                "imagine_collector_trace_lookup_failed",
+                trace_id=canonical_trace_id,
+                project_id=str(saved_view.project_id),
+                error=str(exc),
+            )
+            return False
+        return bool(live.get(canonical_trace_id))
 
     @validated_request(
         request_serializer=TriggerAnalysisSerializer,
@@ -129,27 +208,52 @@ class ImagineAnalysisView(APIView):
         if not self._trace_in_saved_view(request, saved_view, data["trace_id"]):
             return self._gm.not_found("Trace not found")
 
+        if not _user_can_write(request.user, org, saved_view.workspace):
+            return self._gm.forbidden_response(
+                "Write access is required to run Imagine analysis."
+            )
+
+        # Everyone who gets here may edit the view and its prompts: the owner of
+        # a personal view, or a workspace writer when it is shared.
+        configured_prompts = _configured_widget_prompts(saved_view)
+
+        denial = _check_imagine_analysis_admission(str(org.id))
+        if denial is not None:
+            return denial.response(self._gm)
+
+        rerun = data["rerun"]
         results = []
         for widget in data["widgets"]:
+            widget_id = widget["widget_id"]
+            effective_prompt = widget["prompt"]
+            stored_prompt = configured_prompts.get(widget_id)
             # Check if analysis already exists for this trace+widget
             analysis, created = ImagineAnalysis.objects.get_or_create(
                 saved_view=saved_view,
-                widget_id=widget["widget_id"],
+                widget_id=widget_id,
                 trace_id=data["trace_id"],
                 defaults={
                     "project_id": data["project_id"],
                     "organization": org,
-                    "prompt": widget["prompt"],
+                    "prompt": effective_prompt,
                     "status": "pending",
                 },
             )
 
             if not created:
-                if analysis.status == "completed" and analysis.content:
+                prompt_matches = (
+                    stored_prompt is None or analysis.prompt == effective_prompt
+                )
+                if (
+                    analysis.status == "completed"
+                    and analysis.content
+                    and not rerun
+                    and prompt_matches
+                ):
                     results.append(
                         {
                             "id": str(analysis.id),
-                            "widget_id": widget["widget_id"],
+                            "widget_id": widget_id,
                             "status": analysis.status,
                             "content": analysis.content,
                         }
@@ -165,18 +269,18 @@ class ImagineAnalysisView(APIView):
                     and (timezone.now() - analysis.updated_at).total_seconds() > 120
                 )
 
-                if analysis.status == "running" and not is_stale:
+                if analysis.status == "running" and not is_stale and prompt_matches:
                     results.append(
                         {
                             "id": str(analysis.id),
-                            "widget_id": widget["widget_id"],
+                            "widget_id": widget_id,
                             "status": "running",
                         }
                     )
                     continue
 
-                # Failed, stale, or pending — reset and re-run
-                analysis.prompt = widget["prompt"]
+                # Failed, stale, pending, prompt changed, or rerun — reset and re-run
+                analysis.prompt = effective_prompt
                 analysis.status = "pending"
                 analysis.content = None
                 analysis.error = None
@@ -191,7 +295,7 @@ class ImagineAnalysisView(APIView):
                     analysis_id=str(analysis.id),
                     trace_id=data["trace_id"],
                     org_id=str(org.id),
-                    prompt=widget["prompt"],
+                    prompt=effective_prompt,
                     project_id=str(saved_view.project_id),
                 )
                 ImagineAnalysis.objects.filter(id=analysis.id).update(
@@ -212,7 +316,7 @@ class ImagineAnalysisView(APIView):
             results.append(
                 {
                     "id": str(analysis.id),
-                    "widget_id": widget["widget_id"],
+                    "widget_id": widget_id,
                     "status": result_status,
                 }
             )

@@ -1,10 +1,9 @@
 // L1 (the capability contract): what the Datasets list and the dataset grid may
 // offer against the REAL backend. A non-prototype build talks to dev's
-// Django, which serves the list through `GET develops/get-datasets/` (name
-// search, sort, paging; eight fields per row) and writes cells and rows
-// straight away (`update_cell_value`, `delete_row`): there is no list query
-// endpoint. New capabilities, including versions, are enabled only through
-// their launch gates; unclaimed version writes stay on the classic path.
+// Django, which serves the list through `GET datasets/query/` and writes cells
+// and rows straight away (`update_cell_value`, `delete_row`). New
+// capabilities, including versions, are enabled only through their launch
+// gates; unclaimed version writes stay on the classic path.
 //
 // Prototype mode (the mock world, VITE_PROTOTYPE_MODE) keeps the full DSX
 // surface. Unit tests (MODE "test") keep it too, so the existing suites,
@@ -34,11 +33,8 @@ export function setRealBackendForTests(value) {
 }
 
 /**
- * The list columns get-datasets answers (DatasetListItemSerializer on dev:
- * id, name, number_of_datapoints, number_of_experiments,
- * number_of_optimisations, derived_datasets, created_at, dataset_type).
- * Every other DSX list column (Last experiment, Baseline, Best, Updated,
- * Version, Owner, Source, Folder, Agents, Metadata) has no source on dev.
+ * The list columns every list read answers. Last experiment, Baseline, Best and
+ * Version have no source on the server.
  */
 export const REAL_LIST_COLUMNS = Object.freeze([
   "name",
@@ -46,6 +42,7 @@ export const REAL_LIST_COLUMNS = Object.freeze([
   "numberOfExperiments",
   "createdAt",
   "numberOfOptimisations",
+  "derivedDatasets",
 ]);
 
 /** Metadata columns remain absent from both table and picker until qualified. */
@@ -139,8 +136,9 @@ export function datasetCaps(real = isRealBackend()) {
     ].some(shown),
     listRunningPoll: listQueryShown,
     listFromTracesCommand: !real,
-    // Search covers names only on the real backend (name__icontains).
-    searchScope: real ? "name" : "full",
+    // The list query searches names, descriptions, tags and column names; the
+    // get-datasets fallback only names.
+    searchScope: !real || listQueryShown ? "full" : "name",
     // Opening a dataset lands on its Data tab; the Experiments tab is
     // L3/L6's switch, so a real build never opens there by itself.
     openOnExperimentsTab: !real,
@@ -153,15 +151,14 @@ export function datasetCaps(real = isRealBackend()) {
     // own surface, not the real/prototype switch.
     exportVersions: versioned,
     exportSplits: shown("dataset.splits"),
-    // Selection bar items, one capability each. Assign split writes through
-    // the scoped splits/membership/ route, New experiment sends the create's
-    // row_ids, and Generate more like these sends the rows as examples: all
-    // work against the real backend (a launch build offers the last through
-    // SyntheticMoreAction, which follows its own surface switch). Status &
-    // tags are change-set operations (set_status, set_tags), so they need
-    // versioned writes. Download (n) reads the selection through the table
-    // read's `system:row_ids` filter, so it exports on the real backend too.
-    selectionSplits: true,
+    // Selection bar items, one capability each. Assign split follows the
+    // splits surface. New experiment sends the create's row_ids, and Generate
+    // more like these sends the rows as examples (a launch build offers it
+    // through SyntheticMoreAction, which follows its own surface switch).
+    // Status & tags, Archive and Restore are changes a version saves, so they
+    // need versioned writes. Download (n) keeps the picked rows of the table
+    // read itself (datasetExport.js).
+    selectionSplits: shown("dataset.splits"),
     selectionExperiment: true,
     selectionGenerate: !real,
     selectionStatusTags: versioned,

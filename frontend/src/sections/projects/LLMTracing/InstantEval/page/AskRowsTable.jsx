@@ -15,16 +15,15 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { keyframes, useTheme } from "@mui/material/styles";
+import { keyframes } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
 import { answerState } from "./viz";
+import { useAnswerColor } from "./viz/vizParts";
 import {
   HUB_FIRST_ROWS,
   HUB_MORE_ROWS,
@@ -70,7 +69,7 @@ function sessionsBehind(entry, answer) {
 }
 
 function AnswerCell({ record, question, isUser, showReason = false }) {
-  const theme = useTheme();
+  const colorOf = useAnswerColor();
   const { state, answer, unsure, confidence } = answerState(
     record,
     question.configId,
@@ -116,7 +115,7 @@ function AnswerCell({ record, question, isUser, showReason = false }) {
           height: 8,
           borderRadius: "2px",
           flexShrink: 0,
-          bgcolor: answerColor(question, answer, theme),
+          bgcolor: colorOf(question, answer),
           opacity: unsure ? 0.5 : 1,
         }}
       />
@@ -399,33 +398,22 @@ export default function AskRowsTable({
                   </TableCell>
                 )}
                 <TableCell>
-                  {/* A row whose input could not be read has no excerpt
-                      (its label shows) and is marked; a user's marker is
-                      their latest session's. */}
-                  <Stack direction="row" alignItems="flex-start" spacing={0.5}>
-                    <Typography
-                      variant="body2"
-                      fontWeight={isUser ? 600 : 400}
-                      sx={{
-                        display: "-webkit-box",
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                        wordBreak: "break-word",
-                        minWidth: 0,
-                      }}
-                    >
-                      {isUser
-                        ? record.user_id || record.label || record.id
-                        : record.excerpt || record.label || "Reading the row…"}
-                    </Typography>
-                    <ContentUnavailableChip
-                      sides={record.content_unavailable}
-                      subject={isUser ? "session" : meta.noun}
-                      compact
-                      previewShown={false}
-                    />
-                  </Stack>
+                  <Typography
+                    variant="body2"
+                    fontWeight={isUser ? 600 : 400}
+                    sx={{
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                      wordBreak: "break-word",
+                      minWidth: 0,
+                    }}
+                  >
+                    {isUser
+                      ? record.user_id || record.label || record.id
+                      : record.excerpt || record.label || "Reading the row…"}
+                  </Typography>
                   <Typography
                     variant="caption"
                     color="text.disabled"
@@ -487,14 +475,12 @@ export default function AskRowsTable({
       )}
       {canShowMore && (
         <Box sx={{ px: 0.5, py: 1 }}>
-          {/* Its tooltip says how many rows are left, as the design does. */}
           <Button
             size="small"
             variant="outlined"
             color="inherit"
             disabled={loadingMore}
             onClick={showMore}
-            title={left > 0 ? `${left.toLocaleString()} more` : undefined}
             startIcon={
               loadingMore ? (
                 <CircularProgress size={14} color="inherit" />
@@ -502,6 +488,8 @@ export default function AskRowsTable({
             }
           >
             Show {moreCount} more
+            {left > 0 &&
+              ` · ${onScreen.toLocaleString()} of ${(onScreen + left).toLocaleString()} shown`}
           </Button>
         </Box>
       )}

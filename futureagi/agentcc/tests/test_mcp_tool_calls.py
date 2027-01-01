@@ -11,7 +11,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
-from agentcc.models import AgentccToolCall
+from agentcc.models import AgentccOrgConfig, AgentccToolCall
 from agentcc.services import mcp_tool_call_export, mcp_tool_stats
 from agentcc.services.gateway_admin import mcp as gateway_mcp
 from agentcc.services.gateway_client import GatewayClientError
@@ -140,6 +140,39 @@ def test_list_and_detail_enforce_tenancy_and_bounded_pagination():
     assert capped_resp.data["next"] is not None
 
 
+def test_list_takes_the_scope_analytics_counts_calls_by():
+    org, user = _make_org_and_user("tc-scope")
+    personal = _create_call(org, "evt-personal")
+    shared = _create_call(org, "evt-shared")
+    AgentccToolCall.objects.filter(pk=personal.pk).update(credential_source="user")
+    AgentccToolCall.objects.filter(pk=shared.pk).update(credential_source="shared")
+    # No credential recorded: the server's own configured scope decides.
+    by_server = _create_call(org, "evt-by-server", server_id="notes")
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        mcp={"servers": {"notes": {"credential_scope": "personal"}}},
+    )
+
+    factory = APIRequestFactory()
+
+    def listed(query, organization=org):
+        request = factory.get(f"/agentcc/mcp/tool-calls/{query}")
+        request.organization = organization
+        force_authenticate(request, user=user)
+        response = MCPToolCallListView.as_view()(request)
+        if response.status_code != 200:
+            return response.status_code
+        return {row["id"] for row in response.data["results"]}
+
+    assert listed("?scope=personal") == {personal.pk, by_server.pk}
+    assert listed("?scope=workspace") == {shared.pk}
+    assert listed("?scope=all") == {personal.pk, shared.pk, by_server.pk}
+    assert listed("?scope=team") == 400
+    assert listed("?scope=personal", organization=None) == set()
+
+
 def test_list_filters_and_detail_withholds_refused_arguments():
     org, user = _make_org_and_user("tc-filter")
     refused = _create_call(
@@ -245,6 +278,7 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
     ):
         csv_resp = MCPToolCallExportView.as_view()(csv_req)
     assert csv_resp.status_code == 200
+    assert 'filename="mcp-tool-calls.csv"' in csv_resp["Content-Disposition"]
     body = b"".join(csv_resp.streaming_content).decode("utf-8")
     assert "never-exported" not in body
     assert "other-tool" not in body
@@ -266,6 +300,7 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
     ):
         nd_resp = MCPToolCallExportView.as_view()(nd_req)
     assert nd_resp.status_code == 200
+    assert 'filename="mcp-tool-calls.ndjson"' in nd_resp["Content-Disposition"]
     lines = [
         json.loads(line)
         for line in b"".join(nd_resp.streaming_content).decode("utf-8").splitlines()

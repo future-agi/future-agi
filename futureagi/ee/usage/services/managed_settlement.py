@@ -63,12 +63,13 @@ the booked spend by that record, so the org's cap is never passed. Retry
 ones that cannot, to release their amount.
 """
 
+import os
 import random
 import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import redis
 import structlog
@@ -96,9 +97,14 @@ from ee.usage.services.managed_credits import (
     settle_spend,
     settlement_shape,
 )
+from tfc.ee_loader import is_cloud_env
 from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
+
+# Set once this process has said that its self-hosted install has no billing
+# Redis (_report_shared_fallback).
+_shared_fallback_warned = False
 
 GROUP = "django-settlement"
 CONSUMER = "django-drain"
@@ -300,8 +306,46 @@ def _normalized_redis_target(url: str) -> tuple[str, str, int, str]:
     return (scheme, host, port, db)
 
 
+def _redis_url_with_db(url: str, db: int) -> str:
+    """Return ``url`` targeting Redis database ``db`` when scheme is redis(s)."""
+    parsed = urlsplit(url.strip())
+    if parsed.scheme.lower() not in ("redis", "rediss"):
+        return url
+    query_pairs = [
+        (k, v)
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+        if k.lower() != "db"
+    ]
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            f"/{db}",
+            urlencode(query_pairs),
+            parsed.fragment,
+        )
+    )
+
+
+def _report_shared_fallback() -> None:
+    """Log that the drain uses ``REDIS_URL`` because no billing Redis is set.
+
+    On Cloud the setting is missing by mistake: an error on every run until it is
+    there. A self-hosted install runs one Redis on purpose: one warning per
+    process, not one per run. Cloud is what ``CLOUD_DEPLOYMENT`` names, so a Cloud
+    process whose deployment secret is wrong still logs the error.
+    """
+    global _shared_fallback_warned  # noqa: PLW0603 - said once per process
+    event = "managed_settlement_billing_redis_unconfigured_fallback"
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        logger.error(event)
+    elif not _shared_fallback_warned:
+        _shared_fallback_warned = True
+        logger.warning(event)
+
+
 def billing_redis_url() -> str:
-    """Return the dedicated billing Redis URL, or fall back during rollout."""
+    """Return the dedicated billing Redis URL, or the shared one when it is unset."""
     url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
     shared = (getattr(settings, "REDIS_URL", "") or "").strip()
     required = bool(getattr(settings, "AGENTCC_BILLING_REDIS_REQUIRED", False))
@@ -311,7 +355,15 @@ def billing_redis_url() -> str:
             raise BillingRedisConfigError(
                 "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
             )
-        logger.error("managed_settlement_billing_redis_unconfigured_fallback")
+        _report_shared_fallback()
+        raw_gw_db = (os.getenv("AGENTCC_REDIS_DB") or "").strip()
+        if raw_gw_db:
+            try:
+                gw_db = int(raw_gw_db)
+            except ValueError:
+                gw_db = -1
+            if gw_db >= 0:
+                return _redis_url_with_db(shared, gw_db)
         return shared
     allow_shared = bool(getattr(settings, "AGENTCC_BILLING_REDIS_ALLOW_SHARED", False))
     if (

@@ -134,7 +134,7 @@ const RESERVE_ALL_DETAIL =
   "Reads up to 100,000 rows · about 6,000 points · about 7 h";
 const RESERVE_ALL_NOTE = "You confirm the cost here before it begins.";
 // A hub row's short cost, as long as a big view's.
-const RESERVE_SHORT_COST = "~6,000 credits · ~7 h";
+const RESERVE_SHORT_COST = "~$60.00 · ~7 h";
 // The least a hub size row's skeleton fills.
 const CHOICE_ROW_HEIGHT = 40;
 const SAMPLE_PICK = "Picked at random; the same rows each time.";
@@ -368,17 +368,19 @@ ChoiceCard.propTypes = {
   info: PropTypes.node,
 };
 
-// "~59 credits · ~4 min", or "~4 min" where answers aren't billed: a hub
-// size choice's cost, beside its title.
+// "~$0.59 · ~4 min", "<$0.01 · ~10 s", or "~4 min" where answers aren't
+// billed: a hub size choice's cost, beside its title.
 const shortCost = (cost) => {
   if (!cost) return "";
   const time = durationWords(cost.seconds).replace(/^about /, "~");
   if (cost.credits == null) return time;
-  return `~${creditCount(cost.credits)} · ${time}`;
+  const amount = creditCount(cost.credits);
+  const price = amount.startsWith("<") ? amount : `~${amount}`;
+  return `${price} · ${time}`;
 };
 
-// "Reads 1,000 sessions · about 60 credits · about 4 min"; without credits
-// where answers aren't billed.
+// "Reads 1,000 sessions · about $0.60 · about 4 min"; without cost where
+// answers aren't billed.
 const costLine = (cost, unit, estimate) => {
   if (!cost) return "";
   const noun = unit === "users" ? "sessions" : unitMeta(unit).plural;
@@ -401,7 +403,7 @@ const billingLink = (
   </Link>
 );
 
-// "This run needs about 6,000 credits; you have 1,200 left this month.
+// "This run needs about $60.00; you have $12.00 left this month.
 // Read a sample of 20,000 instead", or why billing stops every run.
 
 function CreditNote({ cost, estimate, unit, onChoose }) {
@@ -419,14 +421,23 @@ function CreditNote({ cost, estimate, unit, onChoose }) {
   // What is left is a pause budget's, not the plan's: the budget is the
   // user's to raise, so billing is offered alongside a sample that fits.
   const budget = estimate.credit_check?.error_code === "BUDGET_LIMIT";
+  // Sign-up and added credits: none of them come back next month.
+  const usedUp =
+    estimate.credit_check?.error_code === "DEVELOPER_CREDITS_EXHAUSTED";
   const some = left >= 0.05;
+  const leftText = some ? creditAmount(left) : null;
+  const leftProse = leftText?.startsWith("<")
+    ? `under ${leftText.slice(1)}`
+    : leftText;
+  let have = `you have ${leftProse || "none"} left this month.`;
+  if (budget)
+    have = `your budget limit allows ${leftProse || "no"} more this month.`;
+  if (usedUp)
+    have =
+      "your credits are used up. Add credits or upgrade your plan in billing to run it.";
   return (
     <>
-      This run needs {creditWords(cost.credits)};{" "}
-      {budget
-        ? `your budget limit allows ${some ? creditAmount(left) : "no"} more`
-        : `you have ${some ? creditAmount(left) : "none"} left`}{" "}
-      this month.
+      This run needs {creditWords(cost.credits)}; {have}
       <Box component="span" sx={{ display: "block", mt: 0.25 }}>
         {fits > 0 && (
           <Link component="button" type="button" onClick={() => onChoose(fits)}>
@@ -650,7 +661,7 @@ function ScopeCard({
   } else if (allCost?.needsConfirm) {
     everyNote =
       allCost.credits != null
-        ? "You confirm the credits before it starts."
+        ? "You confirm the cost before it starts."
         : "You confirm before it starts.";
   }
   // Every row: "Every one of the N" in the hub (and on a view too small to
@@ -1970,7 +1981,7 @@ export default function AskComposer({
             {title}
             <HubInfo
               name="About Ask"
-              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use Reports.`}
+              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use the Insights tab.`}
             />
           </Stack>
         ) : (

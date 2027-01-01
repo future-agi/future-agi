@@ -16,7 +16,13 @@ import re
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    exact_datetime_bounds_in_sql,
+)
+from tracer.services.clickhouse.query_builders.trace_usage import (
+    deterministic_sum_sql,
+)
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ENVIRONMENT_READ_SQL,
     RELEASE_READ_SQL,
@@ -45,6 +51,7 @@ _SPAN_TIEBREAK_SQL = (
 )
 # A span is non-additive when its usage is a summary of its children.
 _ADDITIVE_SQL = "attrs_string['fi.usage.contribution'] != 'none'"
+_TRACE_COST_SUM_SQL = deterministic_sum_sql(f"if({_ADDITIVE_SQL}, cost, 0.0)")
 
 _HOUR_US = 3_600_000_000
 # Hours read by the first statements of a page ordered by start time; the one
@@ -106,12 +113,134 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # shared fragments
     # ------------------------------------------------------------------
 
+    _WINDOW_BOUNDS = ("start_date", "end_date")
+
     def _window(self) -> None:
         start_date, end_date = self.parse_time_range(self.filters)
         self.params["start_date"] = start_date
         self.params["end_date"] = end_date
 
+    def _exact_window(self, query: str) -> str:
+        """Render the request window at DateTime64(6) precision."""
+        return exact_datetime_bounds_in_sql(query, self.params, self._WINDOW_BOUNDS)
+
+    _TRACE_AGG_NUMERIC_COLUMNS = {
+        "cost": "cost",
+        "avg_cost": "cost",
+        "tokens": "total_tokens",
+        "total_tokens": "total_tokens",
+        "prompt_tokens": "prompt_tokens",
+        "input_tokens": "prompt_tokens",
+        "completion_tokens": "completion_tokens",
+        "output_tokens": "completion_tokens",
+    }
+
+    def _compile_trace_aggregate_leaf(
+        self,
+        *,
+        index: int,
+        item: Any,
+        bind_params: bool = True,
+    ) -> str | None:
+        if not isinstance(item, dict):
+            return None
+        config = item.get("filter_config")
+        if not isinstance(config, dict):
+            return None
+        col_type = str(
+            config.get("col_type") or config.get("colType") or "SYSTEM_METRIC"
+        ).upper()
+        if col_type not in {"", "NORMAL", "SYSTEM_METRIC"}:
+            return None
+        column = item.get("column_id")
+        op = config.get("filter_op") or config.get("filterOp")
+        if not isinstance(op, str):
+            return None
+        value = config.get("filter_value")
+        if "filter_value" not in config and "filterValue" in config:
+            value = config.get("filterValue")
+        name = f"public_trace_agg_{index}"
+        numeric_col = (
+            self._TRACE_AGG_NUMERIC_COLUMNS.get(column)
+            if isinstance(column, str)
+            else None
+        )
+        if numeric_col is not None:
+            if op in self._OP_SQL and value is not None:
+                if bind_params:
+                    self.params[name] = value
+                return f"AND {numeric_col} {self._OP_SQL[op]} %({name})s"
+            if (
+                op in {"between", "not_between"}
+                and isinstance(value, (list, tuple))
+                and len(value) == 2
+            ):
+                if bind_params:
+                    self.params[f"{name}_lo"] = value[0]
+                    self.params[f"{name}_hi"] = value[1]
+                keyword = "BETWEEN" if op == "between" else "NOT BETWEEN"
+                return f"AND {numeric_col} {keyword} %({name}_lo)s AND %({name}_hi)s"
+            if op == "is_null":
+                return "AND 0 = 1"
+            if op == "is_not_null":
+                return "AND 1 = 1"
+            return None
+        if column == "status":
+            if op in {"equals", "not_equals"} and value is not None:
+                if bind_params:
+                    self.params[name] = str(value).lower()
+                sql_op = "=" if op == "equals" else "!="
+                return f"AND lowerUTF8(toString(status)) {sql_op} %({name})s"
+            if op in {"in", "not_in"}:
+                values = (
+                    list(value)
+                    if isinstance(value, (list, tuple))
+                    else ([] if value is None else [value])
+                )
+                if not values:
+                    return "AND 0 = 1" if op == "in" else "AND 1 = 1"
+                if bind_params:
+                    self.params[name] = tuple(str(v).lower() for v in values)
+                negate = "NOT " if op == "not_in" else ""
+                return f"AND lowerUTF8(toString(status)) {negate}IN %({name})s"
+            if op == "is_null":
+                return "AND (status IS NULL OR status = '')"
+            if op == "is_not_null":
+                return "AND (status IS NOT NULL AND status != '')"
+        return None
+
+    def _trace_aggregate_predicates(self) -> tuple[list[dict], list[str]]:
+        """Partition trace-level aggregate leaves from ``self.filters``.
+
+        ``_TRACE_AGGREGATES_FROM_SQL`` aggregates ``cost``, token totals and
+        effective ``status`` across every live span of each trace. Evaluating
+        those system-metric leaves directly on the aggregated trace row keeps
+        filtering consistent with the returned and sorted values.
+        """
+        remaining: list[dict] = []
+        predicates: list[str] = []
+        for index, item in enumerate(self.filters):
+            predicate = self._compile_trace_aggregate_leaf(index=index, item=item)
+            if predicate is None:
+                remaining.append(item)
+            else:
+                predicates.append(predicate)
+        return remaining, predicates
+
+    def _has_trace_aggregate_filters(self) -> bool:
+        return any(
+            self._compile_trace_aggregate_leaf(
+                index=index, item=item, bind_params=False
+            )
+            is not None
+            for index, item in enumerate(self.filters)
+        )
+
     def _filter_sql(self, *, trace_mode: bool) -> str:
+        if trace_mode:
+            compiler_filters, aggregate_predicates = self._trace_aggregate_predicates()
+        else:
+            compiler_filters, aggregate_predicates = self.filters, []
         fb = self._FILTER_BUILDER_CLS(
             table=self.TABLE,
             query_mode=(
@@ -122,7 +251,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             project_id=self.project_id,
             span_date_scope=trace_mode,
         )
-        where, params = fb.translate(self.filters)
+        where, params = fb.translate(compiler_filters)
         self.params.update(params)
         exclusion, exclusion_params = BaseQueryBuilder.bounded_datetime_exclusion_sql(
             self.filters, column="start_time", param_prefix="public_time_exclusion"
@@ -130,6 +259,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         self.params.update(exclusion_params)
         fragments = [
             f"AND {where}" if where else "",
+            *aggregate_predicates,
             f"AND {exclusion}" if exclusion else "",
         ]
         return "\n          ".join(fragment for fragment in fragments if fragment)
@@ -187,12 +317,14 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         return whole if keyset is None and len(slices) == 1 else slices
 
     def _slice_traces_source_sql(self, consumer_sql: str) -> str:
-        """Every span in the window of the traces with a root in the slice.
+        """Every span from window start onward for traces with a root in the slice.
 
         A trace is listed at its earliest live root in the window, so a root
-        in the slice only makes its trace a candidate: the trace's spans in
-        the rest of the window decide. The candidates are read from raw rows,
-        so a root's older versions can add a trace but never leave one out.
+        in the slice only makes its trace a candidate: every live span of that
+        trace from the window start onward (including child spans starting
+        after ``end_date``) decides its root, usage totals, model/provider,
+        and error status. The candidates are read from raw rows, so a root's
+        older versions can add a trace but never leave one out.
         """
 
         return str(
@@ -200,13 +332,40 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
                 "latest_slice_traces",
                 scope_sql=f"""{self.project_filter_sql()}
               AND toStartOfHour(start_time) >= toStartOfHour(toDateTime64(%(start_date)s, 6, 'UTC'))
-              AND toStartOfHour(start_time) <= toStartOfHour(toDateTime64(%(end_date)s, 6, 'UTC'))
               AND trace_id IN (
                   SELECT DISTINCT trace_id FROM {self.TABLE}
                   WHERE {self.project_filter_sql()}
                     AND parent_span_id = ''
                     AND toStartOfHour(start_time) >= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_start_us)s, 'UTC'))
                     AND toStartOfHour(start_time) <= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_end_us)s - 1, 'UTC'))
+              )""",
+                consumer_sql=consumer_sql,
+            )
+        )
+
+    def _window_traces_source_sql(self, consumer_sql: str) -> str:
+        """Every span from window start onward for traces with a root in the window.
+
+        Dropping the outer upper time bound preserves child spans starting
+        after ``end_date`` so list rows match ``build_public_trace``, while
+        restricting ``trace_id`` to raw roots in ``[start_date, end_date]``
+        keeps the scan bounded to candidate traces of the requested window.
+        """
+
+        return str(
+            self._latest_state_source_sql(
+                "latest_window_traces",
+                scope_sql=f"""{self.project_filter_sql()}
+              AND toStartOfHour(start_time)
+                  >= toStartOfHour(toDateTime64(%(start_date)s, 6, 'UTC'))
+              AND trace_id IN (
+                  SELECT DISTINCT trace_id FROM {self.TABLE}
+                  WHERE {self.project_filter_sql()}
+                    AND parent_span_id = ''
+                    AND toStartOfHour(start_time)
+                        >= toStartOfHour(toDateTime64(%(start_date)s, 6, 'UTC'))
+                    AND toStartOfHour(start_time)
+                        <= toStartOfHour(toDateTime64(%(end_date)s, 6, 'UTC'))
               )""",
                 consumer_sql=consumer_sql,
             )
@@ -232,20 +391,12 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         self.params["public_limit"] = int(limit)
         order_sql = ", ".join(f"{column} {direction}" for column in order_columns)
         if roots_only:
-            # A trace may carry several root spans. Collapse each trace to the
-            # representative ``build_public_trace`` returns (its earliest live
-            # root) BEFORE the window, filter, sort, keyset and LIMIT apply, so
-            # every trace is listed once across all pages, as its detail row.
-            # The trace id is then unique per row and the keyset stays total.
-            from_sql = f"""(
-            SELECT *
-            FROM {{source}}
-            {self.project_where()}
-              AND parent_span_id = ''
-            ORDER BY trace_id ASC, start_time ASC, id ASC
-            LIMIT 1 BY trace_id
-        ) AS public_trace_roots
-        WHERE 1 = 1"""
+            # Collapse every live span of each trace onto its earliest live
+            # root with trace-level additive cost/tokens, effective any-span
+            # ERROR status, and model/provider fallback BEFORE the window,
+            # filter, sort, keyset and LIMIT apply. The trace id is then unique
+            # per row, the keyset stays total, and list/detail stay identical.
+            from_sql = self._trace_aggregates_sql()
         else:
             from_sql = f"""{{source}}
         {self.project_where()}"""
@@ -267,14 +418,16 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         LIMIT %(public_limit)s
         {self._FILTER_READ_SETTINGS}
         """
-        if time_slice is None or (roots_only and not time_slice.narrow):
-            # The rest of a window holds too many traces to name them first.
+        if roots_only:
+            if time_slice is not None and time_slice.narrow:
+                source = self._slice_traces_source_sql(body)
+            else:
+                source = self._window_traces_source_sql(body)
+        elif time_slice is None:
             source = self._normal_span_source_sql(consumer_sql=body)
-        elif roots_only:
-            source = self._slice_traces_source_sql(body)
         else:
             source = self._page_source_sql(body)
-        return body.replace("{source}", source, 1), self.params
+        return self._exact_window(body.replace("{source}", source, 1)), self.params
 
     # ------------------------------------------------------------------
     # runs
@@ -346,8 +499,122 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         return body.replace("{source}", source, 1), params
 
     # ------------------------------------------------------------------
-    # traces (root spans; filters follow the Observe trace-list semantics)
+    # traces (earliest live root + trace-level aggregates across live spans)
     # ------------------------------------------------------------------
+
+    # Unpack the root tuple and aggregate aliases one SELECT level above the
+    # GROUP BY so ClickHouse 25.3's analyzer never sees an alias cycle against
+    # source columns such as ``start_time`` or ``status``.
+    _TRACE_AGGREGATES_FROM_SQL = f"""(
+            SELECT
+                project_id,
+                trace_id,
+                _trace_root.1 AS id,
+                _trace_root.2 AS parent_span_id,
+                _trace_root.3 AS trace_session_id,
+                _trace_root.4 AS name,
+                _trace_root.5 AS observation_type,
+                _trace_root.6 AS service_name,
+                if(_trace_has_error > 0, 'ERROR', toString(_trace_root.7))
+                    AS status,
+                if(
+                    _trace_has_error > 0 AND _trace_root.8 = '',
+                    _trace_first_error_message,
+                    _trace_root.8
+                ) AS status_message,
+                _trace_root.9 AS start_time,
+                _trace_root.10 AS end_time,
+                _trace_root.11 AS latency_ms,
+                multiIf(
+                    _trace_root.12 != '',
+                    _trace_root.12,
+                    _trace_first_llm_model != '',
+                    _trace_first_llm_model,
+                    _trace_first_any_model
+                ) AS model,
+                multiIf(
+                    _trace_root.13 != '',
+                    _trace_root.13,
+                    _trace_first_llm_provider != '',
+                    _trace_first_llm_provider,
+                    _trace_first_any_provider
+                ) AS provider,
+                _trace_prompt_tokens AS prompt_tokens,
+                _trace_completion_tokens AS completion_tokens,
+                _trace_total_tokens AS total_tokens,
+                _trace_cost AS cost,
+                _trace_root.14 AS tags
+            FROM (
+                SELECT
+                    project_id,
+                    trace_id,
+                    argMinIf(
+                        tuple(
+                            id,
+                            parent_span_id,
+                            trace_session_id,
+                            name,
+                            observation_type,
+                            service_name,
+                            status,
+                            status_message,
+                            start_time,
+                            end_time,
+                            latency_ms,
+                            model,
+                            provider,
+                            tags
+                        ),
+                        tuple(start_time, id, observation_type, service_name),
+                        parent_span_id = ''
+                    ) AS _trace_root,
+                    countIf(upperUTF8(toString(status)) = 'ERROR')
+                        AS _trace_has_error,
+                    argMinIf(
+                        status_message,
+                        tuple(start_time, id, observation_type, service_name),
+                        upperUTF8(toString(status)) = 'ERROR'
+                            AND status_message != ''
+                    ) AS _trace_first_error_message,
+                    argMinIf(
+                        model,
+                        tuple(start_time, id, observation_type, service_name),
+                        observation_type = 'llm' AND model != ''
+                    ) AS _trace_first_llm_model,
+                    argMinIf(
+                        model,
+                        tuple(start_time, id, observation_type, service_name),
+                        model != ''
+                    ) AS _trace_first_any_model,
+                    argMinIf(
+                        provider,
+                        tuple(start_time, id, observation_type, service_name),
+                        observation_type = 'llm' AND provider != ''
+                    ) AS _trace_first_llm_provider,
+                    argMinIf(
+                        provider,
+                        tuple(start_time, id, observation_type, service_name),
+                        provider != ''
+                    ) AS _trace_first_any_provider,
+                    sumIf(prompt_tokens, {_ADDITIVE_SQL})
+                        AS _trace_prompt_tokens,
+                    sumIf(completion_tokens, {_ADDITIVE_SQL})
+                        AS _trace_completion_tokens,
+                    sumIf(total_tokens, {_ADDITIVE_SQL})
+                        AS _trace_total_tokens,
+                    {_TRACE_COST_SUM_SQL} AS _trace_cost
+                FROM {{source}}
+                {{project_where}}
+                GROUP BY project_id, trace_id
+                HAVING countIf(parent_span_id = '') > 0
+            ) AS _public_trace_agg
+        ) AS public_trace_roots
+        WHERE 1 = 1"""
+
+    def _trace_aggregates_sql(self) -> str:
+        return self._TRACE_AGGREGATES_FROM_SQL.replace(
+            "{project_where}", self.project_where()
+        )
 
     def build_public_traces_page(
         self,
@@ -367,12 +634,11 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
 
     def build_public_trace(self, trace_id: str) -> tuple[str, dict[str, Any]]:
         params = {"project_id": self.project_id, "public_trace_id": str(trace_id)}
+        from_sql = self._trace_aggregates_sql()
         body = f"""
         SELECT {_SPAN_COLUMNS_SQL},
                toUnixTimestamp64Micro(start_time) AS public_start_us
-        FROM {{source}}
-        WHERE is_deleted = 0 AND parent_span_id = ''
-        ORDER BY start_time ASC, id ASC
+        FROM {from_sql}
         LIMIT 1
         {self._FILTER_READ_SETTINGS}
         """
@@ -452,9 +718,19 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     def _matching_traces_sql(self, filter_sql: str) -> str:
         """Representative roots in the full window that pass the filters."""
 
-        return f"""{self._trace_roots_sql()}
+        source_sql = (
+            self._trace_aggregates_sql()
+            if self._has_trace_aggregate_filters()
+            else self._trace_roots_sql()
+        )
+        return f"""{source_sql}
           {self._NORMAL_TIME_WHERE}
           {filter_sql}"""
+
+    def _matching_traces_source_sql(self, consumer_sql: str) -> str:
+        if self._has_trace_aggregate_filters():
+            return self._window_traces_source_sql(consumer_sql)
+        return str(self._normal_span_source_sql(consumer_sql=consumer_sql))
 
     def _page_source_sql(self, consumer_sql: str) -> str:
         """Latest-state spans of the page's hours only (bucketing source)."""
@@ -492,8 +768,8 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         ORDER BY day DESC
         {self._FILTER_READ_SETTINGS}
         """
-        source = self._normal_span_source_sql(consumer_sql=body)
-        return body.replace("{source}", source, 1), self.params
+        source = self._matching_traces_source_sql(body)
+        return self._exact_window(body.replace("{source}", source, 1)), self.params
 
     def build_public_daily_usage(
         self, *, page_start: datetime, page_end: datetime
@@ -528,10 +804,10 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         query = body.replace(
-            "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
+            "{source}", self._matching_traces_source_sql(matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
-        return query, self.params
+        return self._exact_window(query), self.params
 
     # ------------------------------------------------------------------
     # metrics with group-by
@@ -703,10 +979,10 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         query = body.replace(
-            "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
+            "{source}", self._matching_traces_source_sql(matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
-        return query, self.params
+        return self._exact_window(query), self.params
 
     # ------------------------------------------------------------------
     # threads (sessions aggregated from their spans)
@@ -818,7 +1094,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         source = self._normal_span_source_sql(consumer_sql=body)
-        return body.replace("{source}", source, 1), self.params
+        return self._exact_window(body.replace("{source}", source, 1)), self.params
 
     def build_public_thread(self, session_id: str) -> tuple[str, dict[str, Any]]:
         params = {"project_id": self.project_id, "public_session_id": str(session_id)}

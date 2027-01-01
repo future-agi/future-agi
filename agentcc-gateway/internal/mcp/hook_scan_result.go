@@ -1,7 +1,10 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/protocol"
 )
 
 // Step 18 of the tools/call chain, and the result scans of resources/read and
@@ -22,18 +25,103 @@ func scanResult(s *Server, cc *CallContext) *Denial {
 	return s.Deps().Scanner.ScanResult(cc)
 }
 
-// scanResource is filled by the scanner to scan a resources/read result.
-// Until then it does nothing. Keep observeHook as its first statement.
-func scanResource(_ *Server, cc *CallContext) *Denial {
+// scanResource scans every string in a resources/read result.
+func scanResource(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanResource)
-	return nil
+	if cc.legacy.readResult == nil {
+		return nil
+	}
+	if cc.legacy.resource != nil {
+		cc.Upstream.ServerID = cc.legacy.resource.Server
+	}
+	return scanOutputPayload(s, cc, "resource_result_blocked")
 }
 
-// scanPrompt is filled by the scanner to scan a prompts/get result.
-// Until then it does nothing. Keep observeHook as its first statement.
-func scanPrompt(_ *Server, cc *CallContext) *Denial {
+// scanPrompt scans every string in a prompts/get result.
+func scanPrompt(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanPrompt)
-	return nil
+	if cc.legacy.promptResult == nil {
+		return nil
+	}
+	if cc.legacy.prompt != nil {
+		cc.Upstream.ServerID = cc.legacy.prompt.Server
+	}
+	return scanOutputPayload(s, cc, "prompt_result_blocked")
+}
+
+// scanOutputPayload scans every decoded JSON string in a resource or prompt
+// result. Typed content alone would miss strings in metadata, links, blobs,
+// and unknown fields that the downstream client still receives.
+func scanOutputPayload(s *Server, cc *CallContext, code string) *Denial {
+	strs, err := protocol.Strings(cc.Result)
+	if err != nil {
+		cc.Guardrail.add(GuardVerdict{Checked: []string{CheckValidateOutputs}, Blocked: CheckValidateOutputs})
+		d := rpcDenial(ErrCodeInvalidRequest, code, "guardrail: the result is not JSON")
+		d.telemetryCode = code
+		d.Layer = denialLayerPolicy
+		return d
+	}
+	blocks := make([]ContentPart, len(strs))
+	for i, str := range strs {
+		blocks[i] = ContentPart{Type: "text", Text: str}
+	}
+	return scanOutputBlocks(s, cc, &ToolCallResult{Content: blocks, Raw: cc.Result}, code)
+}
+
+func scanOutputBlocks(s *Server, cc *CallContext, synthetic *ToolCallResult, code string) *Denial {
+	prev := cc.legacy.toolResult
+	cc.legacy.toolResult = synthetic
+	defer func() { cc.legacy.toolResult = prev }()
+	d := s.Deps().Scanner.ScanResult(cc)
+	if d != nil && code != "" {
+		out := *d
+		out.Code = code
+		out.telemetryCode = code
+		out.Data = rewriteDenialDataCode(d.Data, code)
+		if out.Layer == "" {
+			out.Layer = denialLayerPolicy
+		}
+		return &out
+	}
+	return d
+}
+
+// rewriteDenialDataCode ensures pre-encoded denial data does not retain a stale
+// "tool_result_blocked" code when blocking a resource or prompt result.
+func rewriteDenialDataCode(raw json.RawMessage, code string) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err == nil && obj != nil {
+		changed := false
+		for k, v := range obj {
+			if k == "code" {
+				var prev string
+				if json.Unmarshal(v, &prev) == nil && prev == "tool_result_blocked" {
+					if encoded, err := json.Marshal(code); err == nil {
+						obj[k] = encoded
+						changed = true
+					}
+				}
+			} else if bytes.Contains(v, []byte(`"tool_result_blocked"`)) {
+				if sub := rewriteDenialDataCode(v, code); len(sub) > 0 {
+					obj[k] = sub
+					changed = true
+				}
+			}
+		}
+		if changed {
+			if updated, err := json.Marshal(obj); err == nil {
+				return updated
+			}
+		}
+		return raw
+	}
+	if bytes.Contains(raw, []byte("tool_result_blocked")) {
+		return nil
+	}
+	return raw
 }
 
 // identityShaper is Deps.ResultShaper's default: results pass unchanged and

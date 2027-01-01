@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: instaport
+version: 1.0.0
+name: Instaport
+description: Your portfolio plus SEC filings, Congress trades, 13F holdings, insider buys, earnings and options.
+vendor:
+  name: Instaport
+  domains:
+  - instaport.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://instaport.ai/faq
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://instaport.ai/faq
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

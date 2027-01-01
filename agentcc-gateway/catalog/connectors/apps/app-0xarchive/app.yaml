@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: app-0xarchive
+version: 1.0.0
+name: 0xArchive Market Data
+description: 'Hyperliquid and Lighter market data: order books, trades, candles, funding, OI, and webhooks'
+vendor:
+  name: 0xArchive Market Data
+  domains:
+  - 0xarchive.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://docs.0xarchive.io/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.0xarchive.io/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

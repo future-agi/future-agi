@@ -17,12 +17,14 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const {
+  countDatasetRows,
   datasetFile,
   datasetRecords,
   defaultMessageRoles,
   fetchDatasetRows,
   formatBlocker,
   generatedColumnsOf,
+  sanitizeExportFilter,
   userColumnsOf,
 } = await import("../datasetExport");
 
@@ -139,8 +141,8 @@ describe("W3-6 B2 · dataset export model", () => {
     expect(generatedColumnsOf(COLUMNS).map((c) => c.id)).toEqual(["c6", "c7"]);
   });
 
-  it("JSON records group fields by role; CSV columns are flat with eval reasons", () => {
-    const { records, flat, flatRows } = datasetRecords({
+  it("JSON records group fields by role; Parquet and CSV columns are flat with eval reasons", () => {
+    const { records, flat, csvColumns, flatRows } = datasetRecords({
       columns: COLUMNS,
       rows: ROWS,
       splitNames: { S1: "smoke" },
@@ -183,8 +185,13 @@ describe("W3-6 B2 · dataset export model", () => {
       "customer_tier",
       "Draft reply (gpt-4o-mini)",
       "Correctness",
-      "Correctness reason",
+      "Correctness-reason",
       "row_metadata.ticket_id",
+    ]);
+    expect(csvColumns.map((c) => c.label)).toEqual([
+      ...COLUMNS.map((c) => c.name),
+      "row_metadata.ticket_id",
+      "splits",
     ]);
     expect(flatRows[1]["r:c7"]).toBe("Fine.");
     const off = datasetRecords({
@@ -194,6 +201,65 @@ describe("W3-6 B2 · dataset export model", () => {
     });
     expect(off.records[0].generated).toBeUndefined();
     expect(off.flat.map((c) => c.label)).not.toContain("Correctness");
+    expect(off.csvColumns.map((c) => c.label)).toEqual([
+      ...COLUMNS.slice(0, 5).map((c) => c.name),
+      "splits",
+    ]);
+  });
+
+  it("the CSV of a dataset without splits is the file the server download wrote", () => {
+    // `column_config` comes in the stored order (Dataset.column_order): a
+    // generated column can be first and a reason column far from its eval.
+    const text = (id, name) => ({
+      id,
+      name,
+      data_type: "text",
+      origin_type: "OTHERS",
+      role: null,
+    });
+    const columns = [
+      { ...text("p", "Reply"), origin_type: "run_prompt" },
+      text("a", "delta"),
+      {
+        ...text("e", "Tone"),
+        origin_type: "evaluation",
+        source_id: "m1",
+      },
+      text("b", "phone"),
+      {
+        ...text("er", "Tone-reason"),
+        origin_type: "evaluation_reason",
+        source_id: "m1",
+      },
+      // A reason column whose evaluation is not in the dataset.
+      {
+        ...text("or", "Old-reason"),
+        origin_type: "evaluation_reason",
+        source_id: "m9",
+      },
+    ];
+    const rows = [
+      {
+        row_id: "r1",
+        order: 0,
+        p: cell("- first point"),
+        a: cell("-0.5"),
+        e: cell("Failed", { value_infos: { reason: { text: "rude" } } }),
+        b: cell("+4915123456"),
+        er: cell("rude"),
+        or: cell("kept"),
+        row_meta: { split_ids: [], metadata: { ticket_id: "T-1" } },
+      },
+    ];
+    const built = datasetRecords({ columns, rows });
+    const file = datasetFile({ format: "csv", ...built, nameParts: ["x"] });
+    expect(file.data).toBe(
+      [
+        "Reply,delta,Tone,phone,Tone-reason,Old-reason",
+        "- first point,-0.5,Failed,+4915123456,rude,kept",
+        "",
+      ].join("\r\n"),
+    );
   });
 
   it("finds the message columns from the roles, and says what a format needs", () => {
@@ -210,6 +276,24 @@ describe("W3-6 B2 · dataset export model", () => {
       "Needs an Input column",
     );
     expect(formatBlocker("csv", {})).toBeNull();
+  });
+
+  it("writes every CSV value as it is; the guard for spreadsheets is a choice", () => {
+    const flat = [
+      { key: "a", label: "Answer" },
+      { key: "s", label: "Score" },
+    ];
+    const flatRows = [
+      { a: "- Paris (France)", s: "-5" },
+      { a: "=1+1", s: "" },
+    ];
+    const csv = (opts) =>
+      datasetFile({ format: "csv", flat, flatRows, nameParts: ["x"], ...opts })
+        .data;
+    expect(csv()).toBe("Answer,Score\r\n- Paris (France),-5\r\n=1+1,\r\n");
+    expect(csv({ safeForSpreadsheets: true })).toBe(
+      "Answer,Score\r\n'- Paris (France),-5\r\n'=1+1,\r\n",
+    );
   });
 
   it("writes fine-tune lines from the cells (rows without an expected value left out)", () => {
@@ -275,6 +359,84 @@ describe("W3-6 B2 · dataset export model", () => {
     ]);
   });
 
+  it("a row selection returns only its rows, archived ones too", async () => {
+    // get-dataset-table's answer (model_hub/services/dataset_grid_rows.py): it
+    // applies row ids, and shows archived rows only when a filter names them.
+    const total = 1200;
+    const all = Array.from({ length: total }, (_, order) => ({
+      row_id: `r${order}`,
+      order,
+    }));
+    const archived = "r700";
+    mocks.get.mockImplementation(async (_url, { params }) => {
+      const sent = JSON.parse(params.filters);
+      const valueOf = (key) =>
+        sent.find((f) => f.column_id === key)?.filter_config.filter_value;
+      const ids = valueOf("system:row_ids");
+      const rows = ids
+        ? all.filter((r) => ids.includes(r.row_id))
+        : all.filter(
+            (r) =>
+              r.row_id !== archived ||
+              valueOf("system:status")?.includes("archived"),
+          );
+      const page = params.current_page_index;
+      const size = params.page_size;
+      const more = (page + 1) * size < rows.length;
+      return {
+        data: {
+          result: {
+            metadata: {
+              dataset_name: "GS",
+              total_rows: rows.length,
+              total_pages: Math.ceil(rows.length / size),
+              page_size: size,
+              current_page_index: page,
+              has_more: more,
+              next_page_index: more ? page + 1 : null,
+            },
+            column_config: COLUMNS,
+            table: rows.slice(page * size, (page + 1) * size),
+          },
+        },
+      };
+    });
+    const { datasetSelectionFilter } = await import(
+      "src/sections/common/Selection/exportSelection"
+    );
+    const { filters } = datasetSelectionFilter(["r3", archived]);
+    const got = await fetchDatasetRows({ datasetId: "DS", filters });
+    expect(got.rows.map((r) => r.row_id)).toEqual(["r3", archived]);
+    expect(got.total).toBe(2);
+    expect(mocks.get).toHaveBeenCalledOnce();
+    // The strict filter contract has no `label`.
+    expect(JSON.parse(mocks.get.mock.calls[0][1].params.filters)).toEqual([
+      {
+        column_id: "system:row_ids",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r3", archived],
+        },
+      },
+    ]);
+
+    // Too many ids for a URL: the pages are read and only the picked rows kept.
+    const many = [...all.slice(0, 160).map((r) => r.row_id), archived];
+    mocks.get.mockClear();
+    const big = await fetchDatasetRows({
+      datasetId: "DS",
+      filters: datasetSelectionFilter(many).filters,
+    });
+    expect(big.rows.map((r) => r.row_id)).toEqual(many);
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    mocks.get.mockClear();
+    await expect(
+      countDatasetRows({ datasetId: "DS", isLatest: true, filters }),
+    ).resolves.toBe(2);
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
   it("an older version reads N3 and takes the column roles from the dataset", async () => {
     mocks.get.mockImplementation(async (url, { params }) => {
       if (params.column_config_only)
@@ -303,6 +465,93 @@ describe("W3-6 B2 · dataset export model", () => {
       "expected",
       "expected",
       "metadata",
+    ]);
+  });
+
+  it("strips non-API UI metadata keys like label from export filter_config", async () => {
+    expect(
+      sanitizeExportFilter({
+        column_id: "system:row_ids",
+        id: "ui-only-id",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r1", "r2"],
+          label: "2 selected rows",
+          ui_hint: "strip-me",
+        },
+      }),
+    ).toEqual({
+      column_id: "system:row_ids",
+      filter_config: {
+        filter_type: "categorical",
+        filter_op: "in",
+        filter_value: ["r1", "r2"],
+      },
+    });
+
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          metadata: { total_rows: 1, dataset_name: "GS", has_more: false },
+          column_config: COLUMNS,
+          table: [ROWS[0]],
+        },
+      },
+    });
+
+    const dirtyFilters = [
+      {
+        column_id: "system:row_ids",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "in",
+          filter_value: ["r1"],
+          label: "1 selected row",
+        },
+      },
+      {
+        column_id: "system:source_project",
+        filter_config: {
+          filter_type: "categorical",
+          filter_op: "equals",
+          filter_value: "p1",
+          label: "support-prod",
+        },
+      },
+    ];
+    const cleanProject = {
+      column_id: "system:source_project",
+      filter_config: {
+        filter_type: "categorical",
+        filter_op: "equals",
+        filter_value: "p1",
+      },
+    };
+
+    await fetchDatasetRows({ datasetId: "DS", filters: dirtyFilters });
+    // A row selection is counted without a read, so count the other filter.
+    await countDatasetRows({
+      datasetId: "DS",
+      isLatest: true,
+      filters: dirtyFilters.slice(1),
+    });
+
+    expect(
+      mocks.get.mock.calls.map(([, { params }]) => JSON.parse(params.filters)),
+    ).toEqual([
+      [
+        cleanProject,
+        {
+          column_id: "system:row_ids",
+          filter_config: {
+            filter_type: "categorical",
+            filter_op: "in",
+            filter_value: ["r1"],
+          },
+        },
+      ],
+      [cleanProject],
     ]);
   });
 });

@@ -48,8 +48,15 @@ export function normalizeTag(tag) {
   return { name: String(tag ?? ""), color: TAG_COLORS[0] };
 }
 
-/** Normalize an array of tags. */
+/** Normalize an array of tags, including legacy JSON-text list responses. */
 export function normalizeTags(tags) {
+  if (typeof tags === "string") {
+    try {
+      tags = JSON.parse(tags);
+    } catch {
+      return [];
+    }
+  }
   if (!Array.isArray(tags)) return [];
   return tags.map(normalizeTag);
 }

@@ -40,6 +40,7 @@ import {
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import ConfigNotAppliedBanner from "../components/ConfigNotAppliedBanner";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -63,7 +64,7 @@ import { useRequestCount } from "../onboarding/useRequestCount";
 import { CopyButton, GatewayHealthChip, SettingsPanel } from "../settings/ui";
 import { isPermissionError } from "../settings/useSettingsWriteAccess";
 import CostTotal from "../components/CostTotal";
-import { overviewCost, val } from "../utils/analyticsHelpers";
+import { countFromRate, overviewCost, val } from "../utils/analyticsHelpers";
 import {
   BASE_URL_UNAVAILABLE,
   PLACEHOLDER_REQUEST_NOTE,
@@ -121,7 +122,11 @@ function providerList(data) {
   return [];
 }
 
-const num = (value) => (value == null || value === "" ? null : Number(value));
+const num = (value) => {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+};
 
 // The Providers page's rows (providers/provider-rows.js), so both pages agree:
 // the gateway config lists the providers (else the org config, else the
@@ -226,7 +231,9 @@ function Kpis({ overview }) {
   const latency = num(val(overview?.avg_latency_ms));
   const errorRate = num(val(overview?.error_rate));
   const cacheHitRate = num(val(overview?.cache_hit_rate));
-  const cacheHits = num(val(overview?.cache_hits));
+  // The overview read gives the hit rate, not the count.
+  const cacheHits =
+    num(val(overview?.cache_hits)) ?? countFromRate(requests, cacheHitRate);
   const errorHint = errorRateHint(requests, errorRate);
   const open = (key) => () => navigate(KPI_ANALYTICS[key]);
   return (
@@ -500,11 +507,12 @@ export default function GatewayOverviewPage() {
     return model ? quickstartSnippets(quickstartUrl, model) : [];
   }, [quickstartUrl, model, recipe]);
   const tryModelHref = model ? modelPath(model, "try") : null;
-  // Try a model opens the model's Try it tab, so it is offered only where the
-  // gateway says it serves Try it. Elsewhere it is disabled beside what works
-  // instead, the model menus' sentence: a gateway API key on Future AGI
-  // credits when they are on, else the organization's own provider key.
-  const tryItAvailable = gateway?.delegatedPlaygroundAvailable === true;
+  // Try a model opens the model's Try it tab, so it follows that tab's rule
+  // (testsUnavailable): the gateway read may not say, and only false turns it
+  // off. It is then disabled beside what works instead, the model menus'
+  // sentence: a gateway API key on Future AGI credits when they are on, else
+  // the organization's own provider key.
+  const tryItAvailable = gateway?.delegatedPlaygroundAvailable !== false;
   const tryItUnavailableReason = noUsableModelSentence(
     creditsOnFromStatus(currentData(managedStatus))
       ? CREDITS_ROUTE.API_KEY
@@ -596,6 +604,8 @@ export default function GatewayOverviewPage() {
   return frame(
     <>
       <GatewayQuickAccess />
+
+      <ConfigNotAppliedBanner delivery={gateway.configDelivery} />
 
       <RequestLoggingOffBanner
         logging={gatewayConfig?.logging}
@@ -756,7 +766,9 @@ export default function GatewayOverviewPage() {
                       ? "Runs on Future AGI credits; each request uses your credit balance."
                       : choice.health === "healthy"
                         ? "Provider measured healthy over recent requests; this is not a model compatibility test."
-                        : `${choice.healthLabel}; health is unmeasured.`}{" "}
+                        : choice.health === "degraded"
+                          ? "Some recent requests to this provider failed."
+                          : `${choice.healthLabel}; health is unmeasured.`}{" "}
                     {choice.compatibility === "unverified"
                       ? "Chat-shaped example; compatibility is unverified. Check the model's API requirements before running."
                       : "Chat support is reported by the model metadata; this example has not been tested."}

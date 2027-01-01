@@ -62,12 +62,11 @@ export default function useAskCheck({
   onLaunched,
   onMaybeLaunched,
 }) {
-  const [check, setCheck] = useState(null);
-  const [checking, setChecking] = useState(false);
-  // The failed check: what to say, and whether sending it again may pass.
-  const [failure, setFailure] = useState(null);
+  // The last check's answer, kept with the request it answers: `check`, or
+  // `failure`. It counts only while that request stands.
+  const [answer, setAnswer] = useState(null);
   // A launch failure stays on screen above the new check it caused.
-  const [notice, setNotice] = useState(null);
+  const [launchNotice, setNotice] = useState(null);
   const [rechecks, setRechecks] = useState(0);
   const [launching, setLaunching] = useState(false);
   // A launch on this run got no answer, here, in a composer closed since, or
@@ -77,44 +76,40 @@ export default function useAskCheck({
   );
   // Settled (answered, or its ask listed), the run's keys may be gone: a press
   // would no longer send the same one again, so the notice can't say it does.
-  useEffect(() => {
-    if (!unanswered)
-      setNotice((shown) => (shown === MAY_HAVE_STARTED ? null : shown));
-  }, [unanswered]);
-  // Only the latest check may land; a launch is never sent twice at once.
-  const requestRef = useRef(0);
+  const notice =
+    launchNotice === MAY_HAVE_STARTED && !unanswered ? null : launchNotice;
+  // A launch is never sent twice at once.
   const launchingRef = useRef(false);
   const bodyKey = useMemo(() => JSON.stringify(body), [body]);
 
+  // A new object for each check to send, asking again for the same body included.
+  const request = useMemo(
+    () => (canCheck ? { executionId, body, rechecks } : null),
+    [body, canCheck, executionId, rechecks],
+  );
+  const answered = !!request && answer?.request === request;
+  const check = answered ? answer.check ?? null : null;
+  const failure = answered ? answer.failure ?? null : null;
+
   useEffect(() => {
-    requestRef.current += 1;
-    const request = requestRef.current;
-    setCheck(null);
-    setFailure(null);
-    if (!canCheck) {
-      setChecking(false);
-      return undefined;
-    }
-    setChecking(true);
+    if (!request) return undefined;
+    let latest = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await checkAsk(executionId, body);
-        if (request === requestRef.current) setCheck(result);
+        const result = await checkAsk(request.executionId, request.body);
+        if (latest) setAnswer({ request, check: result });
       } catch (failed) {
-        if (request === requestRef.current)
-          setFailure({
-            text: failureTextOf(failed, checkFailed),
-            retryable: isRetryable(failed),
-          });
-      } finally {
-        if (request === requestRef.current) setChecking(false);
+        if (latest) setAnswer({ request, failure: failed });
       }
     }, CHECK_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [body, canCheck, checkFailed, executionId, rechecks]);
+    return () => {
+      latest = false;
+      clearTimeout(timer);
+    };
+  }, [request]);
 
   const launch = async () => {
-    // A check is cleared whenever the request changes, so it is this body's.
+    // A check counts only for the request it answered, so it is this body's.
     if (launchingRef.current || !check) return;
     launchingRef.current = true;
     setLaunching(true);
@@ -148,16 +143,16 @@ export default function useAskCheck({
 
   return {
     check,
-    checking,
-    error: failure?.text ?? null,
-    retryable: !!failure?.retryable,
+    checking: !!request && !answered,
+    error: failure ? failureTextOf(failure, checkFailed) : null,
+    retryable: !!failure && isRetryable(failure),
     recheck: () => setRechecks((n) => n + 1),
     notice,
     clearNotice: () => setNotice(null),
     unanswered,
     launching,
     launch,
-    // A check is cleared whenever a new one starts, so none shows while checking.
+    // A new check hides the last one, so none shows while checking.
     canLaunch: !!check && !check.refusal && check.answers > 0 && !launching,
   };
 }

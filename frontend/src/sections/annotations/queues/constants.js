@@ -51,6 +51,30 @@ export const queueViewerMembership = (queue) => {
 export const canViewerAddItemsToQueue = (queue) =>
   hasQueueRole(queueViewerMembership(queue), QUEUE_ROLES.MANAGER);
 
+// The items of such a queue are pairs of sources, and its annotators vote on
+// them. It has no labels and takes no single items.
+export const isPairwiseQueue = (queue) => queue?.mode === "pairwise";
+
+// The server gives each new item to one annotator by these strategies
+// (auto_assign_items in model_hub/utils/annotation_queue_helpers.py).
+export const AUTOMATIC_ASSIGNMENT_STRATEGIES = [
+  { value: "round_robin", label: "Round Robin" },
+  { value: "load_balanced", label: "Load Balanced" },
+];
+
+/**
+ * Why an automatic strategy cannot go with this many annotations per item: a
+ * second annotator is never assigned, so no item would finish. A queue already
+ * saved that way (through the API) can still save its other settings.
+ */
+export const automaticAssignmentError = (strategy, required, savedQueue) =>
+  strategy === "manual" ||
+  required <= 1 ||
+  (savedQueue?.assignment_strategy === strategy &&
+    savedQueue?.annotations_required === required)
+    ? null
+    : "Round Robin and Load Balanced give each item to one annotator. Set this to 1, or choose the Manual strategy.";
+
 // Allowed queue status transitions, mirroring the backend state machine
 // (VALID_STATUS_TRANSITIONS in model_hub/models/annotation_queues.py). The
 // update-status endpoint rejects anything not listed here, so the UI must only

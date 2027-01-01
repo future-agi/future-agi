@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: airalo
+version: 1.0.0
+name: Airalo MCP Server and API by Cotlet
+description: 'Airalo travel eSIM marketplace MCP server: list my eSIMs, check data usage, buy eSIM, top up eSIM.'
+vendor:
+  name: Airalo MCP Server and API by Cotlet
+  domains:
+  - cotlet.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://cotlet.dev/integrations/airalo-api-mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cotlet.dev/integrations/airalo-api-mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

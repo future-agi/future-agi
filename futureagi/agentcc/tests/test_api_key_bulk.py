@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey
 from agentcc.serializers.contracts import (
     APIKeyBulkItemSerializer,
@@ -90,6 +91,29 @@ class TestAPIKeyBulkExpiresAt:
         assert "gw-expired" not in ids  # filtered at the query level
         assert "gw-live" in ids
 
+    def test_active_keys_of_a_deleted_workspace_are_still_shipped(
+        self, admin_client, organization, user
+    ):
+        # The gateway drops every key this list leaves out, so a key that
+        # applications still use stays on it after its workspace was deleted.
+        closed = Workspace.no_workspace_objects.create(
+            name="Deleted workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        _make_key(organization, closed, "gw-in-use", "1" * 64, None)
+        revoked = _make_key(organization, closed, "gw-revoked", "2" * 64, None)
+        revoked.status = AgentccAPIKey.REVOKED
+        revoked.save(update_fields=["status"])
+
+        body = admin_client.get("/agentcc/api-keys/bulk/").json()
+
+        ids = {item["id"] for item in body["result"]}
+        assert "gw-in-use" in ids
+        assert "gw-revoked" not in ids
+
 
 class TestAPIKeyBulkPayload:
     def test_restored_keys_keep_their_id_prefix_and_org(
@@ -145,6 +169,7 @@ class TestAPIKeyBulkPayload:
 
     def test_bulk_key_row_projects_all_gateway_payload_fields(self):
         org_id = uuid.uuid4()
+        workspace_id = uuid.uuid4()
         user_id = uuid.uuid4()
         row = BulkKeyRow(
             id=uuid.uuid4(),
@@ -160,6 +185,7 @@ class TestAPIKeyBulkPayload:
             created_at=None,
             expires_at=None,
             organization_id=org_id,
+            workspace_id=workspace_id,
             user_id=user_id,
             previous_key_hash="b" * 64,
             previous_key_expires_at=timezone.now() + timedelta(hours=1),
@@ -171,6 +197,7 @@ class TestAPIKeyBulkPayload:
         assert set(payload) == set(APIKeyBulkItemSerializer().fields) - {"key_type"}
         assert "key_type" not in payload
         assert payload["metadata"]["org_id"] == str(org_id)
+        assert payload["metadata"]["workspace_id"] == str(workspace_id)
         assert payload["metadata"]["user_id"] == str(user_id)
         assert payload["metadata_enforcement"] == "reject"
 

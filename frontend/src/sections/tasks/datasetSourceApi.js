@@ -11,7 +11,7 @@ export const evalTaskDatasetProgressUrl = (taskId) =>
   `/tracer/eval-task/${encodeURIComponent(taskId)}/dataset-progress/`;
 
 export const evalTaskRunDatasetUrl = (taskId) =>
-  `/tracer/eval-task/${encodeURIComponent(taskId)}/run-dataset/`;
+  `/tracer/eval-task/${encodeURIComponent(taskId)}/dataset-run/`;
 
 /**
  * Build a 1-click URL that opens TaskCreatePage pre-filled for a dataset.
@@ -72,6 +72,21 @@ export function parseDatasetSourceParams(searchParams) {
     rowIds: rowIds && rowIds.length > 0 ? rowIds : null,
   };
 }
+
+/**
+ * Keys a dataset-source task stores in `filters_applied` next to the trace
+ * filters (backend DATASET_FILTER_KEYS). They describe the source, never a
+ * trace filter, so they must not become filter chips.
+ */
+export const DATASET_SOURCE_FILTER_KEYS = Object.freeze([
+  "source_type",
+  "dataset_id",
+  "dataset_name",
+  "dataset_version_id",
+  "row_ids",
+  "column_mapping",
+  "dataset_progress",
+]);
 
 /**
  * Extract normalized dataset-source metadata from an EvalTask detail object,
@@ -151,5 +166,97 @@ export function normalizeDatasetProgress(raw) {
     percentComplete,
     status: raw.status || "pending",
     datasetName: raw.dataset_name || "",
+  };
+}
+
+const toNonNegativeCount = (value) => Math.max(0, Number(value ?? 0) || 0);
+
+/**
+ * Derive honest user-facing toast/alert feedback from a
+ * `POST /tracer/eval-task/{id}/dataset-run/` response so zero-row runs never
+ * claim a green completion.
+ */
+export function describeDatasetRunOutcome(raw, { forceRescore = false } = {}) {
+  if (!raw || typeof raw !== "object") {
+    return {
+      variant: "warning",
+      message:
+        "No rows were scored. Dataset scoring did not return progress for this eval task.",
+    };
+  }
+
+  const normalized = normalizeDatasetProgress(raw);
+  const newlyScoredRows = toNonNegativeCount(raw.newly_scored_rows);
+  const newlyFailedRows = toNonNegativeCount(raw.newly_failed_rows);
+  const skippedExistingRows = toNonNegativeCount(raw.skipped_existing_rows);
+  const dispatchedRows = toNonNegativeCount(raw.dispatched_rows);
+  const alreadyScoredRows =
+    raw.already_scored_rows != null
+      ? toNonNegativeCount(raw.already_scored_rows)
+      : Math.max(normalized.scoredRows, skippedExistingRows);
+
+  if (newlyScoredRows > 0) {
+    if (newlyFailedRows > 0) {
+      return {
+        variant: "warning",
+        message: forceRescore
+          ? `Dataset re-scoring completed with errors (${newlyScoredRows} scored, ${newlyFailedRows} failed).`
+          : `Dataset scoring completed with errors (${newlyScoredRows} scored, ${newlyFailedRows} failed).`,
+      };
+    }
+    return {
+      variant: "success",
+      message: forceRescore
+        ? "Dataset re-scoring completed"
+        : "Dataset scoring run completed",
+    };
+  }
+
+  if (newlyFailedRows > 0) {
+    const rowLabel = newlyFailedRows === 1 ? "row" : "rows";
+    return {
+      variant: "error",
+      message: forceRescore
+        ? `Dataset re-scoring failed for ${newlyFailedRows} ${rowLabel} (0 scored).`
+        : `Dataset scoring failed for ${newlyFailedRows} ${rowLabel} (0 scored).`,
+    };
+  }
+
+  if (dispatchedRows > 0) {
+    return {
+      variant: "success",
+      message: forceRescore
+        ? "Dataset re-scoring started"
+        : "Dataset scoring run started",
+    };
+  }
+
+  if (normalized.totalRows === 0) {
+    return {
+      variant: "warning",
+      message: "No rows were scored because this dataset has no rows.",
+    };
+  }
+
+  if (!forceRescore && alreadyScoredRows >= normalized.totalRows) {
+    return {
+      variant: "info",
+      message: "All rows are already scored; no new rows needed scoring.",
+    };
+  }
+
+  if (forceRescore) {
+    const rowLabel = normalized.totalRows === 1 ? "row" : "rows";
+    return {
+      variant: "warning",
+      message: `No rows were re-scored (0 of ${normalized.totalRows} ${rowLabel} processed). Dataset scoring is not yet enabled for this eval task.`,
+    };
+  }
+
+  const unscoredRows = Math.max(0, normalized.totalRows - alreadyScoredRows);
+  const rowLabel = unscoredRows === 1 ? "row" : "rows";
+  return {
+    variant: "warning",
+    message: `No rows were scored (0 of ${unscoredRows} unscored ${rowLabel} processed). Dataset scoring is not yet enabled for this eval task.`,
   };
 }

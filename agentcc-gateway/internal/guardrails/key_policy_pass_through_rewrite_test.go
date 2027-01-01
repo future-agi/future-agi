@@ -63,7 +63,7 @@ func kpWireContext(text string, wire *kpWire) *models.RequestContext {
 	rc.Metadata["org_id"] = "org"
 	rc.Metadata["auth_key_id"] = "key-a"
 	content := json.RawMessage(`"` + text + `"`)
-	rc.SelectedGuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: content}}}
+	rc.SetSelectedGuardrailRequest(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: content}}})
 	wire.chat = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: content}}}
 	wire.sent = string(content)
 	rc.PassThrough = wire
@@ -93,7 +93,7 @@ func TestKeyPolicyRewriteReachesPassThroughBody(t *testing.T) {
 			}
 			// The policy's projection is never rewritten: it may hold text
 			// the body's chat view does not.
-			if got := string(rc.SelectedGuardrailRequest.Messages[0].Content); got != `"my secret"` {
+			if got := string(rc.SelectedGuardrailRequest().Messages[0].Content); got != `"my secret"` {
 				t.Fatalf("projection rewritten: %s", got)
 			}
 			if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].Outcome != outcome || strings.Contains(rc.GuardrailResults[0].Message, "forwarded unchanged") {
@@ -156,5 +156,73 @@ func TestKeyPolicyPassThroughCleanRequestUnchanged(t *testing.T) {
 	defer rc.Release()
 	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue || wire.sent != `"hello"` || len(rc.GuardrailResults) != 0 {
 		t.Fatalf("result %+v sent %s results %+v", res, wire.sent, rc.GuardrailResults)
+	}
+}
+
+// kpDescriptionWire is a kpWire that takes no rewritten description.
+type kpDescriptionWire struct{ kpWire }
+
+func (w *kpDescriptionWire) UnwrittenDescriptions() []int { return []int{0} }
+
+// kpDescriptionRewriter rewrites the first tool's description, and "secret" in
+// every message.
+type kpDescriptionRewriter struct{ kpWireRewriter }
+
+func (kpDescriptionRewriter) RewritesRequest() bool { return false }
+func (g kpDescriptionRewriter) Check(ctx context.Context, input *CheckInput) *CheckResult {
+	g.kpWireRewriter.Check(ctx, input)
+	if len(input.Request.Tools) > 0 {
+		input.Request.Tools[0].Function.Description = "[REDACTED]"
+	}
+	return &CheckResult{Score: 1, Message: "matched"}
+}
+
+// A key policy's rewrite of a description that the body did not take does not
+// read as redacted, unless a message was. The tool is recorded once.
+func TestKeyPolicyRecordsADescriptionTheBodyDidNotTake(t *testing.T) {
+	for text, outcome := range map[string]string{"hi": "logged", "my secret": "redacted"} {
+		p := keyTestPlugin(&tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("redact", "enforce", "log", true)}}, map[string]Guardrail{"pii": kpDescriptionRewriter{}})
+		wire := &kpDescriptionWire{}
+		rc := kpWireContext(text, &wire.kpWire)
+		rc.PassThrough = wire
+		wire.chat.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f", Description: "a secret"}}}
+		if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
+			t.Fatalf("%q: result %+v", text, res)
+		}
+		if len(rc.GuardrailResults) != 2 || rc.GuardrailResults[0].Message != "sent unchanged: tool 1, description" || rc.GuardrailResults[1].Outcome != outcome {
+			t.Errorf("%q: recorded %+v, want the tool once and the check as %s", text, rc.GuardrailResults, outcome)
+		}
+		rc.Release()
+	}
+}
+
+// kpCacheReader keeps the argumentsCache that each of its runs got.
+type kpCacheReader struct {
+	kpWireRewriter
+	caches *[]*argumentsCache
+}
+
+func (g kpCacheReader) Check(ctx context.Context, _ *CheckInput) *CheckResult {
+	*g.caches = append(*g.caches, cacheOf(ctx))
+	return &CheckResult{Pass: true}
+}
+
+// The key's policies share what their checks read in the tool calls' arguments,
+// also when no other check applies to the request.
+func TestKeyPoliciesShareTheArgumentsTheyRead(t *testing.T) {
+	var caches []*argumentsCache
+	p := keyTestPlugin(&tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{
+		keyTestPolicy("one", "enforce", "log", true), keyTestPolicy("two", "enforce", "log", true)}}, map[string]Guardrail{"pii": kpCacheReader{caches: &caches}})
+	rc := kpWireContext("hi", &kpWire{})
+	defer rc.Release()
+	rc.PassThrough = nil
+	rc.SetSelectedGuardrailRequest(nil)
+	rc.Request = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "c", Type: "function", Function: models.FunctionCall{Name: "f", Arguments: `{"a":"b"}`}}}}}}
+	completeKeyTestContext(rc)
+	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
+		t.Fatalf("result %+v", res)
+	}
+	if len(caches) != 2 || caches[0] == nil || caches[0] != caches[1] {
+		t.Errorf("caches %v, want one shared by both policies", caches)
 	}
 }

@@ -186,8 +186,43 @@ describe("pairwise review on a server that stores result reviews", () => {
       mode: "pairwise",
       run_id: "run-b",
       run_b_id: "run-a",
+      blind: true,
       queue_id: "existing",
       label_ids: ["preference"],
     });
+  });
+
+  it("adds to an open queue as open: the server refuses the other choice", async () => {
+    mocks.queues = [
+      {
+        id: "existing",
+        name: "Open pair review",
+        status: "active",
+        item_count: 2,
+        completed_count: 2,
+        labels: [{ id: "binding", label_id: "preference" }],
+        metadata: {
+          kind: "experiment_review",
+          mode: "pairwise",
+          dataset_id: "dataset",
+          run_id: "run-a",
+          run_a: "run-a",
+          run_b: "run-b",
+          blind: false,
+        },
+      },
+    ];
+    const close = mount();
+    const blind = screen.getByRole("checkbox", { name: /Blind review/ });
+    expect(blind).not.toBeChecked();
+    expect(blind).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(mocks.submit.mock.calls[0][1].blind).toBe(false);
+  });
+
+  it("offers no links for people outside the workspace", () => {
+    mount();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/outside/i);
   });
 });

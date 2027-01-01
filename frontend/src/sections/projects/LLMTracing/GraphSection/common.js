@@ -11,7 +11,7 @@ const yAxisUnitGroups = {
     "monthly_tokens_spent",
   ],
   ms: ["latency", "span_response_time", "llm_response_time"],
-  $: ["cost"],
+  $: ["cost", "daily_cost"],
   "%": [
     "llm_api_failure_rates",
     "error_rates_for_function_calling",

@@ -3,7 +3,6 @@
 // evaluation of the monitor said. Pure.
 
 export const ANOMALY_MAX_HISTORY_DAYS = 90;
-export const ANOMALY_MIN_HISTORY_PERIODS = 3;
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -56,9 +55,14 @@ export function anomalyStateNote(alert) {
   const type = alert?.thresholdType ?? alert?.threshold_type;
   if (type !== "anomaly_detection") return "";
   const state = alert?.lastEvaluationState ?? alert?.last_evaluation_state;
+  // The history a check needs is the worker's rule; the note does not repeat it.
   if (state === "insufficient_history")
-    return `Last check: not enough history yet. At least ${ANOMALY_MIN_HISTORY_PERIODS} past evaluation periods with data are needed, so no alert can be sent.`;
+    return "Last check: not enough history yet, so no alert can be sent.";
   if (state === "normal") return "Last check: inside the expected range.";
   if (state === "anomaly") return "Last check: outside the expected range.";
-  return "";
+  // Judged once, and outside: the worker keeps quiet then (it only learns) and
+  // sends if the next check is outside too.
+  if (alert?.lastEvaluationAt ?? alert?.last_evaluation_at)
+    return "First check: outside the expected range. An alert is sent if the next check is outside too.";
+  return "Not judged yet: the first check only learns the usual range.";
 }

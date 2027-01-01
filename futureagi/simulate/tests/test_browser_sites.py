@@ -344,3 +344,42 @@ def test_no_version_needs_no_read(monkeypatch):
     )
     refuse_unpaired_browser_agent(None, [])
     refuse_unpaired_browser_agent("version-1", ["shop.example.com"])
+
+
+def test_refuse_unpaired_browser_agent_accepts_browser_runtime_or_desktop(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.agent_contracts.stored_version_contract",
+        lambda _agent_version_id: BROWSER_CONTRACT,
+    )
+    # Local world / remote browser (browser_enabled=True) or desktop_enabled=True passes
+    refuse_unpaired_browser_agent(
+        "version-1", [], desktop_enabled=False, browser_enabled=True
+    )
+    refuse_unpaired_browser_agent(
+        "version-1", [], desktop_enabled=True, browser_enabled=True
+    )
+    # No browser runtime -> still refused with 422
+    with pytest.raises(HostedHarnessError) as caught:
+        refuse_unpaired_browser_agent(
+            "version-1", [], desktop_enabled=False, browser_enabled=False
+        )
+    assert caught.value.code == "browser_environment_required"
+    assert caught.value.status_code == 422
+
+
+def test_refuse_unpaired_desktop_agent_still_refused_when_only_browser_enabled(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "simulate.services.agent_contracts.stored_version_contract",
+        lambda _agent_version_id: {
+            "modality": "chat",
+            "environment_needs": ["desktop"],
+        },
+    )
+    with pytest.raises(HostedHarnessError) as caught:
+        refuse_unpaired_browser_agent(
+            "version-1", [], desktop_enabled=False, browser_enabled=True
+        )
+    assert caught.value.code == "browser_environment_required"
+    assert caught.value.status_code == 422

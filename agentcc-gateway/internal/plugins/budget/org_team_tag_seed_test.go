@@ -155,6 +155,22 @@ func TestOrgBudgetsKeepEveryLevelsSpendAcrossARestartWithoutRedis(t *testing.T) 
 	}
 }
 
+// The control plane sends no spend by team or tag: without Redis those budgets
+// start from zero after a restart, as INSTALLATION.md and the README say.
+func TestTeamAndTagBudgetsStartAgainAfterARestartWithoutRedis(t *testing.T) {
+	after := restartNode()
+	after.SeedOrgSpend(restartOrgA, OrgSpendSummary{TotalSpend: 9,
+		PerKey: map[string]float64{"svc-a": 9}, PerUser: map[string]float64{"alice": 9}})
+	for _, lv := range []struct {
+		level, key string
+		want       float64
+	}{{"org", "", 9}, {"key", "svc-a", 9}, {"user", "alice", 9}, {"team", "eng", 0}, {"tag", "project:atlas", 0}} {
+		if got := counted(after, restartOrgA, lv.level, lv.key); got != lv.want {
+			t.Errorf("%s %q after the restart = %v, want %v", lv.level, lv.key, got, lv.want)
+		}
+	}
+}
+
 // A level whose period is not the summary's starts from the restart: the
 // summary is for the gateway's default period only.
 func TestATeamBudgetOfAnotherPeriodIsNotSeeded(t *testing.T) {

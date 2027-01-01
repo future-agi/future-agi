@@ -33,6 +33,8 @@ let seq = 0;
 export const NATIVE_LIVE_ACTIONS = Object.freeze({
   grid: ["open"],
   matrix: ["cellLeft", "cellRight", "cellUp", "cellDown", "open"],
+  // results/drawer/ReviewTab.jsx (`S` on the Review tab).
+  drawer: ["skip"],
   // annotate/use-keyboard-shortcuts.js + label-panel.jsx (`N` notes).
   review: ["next", "prev", "submit", "skip", "escape", "help", "notes"],
 });
@@ -40,6 +42,14 @@ export const NATIVE_LIVE_ACTIONS = Object.freeze({
 // Live actions of `register: false` bindings (ColumnsMenu's `C`, global
 // Esc): they add to a surface's live set without becoming its current one.
 const extraLive = new Map();
+
+// With no screen registered, the page has no keys of its own, whatever its
+// address. Only the annotate workspace binds its keys without registering.
+const routeSurface = () => {
+  if (typeof window === "undefined") return null;
+  const { pathname, search } = window.location;
+  return surfaceForRoute(pathname, search) === "review" ? "review" : null;
+};
 
 /**
  * Global keyboard state: the surface stack (last = current), the `?` sheet
@@ -53,7 +63,7 @@ export const useShortcutStore = create((set, get) => ({
    * `unavailable`: optional getter → `{action: reason}` (greyed in the sheet).
    * `live` (R4): optional getter → the action names this registration has a
    * handler for; the sheet lists only live actions of a surface whose every
-   * registration reports them (useRowKeyboardNav does not: all rows show).
+   * registration reports them.
    */
   push: (surface, unavailable, live) => {
     seq += 1;
@@ -79,9 +89,7 @@ export const useShortcutStore = create((set, get) => ({
         surface:
           opts.surface ??
           s.stack[s.stack.length - 1]?.surface ??
-          (typeof window !== "undefined"
-            ? surfaceForRoute(window.location.pathname, window.location.search)
-            : null),
+          routeSurface(),
       },
     })),
   closeSheet: () => set((s) => ({ sheet: { ...s.sheet, open: false } })),

@@ -7,6 +7,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.selectors.skills_hub_v12 import get_resource
 from model_hub.serializers import skills_hub as hub_serializers
 from model_hub.serializers import skills_native_runs as s
@@ -40,7 +41,7 @@ class NativeContextView(SkillsView):
         return response
 
 
-class NativeTargetsView(NativeContextView):
+class NativeTargetsView(RefusesSupportWritesMixin, NativeContextView):
     @contract(s.ApplicationTargets)
     def get(self, request: Request, context_id: UUID) -> Response:
         return self.output(
@@ -75,7 +76,7 @@ class NativeRuntimeConfigurationView(NativeContextView):
         )
 
 
-class NativeTargetView(NativeContextView):
+class NativeTargetView(RefusesSupportWritesMixin, NativeContextView):
     @contract(s.ApplicationTarget, body=s.QualifyTargetInput)
     def put(self, request: Request, context_id: UUID, binding_id: UUID) -> Response:
         return self.output(
@@ -104,7 +105,7 @@ class NativePreviewView(NativeContextView):
         )
 
 
-class NativeRunsView(NativeContextView):
+class NativeRunsView(RefusesSupportWritesMixin, NativeContextView):
     @contract(s.NativeRunList)
     def get(self, request: Request, context_id: UUID) -> Response:
         return self.output(
@@ -149,7 +150,7 @@ class NativeRunView(NativeContextView):
         )
 
 
-class NativeRunShareView(NativeContextView):
+class NativeRunShareView(RefusesSupportWritesMixin, NativeContextView):
     @contract(s.NativeRunSummary, body=s.ShareNativeInput)
     def post(self, request: Request, context_id: UUID, evidence_id: UUID) -> Response:
         native_evidence.share_native_evidence(

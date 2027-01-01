@@ -99,6 +99,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
       flatten,
       parseJson,
       rejectMalformedCsv: !isPrototypeMode(),
+      renameRepeated: !isPrototypeMode(),
     });
     setParsed(p);
     setRoles((cur) =>
@@ -221,7 +222,9 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
     if (!currentName && file?.name) {
       const nameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
       const cleanedName = nameWithoutExtension
-        .replace(/[^a-zA-Z0-9\s-_]/g, "")
+        // A Mac names "ü" as "u" and a separate mark.
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "")
         .replace(/\s+/g, " ")
         .trim();
       if (cleanedName) {
@@ -258,6 +261,8 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
   const rolesShown = rolesOffered();
   const actRoles = effectiveRoles(roles);
   const isUploadBlocked = isPending || Boolean(pendingDatasetId);
+  // The file is being sent, or the server is still importing it.
+  const isImporting = isPending || Boolean(progressText);
   const onSubmit = (data) => {
     if (isUploadBlocked || blockReason) return;
     // L2: only the fields dev's strict upload route declares (uploadBody.js).
@@ -289,7 +294,8 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
       setIsDialogOpen(true);
     } else {
       if (pendingDatasetId && !skipConfirmation) {
-        // Media failed, but the table is saved and must be discoverable.
+        // The import continues on the server, or its media failed: either way
+        // the dataset exists and must be discoverable.
         queryClient.invalidateQueries({ queryKey: ["datasets", "list"] });
         queryClient.invalidateQueries({ queryKey: ["datasets", "query"] });
         queryClient.invalidateQueries({
@@ -306,7 +312,17 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
       setProblem(null);
       setUploadRefusal(null);
       onClose();
+      // To the list with the new dataset, not back to the chooser.
+      if (pendingDatasetId && !skipConfirmation) onDone?.();
     }
+  };
+
+  // Its page shows the rows as they are imported.
+  const openImportingDataset = () => {
+    const id = pendingDatasetId;
+    onCloseClick();
+    // After the dialog's close commits, as in onSuccess above.
+    setTimeout(() => navigate(`/dashboard/develop/${id}?tab=data`), 0);
   };
 
   const handleDialogClose = (confirm) => {
@@ -459,14 +475,12 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
 
         <DialogContent sx={{ padding: 0 }}>
           {progressText && (
-            <Typography
-              typography="s2"
-              color="text.secondary"
-              role="status"
-              sx={{ mt: 2 }}
-            >
-              {progressText}
-            </Typography>
+            <Box sx={{ mt: 2 }}>
+              <Typography typography="s2" color="text.secondary" role="status">
+                {progressText}
+              </Typography>
+              <Button onClick={openImportingDataset}>Open the dataset</Button>
+            </Box>
           )}
           {uploadRefusal && (
             <Box sx={{ mt: 2 }} role="alert" data-testid="upload-refusal">
@@ -644,6 +658,11 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                 {parsed.problem}
               </Typography>
             )}
+            {parsed && !problem && !parsed.problem && parsed.warning && (
+              <Alert severity="warning" data-testid="upload-warning">
+                {parsed.warning}
+              </Alert>
+            )}
             {parsed && !problem && (
               <ImportPreviewPane
                 parsed={parsed}
@@ -686,7 +705,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                 {v1LineText(v1.data)}
               </Typography>
             )}
-            {isPending && (
+            {isImporting && (
               <Typography typography="s2" color="text.secondary">
                 Creating {fmtCount(importCount, "row")}…
               </Typography>
@@ -716,11 +735,11 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
               fontWeight={"fontWeightSemiBold"}
               color="text.secondary"
             > */}
-            Cancel
+            {progressText ? "Close, the import continues" : "Cancel"}
             {/* </Typography> */}
           </Button>
           <CustomTooltip
-            show={Boolean(blockReason) && !isPending}
+            show={Boolean(blockReason) && !isImporting}
             size="small"
             placement="top"
             title={blockReason ?? ""}
@@ -737,7 +756,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                 fullWidth
                 autoFocus
                 color="primary"
-                loading={isPending}
+                loading={isImporting}
                 disabled={isUploadBlocked || Boolean(blockReason)}
               >
                 {parsed ? `Import ${fmtCount(importCount, "row")}` : "Import"}

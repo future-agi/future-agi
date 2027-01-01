@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -193,6 +194,22 @@ class TestRunBilledEval:
         event = usage_emit.call_args.args[0]
         assert event.org_id == "org-id"
         assert event.properties["source"] == "agent_playground"
+        assert event.properties["workspace_id"] == ""
+
+    def test_usage_event_names_given_workspace(self, usage_emit):
+        evaluations.run_billed_eval(
+            _template(),
+            {},
+            None,
+            SimpleNamespace(id="org-id"),
+            SimpleNamespace(id="ws-42"),
+            None,
+            reference_id="node-1",
+            source="agent_playground",
+        )
+
+        assert usage_emit.call_count == 1
+        assert usage_emit.call_args.args[0].properties["workspace_id"] == "ws-42"
 
     def test_run_eval_usage_event_keeps_standalone_source(self, usage_emit):
         evaluations._run_eval(
@@ -208,6 +225,34 @@ class TestRunBilledEval:
         event = usage_emit.call_args.args[0]
         assert event.org_id == "user-org"
         assert event.properties["source"] == "standalone_v2"
+
+    def test_usage_event_of_a_background_evaluation_can_be_counted_once(
+        self, usage_emit, monkeypatch
+    ):
+        monkeypatch.setattr(
+            evaluations, "_claim_standalone_eval_charge", Mock(return_value=True)
+        )
+
+        def event_id(evaluation_id):
+            evaluations._run_eval(
+                _template(),
+                {},
+                None,
+                SimpleNamespace(id="user-id"),
+                None,
+                organization=SimpleNamespace(id="user-org"),
+                evaluation_id=evaluation_id,
+            )
+            return usage_emit.call_args.args[0].event_id
+
+        stored, other = str(uuid.uuid4()), str(uuid.uuid4())
+        first = event_id(stored)
+
+        # The billing consumer reads only a UUID.
+        assert str(uuid.UUID(first)) == first
+        assert event_id(stored) == first
+        assert event_id(other) != first
+        assert event_id(None) != event_id(None)
 
 
 PER_RUN_FEE = 0.0005
@@ -245,7 +290,7 @@ def fee_billing(monkeypatch) -> Mock:
 
 
 def _assert_fee_only(event, *, flagged):
-    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+    assert event.amount == 1  # one run
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
     if flagged:
         assert event.properties["pricing_source"] == "unknown"
@@ -298,7 +343,7 @@ class TestUnknownPriceFlag:
         monkeypatch.setattr(
             evaluations.EvalTemplate,
             "no_workspace_objects",
-            SimpleNamespace(get=lambda **_kwargs: template),
+            SimpleNamespace(get=lambda *_args, **_kwargs: template),
         )
         monkeypatch.setattr(
             evaluations,

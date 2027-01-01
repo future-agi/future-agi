@@ -88,7 +88,8 @@ def bound_pair(observe_project, user, monkeypatch):
             project_ids=[project.pk],
         )
         clear_owned_falcon_redis_state(
-            org_ids=[project.organization_id], trace_ids=trace_ids
+            org_ids=[project.organization_id],
+            project_trace_pairs=[(project.pk, tid) for tid in trace_ids],
         )
 
 

@@ -8,10 +8,12 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 )
 
@@ -95,6 +97,8 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The inspection dispatch and the pipeline check the same key again.
+			r = r.WithContext(auth.WithRequestRevocation(r.Context()))
 			// A service principal is created only by the dedicated listener gate.
 			// Keep the same global and org address checks as ordinary keys.
 			if IsInternalService(r.Context()) {
@@ -134,7 +138,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 			if apiKey == nil && keyStore != nil {
 				if bkID, bkOrg, ok := auth.BatchKeyPrincipal(r.Context()); ok {
 					batchPrincipal = true
-					if k := keyStore.Get(bkID); k != nil && k.IsActive() && keyStore.Identity(k).OrgID == bkOrg {
+					if k := keyStore.SnapshotActiveForOrg(bkID, bkOrg); k != nil {
 						apiKey = k
 					}
 				}
@@ -230,8 +234,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), keyIdentityContextKey{}, identity)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r.WithContext(withKeyIdentity(r.Context(), identity)))
 		})
 	}
 }
@@ -305,6 +308,22 @@ func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID
 
 type keyIdentityContextKey struct{}
 
+// withKeyIdentity returns ctx for a request of the key id: its calls to a provider
+// count for the key's organization.
+func withKeyIdentity(ctx context.Context, id auth.Identity) context.Context {
+	return withProviderCaller(context.WithValue(ctx, keyIdentityContextKey{}, id))
+}
+
+// withProviderCaller names whom ctx's calls to a provider count for. The platform's own
+// keys count together, with the calls that name no one: it can have a key for each run.
+func withProviderCaller(ctx context.Context) context.Context {
+	tenant, _, _ := inFlightTenantOf(ctx)
+	if id, _ := KeyIdentity(ctx); id.Internal && id.OrgID == "" {
+		tenant = ""
+	}
+	return admission.WithCaller(ctx, tenant)
+}
+
 // KeyIdentity is the identity of the API key KeyAuth authenticated for this
 // request, as it was at that moment. ok is false when KeyAuth authenticated
 // no key: auth is off, a license token authorized the request, or the path is
@@ -321,12 +340,12 @@ func KeyIdentity(ctx context.Context) (auth.Identity, bool) {
 // request's context.
 func WithAuthorizationOf(ctx, from context.Context) context.Context {
 	if id, ok := from.Value(keyIdentityContextKey{}).(auth.Identity); ok {
-		ctx = context.WithValue(ctx, keyIdentityContextKey{}, id)
+		ctx = withKeyIdentity(ctx, id)
 	}
 	if IsLicenseAuthorized(from) {
 		ctx = context.WithValue(ctx, licenseAuthContextKey{}, true)
 		if claims, ok := from.Value(licenseClaimsContextKey{}).(*licenseClaims); ok && claims != nil {
-			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
+			ctx = withLicenseClaims(ctx, claims)
 		}
 	}
 	return ctx
@@ -345,11 +364,49 @@ func isV1Path(p string) bool {
 // pipeline's auth plugin would admit it.
 const GenAIRoot = "/v1beta"
 
+// GenAI versioned roots accepted by official Google SDKs.
+const (
+	GenAIV1Root      = "/v1"
+	GenAIV1AlphaRoot = "/v1alpha"
+)
+
 // isGenAIPath reports whether a request path is at or under GenAIRoot, judged
 // on its canonical form like isV1Path.
+func isGenAIRoot(path, root string) bool {
+	if root == GenAIRoot && path == root {
+		return true
+	}
+	if !strings.HasPrefix(path, root+"/models/") {
+		return false
+	}
+	if root == GenAIV1Root || root == GenAIV1AlphaRoot {
+		_, _, err := genaifmt.ExtractModelFromPath(strings.TrimPrefix(path, root+"/models/"))
+		return err == nil
+	}
+	return true
+}
+
 func isGenAIPath(p string) bool {
 	c := httppath.Canonical(p)
-	return c == GenAIRoot || strings.HasPrefix(c, GenAIRoot+"/")
+	return isGenAIRoot(c, GenAIRoot) || isGenAIRoot(c, GenAIV1Root) || isGenAIRoot(c, GenAIV1AlphaRoot)
+}
+
+func isGenAIRequest(r *http.Request) bool {
+	c := httppath.Canonical(r.URL.Path)
+	if c == GenAIRoot || strings.HasPrefix(c, GenAIRoot+"/") {
+		return true
+	}
+	if r.Method != http.MethodPost {
+		return false
+	}
+	for _, root := range []string{GenAIV1Root, GenAIV1AlphaRoot} {
+		prefix := root + "/models/"
+		if strings.HasPrefix(c, prefix) {
+			_, _, err := genaifmt.ExtractModelFromPath(strings.TrimPrefix(c, prefix))
+			return err == nil
+		}
+	}
+	return false
 }
 
 // GenAIRequestAPIKey is the raw API key of a native Google GenAI request, in
@@ -426,7 +483,7 @@ func SpeechRequestAPIKey(r *http.Request) string {
 // Google API and the speech relays the one their handlers read, everywhere
 // else RequestAPIKey.
 func gatedAPIKey(r *http.Request) string {
-	if isGenAIPath(r.URL.Path) {
+	if isGenAIRequest(r) {
 		return GenAIRequestAPIKey(r)
 	}
 	if isSpeechRelayPath(r.URL.Path) {

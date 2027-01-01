@@ -198,9 +198,10 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "pagerduty_routing_key",
     "routing_key",
     # A saved provider key's hint (agentcc/services/provider_key_hint.py): the
-    # reserved extra_config key and the field name an Owner or Admin reads
+    # reserved extra_config keys and the field name an Owner or Admin reads
     # (listed in full for the whole-name scrubber below).
     "key_hint",
+    "_api_key_hint",
     "_key_hint",
 )
 # Names whose value is a map of values a user supplied for code to read, such
@@ -345,12 +346,14 @@ _HARNESS_ATTRIBUTIONS = frozenset(
     {"outside_scope", "user_actionable", "platform_internal"}
 )
 _HARNESS_PUBLIC_CODES = frozenset(
-    "agent_crashed_on_start chat_ingress_unsupported compose_unsupported "
+    "agent_crashed_on_start agent_postgres_role_missing "
+    "chat_ingress_unsupported compose_unsupported "
     "credentials_missing credentials_rejected cua_endpoint_auth_failed "
     "cua_endpoint_protocol_error cua_endpoint_timeout cua_endpoint_unreachable "
     "dependency_exited dependency_install_failed design_unfinished "
     "service_schema_change_refused "
-    "design_waiting egress_blocked entrypoint_ambiguous env_var_missing "
+    "design_waiting egress_blocked endpoint_key_refused entrypoint_ambiguous "
+    "env_var_missing "
     "internal_error language_unsupported lockfile_out_of_sync "
     "provider_endpoint_invalid python_extra_missing python_version_unsupported "
     "question_unanswered secret_in_repo source_folder_unusable "
@@ -1072,12 +1075,33 @@ def _scrub_request(event: dict) -> None:
     event["request"] = clean
 
 
+# Safe channel misconfiguration codes (accounts.host_events.config).
+# Copied, not imported, to keep this module free of app imports;
+# tfc/tests/test_sentry_message_scrubbing.py pins them to the source.
+_HOST_EVENTS_PROBLEM_CODES = frozenset(
+    {
+        "ca_file_unreadable",
+        "ca_path_not_absolute",
+        "issuer_missing",
+        "key_id_invalid",
+        "secret_file_unreadable",
+        "secret_file_unsafe",
+        "secret_length",
+        "secret_path_not_absolute",
+        "url_invalid",
+        "url_missing",
+        "url_not_https",
+        "url_path_invalid",
+    }
+)
+
+
 def _diagnostic_fields(fields: object, grpc_logger: bool) -> dict:
     if type(fields) is not dict:
         return {}
-    result = {
+    result: dict[str, Any] = {
         k: fields[k]
-        for k in (*_USAGE_FIELDS, "count", "retry_count")
+        for k in (*_USAGE_FIELDS, "count", "retry_count", "backlog_seconds")
         if type(fields.get(k)) is int and 0 <= fields[k] < 2**63
     }
     status = (
@@ -1087,6 +1111,9 @@ def _diagnostic_fields(fields: object, grpc_logger: bool) -> dict:
     )
     if status is not None:
         result["status_code"] = status
+    problem = fields.get("problem")
+    if type(problem) is str and problem in _HOST_EVENTS_PROBLEM_CODES:
+        result["problem"] = problem
     return result
 
 
@@ -1123,14 +1150,22 @@ _PROVIDER_ERRORS = (
     "retell_window_offset_mode",
     "retell_window_stuck",
 )
+_HOST_EVENTS_RELAY_EVENTS = (
+    "omega_host_events_channel_misconfigured",
+    "omega_host_events_delivery_failed",
+    "omega_host_events_backlog",
+    "omega_host_purge_overdue",
+)
 _STRUCTURED_EVENTS = (
     *_PROVIDER_ERRORS,
+    *_HOST_EVENTS_RELAY_EVENTS,
     "vapi_api_error",
     "insight_stage_failed",
     "model_check_failed",
     "retell_poll_backoff",
     "retell_store_incomplete",
     "retell_watermark_stale",
+    "omega_hub_email_dead",
     # Sign-in callback failures (saml2_auth.views), titled by stage.
     "oauth_callback_failed",
     "oauth_token_exchange_failed",

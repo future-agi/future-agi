@@ -98,6 +98,16 @@ def test_read_query_names_and_error_envelope_match_runtime(view, names):
     assert schema["responses"][200]["schema"]["type"] == "object"
 
 
+def test_the_invoice_list_says_what_is_in_it():
+    schema = InvoicesView.get._swagger_auto_schema
+    description = schema["operation_description"]
+    assert "Card payments for credits" in description
+    assert "/usage/ledger/v1/entries/?kind=topup" in description
+    (kind,) = (p for p in schema["manual_parameters"] if p["name"] == "kind")
+    for name in kind["items"]["enum"]:
+        assert name in kind["description"]
+
+
 def test_public_ledger_descriptions_do_not_expose_internal_or_ui_notation():
     managed_credits_ser = pytest.importorskip("agentcc.serializers.managed_credits")
     managed_models_ser = pytest.importorskip("agentcc.serializers.managed_models")

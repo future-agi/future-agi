@@ -56,6 +56,7 @@ def test_get_agent_answers_the_stored_agent_without_its_raw_setup(
     ]
     expected = {
         **source_agent(),
+        "flow_entry": "main",
         "extension": {
             "framework": None,
             "source": None,

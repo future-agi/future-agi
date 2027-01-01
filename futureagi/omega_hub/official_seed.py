@@ -11,6 +11,11 @@ Pure Python with no Django import. To see which seeds still match an exported Om
 fingerprint to record after re-checking a text:
 
     python3 futureagi/omega_hub/official_seed.py <exported omega dir>
+
+It also says when `seeds/npm-packages.json`, what npm has of Omega, is not the list of that tree.
+It exits with an error when a seed is stale or missing, when a seed has no entry in that tree, or
+when the package list differs. `.github/workflows/omega-hub-seeds-ci.yml` runs it on the commit in
+`writtenFrom`.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SEED_FILE = Path(__file__).resolve().parent / "seeds" / "official-disclosures.json"
+NPM_FILE = SEED_FILE.with_name("npm-packages.json")
 # Files that describe or record an entry but do not change what it does when it runs.
 NOT_BEHAVIOUR = frozenset({"omega.hub.json", "README.md", "demo.cast"})
 SKIP_DIRS = frozenset({"node_modules", ".git", "dist"})
@@ -66,6 +72,22 @@ def fingerprint(entry_dir: Path, manifest: dict, omega_dir: Path) -> str:
         for rel, data in behaviour_files(entry_dir, manifest, omega_dir)
     )
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def npm_packages() -> frozenset[str]:
+    """What npm has of Omega, each as @future-agi/omega-<name>."""
+    return frozenset(json.loads(NPM_FILE.read_text(encoding="utf-8"))["libraries"])
+
+
+def npm_difference(omega_dir: Path) -> list[str]:
+    """The packages that this exported commit publishes and our list does not have, or the reverse."""
+    file = omega_dir / "release" / "distribution.json"
+    if not file.is_file():
+        return []
+    ship = json.loads(file.read_text(encoding="utf-8"))["ship"]
+    published = {name.partition("/")[2] for name in ship["libraries"]}
+    return sorted(published ^ npm_packages())
 
 
 @lru_cache(maxsize=1)
@@ -119,7 +141,34 @@ def report(omega_dir: Path) -> dict[str, dict]:
     return out
 
 
+def problems(omega_dir: Path, rows: dict[str, dict]) -> list[str]:
+    """What the seeds and the exported tree do not agree on, a line for each kind."""
+    unmatched = {
+        "stale (read the code again, then update the text and codeSha256)": [
+            entry_id for entry_id, row in rows.items() if row["seed"] == "stale"
+        ],
+        "missing (write a disclosure from the entry's code)": [
+            entry_id for entry_id, row in rows.items() if row["seed"] == "missing"
+        ],
+        "without an entry in this commit": sorted(load()["entries"].keys() - rows),
+    }
+    out = [
+        f"{SEED_FILE.name}: {what}: {', '.join(ids)}"
+        for what, ids in unmatched.items()
+        if ids
+    ]
+    if changed := npm_difference(omega_dir):
+        out.append(
+            f"{NPM_FILE.name} is not the list of this commit: {', '.join(changed)}"
+        )
+    return out
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: python3 official_seed.py <exported omega dir>")
-    sys.stdout.write(json.dumps(report(Path(sys.argv[1]).resolve()), indent=2) + "\n")
+    tree = Path(sys.argv[1]).resolve()
+    entries = report(tree)
+    sys.stdout.write(json.dumps(entries, indent=2) + "\n")
+    if found := problems(tree, entries):
+        sys.exit("\n".join(found))

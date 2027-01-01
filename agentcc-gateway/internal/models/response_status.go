@@ -96,6 +96,14 @@ func ClientCancelled(rc *RequestContext) bool {
 	return len(rc.Errors) > 0 && errors.Is(rc.Errors[len(rc.Errors)-1], context.Canceled)
 }
 
+// ShutdownCut reports whether the gateway's shutdown ended a call that was sent
+// (call_end). A stream whose write to a blocked client then failed has no error
+// on Errors: the run budgets and the account pools would read one as a failed
+// call and drop what the stream used.
+func ShutdownCut(rc *RequestContext) bool {
+	return rc.Metadata["call_end"] == "server_shutdown"
+}
+
 // ResponseStatus is the HTTP status the gateway answered rc with: the one
 // the request log records and the one the request's SERVER span exports, so
 // the two never disagree. It is 0 only when rc holds no answer and nothing
@@ -108,6 +116,7 @@ func ClientCancelled(rc *RequestContext) bool {
 //   - 499 when the client ended the request, in place of the gateway's
 //     account of the broken call (a 408, 500, 502 or 504) or of an answer the
 //     client never read.
+//   - 503 for a stream that the gateway's shutdown cut, in place of its 200.
 func ResponseStatus(rc *RequestContext) int {
 	status := AnswerStatus(rc)
 	if n := len(rc.Errors); n > 0 {
@@ -129,6 +138,9 @@ func ResponseStatus(rc *RequestContext) int {
 	}
 	if rc.Flags.Timeout && status == 0 {
 		status = http.StatusRequestTimeout
+	}
+	if ShutdownCut(rc) && (status == 0 || status == http.StatusOK) {
+		status = http.StatusServiceUnavailable
 	}
 	if ClientCancelled(rc) {
 		switch status {

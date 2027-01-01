@@ -46,6 +46,7 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      deploymentSlack: `${ROOTS.DASHBOARD}/settings/integrations/deployment-slack`,
       webhookEndpoint: (id) =>
         `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
       workspaceWebhookEndpoint: (workspaceId, id) =>
@@ -82,6 +83,7 @@ export const paths = {
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,
+      new: `${ROOTS.DASHBOARD}/skills/new`,
       detail: (id) => `${ROOTS.DASHBOARD}/skills/${id}`,
       edit: (id) => `${ROOTS.DASHBOARD}/skills/${id}/edit`,
       compare: (id) => `${ROOTS.DASHBOARD}/skills/${id}/compare`,
@@ -114,6 +116,17 @@ export const paths = {
     knowledge_base: `${ROOTS.DASHBOARD}/knowledge`,
     // observe: `${ROOTS.DASHBOARD}/projects/observe`,
     observe: `${ROOTS.DASHBOARD}/observe`,
+    observeSessions: (projectId) =>
+      `${ROOTS.DASHBOARD}/observe/${projectId}/sessions`,
+    // One session's own address, at one of its turns: that of the trace
+    // `traceId`. `turn`, its number, only saves looking for its page.
+    observeSession: (projectId, sessionId, { traceId, turn } = {}) => {
+      const at = new URLSearchParams({
+        ...(traceId ? { trace: traceId } : {}),
+        ...(turn ? { turn: String(turn) } : {}),
+      }).toString();
+      return `${ROOTS.DASHBOARD}/observe/${projectId}/session/${encodeURIComponent(sessionId)}${at ? `?${at}` : ""}`;
+    },
     alerts: `${ROOTS.DASHBOARD}/alerts`,
     simulate: {
       root: `${ROOTS.DASHBOARD}/simulate`,
@@ -185,6 +198,7 @@ export const paths = {
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
       accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      connectorDetail: (appId) => `${ROOTS.DASHBOARD}/gateway/connectors/${encodeURIComponent(appId)}`,
       integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
       models: `${ROOTS.DASHBOARD}/gateway/models`,
       playground: `${ROOTS.DASHBOARD}/gateway/playground`,
@@ -256,6 +270,9 @@ export const paths = {
     },
     console: {
       root: `${ROOTS.DASHBOARD}/console`,
+      // A new chat with one of the workspace's skills ready to run.
+      chatWithSkill: ({ id, name }) =>
+        `${ROOTS.DASHBOARD}/console/chat?platformSkill=${encodeURIComponent(id)}&skillName=${encodeURIComponent(name)}`,
     },
     omegaLanding: `${ROOTS.DASHBOARD}/home`,
     hub: {

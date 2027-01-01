@@ -19,6 +19,11 @@ import (
 type toolRef struct {
 	name    string
 	builtin bool
+	custom  bool // a custom tool: a pattern can also name them all, by their type
+	// beside is a function's name in an entry of another type. It is the tool's own name in
+	// one of type builtin_function.
+	beside string
+	own    bool
 }
 
 // matches reports whether a configured pattern covers this tool.
@@ -30,8 +35,11 @@ type toolRef struct {
 // function called "codeExecution" is not covered by a rule about the built-in
 // code_execution, and the reverse.
 func (g *ToolPermGuardrail) matches(tool toolRef) bool {
+	if tool.beside != "" && (tool.own || g.mode == "denylist") && g.matchesAny(tool.beside) {
+		return true
+	}
 	if !tool.builtin {
-		return g.matchesAny(tool.name)
+		return g.matchesAny(tool.name) || tool.custom && g.matchesAny(models.ToolTypeCustom)
 	}
 	for _, spelling := range models.CapabilitySpellings(tool.name) {
 		if g.matchesAny(spelling) {
@@ -91,6 +99,12 @@ func New(name string, cfg map[string]interface{}) *ToolPermGuardrail {
 func (g *ToolPermGuardrail) Name() string            { return g.name }
 func (g *ToolPermGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ToolPermGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *ToolPermGuardrail) ComputesOnly() bool { return true }
+
 // IsToolPermConfig returns true if the config specifies a tool permission guardrail.
 func IsToolPermConfig(cfg map[string]interface{}) bool {
 	if cfg == nil {
@@ -119,22 +133,56 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 
 	// Collect tools from the request (pre-stage).
 	if (g.applyTo == "request" || g.applyTo == "both") && input.Request != nil {
-		for _, tool := range input.Request.Tools {
-			// The capability the provider will forward, not the function name
-			// beside it. An entry naming one capability in its type and another
-			// in its function passed a denylist for the first and was sent
-			// anyway, and a bare {"google_search":{}} names no function at all.
-			tools = append(tools, toolRef{
-				name:    tool.Capability(),
-				builtin: tool.NamesBuiltinCapability(),
-			})
+		var reader models.ToolReader
+		offered, readable := reader.Offered(input.Request)
+		if !readable && g.mode != "audit" {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("tool permission cannot read the functions this request offers: each needs a name, and all of them can have up to %d members", models.MaxToolsMembers),
+			}
+		}
+		// Each way in which a provider can read an entry: a list of allowed tools has to
+		// allow all of them, and a list of denied ones denies any.
+		for _, tool := range offered {
+			readings, clear := reader.Read(tool)
+			for _, tool := range readings {
+				if g.mode != "audit" && (!clear || tool.Type == models.ToolTypeCustom && tool.ContradictsItsType()) {
+					return &guardrails.CheckResult{
+						Pass:    false,
+						Score:   1.0,
+						Message: fmt.Sprintf("tool permission cannot tell which tool an entry in tools means: it has two types or two names, a member twice, or more than %d members, or all entries have more than %d", models.MaxToolMembers, models.MaxToolsMembers),
+					}
+				}
+				// The capability the provider will forward, not the function name
+				// beside it. An entry naming one capability in its type and another
+				// in its function passed a denylist for the first and was sent
+				// anyway, and a bare {"google_search":{}} names no function at all.
+				ref := toolRef{
+					name:    tool.Capability(),
+					builtin: tool.NamesBuiltinCapability(),
+					custom:  tool.Type == models.ToolTypeCustom,
+				}
+				if !tool.IsFunction() {
+					ref.beside, ref.own = tool.Function.Name, tool.Type == "builtin_function" && len(readings) == 1
+				}
+				tools = append(tools, ref)
+			}
 		}
 	}
 
 	// Collect tools from the response (post-stage). These are function calls
 	// the model made, so they are matched by their exact names.
 	if (g.applyTo == "response" || g.applyTo == "both") && input.Response != nil {
-		for _, name := range extractResponseToolNames(input.Response) {
+		names, readable := extractResponseToolNames(input.Response)
+		if !readable && g.mode != "audit" {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot read the calls this answer makes: each needs a name",
+			}
+		}
+		for _, name := range names {
 			tools = append(tools, toolRef{name: name})
 		}
 	}
@@ -212,18 +260,21 @@ func (g *ToolPermGuardrail) matchesAny(name string) bool {
 	return false
 }
 
-// extractResponseToolNames gets tool call names from response choices.
-func extractResponseToolNames(resp *models.ChatCompletionResponse) []string {
+// extractResponseToolNames gets tool call names from response choices. readable
+// is false when a call has no name.
+func extractResponseToolNames(resp *models.ChatCompletionResponse) (names []string, readable bool) {
 	if resp == nil {
-		return nil
+		return nil, true
 	}
-	var names []string
+	readable = true
 	for _, choice := range resp.Choices {
-		for _, tc := range choice.Message.ToolCalls {
-			if tc.Function.Name != "" {
-				names = append(names, tc.Function.Name)
+		for _, call := range choice.Message.FunctionCalls() {
+			if strings.TrimSpace(call.Name) == "" {
+				readable = false
+				continue
 			}
+			names = append(names, call.Name)
 		}
 	}
-	return names
+	return names, readable
 }

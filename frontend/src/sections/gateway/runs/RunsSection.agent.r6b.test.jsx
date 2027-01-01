@@ -11,23 +11,30 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "./RunsSection";
 import RunDetailSection from "./RunDetailSection";
+import { runsApi } from "./testing/runsApi";
 import { CARD_QUERY } from "../components/useCardLayout";
 import { grid } from "../logs/__tests__/fakeAgGrid";
 import { minimumGridWidth } from "../logs/__tests__/gridFit";
 
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("./RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const RUN_ID = "3f2a9c1d-7b4e-4a6f-9d2c-8e1f0a5b7c3d";
 const PARENT_ID = "9d2c8e1f-0a5b-4c3d-8f2a-3f2a9c1d7b4e";
@@ -82,7 +89,7 @@ function renderAt(url) {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockGet.mockResolvedValue({ data: { count: ROWS.length, results: ROWS } });
+  mockGet.mockImplementation(runsApi(ROWS));
 });
 
 describe("Runs grid Agent column", () => {
@@ -103,22 +110,17 @@ describe("Agent references on Runs", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    ["the desktop list", false, false, undefined],
-    ["the phone cards", true, false, undefined],
-    ["desktop details", false, true, undefined],
-    ["phone details", true, true, undefined],
-    [
-      "the desktop list with a reported name",
-      false,
-      false,
-      "Checkout assistant",
-    ],
-    ["phone details with a reported name", true, true, "Checkout assistant"],
+    ["the desktop list", false, false],
+    ["the phone cards", true, false],
+    ["desktop details", false, true],
+    ["phone details", true, true],
   ])(
     "shows a label and copies the exact reference on %s",
-    async (_view, narrow, detail, name) => {
+    async (_view, narrow, detail) => {
       vi.stubGlobal("matchMedia", (query) => ({
         matches: narrow && query === CARD_QUERY,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));
@@ -131,9 +133,8 @@ describe("Agent references on Runs", () => {
       const results = ROWS.map((request) => ({
         ...request,
         agent_id: agentId,
-        agent_name: name,
       }));
-      mockGet.mockResolvedValue({ data: { count: results.length, results } });
+      mockGet.mockImplementation(runsApi(results));
       const { container } = renderAt(
         `/dashboard/gateway/runs${detail ? `/${RUN_ID}` : ""}`,
       );
@@ -152,9 +153,7 @@ describe("Agent references on Runs", () => {
             `[title*="${agentId}"], [aria-label*="${agentId}"]`,
           ),
         ).toBeNull();
-        expect(
-          within(region).getByText(name || "Unnamed agent"),
-        ).toBeInTheDocument();
+        expect(within(region).getByText("Unnamed agent")).toBeInTheDocument();
         fireEvent.click(
           within(region).getByRole("button", { name: "Copy agent reference" }),
         );

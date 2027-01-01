@@ -26,6 +26,7 @@ import { LoadingButton } from "@mui/lab";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { isEqual, pickBy } from "lodash";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import NotificationFilters from "../notification-filters/NotificationFilters";
@@ -35,7 +36,12 @@ import {
   useUpdateEmailAlert,
   useTestEmailAlert,
 } from "./hooks/useEmailAlerts";
-import { EVENT_OPTIONS } from "./emailAlertEvents";
+import {
+  CERTIFICATE_UNVERIFIED,
+  EVENT_OPTIONS,
+  deliveryUnconfirmed,
+  testSeverity,
+} from "./emailAlertEvents";
 import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Full timing detail behind the info tip under the event checkboxes.
@@ -118,6 +124,18 @@ const PROVIDER_OPTIONS = [
 
 const WHOLE_NUMBER = /^\d+$/;
 const isEmail = (value) => z.email().safeParse(value).success;
+// "Name <address>"; a name with a comma or an @ in it must be quoted. The same
+// rule as agentcc/serializers/email_alert.py: Resend and SMTP take this form,
+// SendGrid takes only the plain address.
+const NAMED_ADDRESS = /^(?:"[^"<>\r\n]*"[ \t]*|[^"<>,@\r\n]*)<([^<>\s]+)>$/;
+const isAddressFor = (provider, value) =>
+  isEmail(
+    provider === "sendgrid" ? value : value.match(NAMED_ADDRESS)?.[1] ?? value,
+  );
+// A recipient that the alert has stays valid while its provider is the same.
+const isRecipientFor = (alert, provider, email) =>
+  isAddressFor(provider, email) ||
+  (alert?.provider === provider && Boolean(alert.recipients?.includes(email)));
 const hasText = (value) => Boolean(value?.trim());
 
 const storedConfigOf = (alert) =>
@@ -188,7 +206,7 @@ const alertSchema = (alert) => {
 
       if (!hasText(values.name)) fail(["name"], "Enter an alert name.");
       const badRecipients = values.recipients.filter(
-        (email) => !isEmail(email),
+        (email) => !isRecipientFor(alert, values.provider, email),
       );
       if (values.recipients.length === 0) {
         fail(["recipients"], "Add at least one recipient.");
@@ -218,7 +236,13 @@ const alertSchema = (alert) => {
           hasText(values.smtpPassword) ||
           (savedPassword &&
             sameSmtpServer(alert, values.smtpHost, values.smtpPort));
-        if (hasUsername && !hasPassword) {
+        // An older alert can hold a username with no password: it sends without a
+        // login, and the server keeps it while the username stays.
+        const keepsUsernameAlone =
+          keeps("smtp", "username") &&
+          !savedPassword &&
+          values.smtpUsername === cfg.username;
+        if (hasUsername && !hasPassword && !keepsUsernameAlone) {
           fail(
             ["smtpPassword"],
             savedPassword
@@ -238,9 +262,14 @@ const alertSchema = (alert) => {
       ) {
         fail(["apiKey"], "Enter the API key.");
       }
-      if (!hasText(values.fromEmail)) {
+      const fromEmail = values.fromEmail.trim();
+      const keepsSender =
+        values.provider !== "sendgrid" &&
+        keeps(values.provider, "from_email") &&
+        fromEmail === cfg.from_email.trim();
+      if (!fromEmail) {
         fail(["fromEmail"], "Enter the from email.");
-      } else if (!isEmail(values.fromEmail.trim())) {
+      } else if (!keepsSender && !isAddressFor(values.provider, fromEmail)) {
         fail(["fromEmail"], "Enter a valid email address.");
       }
 
@@ -294,6 +323,43 @@ const thresholdPayloadFor = (stored, values) => {
     payload[field.key] = Number(values.thresholds[field.key]);
   }
   return payload;
+};
+
+const payloadFor = (values, alert) => ({
+  name: values.name.trim(),
+  recipients: values.recipients,
+  events: values.events,
+  thresholds: thresholdPayloadFor(alert?.thresholds, values),
+  provider: values.provider,
+  provider_config: buildProviderConfig(values, alert),
+  cooldown_minutes: Number(values.cooldownMinutes),
+  is_active: values.isActive,
+  filters: cleanFilters(values.filters),
+});
+
+// What the person changed. The server keeps the rest as it is, also a setting that this
+// form does not show, such as TLS, and what somebody else saved meanwhile.
+const changesOf = (values, alert) => {
+  const payload = payloadFor(values, alert);
+  const untouched = payloadFor(formValuesFor(alert), alert);
+  untouched.thresholds = alert.thresholds || {};
+  if (payload.provider_config.password || payload.provider_config.api_key) {
+    // Typed for the server that this form shows. Somebody else can have moved the alert
+    // to another one meanwhile, and the server keeps the secret from that one.
+    const { host, port } = storedConfigOf(alert);
+    payload.shown_connection = {
+      provider: alert.provider,
+      host: host ?? null,
+      port: port ?? null,
+    };
+  }
+  if (payload.provider !== untouched.provider) return payload;
+  payload.provider_config = pickBy(
+    payload.provider_config,
+    (value, key) => !isEqual(value, untouched.provider_config[key]),
+  );
+  untouched.provider_config = {};
+  return pickBy(payload, (value, key) => !isEqual(value, untouched[key]));
 };
 
 function FormField({ control, name, helperText, deps, ...props }) {
@@ -364,18 +430,6 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
 
   const onSubmit = (values) => {
     setError(null);
-    const payload = {
-      name: values.name.trim(),
-      recipients: values.recipients,
-      events: values.events,
-      thresholds: thresholdPayloadFor(alert?.thresholds, values),
-      provider: values.provider,
-      provider_config: buildProviderConfig(values, alert),
-      cooldown_minutes: Number(values.cooldownMinutes),
-      is_active: values.isActive,
-      filters: cleanFilters(values.filters),
-    };
-
     const handler = {
       onSuccess: () => onClose(),
       onError: (err) => {
@@ -389,9 +443,9 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
     };
 
     if (isEdit) {
-      updateAlert({ id: alert.id, ...payload }, handler);
+      updateAlert({ id: alert.id, ...changesOf(values, alert) }, handler);
     } else {
-      createAlert(payload, handler);
+      createAlert(payloadFor(values), handler);
     }
   };
 
@@ -403,7 +457,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       {
         onSuccess: (data) => {
           setTestResult({
-            severity: data?.status ? "success" : "error",
+            severity: data?.status ? testSeverity(data) : "error",
             message:
               data?.result?.message || data?.message || "Test completed.",
           });
@@ -437,6 +491,19 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
 
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
+          {alert?.last_error && (
+            <Alert severity="error" sx={{ overflowWrap: "anywhere" }}>
+              Last delivery failed: {alert.last_error}
+            </Alert>
+          )}
+          {alert?.certificate_unverified && (
+            <Alert severity="warning">{CERTIFICATE_UNVERIFIED}</Alert>
+          )}
+          {alert?.delivery_unconfirmed && (
+            <Alert severity="warning">
+              {deliveryUnconfirmed(alert.provider)}
+            </Alert>
+          )}
           <FormField
             control={control}
             name="name"
@@ -465,7 +532,11 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                       variant="outlined"
                       label={option}
                       size="small"
-                      color={isEmail(option) ? "default" : "error"}
+                      color={
+                        isRecipientFor(alert, provider, option)
+                          ? "default"
+                          : "error"
+                      }
                       {...getTagProps({ index })}
                       key={option}
                     />
@@ -610,6 +681,10 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           <FormField
             control={control}
             name="provider"
+            // Which addresses are valid depends on the provider.
+            deps={["recipients", "fromEmail"].filter(
+              (field) => isEdit || formState.touchedFields[field],
+            )}
             select
             label="Email provider"
             required
@@ -724,6 +799,17 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 2 }}>
+        {/* The form is long: the field that keeps the button off can be out of
+            sight. */}
+        {formState.errors.recipients && (
+          <Typography
+            typography="s3"
+            color="error.main"
+            sx={{ mr: "auto", minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {`Recipients: ${formState.errors.recipients.message}`}
+          </Typography>
+        )}
         {isEdit && (
           <LoadingButton
             variant="outlined"

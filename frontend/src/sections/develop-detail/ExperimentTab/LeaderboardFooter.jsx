@@ -15,18 +15,20 @@ import { SELECTION_GUTTER_VAR } from "./SelectionBar";
 
 /**
  * `9 runs + baseline · 2 experiments` (EL#48: the pinned copy is not a
- * second run), or `3 of 10 runs · 1 experiment` while filtered (EL#40).
+ * second run), or `3 of 10 runs · 1 experiment` while filtered (EL#40). Runs
+ * without an experiment count as runs only.
  */
 export function countText(view) {
-  const exps = new Set(view.runs.map((r) => r.experiment_id)).size;
+  const exps = new Set(view.runs.map((r) => r.experiment_id).filter(Boolean))
+    .size;
   const runs = view.runs.length;
-  const expText = fmtCount(exps, "experiment");
+  const expText = exps ? ` · ${fmtCount(exps, "experiment")}` : "";
   if (view.isFiltered)
-    return `${runs} of ${fmtCount(view.allRuns.length, "run")} · ${expText}`;
+    return `${runs} of ${fmtCount(view.allRuns.length, "run")}${expText}`;
   const baseId = view.baselineRun?.run_id;
   if (baseId && view.runs.some((r) => r.run_id === baseId))
-    return `${fmtCount(runs - 1, "run")} + baseline · ${expText}`;
-  return `${fmtCount(runs, "run")} · ${expText}`;
+    return `${fmtCount(runs - 1, "run")} + baseline${expText}`;
+  return `${fmtCount(runs, "run")}${expText}`;
 }
 
 const isMoving = (r) => {

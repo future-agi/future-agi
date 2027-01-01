@@ -2,18 +2,20 @@
 # bin/install's closing summary. Sourced; needs env.sh, bin/install's output
 # helpers and colours, and the settings print_summary reads from it: DC,
 # APP_SVC, DISTRIBUTED, FROM_SOURCE, LOG_FILE, USER_EMAIL and ACCOUNT_STATE
-# with its ACCOUNT_* values.
+# with its ACCOUNT_* values. Omega's part comes from omega.sh, once it has set
+# OMEGA_STATE.
 
 # Detect alt URLs so VPS / WSL / Docker-in-VM users can pick what works for
 # their network. Each detection is best-effort with a hard timeout — never
 # blocks the success banner on a slow network.
 detect_lan_ip() {
+  # awk reads to the end: `exit` can break the pipe, and with it the installer.
   if [[ "$(uname -s)" == "Darwin" ]]; then
     # First non-loopback IPv4 from `ifconfig`. en0 is wifi, en1 is ethernet,
     # but order varies — just pick the first non-127.x.
-    ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" {print $2; exit}'
+    ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" && !found {print $2; found=1}'
   elif command -v ip >/dev/null 2>&1; then
-    ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}'
+    ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src" && !found) {print $(i+1); found=1}}'
   else
     hostname -I 2>/dev/null | awk '{print $1}'
   fi
@@ -27,7 +29,7 @@ detect_public_ip() {
 
 print_summary() { # frontend port, backend port
   local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url api_url gateway_port
-  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles
+  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles manage_exec_user
   lan_ip=$(detect_lan_ip)
 
   collector_http_port=$(env_value FI_COLLECTOR_OTLP_HTTP_PORT 4318)
@@ -41,21 +43,16 @@ print_summary() { # frontend port, backend port
   [[ -n "$api_url" ]] || api_url="http://localhost:${backend_port}"
   api_url="${api_url%/}"
   gateway_port=$(env_value AGENTCC_GATEWAY_PORT 8090)
-  if _env_raw FI_UI_BIND; then
-    ui_bind=$(env_value FI_UI_BIND "")
-  else
-    ui_bind="127.0.0.1"
-  fi
-  if _env_raw FI_GATEWAY_BIND; then
-    gateway_bind=$(env_value FI_GATEWAY_BIND "")
-  else
-    gateway_bind="127.0.0.1"
-  fi
+  # Unset or empty: every interface.
+  ui_bind=$(env_value FI_UI_BIND "")
+  gateway_bind=$(env_value FI_GATEWAY_BIND "")
   ui_url="http://localhost:${frontend_port}"
   upgrade_cmd="git pull && ./bin/install"
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then
     upgrade_cmd+=" --from-source"
   fi
+  manage_exec_user=""
+  [[ "$APP_SVC" == app ]] && manage_exec_user="--user 10001 "
   if (( DISTRIBUTED == 1 )); then
     setup_line="Distributed setup: one container per service"
   else
@@ -71,6 +68,7 @@ print_summary() { # frontend port, backend port
     say "Future AGI is up"
   fi
   say "  ${DIM}${setup_line}${RESET}"
+  if [[ "${OMEGA_STATE:-}" == down ]]; then omega_summary "$ui_url"; fi
 
   say ""
   if [[ "$ACCOUNT_STATE" == "$ACCOUNT_CREATED" || "$ACCOUNT_STATE" == "$ACCOUNT_EXISTS" ]]; then
@@ -79,15 +77,16 @@ print_summary() { # frontend port, backend port
   elif [[ "$ACCOUNT_STATE" == "$ACCOUNT_FAILED" ]]; then
     say "  ${BOLD}${YELLOW}1. Create your account (ACTION REQUIRED)${RESET}"
     say "     The stack is running, but no account was created. Create one with:"
-    say "     ${BOLD}$DC exec ${APP_SVC} python manage.py create_user${RESET}"
+    say "     ${BOLD}$DC exec ${manage_exec_user}${APP_SVC} python manage.py create_user${RESET}"
     say "     or sign up at ${ui_url}"
   else
     say "  ${BOLD}1. Create your account${RESET}"
     say "     ${ui_url}   ${DIM}(a short setup check, then sign-up)${RESET}"
   fi
-  # The UI binds to FI_UI_BIND (127.0.0.1 by default) and calls the API at
-  # VITE_HOST_API (http://localhost:8000 when unset): other devices reach a
-  # working UI only once FI_UI_BIND exposes it and VITE_HOST_API names this host.
+  # The UI binds to FI_UI_BIND (127.0.0.1 in a new install, every interface when
+  # unset) and calls the API at VITE_HOST_API (http://localhost:8000 when unset):
+  # other devices reach a working UI only once FI_UI_BIND exposes it and
+  # VITE_HOST_API names this host.
   host_api=$(env_value VITE_HOST_API "")
   if [[ "$ui_bind" == "127.0.0.1" || "$ui_bind" == "localhost" || "$ui_bind" == "::1" ]]; then
     if [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]]; then
@@ -130,6 +129,8 @@ print_summary() { # frontend port, backend port
   say "PY"
   say ""
   say "     Then open Tracing in the sidebar: ${BOLD}my-first-project${RESET} holds your first span."
+
+  if [[ "${OMEGA_STATE:-}" == ready ]]; then omega_summary "$ui_url"; fi
 
   say ""
   say "  ${BOLD}Endpoints${RESET}"

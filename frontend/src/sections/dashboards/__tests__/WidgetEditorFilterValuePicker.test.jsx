@@ -772,23 +772,34 @@ describe("DashboardSkillValuePicker lookup", () => {
   // real axios client.
   const resetLookup = () => {
     activeWorkspace.id = "workspace-a";
-    vi.useRealTimers().restoreAllMocks();
+    vi.useRealTimers().restoreAllMocks().unstubAllEnvs();
   };
   afterEach(resetLookup);
 
+  // Each clock is ten seconds after the window starts: local midnight in
+  // Los Angeles for Today.
   const heldWindows = [
-    { preset: "today", range: null, from: "2026-02-03T00:00:00.000Z" },
+    {
+      preset: "today",
+      range: null,
+      now: "2026-02-02T08:00:10Z",
+      from: "2026-02-02T08:00:00.000Z",
+      to: "2026-02-02T08:00:00.001Z",
+    },
     {
       preset: "custom",
       range: ["2026-02-03T00:00:00.000123Z", "2026-02-03T00:00:10Z"],
+      now: "2026-02-03T00:00:10Z",
       from: "2026-02-03T00:00:00.000123Z",
+      to: "2026-02-03T00:00:00.001Z",
     },
   ];
   it.each(heldWindows)(
     "reads a $preset window once its clock-skew hold ends, then pages within it",
-    async ({ preset, range, from }) => {
+    async ({ preset, range, now, from, to }) => {
+      vi.stubEnv("TZ", "America/Los_Angeles");
       vi.useFakeTimers();
-      vi.setSystemTime(Date.parse("2026-02-03T00:00:10Z"));
+      vi.setSystemTime(Date.parse(now));
       const lookup = spyOnLookup()
         .mockResolvedValueOnce(
           valuesPage([{ value: "first", label: "First" }], "cursor-2"),
@@ -807,7 +818,7 @@ describe("DashboardSkillValuePicker lookup", () => {
       await tick(1);
       expect(lookup).toHaveBeenCalledOnce();
       const bounds = sentParams(lookup.mock.calls[0]);
-      expect(bounds).toMatchObject({ from, to: "2026-02-03T00:00:00.001Z" });
+      expect(bounds).toMatchObject({ from, to });
 
       // A later page is read over the first page's window, not a newer one.
       await tick(60_000);
@@ -2750,5 +2761,27 @@ describe("WidgetEditor filter-value picker", () => {
         pickerMode: "filter",
       }),
     ).toEqual(expect.objectContaining({ role: "" }));
+  });
+
+  it("scopes only the metric picker to sources the dashboard query accepts", () => {
+    for (const pickerCategory of ["all", "trace", "eval_metric"]) {
+      expect(
+        getWidgetMetricCatalogRequest({
+          pickerCategory,
+          search: "",
+          pickerOpen: true,
+        }).dashboardQuery,
+      ).toBe(true);
+    }
+    for (const pickerMode of ["filter", "breakdown"]) {
+      expect(
+        getWidgetMetricCatalogRequest({
+          pickerCategory: "all",
+          search: "",
+          pickerOpen: true,
+          pickerMode,
+        }).dashboardQuery,
+      ).toBe(false);
+    }
   });
 });

@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
+	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -341,6 +343,64 @@ func TestPIIScrubGRPC(t *testing.T) {
 		t.Fatalf("redacting project rows = %d, want one", len(rows[piiOnProject]))
 	}
 	piiAssertScrubbedRow(t, rows[piiOnProject][0])
+}
+
+// Normalization copies langfuse.trace.tags to the tags column and decodes a
+// JSON string in langfuse.observation.output into the output column. Both
+// columns must hold tokens in the span and trace rows of a redacting project.
+func TestPIIScrubLangfuseTagsAndOutputColumns(t *testing.T) {
+	const email, card = "reader@example.org", "4111111111111111"
+	rawTags, cleanTags := []string{"prod", "owner:" + email}, []string{"prod", "owner:<EMAIL_ADDRESS>"}
+	for _, form := range []string{"native tags", "JSON tags"} {
+		t.Run(form, func(t *testing.T) {
+			td := piiTraces("pii-on", "pii-off", "pii-second", "pii-no-key")
+			for i := 0; i < td.ResourceSpans().Len(); i++ {
+				rs := td.ResourceSpans().At(i)
+				rs.Resource().Attributes().PutStr("project_type", "observe")
+				a := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+				if form == "JSON tags" {
+					a.PutStr("langfuse.trace.tags", `["prod", "owner:`+email+`"]`)
+				} else {
+					list := a.PutEmptySlice("langfuse.trace.tags")
+					for _, tag := range rawTags {
+						list.AppendEmpty().SetStr(tag)
+					}
+				}
+				a.PutStr("langfuse.observation.output", `"Card:\n`+card+`\nKey:\t`+piiSecret+`"`)
+			}
+			ch, writer := newCHBodies(t)
+			s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
+				s.writer, s.curated = writer, curatedwriter.New(writer)
+			})
+			if resp.PartialSuccess().RejectedSpans() != 0 {
+				t.Fatal("export rejected spans")
+			}
+			s.drainNow(t.Context())
+			for _, table := range []string{"spans", "traces"} {
+				for project, row := range piiWrittenByProject(t, ch, table) {
+					wantTags, wantOutput := cleanTags, "Card:\n<CREDIT_CARD>\nKey:\t<API_KEY>"
+					if project == piiOffProject {
+						wantTags, wantOutput = rawTags, "Card:\n"+card+"\nKey:\t"+piiSecret
+					} else {
+						all := piiRowJSON(t, row)
+						for _, raw := range []string{email, card, piiSecret} {
+							if strings.Contains(all, raw) {
+								t.Fatalf("%s row of a redacting project contains a test value", table)
+							}
+						}
+					}
+					var tags []string
+					text, _ := row["tags"].(string)
+					if err := json.Unmarshal([]byte(text), &tags); err != nil || !slices.Equal(tags, wantTags) {
+						t.Errorf("%s tags = %q, want %q", table, text, wantTags)
+					}
+					if row["output"] != wantOutput {
+						t.Errorf("%s output = %q, want %q", table, row["output"], wantOutput)
+					}
+				}
+			}
+		})
+	}
 }
 
 // FI_PII_PHONE_MATCHER reaches the walk through both receivers. "555-0100"
@@ -2304,4 +2364,90 @@ func checkPIIGoldenThroughReceivers(t *testing.T, phone piiscrub.PhoneMatcher) {
 		}
 		piiCheckGolden(t, cases, capt, piiRows(s)[piiOnProject])
 	})
+}
+
+func TestEndUserIDUsesScrubSnapshot(t *testing.T) {
+	r := &piiTestResolver{}
+	s := piiHTTPServer(t, r, piiEnforce)
+	raceLimit, grace := s.auth.PIIReadLimits()
+	var calls int
+	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
+		calls++
+		return map[string]auth.PIIReading{
+			piiOnProject:      {State: auth.PIIFresh},
+			piiOffProject:     {State: auth.PIIFresh, Enabled: true},
+			piiUnknownProject: {State: auth.PIIStale, Age: raceLimit + time.Nanosecond},
+			piiDeletedProject: {State: auth.PIIRefreshFailed, Age: grace + time.Nanosecond},
+			piiSecondProject:  {State: auth.PIIRefreshFailed, Age: grace - time.Nanosecond},
+		}
+	}
+	td := piiTraces("pii-on", "pii-off", "pii-unknown", "pii-deleted", "pii-second")
+	users := []string{"fresh-off", "fresh-on", "stale@example.com", "failed@example.com", "grace@example.com"}
+	for i, user := range users {
+		rs := td.ResourceSpans().At(i)
+		rs.Resource().Attributes().PutStr("project_type", "observe")
+		attrs := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+		attrs.PutStr("user.id", user)
+		attrs.PutStr("session.id", "sess-pii")
+	}
+	const ct = "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	if calls != 1 || r.reads.Load() != 0 {
+		t.Errorf("settings hook calls = %d, resolver reads = %d; want 1 and 0", calls, r.reads.Load())
+	}
+	if n := resp.PartialSuccess().RejectedSpans(); n != 0 {
+		t.Fatalf("rejected spans = %d, want 0", n)
+	}
+	rows := piiRows(s)
+	wantOff := detid.EndUserID(piiOnProject, calOrg, "fresh-off", "").String()
+	wantOn := detid.EndUserID(piiOffProject, calOrg, "fresh-on", "").String()
+	wantStale := detid.EndUserID(piiUnknownProject, calOrg, "<EMAIL_ADDRESS>", "").String()
+	wantFailed := detid.EndUserID(piiDeletedProject, calOrg, "<EMAIL_ADDRESS>", "").String()
+	wantGrace := detid.EndUserID(piiSecondProject, calOrg, "grace@example.com", "").String()
+	wants := map[string]string{
+		piiOnProject:      wantOff,
+		piiOffProject:     wantOn,
+		piiUnknownProject: wantStale,
+		piiDeletedProject: wantFailed,
+		piiSecondProject:  wantGrace,
+	}
+	for _, id := range []string{piiOnProject, piiOffProject, piiUnknownProject, piiDeletedProject, piiSecondProject} {
+		if len(rows[id]) != 1 {
+			t.Fatalf("project %s: got %d rows, want one", id, len(rows[id]))
+		}
+		row := rows[id][0]
+		if id == piiOnProject || id == piiSecondProject {
+			piiAssertRawRow(t, row)
+		} else {
+			piiAssertScrubbedRow(t, row)
+		}
+		if row["end_user_id"] != wants[id] {
+			t.Errorf("project %s: end_user_id = %v, want %s", id, row["end_user_id"], wants[id])
+		}
+		if row["trace_session_id"] != detid.TraceSessionID(id, "sess-pii").String() {
+			t.Errorf("project %s: wrong session identity", id)
+		}
+	}
+	totals, projects := s.PIIScrubMetrics()
+	if totals.StaleRedacts != 2 || projects[piiUnknownProject].StaleRedacts != 1 || projects[piiDeletedProject].StaleRedacts != 1 {
+		t.Fatalf("stale redacts = %d, projects = %+v; want one for each past threshold", totals.StaleRedacts, projects)
+	}
+	s.pendMu.Lock()
+	defer s.pendMu.Unlock()
+	if s.pendCurated == nil {
+		t.Fatal("missing curated identities")
+	}
+	endUsers := s.pendCurated.EndUsers()
+	if len(endUsers) != 5 {
+		t.Fatalf("end_users rows = %d, want five identities", len(endUsers))
+	}
+	seen := map[string]string{}
+	for _, user := range endUsers {
+		seen[user.ProjectID] = user.EndUserID + "|" + user.UserID
+	}
+	if seen[piiOnProject] != wantOff+"|fresh-off" || seen[piiOffProject] != wantOn+"|fresh-on" ||
+		seen[piiUnknownProject] != wantStale+"|<EMAIL_ADDRESS>" ||
+		seen[piiDeletedProject] != wantFailed+"|<EMAIL_ADDRESS>" || seen[piiSecondProject] != wantGrace+"|grace@example.com" {
+		t.Fatalf("end_users rows = %v, want fresh, redacted, and within-grace identities", seen)
+	}
 }

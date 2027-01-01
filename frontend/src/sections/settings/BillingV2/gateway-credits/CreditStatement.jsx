@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Table from "@mui/material/Table";
@@ -23,6 +24,7 @@ import {
   monthLabel,
   recentMonths,
 } from "./format";
+import { otherEntriesOf } from "./statementEntries";
 
 // Every statement credit line (the statement's CREDIT_KINDS), in words.
 const CREDIT_LABELS = {
@@ -67,6 +69,7 @@ export default function CreditStatement() {
   const credits = Object.entries(data?.credits_by_kind || {}).filter(
     ([, amount]) => Number(amount) !== 0,
   );
+  const otherEntries = otherEntriesOf(data);
 
   return (
     <Box
@@ -147,7 +150,10 @@ export default function CreditStatement() {
                   <TableCell align="right">{formatAmount(amount)}</TableCell>
                 </TableRow>
               ))}
-              {(Array.isArray(data.spend_by_model) ? data.spend_by_model : []).map((line) => (
+              {(Array.isArray(data.spend_by_model)
+                ? data.spend_by_model
+                : []
+              ).map((line) => (
                 <TableRow
                   key={`${line.model || "unknown"}-${Boolean(line.estimated)}`}
                 >
@@ -159,6 +165,13 @@ export default function CreditStatement() {
                   <TableCell align="right">
                     {formatAmount(-Number(line.spend_usd))}
                   </TableCell>
+                </TableRow>
+              ))}
+              {otherEntries.map(({ label, amount }) => (
+                <TableRow key={label}>
+                  <TableCell>{label}</TableCell>
+                  <TableCell />
+                  <TableCell align="right">{formatAmount(amount)}</TableCell>
                 </TableRow>
               ))}
               <TableRow sx={{ "& td": { borderBottom: 0, fontWeight: 600 } }}>
@@ -174,6 +187,12 @@ export default function CreditStatement() {
             </TableBody>
           </Table>
         </TableContainer>
+      )}
+      {Number(data?.credits_by_kind?.topup) > 0 && (
+        <Typography typography="s2" color="text.secondary">
+          Receipts for top-ups are in the{" "}
+          <Link href="#billing-invoices">invoice history</Link>.
+        </Typography>
       )}
     </Box>
   );

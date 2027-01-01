@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: morsecodetranslator
+version: 1.0.0
+name: Morse Code Translator
+description: Translate text to Morse code and back, get the sound as audio, and get the alphabet.
+vendor:
+  name: Morse Code Translator
+  domains:
+  - morsecodetranslator.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://morsecodetranslator.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://morsecodetranslator.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

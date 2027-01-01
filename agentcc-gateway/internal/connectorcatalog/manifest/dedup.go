@@ -29,6 +29,9 @@ type DuplicateFinding struct {
 // Microsoft Teams both use the WorkIQ server but are separate products.
 // Pair keys are sorted alphabetically.
 var SharedMCPURLAllowlist = map[[2]string]string{
+	{"atlassian", "confluence"}:              "distinct Atlassian Confluence product sharing the official Rovo MCP endpoint",
+	{"atlassian", "jira"}:                    "distinct Atlassian Jira product sharing the official Rovo MCP endpoint",
+	{"confluence", "jira"}:                   "distinct Atlassian Jira and Confluence products sharing the official Rovo MCP endpoint",
 	{"microsoft-outlook", "microsoft-teams"}: "distinct Microsoft 365 products sharing the WorkIQ MCP endpoint",
 }
 
@@ -47,7 +50,6 @@ var SharedMCPURLPendingConsolidation = map[[2]string]string{
 	{"jam-dev", "jam-dev-mcp"}:             "https://mcp.jam.dev/mcp",
 	{"launchdarkly", "launchdarkly-mcp"}:   "https://mcp.launchdarkly.com/mcp",
 	{"linear", "linear-remote-mcp"}:        "https://mcp.linear.app/mcp",
-	{"neon", "neon-mcp"}:                   "https://mcp.neon.tech/mcp",
 	{"new-relic", "new-relic-mcp"}:         "https://mcp.newrelic.com/mcp",
 	{"ngrok", "ngrok-mcp"}:                 "https://mcp.ngrok.com/mcp",
 	{"northflank", "northflank-mcp"}:       "https://mcp.northflank.com/mcp",

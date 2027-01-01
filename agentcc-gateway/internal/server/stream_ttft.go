@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // ttftTiming is the rc.Timings key of a streamed request's time to first
@@ -61,13 +62,9 @@ func (c *ttftClock) recordAt(rc *models.RequestContext, at time.Time) {
 func chunkCarriesOutput(chunk models.StreamChunk) bool {
 	for _, c := range chunk.Choices {
 		d := c.Delta
-		if (d.Content != nil && *d.Content != "") || (d.ReasoningContent != nil && *d.ReasoningContent != "") {
+		if (d.Content != nil && *d.Content != "") || (d.ReasoningContent != nil && *d.ReasoningContent != "") ||
+			d.CallBytes() > 0 {
 			return true
-		}
-		for _, tc := range d.ToolCalls {
-			if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-				return true
-			}
 		}
 		if len(d.Images) != 0 {
 			var images []json.RawMessage
@@ -76,6 +73,30 @@ func chunkCarriesOutput(chunk models.StreamChunk) bool {
 			}
 		}
 		if c.FinishReason != nil && *c.FinishReason != "" && *c.FinishReason != "error" {
+			return true
+		}
+	}
+	return false
+}
+
+// chunkShowsWork reports whether a chunk shows that the model works on its
+// answer, which is all that the limit on a stream's first words asks
+// (models.StreamStarted): output (chunkCarriesOutput), or what only a caller that
+// keeps it reads, as reasoning in any of its fields, a refusal or a signature. A
+// role, usage or an error is not work. What gives no chunk, the adapters report.
+func chunkShowsWork(chunk models.StreamChunk) bool {
+	if chunkCarriesOutput(chunk) {
+		return true
+	}
+	for _, c := range chunk.Choices {
+		d := c.Delta
+		if (d.Reasoning != nil && *d.Reasoning != "") || (d.Refusal != nil && *d.Refusal != "") ||
+			len(d.ToolCalls) > 0 || d.Audio != nil {
+			return true
+		}
+		switch strings.TrimSpace(string(d.ReasoningDetails)) {
+		case "", "null", "[]", "{}", `""`:
+		default:
 			return true
 		}
 	}
@@ -96,6 +117,17 @@ type firstTokenWatch struct {
 
 func newFirstTokenWatch(rc *models.RequestContext, isToken func(data []byte) bool) *firstTokenWatch {
 	return &firstTokenWatch{rc: rc, isToken: isToken}
+}
+
+// event takes the next event of a Messages stream, where a text delta is model output
+// (anthropicFirstToken).
+func (w *firstTokenWatch) event(ev streaming.Event) {
+	if ev.TextDelta && len(ev.Raw) <= maxSSELineBytes {
+		w.record(w.rc)
+		w.line = nil
+		return
+	}
+	w.Write(ev.Raw)
 }
 
 // Write takes the next bytes of the relayed stream, which split lines

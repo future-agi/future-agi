@@ -161,7 +161,7 @@ func TestEmbeddedCatalogHasNoTestOnlyApp(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(string(BundleJSON), `"status": "test"`) {
+	if strings.Contains(string(BundleJSON()), `"status": "test"`) {
 		t.Error(`dist/catalog.json has a record with "status": "test"`)
 	}
 }
@@ -194,7 +194,7 @@ func TestEmbeddedAdmissionRefusesABundleWithATestOnlyApp(t *testing.T) {
 	if err == nil || got != nil || !strings.Contains(err.Error(), "staging-mock-key") || !strings.Contains(err.Error(), "never part of the embedded catalog") {
 		t.Fatalf("embeddedFrom = %v, %v; want a refusal naming the app", got, err)
 	}
-	if _, err := embeddedFrom([]byte(embeddedCatalogJSON)); err != nil {
+	if _, err := embeddedFrom(BundleJSON()); err != nil {
 		t.Fatalf("the real embedded bundle is refused: %v", err)
 	}
 }

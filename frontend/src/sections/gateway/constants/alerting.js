@@ -18,8 +18,36 @@ export const DEFAULT_ALERT_METRIC = "error_count";
 export const ALERT_CHANNEL_TYPE_OPTIONS = [
   { value: "webhook", label: "Webhook" },
   { value: "slack", label: "Slack" },
+  { value: "teams", label: "Microsoft Teams" },
+  { value: "google_chat", label: "Google Chat" },
+  { value: "pagerduty", label: "PagerDuty" },
   { value: "log", label: "Log Only" },
 ];
+
+export function requiresAlertHttps(type, signingSecret) {
+  return (
+    type === "teams" ||
+    type === "google_chat" ||
+    type === "pagerduty" ||
+    (type === "webhook" && Boolean(signingSecret))
+  );
+}
+
+// A saved URL may still show its scheme, with just the token masked.
+export function invalidAlertHttpsUrl(value) {
+  const url = String(value || "").trim();
+  if (!url || /^__encrypted__(?:[0-9a-f]{16})?$/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol !== "https:" ||
+      !parsed.hostname ||
+      Boolean(parsed.username || parsed.password)
+    );
+  } catch {
+    return true;
+  }
+}
 
 // The severities an alert rule can carry. The gateway sends the rule's
 // severity with every alert (the webhook payload's `severity`, a line in the

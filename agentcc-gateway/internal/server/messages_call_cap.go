@@ -1,8 +1,8 @@
 package server
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -50,12 +50,15 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 		if orgCap || messagesSendsCallCap(r, carrier) || messagesNamesRun(r, carrier) {
 			return apiErr
 		}
-		return nil // no limit to apply: Messages ignores agent context as before
+		// No limit to apply: Messages ignores the agent context, as before. The stop
+		// of the run that a runtime token fixes holds all the same.
+		return h.stopOf(ctx, rc, orgCfg, runtimeScope(rc))
 	}
+	a := &view.Agent
+	rc.NamedRun = namedRunOf(a)
 	if refusal := h.messagesRunCeiling(ctx, view, orgCfg); refusal != nil {
 		return refusal
 	}
-	a := &view.Agent
 	caller := a.MaxCostUSD != nil || a.BudgetRemainingUSD != nil || a.BudgetUSD != nil
 	if native {
 		if caller {
@@ -83,13 +86,16 @@ func (h *Handlers) messagesCallCap(ctx context.Context, r *http.Request, rc *mod
 	// clamp of max_tokens is what the provider (and the credits hold) sees.
 	view.EndpointType = "chat"
 	view.Request = rc.Request
+	h.tellsFirstForm(ctx, view)
 	if apiErr := fitter.CallCap(view, orgCfg); apiErr != nil {
 		return apiErr
 	}
 	if res := fitter.ProcessRequest(ctx, view); res.Error != nil {
 		return res.Error
 	}
+	rc.HeldWithout = view.HeldWithout
 	rc.Billing.CallCapUSD = view.Billing.CallCapUSD
+	rc.Billing.Maximum, rc.Billing.OutputCeiling = view.Billing.Maximum, view.Billing.OutputCeiling
 	for _, hdr := range view.ResponseHeaders() {
 		rc.SetResponseHeader(hdr.Name, hdr.Value)
 	}
@@ -127,7 +133,7 @@ func (h *Handlers) messagesRunCeiling(ctx context.Context, view *models.RequestC
 	}
 	scopes := reader.Scopes()
 	if scopes == nil {
-		return nil // no store: no limit can be stored on a run
+		return nil // without Redis, only chat completions, embeddings and rerank count in a run
 	}
 	org := messagesRunOrg(view)
 	stored, err := scopes.Peek(ctx, org, scope)
@@ -163,18 +169,16 @@ func errRunBudgetUnenforceable() *models.APIError {
 // (agentbudget scopeOf): a runtime token's budget scope or root run, then
 // budget-scope (alias ledger-id), then run-id; "" when it names none.
 func messagesRunScope(rc *models.RequestContext) string {
-	if rt := rc.Runtime; rt != nil {
-		if rt.BudgetScope != "" {
-			return rt.BudgetScope
-		}
-		if rt.RootRunID != "" {
-			return rt.RootRunID
-		}
+	return cmp.Or(runtimeScope(rc), rc.Agent.BudgetScope, rc.Agent.RunID)
+}
+
+// runtimeScope is the run that a runtime token fixes: its budget scope, else its root
+// run. "" without a token, or for one that fixes none.
+func runtimeScope(rc *models.RequestContext) string {
+	if rc.Runtime == nil {
+		return ""
 	}
-	if rc.Agent.BudgetScope != "" {
-		return rc.Agent.BudgetScope
-	}
-	return rc.Agent.RunID
+	return cmp.Or(rc.Runtime.BudgetScope, rc.Runtime.RootRunID)
 }
 
 // messagesRunOrg is the org a run is kept under, as the run budget keys it
@@ -210,21 +214,7 @@ func messagesNamesRun(r *http.Request, carrier *models.ChatCompletionRequest) bo
 // metadata (its agent and omega objects) and session_id. The Messages
 // translator drops both, so they are read from the original bytes.
 func messagesAgentCarrier(body []byte) *models.ChatCompletionRequest {
-	var fields struct {
-		Metadata  json.RawMessage `json:"metadata"`
-		SessionID json.RawMessage `json:"session_id"`
-	}
-	if json.Unmarshal(body, &fields) != nil {
-		return nil
-	}
-	extra := map[string]json.RawMessage{}
-	if len(fields.Metadata) > 0 {
-		extra["metadata"] = fields.Metadata
-	}
-	if len(fields.SessionID) > 0 {
-		extra["session_id"] = fields.SessionID
-	}
-	return &models.ChatCompletionRequest{Extra: extra}
+	return capGateCarrier(body)
 }
 
 // messagesSendsCallCap reports whether the request names a per-call limit of

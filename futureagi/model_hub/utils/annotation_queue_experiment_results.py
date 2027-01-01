@@ -26,11 +26,7 @@ def _experiment_result_metadata(item: Any) -> dict[str, Any] | None:
 
 def augment_experiment_result_preview(item: Any, payload: Any) -> Any:
     """Attach experiment input, output, and scores to dataset-row preview dicts."""
-    if (
-        not isinstance(payload, dict)
-        or payload.get("deleted")
-        or payload.get("content_unavailable")
-    ):
+    if not isinstance(payload, dict) or payload.get("deleted"):
         return payload
     meta = _experiment_result_metadata(item)
     if meta is None:
@@ -46,11 +42,7 @@ def augment_experiment_result_preview(item: Any, payload: Any) -> Any:
 
 def augment_experiment_result_content(item: Any, data: Any) -> Any:
     """Attach experiment input, output, and scores to dataset-row content dicts."""
-    if (
-        not isinstance(data, dict)
-        or data.get("deleted")
-        or data.get("content_unavailable")
-    ):
+    if not isinstance(data, dict) or data.get("deleted"):
         return data
     meta = _experiment_result_metadata(item)
     if meta is None:

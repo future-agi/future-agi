@@ -1213,7 +1213,7 @@ def test_refused_chat_bills_the_model_stream(gateway_only, organization, workspa
             )
             await consumer._ensure_workspace()
 
-    def price(name, usage):
+    def price(name, usage, at=None):
         return {"total_cost": 0.1 if name == model else 0.01}
 
     with (
@@ -1352,7 +1352,9 @@ def _cluster_analysis_turn(
     async def analyse(**kwargs):
         return await falcon_bridge.run_cluster_rca(
             tool_context=SimpleNamespace(
-                organization=consumer.organization, workspace=consumer.workspace
+                user=consumer.scope["user"],
+                organization=consumer.organization,
+                workspace=consumer.workspace,
             ),
             context_info={
                 "entity_type": "error_cluster",
@@ -1443,7 +1445,11 @@ def test_cluster_analysis_step_runs_once_its_frame_is_checked_and_sent(
     assert len(saved) == 1
     assert NEW_DIAGNOSIS in saved[0]
     # Billed once, from the worker, under the conversation.
-    details = {"source_id": str(conversation.id), "stopped": False}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": False,
+        "workspace_id": workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
 
@@ -1477,6 +1483,12 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
         message.model_dump.return_value = {}
         message.reasoning_content = message.content = None
     with (
+        # The start write gate is covered in test_cluster_rca_write_gate.py;
+        # this test pins the per-step refusal.
+        patch(
+            "ee.agenthub.cluster_rca.falcon_bridge._can_write_cluster",
+            return_value=True,
+        ),
         patch.object(rca, "get_gateway_client"),
         patch.object(rca, "build_project_schema_context", return_value=""),
         patch.object(rca.ClusterAnalysisAgent, "_initial_messages", return_value=[]),
@@ -1499,7 +1511,11 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
     assert posted == []
     assert _saved_answers(conversation) == []
     # Billed once, from the worker, for the run the consumer stopped.
-    details = {"source_id": str(conversation.id), "stopped": True}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": True,
+        "workspace_id": workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
 
@@ -1554,7 +1570,11 @@ def test_refusal_after_the_worker_finished_still_bills_the_run_once(
     cluster.refresh_from_db()
     assert cluster.rca_synthesis == NEW_DIAGNOSIS
     assert posted == [str(cluster.id)]
-    details = {"source_id": str(conversation.id), "stopped": False}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": False,
+        "workspace_id": workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
 
@@ -1733,7 +1753,11 @@ def _checked_cluster_analysis(
         assert saved == []
         assert statuses[-1] == "cancelled"
     # The worker reports a refusal even before the answer gets to the socket.
-    details = {"source_id": str(conversation.id), "stopped": not stored}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": not stored,
+        "workspace_id": consumer.workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
     if disconnect or stored:
@@ -2022,7 +2046,7 @@ def test_refused_chat_bills_spend_arriving_after_first_text(
                 )
                 await consumer._ensure_workspace()
 
-    def price(name, usage):
+    def price(name, usage, at=None):
         return {"total_cost": 0.1 if name == model else 0.01}
 
     with (

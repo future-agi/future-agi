@@ -5,6 +5,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.models.develop_dataset import Dataset
 from model_hub.models.leaderboards import Leaderboard
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.leaderboards import (
@@ -257,13 +258,42 @@ class LeaderboardDetailView(BoardView):
                 )
             else:
                 data = {**board.definition, **changes}
-                sources = read_sources(request, data["dataset_ids"])
-                board.definition = prepare(data, sources)
+                # A deleted source remains in a board definition so that a
+                # rename does not silently rewrite history. Read it as an
+                # unavailable source and keep its id in the saved definition.
+                preserve_ids = "dataset_ids" not in changes
+                sources = read_sources(
+                    request,
+                    data["dataset_ids"],
+                    allow_missing=preserve_ids,
+                )
+                deleted_removed = False
+                if "dataset_ids" in changes:
+                    removed = set(board.definition["dataset_ids"]) - set(
+                        data["dataset_ids"]
+                    )
+                    deleted_removed = Dataset.all_objects.filter(
+                        pk__in=removed,
+                        organization=self.organization,
+                        deleted=True,
+                    ).exists()
+                board.definition = prepare(
+                    data,
+                    sources,
+                    preserve_dataset_ids=preserve_ids,
+                    # A board can legitimately outlive the only dataset that
+                    # exposed its ranking metric. Keep that definition so the
+                    # deleted source can be removed or restored later.
+                    allow_missing_columns=(
+                        "columns" not in changes and (preserve_ids or deleted_removed)
+                    ),
+                )
                 board.save(update_fields=["definition", "updated_at"])
             result = BoardReadSerializer(read_board(board, sources, {})).data
         return _gm.success_response(result)
 
     @validated_request(
+        query_serializer=BoardQuerySerializer,
         responses={200: BoardDeletedResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
         operation_id="leaderboards_delete",
         reject_unknown_fields=True,

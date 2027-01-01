@@ -37,13 +37,17 @@ def parse(value) -> Resource | None:
     fragment, no trailing slash, no other path."""
     if not isinstance(value, str) or not value or len(value) > 2048:
         return None
+    if "?" in value or "#" in value:
+        return None
+    normalized = value.rstrip("/")
     for base in config.resource_bases():
-        if value == base:
-            return Resource(uri=value, virtual_server=None)
-        prefix = base + "/v/"
-        ref = value[len(prefix) :] if value.startswith(prefix) else ""
+        clean_base = base.rstrip("/")
+        if normalized == clean_base:
+            return Resource(uri=clean_base, virtual_server=None)
+        prefix = clean_base + "/v/"
+        ref = normalized[len(prefix) :] if normalized.startswith(prefix) else ""
         if VS_ID.fullmatch(ref) or VS_SLUG.fullmatch(ref):
-            return Resource(uri=value, virtual_server=ref)
+            return Resource(uri=f"{prefix}{ref}", virtual_server=ref)
     return None
 
 

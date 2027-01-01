@@ -3,6 +3,7 @@ package tenant
 import (
 	"sort"
 	"time"
+	"unicode/utf8"
 )
 
 // This file holds the org config mcp v2 types (with the MCP parts of the
@@ -143,9 +144,10 @@ type MCPAccessRuleMatch struct {
 
 // MCPApprovalConfig is a virtual server's approval policy.
 type MCPApprovalConfig struct {
-	Require    string   `json:"require,omitempty"`  // "none" (default), "write", "destructive" or "listed"
-	Tools      []string `json:"tools,omitempty"`    // globs, for require=listed
-	Validity   string   `json:"validity,omitempty"` // "once" (default), "ttl" or "step"
+	Require    string   `json:"require,omitempty"`    // "none" (default), "write", "destructive" or "listed"
+	Tools      []string `json:"tools,omitempty"`      // globs, for require=listed
+	AlsoTools  []string `json:"also_tools,omitempty"` // globs that wait too, for require=write and destructive
+	Validity   string   `json:"validity,omitempty"`   // "once" (default), "ttl" or "step"
 	TTLSeconds *int     `json:"ttl_seconds,omitempty"`
 }
 
@@ -296,6 +298,7 @@ type MCPServerSettings struct {
 	Auth                 *MCPAuthOrgConfig // legacy inline credential, nil when unset
 	TrustedAnnotations   bool
 	TimeoutMs            int
+	TimeoutSet           bool // timeout_ms is stored, so TimeoutMs is not the default
 	ToolsCacheTTLSeconds int
 	ForwardHeaders       []string
 	PropagateDepth       bool
@@ -343,6 +346,7 @@ func mcpServerSettings(id string, s *MCPServerOrgConfig) MCPServerSettings {
 		Auth:                 s.Auth,
 		TrustedAnnotations:   boolOr(s.TrustedAnnotations, false),
 		TimeoutMs:            intOr(s.TimeoutMs, 30000),
+		TimeoutSet:           s.TimeoutMs != nil,
 		ToolsCacheTTLSeconds: toolsCacheTTLSeconds(s),
 		ForwardHeaders:       s.ForwardHeaders,
 		PropagateDepth:       boolOr(s.PropagateDepth, false),
@@ -370,9 +374,10 @@ func toolsCacheTTLSeconds(s *MCPServerOrgConfig) int {
 
 // MCPApprovalSettings is a virtual server's approval policy with defaults.
 type MCPApprovalSettings struct {
-	Require    string // "none", "write", "destructive" or "listed"
-	Tools      []string
-	Validity   string // "once", "ttl" or "step"
+	Require    string   // "none", "write", "destructive" or "listed"
+	Tools      []string // for "listed"
+	AlsoTools  []string // for "write" and "destructive"
+	Validity   string   // "once", "ttl" or "step"
 	TTLSeconds int
 }
 
@@ -400,6 +405,32 @@ func (v MCPVirtualServerSettings) DefaultForOrg() bool {
 	return boolOr(v.Access.DefaultForOrg, false)
 }
 
+// maxVirtualServerID is the longest virtual server id the backend reads in an
+// approval; one longer would make it refuse the org's whole list.
+const maxVirtualServerID = 64
+
+// virtualServerSettings is one of the org's virtual servers with its defaults
+// applied. One stored without an id is known by its slug. Its id stays empty
+// when another one has that slug as its id, so the two never share an approval,
+// a counter or a list of tools, and when the slug is longer than an approval's
+// virtual server id may be.
+func (m *MCPOrgConfig) virtualServerSettings(slug string) MCPVirtualServerSettings {
+	out := mcpVirtualServerSettings(slug, m.VirtualServers[slug])
+	if out.ID == "" && utf8.RuneCountInString(slug) <= maxVirtualServerID && !m.isVirtualServerID(slug) {
+		out.ID = slug
+	}
+	return out
+}
+
+func (m *MCPOrgConfig) isVirtualServerID(id string) bool {
+	for _, v := range m.VirtualServers {
+		if v != nil && v.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func mcpVirtualServerSettings(slug string, v *MCPVirtualServerConfig) MCPVirtualServerSettings {
 	out := MCPVirtualServerSettings{
 		Slug:         slug,
@@ -424,6 +455,7 @@ func mcpVirtualServerSettings(slug string, v *MCPVirtualServerConfig) MCPVirtual
 		out.Approval = MCPApprovalSettings{
 			Require:    stringOr(v.Approval.Require, "none"),
 			Tools:      v.Approval.Tools,
+			AlsoTools:  v.Approval.AlsoTools,
 			Validity:   stringOr(v.Approval.Validity, "once"),
 			TTLSeconds: intOr(v.Approval.TTLSeconds, 900),
 		}
@@ -458,11 +490,11 @@ func (c *OrgConfig) MCPVirtualServer(idOrSlug string) (MCPVirtualServerSettings,
 	}
 	for _, slug := range m.sortedVirtualServerSlugs() {
 		if v := m.VirtualServers[slug]; v.ID == idOrSlug {
-			return mcpVirtualServerSettings(slug, v), true
+			return m.virtualServerSettings(slug), true
 		}
 	}
 	if v, ok := m.VirtualServers[idOrSlug]; ok && v != nil {
-		return mcpVirtualServerSettings(idOrSlug, v), true
+		return m.virtualServerSettings(idOrSlug), true
 	}
 	return MCPVirtualServerSettings{}, false
 }
@@ -485,14 +517,14 @@ func (c *OrgConfig) MCPDefaultVirtualServer(keyID string) (MCPVirtualServerSetti
 		for _, slug := range slugs {
 			v := m.VirtualServers[slug]
 			if v.Access != nil && containsString(v.Access.Keys, keyID) {
-				return mcpVirtualServerSettings(slug, v), true
+				return m.virtualServerSettings(slug), true
 			}
 		}
 	}
 	for _, slug := range slugs {
 		v := m.VirtualServers[slug]
 		if v.Access != nil && boolOr(v.Access.DefaultForOrg, false) {
-			return mcpVirtualServerSettings(slug, v), true
+			return m.virtualServerSettings(slug), true
 		}
 	}
 	compat := mcpVirtualServerSettings("", &MCPVirtualServerConfig{})

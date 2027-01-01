@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  InputAdornment,
   LinearProgress,
   MenuItem,
   Radio,
@@ -29,13 +30,17 @@ import {
   useSetupPreview,
   useStartSetupPreview,
 } from "../api/configApi";
+import { AgentDescription } from "./customize/customizeParts";
+import { describedBody } from "./customize/settingsModel";
+import {
+  capToUsdInput,
+  creditsAsUsd,
+  isUsdInput,
+  usdInputToCap,
+} from "./creditUnit";
 import { useLiveRead } from "./liveApi";
 import { panel, titleStyle } from "../TopicAttention";
 
-const credits = (n) =>
-  Number.isFinite(n)
-    ? n.toLocaleString("en-US", { maximumFractionDigits: 3 })
-    : "–";
 const levels = [
   ["fast", "Fast"],
   ["balanced", "Balanced"],
@@ -98,9 +103,15 @@ export default function LiveSettings({ projectId, config, onClose }) {
     config.status,
   );
   const paused = config.status === "paused_credits";
-  const [mode, setMode] = useState(
-    starting ? "basic" : config.reading_mode ?? "basic",
-  );
+  // The saved choice, not how the last sessions were read: those fall back to
+  // basic while no model answers, and saving that would turn the model off.
+  const savedMode =
+    config.basic_only == null
+      ? config.reading_mode ?? "basic"
+      : config.basic_only
+        ? "basic"
+        : "model";
+  const [mode, setMode] = useState(starting ? "basic" : savedMode);
   const [rate, setRate] = useState(
     String(Math.round((config.coverage_rate ?? 1) * 100)),
   );
@@ -108,7 +119,14 @@ export default function LiveSettings({ projectId, config, onClose }) {
     String(Math.max(1, Math.ceil((config.readiness_s ?? 600) / 60))),
   );
   const [model, setModel] = useState(config.reading_model || "fast");
-  const [limit, setLimit] = useState(String(config.credits?.cap ?? ""));
+  const [about, setAbout] = useState(config.agent_description ?? "");
+  // In US dollars, as it is shown and typed (creditUnit); as it was when the
+  // dialog opened, though the settings may be read again meanwhile.
+  const [savedLimit] = useState(() => capToUsdInput(config.credits?.cap));
+  const [limit, setLimit] = useState(savedLimit);
+  // The field says "" for text that is no number ("1e309", "-"), as it does
+  // where it is empty: that must not take the limit away.
+  const [limitUnread, setLimitUnread] = useState(false);
   const [redact, setRedact] = useState(config.redact_pii !== false);
   const [stop, setStop] = useState(false);
   const [error, setError] = useState("");
@@ -124,10 +142,10 @@ export default function LiveSettings({ projectId, config, onClose }) {
   const billed = Boolean(pricing.data?.billed);
   const price = pricing.data?.per_1k?.topics?.[model];
   const basic = mode === "basic";
+  const switchingToAI = !basic && config.reading_mode !== "model";
   const rateOK =
     Number(rate) > 0 && Number(rate) <= 100 && Number.isFinite(Number(rate));
-  const capOK =
-    limit === "" || (Number.isFinite(Number(limit)) && Number(limit) >= 0);
+  const capOK = !limitUnread && isUsdInput(limit);
   const busy =
     save.isPending ||
     enable.isPending ||
@@ -145,9 +163,30 @@ export default function LiveSettings({ projectId, config, onClose }) {
     capOK &&
     quietOK &&
     (basic || (!cannotQuote && confirmAI));
+  const saveSettings = async () => {
+    const saved = await save.mutateAsync({
+      project_id: projectId,
+      reading_mode: mode,
+      coverage_rate: Number(rate) / 100,
+      readiness_s: Number(quiet) * 60,
+      redact_pii: redact,
+      ...(!basic ? { reading_model: model } : {}),
+      ...describedBody(config, about, basic),
+      ...((billed && limit !== savedLimit) || switchingToAI
+        ? { credit_cap: usdInputToCap(limit) }
+        : {}),
+    });
+    if (saved?.reading_mode !== mode)
+      throw new Error(
+        "Reading mode was not confirmed. Refresh before turning on Topics.",
+      );
+  };
   const startPreview = async () => {
     setError("");
     try {
+      // The sample is read as the saved settings say (the model, and whether
+      // personal data is redacted first), so what is on screen is saved.
+      await saveSettings();
       const result = await preview.mutateAsync({ project_id: projectId });
       if (!result?.preview_id) throw new Error("No preview was returned.");
       setPreviewId(result.preview_id);
@@ -162,21 +201,7 @@ export default function LiveSettings({ projectId, config, onClose }) {
       if (stop) {
         await disable.mutateAsync({ project_id: projectId });
       } else {
-        const saved = await save.mutateAsync({
-          project_id: projectId,
-          reading_mode: mode,
-          coverage_rate: Number(rate) / 100,
-          readiness_s: Number(quiet) * 60,
-          redact_pii: redact,
-          ...(!basic ? { reading_model: model } : {}),
-          ...(billed
-            ? { credit_cap: limit === "" ? null : Number(limit) }
-            : {}),
-        });
-        if (saved?.reading_mode !== mode)
-          throw new Error(
-            "Reading mode was not confirmed. Refresh before turning on Topics.",
-          );
+        await saveSettings();
         if (starting || paused)
           await enable.mutateAsync({
             project_id: projectId,
@@ -283,6 +308,13 @@ export default function LiveSettings({ projectId, config, onClose }) {
                 ))}
               </TextField>
             )}
+            {!basic && (
+              <AgentDescription
+                value={about}
+                onChange={setAbout}
+                one={unit.one}
+              />
+            )}
             <Stack direction={{ xs: "column", sm: "row" }} gap={1.5}>
               <TextField
                 size="small"
@@ -310,12 +342,18 @@ export default function LiveSettings({ projectId, config, onClose }) {
               {billed && (
                 <TextField
                   size="small"
-                  label="Monthly credit limit"
+                  label="Monthly credit limit (USD)"
                   placeholder="Organization limit"
                   type="number"
-                  inputProps={{ min: 0 }}
+                  inputProps={{ min: 0, step: "any" }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">$</InputAdornment>
+                    ),
+                  }}
                   value={limit}
                   error={!capOK}
+                  onInput={(e) => setLimitUnread(e.target.validity.badInput)}
                   onChange={(e) => {
                     setLimit(e.target.value);
                     setConfirmAI(false);
@@ -327,11 +365,11 @@ export default function LiveSettings({ projectId, config, onClose }) {
             {billed && (
               <Stack direction="row" gap={2} flexWrap="wrap">
                 <Typography variant="s1">
-                  Used this month · {credits(pricing.data.cap?.used)} credits
+                  Used this month · {creditsAsUsd(pricing.data.cap?.used)}
                 </Typography>
                 {!basic && Number.isFinite(price) && (
                   <Typography variant="s1">
-                    Est. {credits(price)} credits / 1,000 {unit.many}
+                    Est. {creditsAsUsd(price)} / 1,000 {unit.many}
                   </Typography>
                 )}
               </Stack>

@@ -122,20 +122,23 @@ def test_invalid_queries_are_typed_before_ch(
     assert response.data["code"] == "invalid_runtime_query"
 
 
-def test_window_can_end_at_server_time_but_not_after(
+def test_window_can_end_a_little_after_server_time(
     user, organization, workspace, query, monkeypatch
 ):
+    # The page sends its own clock, which can run up to five minutes ahead.
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
     statements = service(monkeypatch, [])
-    response = get(user, organization, workspace, {**query, "to": now.isoformat()})
-    assert response.status_code == 200, response.data
+    for ahead in (timedelta(0), timedelta(seconds=1), timedelta(minutes=5)):
+        end = (now + ahead).isoformat()
+        response = get(user, organization, workspace, {**query, "to": end})
+        assert response.status_code == 200, response.data
 
-    future = now + timedelta(microseconds=1)
-    response = get(user, organization, workspace, {**query, "to": future.isoformat()})
+    end = (now + timedelta(minutes=5, microseconds=1)).isoformat()
+    response = get(user, organization, workspace, {**query, "to": end})
     assert response.status_code == 400, response.data
     assert response.data["code"] == "invalid_runtime_query"
-    assert len(statements) == 1
+    assert len(statements) == 3
 
 
 def test_foreign_project_denied(
@@ -391,19 +394,219 @@ def test_unavailable_read_is_typed(user, organization, workspace, query, monkeyp
     assert "private connection details" not in str(response.data)
 
 
-def test_catalog_limit_fails_before_telemetry(
-    user, organization, workspace, query, hub_skill, publish_skill, monkeypatch
+def publish_versions(publish_skill, make_skill_files, skill, count):
+    return [
+        publish_skill(
+            skill, files=make_skill_files(skill.name, body=f"Procedure {number}.")
+        ).version
+        for number in range(count)
+    ]
+
+
+def loaded_versions(versions, picker_rows=()):
+    """Answer the loaded-version read with these ids, the picker with rows."""
+
+    def rows(params):
+        if "loaded_version_found" in params:
+            return [{"skill_version_id": str(version)} for version in versions]
+        return list(picker_rows)
+
+    return rows
+
+
+def picker_statements(statements):
+    return [params for _, params, _ in statements if "picker_identities" in params]
+
+
+@pytest.mark.parametrize("field", ["skill.agent", "skill.name", "skill.version_id"])
+def test_oversized_catalog_narrows_to_project_loads(
+    user,
+    organization,
+    workspace,
+    query,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    monkeypatch,
+    field,
 ):
-    publish_skill(hub_skill)
-    monkeypatch.setattr(runtime_reads, "CATALOG_LIMIT", 0)
-    monkeypatch.setattr(
-        runtime_reads,
-        "V2AnalyticsQueryService",
-        lambda: pytest.fail("oversized catalog reached CH"),
+    _, loaded = publish_versions(publish_skill, make_skill_files, hub_skill, 2)
+    monkeypatch.setattr(runtime_reads, "CATALOG_LIMIT", 1)
+    value = {
+        "skill.agent": "support-agent",
+        "skill.name": str(hub_skill.pk),
+        "skill.version_id": str(loaded.pk),
+    }[field]
+    statements = service(monkeypatch, loaded_versions([loaded.pk], [{"value": value}]))
+    response = get(user, organization, workspace, {**query, "field": field})
+    assert response.status_code == 200, response.data
+    assert [item["value"] for item in response.data["result"]["values"]] == [value]
+    [picker] = picker_statements(statements)
+    assert picker["picker_identities"] == [
+        (str(hub_skill.pk), str(loaded.pk), loaded.digest)
+    ]
+
+
+def test_loaded_version_ids_outside_workspace_are_ignored(
+    user,
+    organization,
+    workspace,
+    query,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    hub_other_workspace,
+    actor_for_workspace,
+    monkeypatch,
+):
+    from model_hub.services.skills_hub.versions import create_skill
+
+    publish_versions(publish_skill, make_skill_files, hub_skill, 4)
+    foreign_actor = actor_for_workspace(hub_other_workspace)
+    foreign = create_skill(
+        organization=organization,
+        workspace=hub_other_workspace,
+        actor=foreign_actor,
+        name="foreign-desk",
+        description="Use when a support request needs a clear and verifiable next step.",
+        tags=["support"],
+    )
+    foreign_version = publish_skill(foreign, actor=foreign_actor).version
+    monkeypatch.setattr(runtime_reads, "CATALOG_LIMIT", 3)
+    statements = service(monkeypatch, loaded_versions([uuid4(), foreign_version.pk]))
+    response = get(user, organization, workspace, query)
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["values"] == []
+    [picker] = picker_statements(statements)
+    assert picker["picker_identities"] == []
+
+
+def test_too_many_loaded_versions_is_typed(
+    user,
+    organization,
+    workspace,
+    query,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    monkeypatch,
+):
+    versions = publish_versions(publish_skill, make_skill_files, hub_skill, 2)
+    monkeypatch.setattr(runtime_reads, "CATALOG_LIMIT", 1)
+    statements = service(
+        monkeypatch, loaded_versions([version.pk for version in versions])
     )
     response = get(user, organization, workspace, query)
     assert response.status_code == 503
     assert response.data["code"] == "runtime_read_too_large"
+    assert statements and not picker_statements(statements)
+
+
+def test_narrowed_skill_name_keeps_production_version(
+    user,
+    organization,
+    workspace,
+    query,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    monkeypatch,
+):
+    from model_hub.models.skills_hub import HubSkillLabel
+
+    first, loaded = publish_versions(publish_skill, make_skill_files, hub_skill, 2)
+    HubSkillLabel.objects.update_or_create(
+        skill=hub_skill, name="production", defaults={"version": first}
+    )
+    monkeypatch.setattr(runtime_reads, "CATALOG_LIMIT", 1)
+    statements = service(
+        monkeypatch, loaded_versions([loaded.pk], [{"value": str(hub_skill.pk)}])
+    )
+    response = get(user, organization, workspace, {**query, "field": "skill.name"})
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["values"] == [
+        {
+            "value": str(hub_skill.pk),
+            "skill_id": str(hub_skill.pk),
+            "label": hub_skill.name,
+            "name": hub_skill.name,
+            "production_version": first.number,
+        }
+    ]
+    assert first.number == 1
+    [picker] = picker_statements(statements)
+    assert picker["picker_identities"] == [
+        (str(hub_skill.pk), str(loaded.pk), loaded.digest)
+    ]
+
+
+def test_loaded_version_ids_read_budget_exceeded(
+    user,
+    organization,
+    workspace,
+    query,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    monkeypatch,
+):
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+    publish_versions(publish_skill, make_skill_files, hub_skill, 2)
+    monkeypatch.setattr(runtime_reads, "CATALOG_LIMIT", 1)
+
+    def timeout(params):
+        raise ReadDeadlineExceeded("private diagnostic")
+
+    statements = service(monkeypatch, timeout)
+    response = get(user, organization, workspace, query)
+    assert response.status_code == 503
+    assert response.data["code"] == "runtime_read_budget_exceeded"
+    assert statements and not picker_statements(statements)
+
+
+def test_small_catalog_reads_once(
+    user, organization, workspace, query, hub_skill, publish_skill, monkeypatch
+):
+    publish_skill(hub_skill)
+    statements = service(monkeypatch, [])
+    response = get(user, organization, workspace, query)
+    assert response.status_code == 200, response.data
+    [(_, params, _)] = statements
+    assert "loaded_version_found" not in params
+
+
+def test_small_catalog_session_starts_after_catalogue(
+    user, organization, workspace, query, hub_skill, publish_skill, monkeypatch
+):
+    from django.db import connection
+
+    from model_hub.models.skills_hub import HubSkillVersion
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+    publish_skill(hub_skill)
+    service(monkeypatch, [])
+    events = []
+    table = HubSkillVersion._meta.db_table
+
+    def record(execute, sql, params, many, context):
+        if table in sql:
+            events.append("catalogue")
+        return execute(sql, params, many, context)
+
+    class Deadline:
+        @staticmethod
+        def start(total_ms, **kwargs):
+            events.append("deadline")
+            return ReadDeadline.start(total_ms, **kwargs)
+
+    monkeypatch.setattr(runtime_reads, "ReadDeadline", Deadline)
+    with connection.execute_wrapper(record):
+        response = get(user, organization, workspace, query)
+    assert response.status_code == 200, response.data
+    assert events.count("deadline") == 1 and "catalogue" in events
+    last_catalogue = max(i for i, event in enumerate(events) if event == "catalogue")
+    assert events.index("deadline") > last_catalogue
 
 
 def test_oversized_cursor_is_not_returned(

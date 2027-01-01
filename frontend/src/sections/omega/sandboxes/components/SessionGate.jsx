@@ -2,7 +2,11 @@ import React, { useRef } from "react";
 import PropTypes from "prop-types";
 
 import ContentSkeleton from "src/components/content-skeleton";
-import { OMEGA_STATE, useOmegaSession } from "src/sections/omega/shared";
+import {
+  OMEGA_STATE,
+  useOmegaSession,
+  useSignInExpiredCheck,
+} from "src/sections/omega/shared";
 
 import { useOmegaInstall } from "../lib/installProbe";
 import SandboxErrorState from "./SandboxErrorState";
@@ -30,6 +34,11 @@ LoadingRows.propTypes = { rows: PropTypes.number, label: PropTypes.string };
 const PROBE_ONLY_FAILURES = new Set([
   "gateway_unavailable",
   "session_probe_failed",
+]);
+
+const CHECK_SIGN_IN_CODES = new Set([
+  "session_exchange_unavailable",
+  "invalid_session_exchange_response",
 ]);
 
 /**
@@ -62,23 +71,30 @@ export default function SessionGate({
         : install.state === "present"
           ? false
           : absent.current;
+  const probeOnly =
+    session.state === OMEGA_STATE.UNAVAILABLE &&
+    PROBE_ONLY_FAILURES.has(session.code);
+  const waitingInstall =
+    Boolean(renderAbsent) &&
+    notReady &&
+    (install.state === "idle" || install.state === "checking");
+  const showingError =
+    !absent.current &&
+    session.state !== "checking" &&
+    session.state !== OMEGA_STATE.READY &&
+    !waitingInstall &&
+    !probeOnly;
+  const proxyExpired = useSignInExpiredCheck(
+    showingError &&
+      session.signInExpired === undefined &&
+      CHECK_SIGN_IN_CODES.has(session.code),
+  );
   // Hold the confirmed answer while Check again asks the session again.
   if (absent.current && (notReady || session.state === "checking"))
     return renderAbsent({ session, install });
   if (session.state === "checking") return fallbackFrame(<LoadingRows />);
-  if (
-    renderAbsent &&
-    notReady &&
-    (install.state === "idle" || install.state === "checking")
-  )
-    return fallbackFrame(<LoadingRows />);
-  if (
-    session.state === OMEGA_STATE.UNAVAILABLE &&
-    PROBE_ONLY_FAILURES.has(session.code)
-  ) {
-    return children;
-  }
-  if (session.state !== OMEGA_STATE.READY) {
+  if (waitingInstall) return fallbackFrame(<LoadingRows />);
+  if (!probeOnly && session.state !== OMEGA_STATE.READY) {
     return fallbackFrame(
       <SandboxErrorState
         error={{
@@ -87,6 +103,9 @@ export default function SessionGate({
           title: session.title ?? null,
           message: session.message,
           retryAfter: session.retryAfter ?? null,
+          ...(session.signInExpired || proxyExpired
+            ? { signInExpired: true }
+            : {}),
         }}
         onRetry={session.recheck}
       />,

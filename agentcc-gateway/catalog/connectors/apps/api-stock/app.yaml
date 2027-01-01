@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: api-stock
+version: 1.0.0
+name: API Stock
+description: Generate AI video, images and music. Browse models and prices; OAuth and one prepaid balance.
+vendor:
+  name: API Stock
+  domains:
+  - api-stock.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://docs.api-stock.com/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.api-stock.com/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

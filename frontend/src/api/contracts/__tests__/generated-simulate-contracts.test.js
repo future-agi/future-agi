@@ -53,6 +53,8 @@ describe("generated evaluation subject_kind contracts", () => {
     reason: "",
     status: "succeeded",
     required: false,
+    optional: false,
+    pass_threshold: 0.5,
     subject: "worker:order_lookup",
     subject_kind: "worker",
     worker_id: "order_lookup",
@@ -358,6 +360,7 @@ describe("generated drafts contract", () => {
     changes: { added: 1, removed: 0, changed: 0 },
     name: null,
     candidate_state: null,
+    hand_edits: [],
   };
 
   it("accepts a piece without a draft and an unnumbered draft", () => {

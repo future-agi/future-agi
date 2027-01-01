@@ -3,7 +3,8 @@
 // cardChipsOf (wiz:card-chips): a card's chips from the card, else from its
 // template (a card added from the picker, a group or a draft carries none of
 // its own). A pass/fail eval shows no "Pass at ≥" bar (its verdict is the
-// judge's pass or fail); its judge shows on its own.
+// judge's pass or fail); its judge shows on its own. An eval that calls no
+// judge (code, a check) names none, whatever model it was stored with.
 //
 // cardTestBodyOf (test:card): the eval-playground body of a card's Test on
 // the sample row: the card's whole definition (bar, output type, prompt,
@@ -11,6 +12,7 @@
 // eval agent's options), so the one scorer scores what the run will.
 import { isDecisionModel } from "src/sections/common/DecisionJudges/decisionModels";
 import { isPrototypeMode } from "src/utils/prototype";
+import { billsJudgeCall } from "../estimateInputs";
 
 const isPassFail = (t) => /^pass[_/ ]?fail$/i.test(String(t ?? ""));
 
@@ -38,13 +40,18 @@ export function cardChipsOf(item = {}, detail = null) {
     detail?.pass_threshold ??
     null;
   const model = item.model ?? null;
+  // The card's own type, else its template's: a card read back from a saved
+  // experiment may not know its type.
+  const callsJudge =
+    billsJudgeCall(item) &&
+    (!detail?.eval_type || billsJudgeCall({ eval_type: detail.eval_type }));
   return {
     outputType,
     passAt:
       passFail || bar == null || !Number.isFinite(Number(bar))
         ? null
         : Number(bar),
-    judge: model && !isDecisionModel(model) ? model : null,
+    judge: callsJudge && model && !isDecisionModel(model) ? model : null,
     higherIsBetter: item.higherIsBetter ?? null,
     version: item.version ?? versionLabel(detail?.current_version),
   };

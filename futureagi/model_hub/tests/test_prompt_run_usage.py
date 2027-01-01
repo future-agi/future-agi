@@ -57,7 +57,9 @@ def run_prompt_with_usage(monkeypatch, organization, workspace, prompt_version):
     return run, emit
 
 
-def test_prompt_run_emits_usage(run_prompt_with_usage, organization, prompt_version):
+def test_prompt_run_emits_usage(
+    run_prompt_with_usage, organization, workspace, prompt_version
+):
     from ee.usage.schemas.events import UsageEvent
 
     run, emit = run_prompt_with_usage
@@ -69,9 +71,12 @@ def test_prompt_run_emits_usage(run_prompt_with_usage, organization, prompt_vers
     assert event.org_id == str(organization.id)
     assert event.event_type == "prompt_bench"
     assert event.amount == 1
+    # Without an id of its own it would be lost while Redis is away.
+    assert "event_id" in event.model_fields_set
     assert event.properties == {
         "source": "run_prompt_gen",
         "source_id": str(prompt_version.original_template_id),
+        "workspace_id": str(workspace.id),
     }
 
 

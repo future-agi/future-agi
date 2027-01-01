@@ -10,7 +10,6 @@ launch's own rules, and a refusal becomes the job's ending.
 from __future__ import annotations
 
 from datetime import timedelta
-from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -749,7 +748,7 @@ def _run(
             raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
-            requested_budget_usd=Decimal(launch.budget_credits),
+            requested_budget_usd=launch.budget_credits,
             consume_rate=False,
         ):
             raise blocked
@@ -829,14 +828,18 @@ def _run(
 
 def _again(job: AgentFixIssueJob) -> str:
     """What to do once the job ended after Run Epoch discarded the drafts it did not
-    keep: an import has none left to run, so it needs more; an issue starts again."""
+    keep: an import has none left to run, but its tests are in the environment; an
+    issue starts again."""
     return _next_step(job.evidence_import)
 
 
 def _next_step(evidence_import: EvidenceImport) -> str:
     if evidence_import.source_issue_id:
         return "Run Epoch again."
-    return "Import more evidence, then run Epoch."
+    return (
+        "Run the environment's tests, then run Epoch from that run, or import more "
+        "evidence."
+    )
 
 
 def _start_workflow(job_id: str) -> None:

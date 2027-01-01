@@ -6,12 +6,10 @@ export function maskedKey(value) {
   return "********";
 }
 
-export function personalKeyRows(rows = []) {
-  return rows
-    .filter((row) => row.type === "user")
-    .map((row) => ({
-      ...row,
-      api_key: maskedKey(row.masked_api_key ?? row.api_key),
-      secret_key: maskedKey(row.masked_secret_key ?? row.secret_key),
-    }));
+export function maskedKeyRows(rows = []) {
+  return rows.map((row) => ({
+    ...row,
+    api_key: maskedKey(row.masked_api_key ?? row.api_key),
+    secret_key: maskedKey(row.masked_secret_key ?? row.secret_key),
+  }));
 }

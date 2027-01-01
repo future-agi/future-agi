@@ -692,6 +692,13 @@ def test_page_zero_skips_excluded_winners_but_checks_the_next_key_page(
     skill_query_client, monkeypatch
 ):
     from tracer.tests.test_skill_probe_deadline import _record_native_probe
+    from tracer.views import trace
+
+    # This integration test verifies multi-page ClickHouse winner replay under
+    # shared CI load, not the 1 s production wait that caps optional UI hints.
+    monkeypatch.setattr(
+        trace, "TRACE_LIST_SKILL_PROBE_WAIT_MS", trace.TRACE_LIST_WALL_DEADLINE_MS
+    )
 
     when = (PAGE_END - timedelta(minutes=2)).replace(tzinfo=UTC, microsecond=123456)
     until = when + timedelta(microseconds=1)

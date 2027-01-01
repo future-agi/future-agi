@@ -134,15 +134,26 @@ def _start_lens_groups_preview(input) -> str:
     return start_lens_groups_preview(input)
 
 
-def _cap_reached(organization, project) -> bool:
+def _cap_reached(organization, project) -> bool | None:
     try:
         from ee.agenthub.topics import billing
     except ImportError:
         return False
     try:
         return bool(billing.cap_reached(organization, project))
-    except Exception:
+    except Exception as exc:
         logger.exception("topics_enable_cap_unread", project_id=str(project.id))
+        _CREDIT_CHECK_UNAVAILABLE: tuple[type[BaseException], ...] = ()
+        try:
+            from ee.agenthub.insights.billing import (
+                CreditCheckUnavailable as _CreditCheckUnavailable,
+            )
+        except ImportError:
+            pass
+        else:
+            _CREDIT_CHECK_UNAVAILABLE = (_CreditCheckUnavailable,)
+        if isinstance(exc, _CREDIT_CHECK_UNAVAILABLE):
+            return None
         return True
 
 
@@ -207,13 +218,49 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
                 preview_id = None
         # A first sort whose workflow ended without marking it live or off
         # would answer "backfilling" below forever: it is recorded as the
-        # failed start it is, and this request starts it again. Asked
-        # outside the lock: it may wait on Temporal.
-        stalled = TopicConfig._base_manager.filter(
+        # failed start it is, and this request starts it again. All of these
+        # may ask Temporal, ClickHouse, the cache or billing, so they run
+        # outside the lock, which a delete and a trace's arrival wait for.
+        saved = TopicConfig._base_manager.filter(
             project_id=scoped.id, deleted=False
         ).first()
-        if stalled is not None:
-            settle_stalled_start(stalled)
+        if saved is not None:
+            settle_stalled_start(saved)
+        if preview_id and entry and not setup_preview.same_environment(entry, saved):
+            # Read in another environment: neither its month nor its sample
+            # is this project's scope now.
+            preview_id = None
+        unit = setup_preview.default_unit(scoped) if saved is None else None
+        is_live = saved is not None and saved.status == TopicConfigStatus.LIVE
+        covered = _coverage(scoped) if is_live else {}
+        month = min(
+            _preview_month(preview_id, scoped), setup_preview.BACKFILL_MAX_UNITS
+        )
+        # Billing can read the project's ledger and Redis, so ask before the
+        # project lock.  Deletes and trace arrivals use that lock too, and
+        # should never wait behind a network-bound credit check.  A project
+        # already backfilling or live returns its current state below, so it
+        # needs no cap check for this idempotent request.
+        capped: bool | None = False
+        if (
+            saved is not None
+            and saved.status
+            not in (TopicConfigStatus.BACKFILLING, TopicConfigStatus.LIVE)
+            and not saved.basic_only
+        ):
+            capped = _cap_reached(organization, scoped)
+            if capped is None:
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Billing and credit checks are temporarily unavailable. Try again shortly.",
+                    code="credit_check_unavailable",
+                )
+            if capped:
+                return self._gm.custom_error_response(
+                    status.HTTP_402_PAYMENT_REQUIRED,
+                    "The available AI credits for this project are exhausted.",
+                    code=CREDITS_EXHAUSTED,
+                )
         now = timezone.now()
         with transaction.atomic():
             project = (
@@ -235,16 +282,16 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
                     basic_only=True,
                     reading_mode="basic",
                 )
-                if _has_field("unit"):
-                    config.unit = setup_preview.default_unit(project)
+                if unit and _has_field("unit"):
+                    config.unit = unit
                 config.save()
             elif config.deleted:
                 _start_over(config, request.user)
-                if _has_field("unit"):
-                    config.unit = setup_preview.default_unit(project)
+                if unit and _has_field("unit"):
+                    config.unit = unit
                 config.save()
             if config.status == TopicConfigStatus.LIVE:
-                sorted_ = _coverage(project).get("sessions_sorted") or 0
+                sorted_ = covered.get("sessions_sorted") or 0
                 return self._gm.success_response(
                     {
                         "status": TopicConfigStatus.LIVE,
@@ -260,28 +307,17 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
                         "workflow_id": enable_workflow_id(project.id),
                     }
                 )
-            if not config.basic_only and _cap_reached(organization, project):
-                return self._gm.custom_error_response(
-                    status.HTTP_402_PAYMENT_REQUIRED,
-                    "This month's AI credits are used up.",
-                    code=CREDITS_EXHAUSTED,
-                )
             refused = _models_refused(config)
             if refused is not None:
                 return self._gm.custom_error_response(
                     status.HTTP_409_CONFLICT, refused, code=NO_MODEL
                 )
-            month = min(
-                _preview_month(preview_id, project), setup_preview.BACKFILL_MAX_UNITS
-            )
             total = round(month * float(config.coverage_rate or 0))
             config.enabled = True
             config.status = TopicConfigStatus.BACKFILLING
-            config.backfill_progress = {
-                "done": 0,
-                "total": total,
-                "started_at": now.isoformat(),
-            }
+            config.backfill_progress = config.new_progress(
+                done=0, total=total, started_at=now.isoformat()
+            )
             fields = ["enabled", "status", "backfill_progress", "updated_at"]
             if _has_field("paused_reason"):
                 config.paused_reason = ""
@@ -298,7 +334,7 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
             TopicConfig._base_manager.filter(pk=config.pk).update(
                 enabled=False,
                 status=TopicConfigStatus.OFF,
-                backfill_progress={},
+                backfill_progress=config.new_progress(),
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, NOT_TURNED_ON
@@ -372,6 +408,7 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             bind_request_my_annotations_principal,
         )
         from tracer.services.instant_eval_rows import PopulationUnavailable
+        from tracer.services.topics.sweep import read_scope
 
         data = request.validated_data
         organization = request_organization(request)
@@ -393,7 +430,9 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             return rate_limited(
                 self._gm, "Too many previews this hour. Try again later."
             )
-        refused = credits_refused(self._gm, organization, project)
+        refused = credits_refused(
+            self._gm, organization, project, sample_size=data["sample_size"]
+        )
         if refused:
             return refused
         try:
@@ -407,8 +446,7 @@ class TopicLensGroupsPreviewView(TopicsLicenseRequired, APIView):
             )
         from tracer.services import instant_eval_rows as rows
 
-        scope = list(config.scope_filters or []) if config else []
-        scope = bind_request_my_annotations_principal(request, scope)
+        scope = bind_request_my_annotations_principal(request, read_scope(config))
         unit = setup_preview.unit_for(project)
         try:
             month = rows.count_population(

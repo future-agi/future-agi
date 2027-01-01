@@ -149,6 +149,9 @@ _OPERATOR_ENV = {
     "ANTHROPIC_API_KEY": "operator-env-anthropic-key",
     "FALCON_AI_API_KEY": "operator-env-falcon-key",
     "FALCON_AI_LLM_URL": "https://internal.operator.example",
+    # The names alone, as the settings template ships them.
+    "FALCON_AI_PROVIDER": "bedrock",
+    "FALCON_AI_MODEL": "your-model-id",
     "AGENTCC_GATEWAY_URL": "http://operator-gateway:8080",
     "AGENTCC_INTERNAL_URL": "http://operator-internal:8080",
     "AGENTCC_INTERNAL_API_KEY": "operator-internal-key",
@@ -212,8 +215,10 @@ def _run_capturing_llm_client(evaluator: AgentEvaluator, **run_inputs):
 
 @pytest.mark.django_db
 class TestSelfHostedDirectProviderCredentials:
-    """Direct-provider fallback resolves saved workspace/org credentials and
-    never falls back to process environment keys or ambient AWS identities."""
+    """Direct-provider fallback resolves saved workspace/org credentials first.
+    With none saved, a self-hosted install's server-wide OpenAI, Anthropic or
+    Bedrock key is used, and its own gateway for Gemini and Vertex AI models, as
+    INSTALLATION.md says; never on the managed cloud."""
 
     @pytest.fixture(autouse=True)
     def _clean_workspace_context(self):
@@ -448,6 +453,243 @@ class TestSelfHostedDirectProviderCredentials:
         )
 
     @pytest.mark.parametrize(
+        ("model", "key_name", "api_url"),
+        [
+            ("gpt-4o", "OPENAI_API_KEY", "https://api.openai.com"),
+            ("claude-sonnet-4-6", "ANTHROPIC_API_KEY", "https://api.anthropic.com"),
+        ],
+    )
+    def test_server_wide_key_is_used_when_no_key_is_saved(
+        self, user, monkeypatch, settings, model, key_name, api_url
+    ):
+        """One provider key in .env is enough for agent evaluators, also when
+        the workspace that has a saved key is another one."""
+        from accounts.models.workspace import Workspace
+        from model_hub.models.api_key import ApiKey
+
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key in _OPERATOR_ENV:
+            monkeypatch.delenv(env_key, raising=False)
+        monkeypatch.setenv(key_name, "operator-key-from-env-file")
+        org, ws = _make_org_and_workspace(user, f"Server-Key-{key_name}")
+        other = Workspace.objects.create(
+            name=f"Other {uuid.uuid4().hex[:8]}",
+            organization=org,
+            is_active=True,
+            created_by=user,
+        )
+        ApiKey.no_workspace_objects.create(
+            organization=org,
+            workspace=other,
+            provider="openai" if key_name == "OPENAI_API_KEY" else "anthropic",
+            key="other-workspace-key",
+        )
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model=model,
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.model == model
+        assert client.api_key == "operator-key-from-env-file"
+        assert client.api_url == api_url
+
+    def test_server_aws_identity_is_used_when_no_bedrock_key_is_saved(
+        self, user, monkeypatch, settings
+    ):
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        org, ws = _make_org_and_workspace(user, "Server-Bedrock")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model="us.anthropic.claude-sonnet-4-6",
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.provider == "bedrock"
+        with patch("boto3.client") as boto_client:
+            client._bedrock_client()
+        boto_client.assert_called_once_with("bedrock-runtime", region_name="us-east-1")
+
+    def test_server_bedrock_api_key_is_used_when_no_bedrock_key_is_saved(
+        self, user, monkeypatch, settings
+    ):
+        """A Bedrock API key is enough: the AWS SDK sends it as a bearer token
+        and has no other AWS credentials to report."""
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key in _OPERATOR_ENV:
+            monkeypatch.delenv(env_key, raising=False)
+        monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "operator-bedrock-api-key")
+        monkeypatch.setattr(
+            "boto3.Session", lambda: SimpleNamespace(get_credentials=lambda: None)
+        )
+        org, ws = _make_org_and_workspace(user, "Server-Bedrock-Api-Key")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model="us.anthropic.claude-sonnet-4-6",
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.provider == "bedrock"
+        assert client.model == "us.anthropic.claude-sonnet-4-6"
+        with patch("boto3.client") as boto_client:
+            client._bedrock_client()
+        boto_client.assert_called_once_with("bedrock-runtime", region_name="us-west-2")
+
+    def test_the_operators_own_claude_address_needs_no_key(
+        self, user, monkeypatch, settings
+    ):
+        """A model address of the operator's own can add the key itself. The
+        OpenAI client cannot send a call without one, so there it is needed."""
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key in _OPERATOR_ENV:
+            monkeypatch.delenv(env_key, raising=False)
+        monkeypatch.setenv("FALCON_AI_LLM_URL", "https://proxy.example")
+        org, ws = _make_org_and_workspace(user, "Server-Claude-Address")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model="claude-sonnet-4-6",
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.provider == "anthropic"
+        assert client.api_key == ""
+        assert client._anthropic_messages_url() == "https://proxy.example/v1/messages"
+        with pytest.raises(MissingProviderKeyError):
+            evaluator._resolve_direct_provider_client_kwargs("openai", "gpt-4o")
+
+    @pytest.mark.parametrize(
+        "model", ["gemini/gemini-2.5-flash", "vertex_ai/gemini-3.7-flash"]
+    )
+    def test_the_installs_gateway_is_used_when_no_google_key_is_saved(
+        self, user, monkeypatch, settings, model
+    ):
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        org, ws = _make_org_and_workspace(user, "Server-Gateway")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model=model,
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.provider == "vertex_ai"
+        # The gateway routes on the full name.
+        assert client.model == model
+        assert client.api_key == "operator-internal-key"
+        assert client._openai_chat_completions_url() == (
+            "http://operator-internal:8080/v1/chat/completions"
+        )
+
+    def test_a_saved_google_key_wins_over_the_installs_gateway(self, user, monkeypatch):
+        from model_hub.models.api_key import ApiKey
+
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        org, ws = _make_org_and_workspace(user, "Saved-Gemini")
+        ApiKey.no_workspace_objects.create(
+            organization=org, workspace=ws, provider="gemini", key="ws-gemini-key"
+        )
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model="gemini/gemini-2.5-flash",
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        client, _ = _run_capturing_llm_client(evaluator)
+
+        assert client.api_key == "ws-gemini-key"
+        assert client._openai_chat_completions_url() == (
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        )
+
+    @pytest.mark.parametrize(
+        ("model", "provider"),
+        [
+            ("gpt-4o", "openai"),
+            ("claude-sonnet-4-6", "anthropic"),
+            ("us.anthropic.claude-sonnet-4-6", "bedrock"),
+            ("gemini/gemini-2.5-flash", "vertex_ai"),
+            ("vertex_ai/gemini-3.7-flash", "vertex_ai"),
+        ],
+    )
+    def test_a_saved_key_that_is_not_usable_is_never_replaced(
+        self, user, monkeypatch, settings, model, provider
+    ):
+        monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+        settings.CLOUD_DEPLOYMENT = ""
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        org, ws = _make_org_and_workspace(user, f"Unusable-{provider}")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model=model,
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        with (
+            patch(
+                "agentic_eval.core_evals.run_prompt.litellm_models"
+                ".LiteLLMModelManager.get_provider_api_key",
+                side_effect=InvalidProviderKeyError(provider, "not usable"),
+            ),
+            pytest.raises(InvalidProviderKeyError),
+        ):
+            evaluator._resolve_direct_provider_client_kwargs(provider, model)
+
+    @pytest.mark.parametrize(
+        ("model", "provider"),
+        [
+            ("gpt-4o", "openai"),
+            ("claude-sonnet-4-6", "anthropic"),
+            ("us.anthropic.claude-sonnet-4-6", "bedrock"),
+            ("gemini-2.5-pro", "vertex_ai"),
+            ("vertex_ai/gemini-2.5-pro", "vertex_ai"),
+        ],
+    )
+    def test_the_managed_clouds_own_keys_are_never_used(
+        self, user, monkeypatch, settings, model, provider
+    ):
+        settings.CLOUD_DEPLOYMENT = "US"
+        for env_key, env_val in _OPERATOR_ENV.items():
+            monkeypatch.setenv(env_key, env_val)
+        monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "operator-bedrock-api-key")
+        org, ws = _make_org_and_workspace(user, f"Cloud-{provider}")
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}.",
+            model=model,
+            organization_id=str(org.id),
+            workspace_id=str(ws.id),
+        )
+
+        with pytest.raises(MissingProviderKeyError):
+            evaluator._resolve_direct_provider_client_kwargs(provider, model)
+
+    @pytest.mark.parametrize(
         ("model", "expected_provider"),
         [
             ("gpt-4o", "openai"),
@@ -462,6 +704,20 @@ class TestSelfHostedDirectProviderCredentials:
     ):
         for env_key, env_val in _OPERATOR_ENV.items():
             monkeypatch.setenv(env_key, env_val)
+        # The server has no provider key or model address of its own either:
+        # Compose passes them blank.
+        for env_key in (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "FALCON_AI_API_KEY",
+            "FALCON_AI_LLM_URL",
+            "AGENTCC_INTERNAL_API_KEY",
+            "AWS_BEARER_TOKEN_BEDROCK",
+        ):
+            monkeypatch.setenv(env_key, "")
+        monkeypatch.setattr(
+            "boto3.Session", lambda: SimpleNamespace(get_credentials=lambda: None)
+        )
 
         org_b, ws_b = _make_org_and_workspace(user, f"NoKey-{expected_provider}")
         evaluator = AgentEvaluator(
@@ -559,7 +815,9 @@ _VERDICT = '{"result": "Pass", "explanation": "The answer is grounded."}'
 _MULTIMODAL_MODEL = "stub-multimodal-model"
 
 
-def _run_agent_choosing_its_client(evaluator, llm_override, location):
+def _run_agent_choosing_its_client(
+    evaluator, llm_override, location, *, direct=None, tokens=(120, 30)
+):
     """Run ``_run_agent`` with the evaluator choosing and building its client.
 
     The loop starts on the default client ``AgentLoop.__init__`` builds. Only
@@ -574,9 +832,18 @@ def _run_agent_choosing_its_client(evaluator, llm_override, location):
         return_value={
             "content": _VERDICT,
             "tool_calls": [],
-            "input_tokens": 120,
-            "output_tokens": 30,
+            "input_tokens": tokens[0],
+            "output_tokens": tokens[1],
         }
+    )
+    direct = direct or (
+        lambda raw_model: (
+            raw_model,
+            {
+                "api_key": "test-direct-provider-key",
+                "api_url": "https://api.openai.com",
+            },
+        )
     )
     with (
         patch("ee.falcon_ai.agent.AgentLoop", return_value=agent),
@@ -585,13 +852,7 @@ def _run_agent_choosing_its_client(evaluator, llm_override, location):
         patch.object(
             evaluator,
             "_resolve_direct_provider_client_kwargs",
-            side_effect=lambda _provider, raw_model: (
-                raw_model,
-                {
-                    "api_key": "test-direct-provider-key",
-                    "api_url": "https://api.openai.com",
-                },
-            ),
+            side_effect=lambda _provider, raw_model: direct(raw_model),
         ),
         patch(
             "tfc.capabilities.service.get_deployment_location",
@@ -675,6 +936,41 @@ def test_the_evaluator_exposes_the_model_its_client_ran_on(
     assert "ran_on_model" not in json.dumps(eval_result)
     if ran_on != model:
         assert ran_on not in json.dumps(eval_result)
+
+
+@pytest.mark.parametrize(
+    "credentials,cost",
+    [
+        ({"vertex_credentials": {"project_id": "test"}}, 0.135),
+        ({"api_key": "test-direct-provider-key"}, 0.1575),
+    ],
+    ids=["vertex-service-account", "gemini-api-key"],
+)
+def test_a_direct_gemini_run_is_priced_at_the_service_that_ran_it(
+    credentials, cost, monkeypatch
+):
+    from datetime import timedelta
+
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    after = model_pricing.TOKEN_PRICES_FROM + timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: after)
+    evaluator = AgentEvaluator(
+        rule_prompt="Is the answer grounded?",
+        model="gemini-2.5-pro",
+        output_type="Pass/Fail",
+    )
+    evaluator._current_eval_id = "eval-1"
+
+    _run_agent_choosing_its_client(
+        evaluator,
+        None,
+        DeploymentLocation.SELF_HOSTED,
+        direct=lambda raw_model: (f"google/{raw_model}", dict(credentials)),
+        tokens=(100_000, 1_000),
+    )
+
+    assert evaluator.cost["total_cost"] == pytest.approx(cost)
 
 
 def test_a_protect_run_after_an_agent_run_exposes_no_model_its_client_ran_on():

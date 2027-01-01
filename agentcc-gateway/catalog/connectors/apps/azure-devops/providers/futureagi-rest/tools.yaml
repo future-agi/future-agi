@@ -9,9 +9,9 @@ tools:
     description: "List projects in an Azure DevOps organization."
     operation: { method: GET, path: "/{organization}/_apis/projects" }
     params:
+      fixed: { api-version: "7.1" }
       describe:
         organization: "Azure DevOps org name"
-        api-version: "7.1"
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
 
@@ -20,10 +20,10 @@ tools:
     description: "List Git repositories inside an Azure DevOps project."
     operation: { method: GET, path: "/{organization}/{project}/_apis/git/repositories" }
     params:
+      fixed: { api-version: "7.1" }
       describe:
         organization: "Org name"
         project: "Project name"
-        api-version: "7.1"
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
 
@@ -32,11 +32,11 @@ tools:
     description: "List Git pull requests in an Azure DevOps repository."
     operation: { method: GET, path: "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests" }
     params:
+      fixed: { api-version: "7.1" }
       describe:
         organization: "Org name"
         project: "Project name"
         repositoryId: "Repository ID or name"
-        api-version: "7.1"
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
 
@@ -45,6 +45,7 @@ tools:
     description: "Open a new Git pull request in an Azure DevOps repository."
     operation: { method: POST, path: "/{organization}/{project}/_apis/git/repositories/{repositoryId}/pullrequests" }
     params:
+      fixed: { api-version: "7.1" }
       describe:
         organization: "Org name"
         project: "Project name"
@@ -52,6 +53,7 @@ tools:
     body:
       fields: ["sourceRefName", "targetRefName", "title", "description"]
       required: ["sourceRefName", "targetRefName", "title"]
+      description: "The pull request to open."
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     posture: ask
 
@@ -60,9 +62,9 @@ tools:
     description: "List recent CI/CD pipeline builds for an Azure DevOps project."
     operation: { method: GET, path: "/{organization}/{project}/_apis/build/builds" }
     params:
+      fixed: { api-version: "7.1" }
       describe:
         organization: "Org name"
         project: "Project name"
-        api-version: "7.1"
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto

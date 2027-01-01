@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: eventory
+version: 1.0.0
+name: Eventory
+description: 'Ticket resale and primary market data: viagogo prices and sales, Ticketmaster stock, artists.'
+vendor:
+  name: Eventory
+  domains:
+  - eventory.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://eventory.ai/docs/guides/ai-assistants
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://eventory.ai/docs/guides/ai-assistants
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

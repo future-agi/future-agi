@@ -520,7 +520,9 @@ describe("AddEvaluationDrawer — load states", () => {
 
   it("one Retry reloads both reads when both failed", async () => {
     const c = client();
-    c.setQueryData(["harness-environment", "env-1"], detail());
+    c.setQueryData(["harness-environment", "env-1"], detail(), {
+      updatedAt: 0,
+    });
     getHarnessEnvironment.mockRejectedValue({
       statusCode: 500,
       detail: "boom",

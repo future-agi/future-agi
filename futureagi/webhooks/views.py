@@ -9,10 +9,11 @@ from __future__ import annotations
 import functools
 
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from webhooks import api_endpoint_ops as ops
@@ -71,7 +72,20 @@ def contract(request_serializer=None, *, query=None, responses, **swagger):
     )
 
 
-class EndpointListView(APIView):
+class WebhookAPIView(APIView):
+    """The base of every webhooks API route: a support session may read, never write."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+
+class EndpointListView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(query=s.EndpointListQuery, responses={200: r.EndpointListResponse})
@@ -129,7 +143,7 @@ class EndpointListView(APIView):
         )
 
 
-class EndpointDetailView(APIView):
+class EndpointDetailView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(responses={200: r.EndpointResponse})
@@ -153,7 +167,7 @@ class EndpointDetailView(APIView):
         return ok({"deleted": True, "id": ep.id, "cancelled_deliveries": cancelled})
 
 
-class EndpointEnableView(APIView):
+class EndpointEnableView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
     turn_on = True
 
@@ -171,7 +185,7 @@ class EndpointDisableView(EndpointEnableView):
     turn_on = False
 
 
-class EndpointResumeView(APIView):
+class EndpointResumeView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(s.ResumeRequest, responses={200: r.ResumeResponse})
@@ -181,7 +195,7 @@ class EndpointResumeView(APIView):
         return ok(ops.resume(caller, ep, request.validated_data["mode"]))
 
 
-class EndpointRotateView(APIView):
+class EndpointRotateView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(s.RotateRequest, responses={200: r.RotateResponse})
@@ -194,7 +208,7 @@ class EndpointRotateView(APIView):
         )
 
 
-class EndpointRevokePreviousView(APIView):
+class EndpointRevokePreviousView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(EmptyRequestSerializer, responses={200: r.RevokeResponse})
@@ -204,7 +218,7 @@ class EndpointRevokePreviousView(APIView):
         return ok(ops.revoke_previous(caller, ep))
 
 
-class EndpointTestView(APIView):
+class EndpointTestView(WebhookAPIView):
     permission_classes = [IsAuthenticated]
 
     @contract(s.TestRequest, responses={200: r.TestResponse, 202: r.TestResponse})

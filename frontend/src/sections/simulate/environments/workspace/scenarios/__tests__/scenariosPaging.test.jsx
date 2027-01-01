@@ -158,6 +158,39 @@ describe("ScenariosStep — pagination", () => {
     expect(screen.queryByText(/no scenarios/i)).toBeNull();
   });
 
+  it("retries a failed first load without saying the environment is empty", async () => {
+    listScenarios.mockRejectedValue(new Error("boom"));
+    renderStep([]);
+    await screen.findByText(/Couldn't load scenarios/i);
+
+    let answer;
+    const answered = new Promise((resolve) => {
+      answer = resolve;
+    });
+    listScenarios.mockImplementation(async (jobId, params) => {
+      await answered;
+      return queryScenarioFixture(params, PAGING_ROWS);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByRole("button", { name: "Retrying…" }),
+    ).toBeDisabled();
+    expect(screen.getByText(/Couldn't load scenarios/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no scenarios/i)).toBeNull();
+
+    answer();
+    expect(await screen.findByText(/Showing 1–25 of 60/)).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load scenarios/i)).toBeNull();
+  });
+
+  it("offers Retry again when the retry fails too", async () => {
+    listScenarios.mockRejectedValue(new Error("boom"));
+    renderStep([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByText(/Couldn't load scenarios/i)).toBeInTheDocument();
+  });
+
   it("debounces the search and resets to the first page in the handler", async () => {
     renderStep();
     fireEvent.click(await screen.findByLabelText("Go to page 2"));
@@ -202,6 +235,34 @@ describe("ScenariosStep — pagination", () => {
     // The suite is now 40 rows (2 pages); page 3 is gone, so it clamps to page 2
     // rather than requesting a 404'd page 3 forever.
     expect(await screen.findByText(/Showing 26–40 of 40/)).toBeInTheDocument();
+  });
+
+  it("goes back to the first page when the server no longer has the current one", async () => {
+    let rowCount = 60;
+    listScenarios.mockImplementation((jobId, params) => {
+      if ((params.page - 1) * params.limit >= rowCount)
+        return Promise.reject(
+          Object.assign(new Error("Invalid page."), { statusCode: 404 }),
+        );
+      return queryScenarioFixture(params, makeServerRows(rowCount));
+    });
+    amendScenarios.mockImplementation(async () => {
+      rowCount = 40;
+      return { receipts: [] };
+    });
+    renderStep(makeServerRows(60));
+
+    fireEvent.click(await screen.findByLabelText("Go to page 3"));
+    expect(await screen.findByText(/Showing 51–60 of 60/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(/Showing 1–25 of 40/)).toBeInTheDocument();
   });
 });
 

@@ -23,6 +23,7 @@ from model_hub.services.experiment_submit import ExecutionKeyConflict
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
 
 
 def _assert_error_envelope(
@@ -404,6 +405,40 @@ def test_trace_runs_and_run_traces_routes_tenancy() -> None:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("code", "advice"),
+    [
+        # The same read meets the same limit again: only a smaller one helps.
+        ("read_budget_exceeded", "Choose a shorter time window or add a filter"),
+        ("clickhouse_query_failed", "Please retry"),
+    ],
+)
+def test_trace_runs_unfinished_read_says_what_would_help(
+    code: str, advice: str
+) -> None:
+    fx = _make_tenancy_fixture()
+    owner_client = _jwt_client(fx.owner_a1, fx.org_a, fx.ws_a1)
+
+    with patch(
+        "model_hub.services.trace_run_source.read_and_match",
+        side_effect=TraceDetailReadUnavailable(code),
+    ):
+        resp = owner_client.post(
+            f"/model-hub/datasets/{fx.dataset.id}/trace-runs/",
+            data={
+                "dataset_version_id": str(fx.version.id),
+                "project_id": str(fx.project_a1.id),
+                "preview": True,
+            },
+            format="json",
+        )
+
+    assert resp.status_code == 503
+    _assert_error_envelope(resp.json(), expected_code="service_unavailable")
+    assert advice in resp.json()["detail"]
+
+
+@pytest.mark.django_db
 def test_result_reviews_route_tenancy_and_viewer_guard() -> None:
     fx = _make_tenancy_fixture()
     url = f"/model-hub/datasets/{fx.dataset.id}/result-reviews/"
@@ -583,7 +618,7 @@ def test_experiment_iterate_tenancy_and_error_envelopes() -> None:
         patch(
             "model_hub.views.experiment_iterate.stage_iteration",
             return_value=({"admission_id": "adm-iter-1"}, fx.run),
-        ),
+        ) as staged,
         patch(
             "model_hub.views.experiment_iterate.admit_submission",
             side_effect=ExecutionKeyConflict("Conflict admitting iteration."),
@@ -591,6 +626,8 @@ def test_experiment_iterate_tenancy_and_error_envelopes() -> None:
     ):
         resp = owner_client.post(url, data=body, format="json")
     assert resp.status_code == 409
+    # The run is created by the person who asks, not the experiment's creator.
+    assert staged.call_args.kwargs["actor"] == fx.owner_a1
     _assert_error_envelope(
         resp.json(), expected_type="conflict", expected_code="conflict"
     )

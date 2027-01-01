@@ -1,13 +1,14 @@
-"""Atomic scoped-credit consumption, monthly refill, Startup Plan preset,
-Mercury bank transfer invoice activation, and customer-safe billing summary engine.
+"""Atomic scoped-credit consumption, cadence refill, Startup Plan preset,
+bank-transfer invoice controls, and customer-safe billing summary engine.
 """
 
 from __future__ import annotations
 
 import calendar
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.apps import apps
@@ -16,7 +17,9 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from ee.usage.models.custom_billing import (
+    CADENCE_TO_MONTHS,
     CREDIT_SCOPE_LABELS,
+    GRANT_CADENCE_TO_MONTHS,
     VALID_CREDIT_SCOPES,
     ContractBillingCadenceChoices,
     ContractInvoiceStatusChoices,
@@ -27,10 +30,13 @@ from ee.usage.models.custom_billing import (
     OrganizationBillingContract,
     ScopedCreditEntryTypeChoices,
     ScopedCreditGrant,
+    ScopedCreditGrantCadenceChoices,
     ScopedCreditLedgerEntry,
+    is_bank_transfer_rail,
     normalize_credit_scope,
     validate_eligible_categories,
 )
+from ee.usage.services.config import BillingConfig
 
 logger = structlog.get_logger(__name__)
 
@@ -67,6 +73,17 @@ def _usd_to_micros(val: Decimal) -> int:
     return int((val * _MICROS_PER_USD).to_integral_value())
 
 
+def _exact_usd(usd: Decimal) -> Decimal:
+    """``usd`` in cents when it is whole cents, else in micros. Never another amount: an
+    invoice that takes more off than the ledger did would lose the difference."""
+    cents = usd.quantize(_CENT_Q)
+    return cents if cents == usd else usd.quantize(_MICRO_Q)
+
+
+def _micros_to_usd_text(micros: int) -> str:
+    return str(_exact_usd(Decimal(micros) / _MICROS_PER_USD))
+
+
 def consume_scoped_credits(
     organization,
     category: str,
@@ -99,15 +116,12 @@ def consume_scoped_credits(
         if int(amount_micros) <= 0:
             raise ValueError("amount_micros must be positive.")
         req_amount = (Decimal(int(amount_micros)) / _MICROS_PER_USD).quantize(_MICRO_Q)
-        out_q = _MICRO_Q
     else:
         if amount_usd is None:
             raise ValueError("amount_usd or amount_micros is required.")
         req_amount = _to_decimal(amount_usd)
         if req_amount <= Decimal("0"):
             raise ValueError("amount_usd must be positive.")
-        # Preserve cent quantization for whole-cent callers; keep micro precision for sub-cent calls.
-        out_q = _CENT_Q if req_amount == req_amount.quantize(_CENT_Q) else _MICRO_Q
         req_amount = req_amount.quantize(_MICRO_Q)
 
     idem = str(idempotency_key or "").strip()
@@ -156,15 +170,15 @@ def consume_scoped_credits(
                 {
                     "grant_id": e.grant_id,
                     "grant_name": e.grant.name,
-                    "applied_usd": abs(e.amount_usd).quantize(out_q),
+                    "applied_usd": _exact_usd(abs(e.amount_usd)),
                     "applied_micros": _usd_to_micros(abs(e.amount_usd)),
-                    "balance_after_usd": e.balance_after_usd.quantize(out_q),
+                    "balance_after_usd": _exact_usd(e.balance_after_usd),
                 }
                 for e in matched_entries
             ]
             return {
-                "applied_usd": applied.quantize(out_q),
-                "remainder_to_bill_usd": remainder.quantize(out_q),
+                "applied_usd": _exact_usd(applied),
+                "remainder_to_bill_usd": _exact_usd(remainder),
                 "applied_micros": _usd_to_micros(applied),
                 "remainder_micros": _usd_to_micros(remainder),
                 "grants_used": grants_used,
@@ -224,16 +238,16 @@ def consume_scoped_credits(
                 {
                     "grant_id": grant.id,
                     "grant_name": grant.name,
-                    "applied_usd": deduct.quantize(out_q),
+                    "applied_usd": _exact_usd(deduct),
                     "applied_micros": _usd_to_micros(deduct),
-                    "balance_after_usd": new_balance.quantize(out_q),
+                    "balance_after_usd": _exact_usd(new_balance),
                 }
             )
 
         remainder = max(Decimal("0.000000"), remaining_to_cover)
         return {
-            "applied_usd": total_applied.quantize(out_q),
-            "remainder_to_bill_usd": remainder.quantize(out_q),
+            "applied_usd": _exact_usd(total_applied),
+            "remainder_to_bill_usd": _exact_usd(remainder),
             "applied_micros": _usd_to_micros(total_applied),
             "remainder_micros": _usd_to_micros(remainder),
             "grants_used": grants_used,
@@ -246,12 +260,16 @@ def refill_monthly_scoped_credits(
     *,
     actor=None,
     now: datetime | None = None,
+    paid_invoice: CustomContractInvoice | None = None,
 ) -> dict:
     """Refill a monthly scoped credit grant idempotently for ``now``'s YYYY-MM cycle.
 
     Respects ``active``, ``expires_at``, and ``total_months``.
     - ``rollover_unused=False``: resets ``remaining_balance_usd = monthly_amount_usd``.
     - ``rollover_unused=True``: adds ``monthly_amount_usd`` to ``remaining_balance_usd``.
+
+    ``paid_invoice`` is the contract invoice whose payment caused this refill. The
+    ledger entry names it, so that the refill can be taken back with the payment.
     """
     now = now or timezone.now()
 
@@ -318,8 +336,24 @@ def refill_monthly_scoped_credits(
                 "balance_after_usd": locked.remaining_balance_usd,
                 "months_granted": locked.months_granted,
             }
+        cadence = (
+            getattr(locked, "grant_cadence", None)
+            or ScopedCreditGrantCadenceChoices.MONTHLY
+        )
+        is_one_time = cadence == ScopedCreditGrantCadenceChoices.ONE_TIME
+        cadence_months = 1 if is_one_time else GRANT_CADENCE_TO_MONTHS.get(cadence, 1)
+
+        if is_one_time and locked.months_granted >= 1:
+            return {
+                "refilled": False,
+                "reason": "already_granted_one_time",
+                "grant_id": locked.id,
+                "balance_after_usd": locked.remaining_balance_usd,
+                "months_granted": locked.months_granted,
+            }
         if (
-            locked.total_months is not None
+            not is_one_time
+            and locked.total_months is not None
             and locked.months_granted >= locked.total_months
         ):
             return {
@@ -329,13 +363,34 @@ def refill_monthly_scoped_credits(
                 "balance_after_usd": locked.remaining_balance_usd,
                 "months_granted": locked.months_granted,
             }
+        if (
+            not is_one_time
+            and cadence_months > 1
+            and locked.next_refill_at is not None
+            and now < locked.next_refill_at
+        ):
+            return {
+                "refilled": False,
+                "reason": "not_due_yet",
+                "grant_id": locked.id,
+                "balance_after_usd": locked.remaining_balance_usd,
+                "months_granted": locked.months_granted,
+            }
 
         month_token = now.strftime("%Y-%m")
-        idem_key = f"refill:{locked.id}:{month_token}"
+        idem_key = (
+            f"refill:{locked.id}:one_time"
+            if is_one_time
+            else f"refill:{locked.id}:{month_token}"
+        )
         if ScopedCreditLedgerEntry.objects.filter(idempotency_key=idem_key).exists():
             return {
                 "refilled": False,
-                "reason": "already_refilled_for_month",
+                "reason": (
+                    "already_granted_one_time"
+                    if is_one_time
+                    else "already_refilled_for_month"
+                ),
                 "grant_id": locked.id,
                 "balance_after_usd": locked.remaining_balance_usd,
                 "months_granted": locked.months_granted,
@@ -348,9 +403,11 @@ def refill_monthly_scoped_credits(
             new_balance = locked.monthly_amount_usd.quantize(_MICRO_Q)
 
         locked.remaining_balance_usd = new_balance
-        locked.months_granted = locked.months_granted + 1
+        locked.months_granted = locked.months_granted + cadence_months
         locked.last_refilled_at = now
-        locked.next_refill_at = _add_months_dt(now, 1)
+        locked.next_refill_at = (
+            None if is_one_time else _add_months_dt(now, cadence_months)
+        )
         locked.save(
             update_fields=[
                 "remaining_balance_usd",
@@ -364,16 +421,23 @@ def refill_monthly_scoped_credits(
         ScopedCreditLedgerEntry.objects.create(
             grant=locked,
             organization=locked.organization,
-            entry_type=ScopedCreditEntryTypeChoices.REFILL,
+            entry_type=(
+                ScopedCreditEntryTypeChoices.GRANT
+                if is_one_time
+                else ScopedCreditEntryTypeChoices.REFILL
+            ),
             category="",
             amount_usd=locked.monthly_amount_usd,
             balance_after_usd=new_balance,
             idempotency_key=idem_key,
-            reference_id=month_token,
+            reference_id="one_time" if is_one_time else month_token,
             metadata={
                 "billing_month": month_token,
+                "grant_cadence": cadence,
                 "rollover_unused": locked.rollover_unused,
                 "previous_balance_usd": str(prev_balance),
+                "refilled_on": now.date().isoformat(),
+                **({"paid_invoice_id": str(paid_invoice.pk)} if paid_invoice else {}),
             },
             actor=actor,
         )
@@ -392,6 +456,9 @@ def refill_monthly_scoped_credits(
             "months_granted": locked.months_granted,
             "next_refill_at": locked.next_refill_at,
         }
+
+
+refill_scoped_credits = refill_monthly_scoped_credits
 
 
 def refill_due_monthly_scoped_credits(
@@ -428,6 +495,10 @@ def refill_due_monthly_scoped_credits(
         .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
         .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
         .filter(Q(next_refill_at__isnull=True) | Q(next_refill_at__lte=now))
+        .exclude(
+            grant_cadence=ScopedCreditGrantCadenceChoices.ONE_TIME,
+            months_granted__gte=1,
+        )
         .order_by("id")
     )
     checked = 0
@@ -499,19 +570,43 @@ def _lock_legacy_subscription(organization):
     return sub, ""
 
 
+def startup_credit_label() -> str:
+    """What the Startup Plan gives, for staff: "$1,000/mo Observe + Evaluate · 12 mo"."""
+    preset = BillingConfig.get().startup_credit()
+    amount = f"{preset.amount_usd:,.2f}".removesuffix(".00")
+    kinds = " + ".join(category.capitalize() for category in preset.categories)
+    return f"${amount}/mo {kinds} · {preset.months} mo"
+
+
 def apply_startup_plan_preset(
     organization,
     *,
-    monthly_credit_usd: Decimal | int | float | str = Decimal("1000.00"),
-    eligible_categories: Iterable[str] = ("observe", "evaluate"),
-    duration_months: int = 12,
+    monthly_credit_usd: Decimal | int | float | str | None = None,
+    eligible_categories: Iterable[str] | None = None,
+    duration_months: int | None = None,
+    grant_mode: str = "monthly",
+    end_date: date | None = None,
+    credit_expires_at: datetime | None = None,
+    hard_spend_cap_usd: Decimal | None = None,
     actor=None,
     now: datetime | None = None,
 ) -> dict:
     """One-call helper to enroll ``organization`` on the Startup Plan ($0/mo +
-    $1,000/mo scoped credits on Observe + Evaluate, self-serve add-ons & plan
-    upgrades enabled) and immediately fund Month 1.
+    monthly scoped credits, self-serve add-ons & plan upgrades enabled) and
+    immediately fund Month 1.
+
+    The amount, the kinds of use and the number of months that the caller does not
+    name are those of ``plans.startup.monthly_credit`` in billing.yaml.
+    ``duration_months=0`` gives a credit without an end.
+
+    ``grant_mode="once"`` gives the amount one time for the whole programme and not each
+    month. ``end_date`` is the last day of the programme, in place of a number of months.
+    The credit then lasts until ``credit_expires_at``, which can be later: the usage of
+    the last month is billed after it. ``hard_spend_cap_usd`` is the most that the company
+    can choose as its monthly spend limit.
     """
+    if grant_mode not in ("monthly", "once"):
+        raise ValueError(f"grant_mode is monthly or once, not {grant_mode!r}")
     if not scoped_credit_netting_available():
         logger.warning(
             "startup_plan_skipped_cloud_billing_unavailable",
@@ -525,13 +620,31 @@ def apply_startup_plan_preset(
             "skipped_reason": "cloud_billing_unavailable",
             "stripe_cancel_scheduled": False,
         }
+    preset = BillingConfig.get().startup_credit()
+    if monthly_credit_usd is None:
+        monthly_credit_usd = preset.amount_usd
+    if eligible_categories is None:
+        eligible_categories = preset.categories
+    if duration_months is None:
+        duration_months = preset.months
     now = now or timezone.now()
     credit_amount = _to_decimal(monthly_credit_usd).quantize(Decimal("0.01"))
     categories = validate_eligible_categories(list(eligible_categories))
-    end_date = (
-        _add_months_date(now.date(), duration_months) if duration_months else None
-    )
-    expires_at = _add_months_dt(now, duration_months) if duration_months else None
+    total_months: int | None = duration_months
+    expires_at: datetime | None
+    if end_date is not None:
+        total_months = None  # the dates end it
+        expires_at = credit_expires_at or datetime.combine(
+            end_date + timedelta(days=1), time(), tzinfo=UTC
+        )
+    else:
+        end_date = (
+            _add_months_date(now.date(), duration_months) if duration_months else None
+        )
+        expires_at = _add_months_dt(now, duration_months) if duration_months else None
+    is_once = grant_mode == "once"
+    if is_once:
+        total_months = None
 
     with transaction.atomic():
         legacy_sub, paid_stripe_sub_id = _lock_legacy_subscription(organization)
@@ -568,10 +681,17 @@ def apply_startup_plan_preset(
                 "allow_self_serve_addons": True,
                 "allow_plan_change": True,
                 "updated_by": actor,
+                **(
+                    {"hard_spend_cap_usd": hard_spend_cap_usd}
+                    if hard_spend_cap_usd is not None
+                    else {}
+                ),
             },
         )
 
-        grant_name = "Startup Plan Monthly Credits"
+        grant_name = (
+            "Startup Plan Credits" if is_once else "Startup Plan Monthly Credits"
+        )
         grant = (
             ScopedCreditGrant.objects.filter(
                 organization=organization,
@@ -587,10 +707,15 @@ def apply_startup_plan_preset(
                 contract=contract,
                 name=grant_name,
                 eligible_categories=categories,
+                grant_cadence=(
+                    ScopedCreditGrantCadenceChoices.ONE_TIME
+                    if is_once
+                    else ScopedCreditGrantCadenceChoices.MONTHLY
+                ),
                 monthly_amount_usd=credit_amount,
                 remaining_balance_usd=Decimal("0.00"),
                 rollover_unused=False,
-                total_months=duration_months,
+                total_months=total_months,
                 starts_at=now,
                 expires_at=expires_at,
                 active=True,
@@ -599,7 +724,7 @@ def apply_startup_plan_preset(
         else:
             grant.eligible_categories = categories
             grant.monthly_amount_usd = credit_amount
-            grant.total_months = duration_months
+            grant.total_months = total_months
             grant.expires_at = expires_at
             grant.active = True
             grant.save(
@@ -617,15 +742,16 @@ def apply_startup_plan_preset(
 
         # Orgs without a paid Stripe subscription keep the legacy plan row in
         # lockstep with the comped Startup contract. (Paid orgs returned early.)
+        # A failure ends the transaction: with the contract and the credit alone, the
+        # usage would still be charged by the plan before.
         if legacy_sub is not None:
-            try:
-                from ee.usage.models.usage import OrganizationSubscription, PlanChoices
+            from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
-                OrganizationSubscription.objects.filter(pk=legacy_sub.pk).update(
-                    plan=PlanChoices.STARTUP
-                )
-            except Exception:  # noqa: BLE001 - best-effort legacy subscription sync
-                logger.debug("startup_plan_subscription_sync_failed", exc_info=True)
+            stored = OrganizationSubscription.objects.filter(pk=legacy_sub.pk).update(
+                plan=PlanChoices.STARTUP
+            )
+            if stored != 1:
+                raise RuntimeError("The Startup Plan was not stored on the plan row.")
 
         return {
             "contract": contract,
@@ -638,17 +764,610 @@ def apply_startup_plan_preset(
         }
 
 
-def mark_contract_invoice_paid(
+def _append_invoice_audit(
+    invoice: CustomContractInvoice,
+    event_type: str,
+    *,
+    previous_status: str,
+    new_status: str,
+    actor=None,
+    now: datetime,
+    reason: str = "",
+    transfer_reference: str = "",
+    paid_at: datetime | None = None,
+    extra: dict | None = None,
+) -> None:
+    """Append an immutable audit record onto ``invoice.audit_log``."""
+    entries = list(invoice.audit_log or [])
+    entry = {
+        "event_type": event_type,
+        "at": now.isoformat(),
+        "actor_id": str(getattr(actor, "pk", "") or ""),
+        "actor_email": str(getattr(actor, "email", "") or ""),
+        "previous_status": previous_status,
+        "new_status": new_status,
+        "reason": reason,
+        "transfer_reference": transfer_reference,
+        "paid_at": paid_at.isoformat() if paid_at else None,
+    }
+    if extra:
+        entry.update(extra)
+    entries.append(entry)
+    invoice.audit_log = entries
+
+
+def _commit_credit_expiry(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+) -> datetime | None:
+    """Derive optional UTC expiry for contract wallet commit credits."""
+    end_date = invoice.period_end or contract.contract_end_date
+    if end_date is None:
+        return None
+    return datetime.combine(end_date, time(23, 59, 59), tzinfo=UTC)
+
+
+def _commit_number(invoice: CustomContractInvoice) -> str:
+    """The name under which this invoice's wallet commit stands in the ledger: the number
+    it had when its payment was first recorded. Staff can correct the number later, and
+    can then use the old one for another invoice, which gets a name of its own."""
+
+    def recorded(one: CustomContractInvoice) -> str:
+        for entry in one.audit_log or []:
+            if entry.get("event_type") == "marked_paid" and entry.get("commit_number"):
+                return str(entry["commit_number"])
+        return ""
+
+    known = recorded(invoice)
+    if known:
+        return known
+    others = CustomContractInvoice.objects.filter(
+        organization_id=invoice.organization_id
+    ).exclude(pk=invoice.pk)
+    if any(recorded(one) == invoice.invoice_number for one in others):
+        return f"{invoice.invoice_number}:{invoice.pk}"
+    return invoice.invoice_number
+
+
+def _wallet_commit_history(
+    invoice: CustomContractInvoice, contract: OrganizationBillingContract
+) -> tuple[int, int, int]:
+    """``(net_micros, grants, times_taken_back)`` of this invoice's wallet commit, from
+    the ledger. The first grant has the key ``contract_commit:<invoice number>``; one
+    after a payment was taken back and recorded again adds ``:again:<n>``, and what was
+    taken back is an adjustment ``...:taken_back:<n>``."""
+    from ee.usage.models.managed_credits import ManagedCreditEntry
+
+    org_id = contract.organization_id
+    number = _commit_number(invoice)
+    granted = f"grant:{org_id}:contract_commit:{number}"
+    taken = f"adjustment:{org_id}:contract_commit:{number}:taken_back:"
+    rows = ManagedCreditEntry.objects.filter(organization_id=org_id).filter(
+        Q(idempotency_key=granted)
+        | Q(idempotency_key__startswith=f"{granted}:again:")
+        | Q(idempotency_key__startswith=taken)
+    )
+    amounts = list(rows.values_list("amount_micros", flat=True))
+    grants = sum(1 for amount in amounts if amount > 0)
+    return sum(amounts), grants, len(amounts) - grants
+
+
+def _take_back_wallet_commit(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    *,
+    reason: str,
+    actor=None,
+) -> dict | None:
+    """Take the unspent part of this invoice's wallet commit back. None when it has
+    none. What was spent stays spent and is reported as ``shortfall_usd``: finance
+    settles that with the customer, the wallet never goes below zero for it."""
+    net, grants, times_taken = _wallet_commit_history(invoice, contract)
+    if net <= 0 or times_taken >= grants:
+        return None
+    from ee.usage.services import managed_credits
+    from ee.usage.services.funding import Bucket
+
+    entry, _created = managed_credits.take_back(
+        contract.organization,
+        net,
+        bucket=Bucket.COMMIT,
+        idempotency_key=(
+            f"contract_commit:{_commit_number(invoice)}:taken_back:{times_taken + 1}"
+        ),
+        reason=(
+            f"Contract commit credits of invoice {invoice.invoice_number} taken back"
+            + (f": {reason}" if reason else "")
+        ),
+        actor=actor,
+    )
+    taken = -entry.amount_micros if entry is not None else 0
+    return {
+        "entry_id": str(entry.id) if entry is not None else None,
+        "granted_usd": _micros_to_usd_text(net),
+        "taken_back_usd": _micros_to_usd_text(taken),
+        "shortfall_usd": _micros_to_usd_text(net - taken),
+    }
+
+
+def _days_paid_for(
+    invoice: CustomContractInvoice, contract: OrganizationBillingContract
+) -> tuple[date, date]:
+    """The first and the last day that a payment of ``invoice`` pays for. Without a period
+    it is the month of the payment and the ones after it, as long as its cycle."""
+    start = invoice.period_start
+    if start is None:
+        paid = [e.get("paid_at") for e in invoice.audit_log or [] if e.get("paid_at")]
+        if invoice.paid_at is not None:
+            start = invoice.paid_at.date().replace(day=1)
+        elif paid:
+            start = datetime.fromisoformat(paid[-1]).date().replace(day=1)
+        else:
+            start = invoice.created_at.date().replace(day=1)
+    if invoice.period_end is not None:
+        return start, invoice.period_end
+    months = CADENCE_TO_MONTHS.get(invoice.billing_cadence)
+    months = months or contract.billing_cycle_months or 1
+    return start, _add_months_date(start, months) - timedelta(days=1)
+
+
+def _is_same_period(one: CustomContractInvoice, period_start: str) -> bool:
+    return one.period_start is not None and str(one.period_start) == period_start
+
+
+def _is_paid_by(
+    refill: ScopedCreditLedgerEntry,
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    *,
+    also_later_days: bool = False,
+) -> bool:
+    """Whether a payment of ``invoice`` pays for this refill: it caused it, or its period
+    has the day of the refill. ``also_later_days`` counts every day for which the refill
+    has to last: a quarter's credit is paid for while any month of the quarter is."""
+    said = refill.metadata or {}
+    if said.get("paid_invoice_id") == str(invoice.pk):
+        return True
+    day = refill.created_at.date()
+    if said.get("refilled_on"):
+        day = date.fromisoformat(said["refilled_on"])
+    until = day
+    if also_later_days:
+        if refill.entry_type == ScopedCreditEntryTypeChoices.GRANT:
+            return True  # given once, for the whole contract
+        months = GRANT_CADENCE_TO_MONTHS.get(said.get("grant_cadence") or "", 1)
+        if months > 1:
+            until = _add_months_date(day, months) - timedelta(days=1)
+    first, last = _days_paid_for(invoice, contract)
+    return first <= until and day <= last
+
+
+def _refills_of(grant: ScopedCreditGrant) -> list[ScopedCreditLedgerEntry]:
+    """The refills that can still be in the balance, the latest first. Without rollover
+    each refill replaces the one before."""
+    refills = list(
+        ScopedCreditLedgerEntry.objects.filter(
+            grant=grant,
+            entry_type__in=(
+                ScopedCreditEntryTypeChoices.REFILL,
+                ScopedCreditEntryTypeChoices.GRANT,
+            ),
+        ).order_by("-created_at", "-id")
+    )
+    return refills if grant.rollover_unused else refills[:1]
+
+
+def _taken_and_not_given_back(
+    contract: OrganizationBillingContract,
+) -> list[ScopedCreditLedgerEntry]:
+    entries = list(
+        ScopedCreditLedgerEntry.objects.filter(
+            grant__contract=contract,
+            grant__deleted=False,
+            entry_type=ScopedCreditEntryTypeChoices.ADJUST,
+            idempotency_key__startswith="taken_back:",
+        ).order_by("created_at", "id")
+    )
+    done = set(
+        ScopedCreditLedgerEntry.objects.filter(
+            idempotency_key__in=[f"given_back:{entry.pk}" for entry in entries]
+        ).values_list("idempotency_key", flat=True)
+    )
+    return [entry for entry in entries if f"given_back:{entry.pk}" not in done]
+
+
+def _paid_invoices(
+    contract: OrganizationBillingContract,
+) -> list[CustomContractInvoice]:
+    return list(
+        CustomContractInvoice.objects.filter(
+            contract=contract, status=ContractInvoiceStatusChoices.PAID
+        )
+    )
+
+
+def _lock_organization(contract: OrganizationBillingContract) -> None:
+    """Before any grant or wallet is locked: ``consume_scoped_credits`` and the tool
+    settlement begin with this lock too, so nobody waits for the other in a circle."""
+    from accounts.models.organization import Organization
+
+    Organization.objects.select_for_update(no_key=True).filter(
+        pk=contract.organization_id
+    ).first()
+
+
+def _parts_paid_by(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    grant: ScopedCreditGrant,
+    paid: list[CustomContractInvoice],
+    taken_before: dict[str, Decimal],
+) -> list[tuple[ScopedCreditLedgerEntry, Decimal]]:
+    """The refills that only ``invoice`` paid for, while ``paid`` still pay for the
+    contract, and what is not taken of each."""
+    period = str(invoice.period_start or "")
+    return [
+        (refill, refill.amount_usd - taken_before.get(str(refill.pk), Decimal("0")))
+        for refill in _refills_of(grant)
+        if _is_paid_by(refill, invoice, contract)
+        and not any(
+            _is_same_period(other, period)
+            or _is_paid_by(refill, other, contract, also_later_days=True)
+            for other in paid
+        )
+    ]
+
+
+def _take_back_scoped_credits(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    *,
+    paid: list[CustomContractInvoice],
+    whole_contract: bool,
+    reason: str,
+    actor=None,
+) -> list[dict]:
+    """Stop the contract's scoped credits that nobody has paid for.
+
+    With ``whole_contract`` no payment is left. The balance of each grant is put aside and
+    nothing else changes: its refill dates and counters go on as if it were there, and the
+    next payment for the contract brings it back (``_give_scoped_credits_back``).
+
+    Otherwise the ``paid`` invoices carry the contract on. Only refills that nobody but
+    ``invoice`` paid for are taken.
+    """
+    if contract.payment_rail == ContractPaymentRailChoices.COMPED:
+        return []  # these credits never depended on a payment
+    taken: list[dict] = []
+    taken_before: dict[str, Decimal] = {}
+    for entry in _taken_and_not_given_back(contract):
+        refill_id = (entry.metadata or {}).get("refill_entry_id") or ""
+        taken_before[refill_id] = (
+            taken_before.get(refill_id, Decimal("0")) - entry.amount_usd
+        )
+    grants = list(
+        ScopedCreditGrant.objects.select_for_update()
+        .filter(
+            contract=contract, organization_id=contract.organization_id, active=True
+        )
+        .order_by("id")
+    )
+    for grant in grants:
+        balance = grant.remaining_balance_usd.quantize(_MICRO_Q)
+        parts: list[tuple[ScopedCreditLedgerEntry | None, Decimal]]
+        if whole_contract:
+            refills = _refills_of(grant)
+            granted = sum((one.amount_usd for one in refills), Decimal("0"))
+            granted -= sum(
+                (taken_before.get(str(one.pk), Decimal("0")) for one in refills),
+                Decimal("0"),
+            )
+            granted = max(granted, balance)
+            parts = [(None, balance)]
+        else:
+            own = _parts_paid_by(invoice, contract, grant, paid, taken_before)
+            granted = sum((max(Decimal("0"), left) for _, left in own), Decimal("0"))
+            parts, rest = [], balance
+            for refill, left in own:
+                amount = max(Decimal("0"), min(rest, left)).quantize(_MICRO_Q)
+                parts.append((refill, amount))
+                rest -= amount
+        if granted <= 0:
+            continue
+        gone = Decimal("0")
+        for source, amount in parts:
+            if amount <= 0:
+                continue
+            gone += amount
+            prefix = f"taken_back:{grant.pk}:{invoice.pk}:"
+            times = ScopedCreditLedgerEntry.objects.filter(
+                idempotency_key__startswith=prefix
+            ).count()
+            ScopedCreditLedgerEntry.objects.create(
+                grant=grant,
+                organization_id=grant.organization_id,
+                entry_type=ScopedCreditEntryTypeChoices.ADJUST,
+                category="",
+                amount_usd=-amount,
+                balance_after_usd=balance - gone,
+                idempotency_key=f"{prefix}{times + 1}",
+                reference_id=invoice.invoice_number,
+                metadata={
+                    "reason": reason,
+                    "invoice_id": str(invoice.pk),
+                    "period_start": str(invoice.period_start or ""),
+                    "refill_entry_id": str(source.pk) if source else None,
+                    "whole_contract": whole_contract,
+                },
+                actor=actor,
+            )
+        grant.remaining_balance_usd = balance - gone
+        grant.save(update_fields=["remaining_balance_usd", "updated_at"])
+        taken.append(
+            {
+                "grant_id": str(grant.id),
+                "granted_usd": str(_exact_usd(granted)),
+                "taken_back_usd": str(_exact_usd(gone)),
+                "shortfall_usd": str(_exact_usd(granted - gone)),
+            }
+        )
+    return taken
+
+
+def _is_refill_due(grant: ScopedCreditGrant, now: datetime) -> bool:
+    if grant.grant_cadence == ScopedCreditGrantCadenceChoices.ONE_TIME:
+        return grant.months_granted < 1
+    if grant.total_months is not None and grant.months_granted >= grant.total_months:
+        return False
+    return grant.next_refill_at is None or grant.next_refill_at <= now
+
+
+def _give_scoped_credits_back(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    *,
+    now: datetime,
+    only_own: bool = False,
+    actor=None,
+) -> list[dict]:
+    """Bring back what ``_take_back_scoped_credits`` took, now that ``invoice`` is paid.
+
+    A payment always brings back what was taken with it, or with an invoice for the same
+    period that it replaces. When it takes over a contract that nobody paid for, it pays
+    for one refill: for the one that is due now, or else for the running one, whose
+    balance was put aside. Without rollover nothing of an older refill comes back after a
+    newer one, because it would have been replaced."""
+    given: list[dict] = []
+    waiting: dict[int, list[ScopedCreditLedgerEntry]] = {}
+    for entry in _taken_and_not_given_back(contract):
+        waiting.setdefault(entry.grant_id, []).append(entry)
+    for grant_id in sorted(waiting):
+        grant = ScopedCreditGrant.objects.select_for_update().get(pk=grant_id)
+        own, others = [], []
+        for entry in waiting[grant_id]:
+            said = entry.metadata or {}
+            is_own = said.get("invoice_id") == str(invoice.pk) or _is_same_period(
+                invoice, said.get("period_start") or ""
+            )
+            if is_own:
+                own.append(entry)
+            elif said.get("whole_contract"):
+                others.append(entry)
+        back = [(entry, -entry.amount_usd) for entry in own]
+        if others and not own and not only_own:
+            if not _is_refill_due(grant, now):
+                back = [(others[-1], -others[-1].amount_usd)]
+            elif not grant.rollover_unused:
+                # The refill that comes now replaces it. Nobody paid for that month.
+                back = [(entry, Decimal("0")) for entry in others]
+                months = GRANT_CADENCE_TO_MONTHS.get(grant.grant_cadence, 1)
+                grant.months_granted = max(0, grant.months_granted - months)
+        latest = next(iter(_refills_of(grant)), None)
+        for entry, amount in back:
+            if (
+                not grant.rollover_unused
+                and latest is not None
+                and latest.created_at > entry.created_at
+            ):
+                amount = Decimal("0")
+            grant.remaining_balance_usd = (
+                grant.remaining_balance_usd + amount
+            ).quantize(_MICRO_Q)
+            ScopedCreditLedgerEntry.objects.create(
+                grant=grant,
+                organization_id=grant.organization_id,
+                entry_type=ScopedCreditEntryTypeChoices.ADJUST,
+                category="",
+                amount_usd=amount,
+                balance_after_usd=grant.remaining_balance_usd,
+                idempotency_key=f"given_back:{entry.pk}",
+                reference_id=invoice.invoice_number,
+                metadata={"invoice_id": str(invoice.pk), "gives_back": str(entry.pk)},
+                actor=actor,
+            )
+            given.append(
+                {"grant_id": str(grant.id), "given_back_usd": str(_exact_usd(amount))}
+            )
+        if back:
+            grant.save(
+                update_fields=["remaining_balance_usd", "months_granted", "updated_at"]
+            )
+    return given
+
+
+def _payment_gave_credits(invoice: CustomContractInvoice) -> bool | None:
+    """Whether the last recorded payment gave credits that were not taken back since.
+    None when no payment is on record."""
+    for entry in reversed(invoice.audit_log or []):
+        if "credits_taken_back" in entry:
+            return False
+        if entry.get("event_type") == "marked_paid":
+            return bool(entry.get("gave_credits", True))
+    return None
+
+
+def _is_over(contract: OrganizationBillingContract, now: datetime) -> str:
+    """Why a payment does not switch this contract on, or ""."""
+    if contract.status == ContractStatusChoices.CANCELED:
+        return "contract_canceled"
+    has_ended = (
+        contract.contract_end_date is not None
+        and contract.contract_end_date < now.date()
+    )
+    if contract.status == ContractStatusChoices.EXPIRED or has_ended:
+        return "contract_expired"
+    return ""
+
+
+def _was_over_when_taken_back(invoice: CustomContractInvoice) -> bool:
+    """The contract was over already when this payment was taken back. The credits are
+    from the time before, so the same payment brings them back all the same."""
+    for entry in reversed(invoice.audit_log or []):
+        if "credits_taken_back" in entry:
+            return bool(entry["credits_taken_back"].get("contract_was_over"))
+    return False
+
+
+def _take_credits_back(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    *,
+    reason: str,
+    now: datetime,
+    actor=None,
+) -> dict:
+    """Take back what the payment of ``invoice`` gave. Call it with the invoice, the
+    contract and the organization locked, after the status of both is set."""
+    paid = [one for one in _paid_invoices(contract) if one.pk != invoice.pk]
+    # Grants before the wallet, as when a payment is recorded.
+    scoped = _take_back_scoped_credits(
+        invoice,
+        contract,
+        paid=paid,
+        whole_contract=not paid and contract.status != ContractStatusChoices.ACTIVE,
+        reason=reason,
+        actor=actor,
+    )
+    wallet = _take_back_wallet_commit(invoice, contract, reason=reason, actor=actor)
+    for part in [*scoped, *([wallet] if wallet else [])]:
+        if Decimal(part["shortfall_usd"]) > 0:
+            logger.warning(
+                "contract_credits_spent_before_payment_was_taken_back",
+                organization_id=str(contract.organization_id),
+                invoice_number=invoice.invoice_number,
+                shortfall_usd=part["shortfall_usd"],
+            )
+    return {
+        "wallet_commit": wallet,
+        "scoped_credits": scoped,
+        "contract_was_over": bool(_is_over(contract, now)),
+    }
+
+
+def _fund_contract_wallet_commit(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+    *,
+    actor=None,
+) -> dict | None:
+    """Grant configured contract wallet commit credits idempotently upon payment.
+
+    Recording the same payment again grants nothing. After the commit was taken back a
+    new payment fills it up again: what the customer had spent by then was never taken,
+    so it is not granted a second time.
+    """
+    commit_usd = getattr(contract, "included_wallet_commit_usd", None)
+    if commit_usd is None:
+        return None
+    commit_dec = _to_decimal(commit_usd)
+    if commit_dec <= Decimal("0"):
+        return None
+    from ee.usage.services import managed_credits
+    from ee.usage.services.funding import Bucket
+
+    amount_micros = _usd_to_micros(commit_dec)
+    key = f"contract_commit:{_commit_number(invoice)}"
+    net, grants, times_taken = _wallet_commit_history(invoice, contract)
+    if times_taken and times_taken >= grants:
+        amount_micros -= net
+        if amount_micros <= 0:
+            return None
+        key = f"{key}:again:{grants}"
+    elif grants > 1:
+        key = f"{key}:again:{grants - 1}"
+    expires_at = _commit_credit_expiry(invoice, contract)
+    entry, created = managed_credits.grant(
+        contract.organization,
+        amount_micros,
+        idempotency_key=key,
+        actor=actor,
+        note=f"Contract commit credits for invoice {invoice.invoice_number}",
+        bucket=Bucket.COMMIT,
+        expires_at=expires_at,
+        staff_authorized=True,
+    )
+    return {
+        "entry_id": str(entry.id),
+        "created": created,
+        "bucket": Bucket.COMMIT.value,
+        "amount_usd": _micros_to_usd_text(entry.amount_micros),
+        "amount_micros": entry.amount_micros,
+        "expires_at": expires_at.isoformat() if expires_at else None,
+    }
+
+
+def _send_contract_invoice_email(
+    invoice: CustomContractInvoice,
+    contract: OrganizationBillingContract,
+) -> bool:
+    """Best-effort send of wire/invoice instructions email via Cloud NotificationService."""
+    try:
+        from ee.cloud.billing.notifications import NotificationService
+    except ImportError:
+        logger.info(
+            "contract_invoice_notification_service_unavailable",
+            invoice_number=invoice.invoice_number,
+        )
+        return False
+
+    wire_instructions = str(getattr(contract, "wire_instructions", "") or "").strip()
+    try:
+        sent = NotificationService.send_contract_invoice_issued(
+            org_id=str(invoice.organization_id),
+            invoice_number=invoice.invoice_number,
+            amount_usd=str(invoice.amount_usd.quantize(_CENT_Q)),
+            due_date=invoice.due_date.isoformat() if invoice.due_date else "",
+            payment_rail=invoice.payment_rail,
+            period_start=invoice.period_start.isoformat()
+            if invoice.period_start
+            else "",
+            period_end=invoice.period_end.isoformat() if invoice.period_end else "",
+            wire_instructions=wire_instructions,
+        )
+        return sent is not False
+    except Exception:  # noqa: BLE001 - email failure must not roll back status update
+        logger.warning(
+            "contract_invoice_issued_notification_failed",
+            org_id=str(invoice.organization_id),
+            invoice_number=invoice.invoice_number,
+            exc_info=True,
+        )
+        return False
+
+
+def mark_contract_invoice_sent(
     invoice: CustomContractInvoice,
     *,
-    mercury_reference: str = "",
+    note: str = "",
     actor=None,
     now: datetime | None = None,
+    send_email: bool = True,
 ) -> dict:
-    """Atomically mark a CustomContractInvoice paid (Stripe or Mercury Bank Transfer),
-    ensure parent contract is active, and trigger any due scoped-credit refills.
+    """Transition a ``draft`` contract invoice to ``pending_transfer`` (bank transfer)
+    or ``sent`` (other rails), record an audit entry, and send wire instructions email.
     """
     now = now or timezone.now()
+    note_clean = str(note or "").strip()
 
     with transaction.atomic():
         locked_inv = (
@@ -663,56 +1382,398 @@ def mark_contract_invoice_paid(
             raise ValueError(
                 "Invoice organization does not match parent contract organization."
             )
+        if locked_inv.status != ContractInvoiceStatusChoices.DRAFT:
+            raise ValueError(
+                f"Only draft contract invoices can be marked sent / pending transfer "
+                f"(current status: {locked_inv.status})."
+            )
 
-        locked_inv.status = ContractInvoiceStatusChoices.PAID
-        if not locked_inv.paid_at:
-            locked_inv.paid_at = now
-        if mercury_reference:
-            locked_inv.mercury_transfer_reference = mercury_reference
-        if actor is not None:
+        previous_status = locked_inv.status
+        target_status = (
+            ContractInvoiceStatusChoices.PENDING_TRANSFER
+            if is_bank_transfer_rail(locked_inv.payment_rail)
+            else ContractInvoiceStatusChoices.SENT
+        )
+        locked_inv.status = target_status
+        if locked_inv.recorded_by_id is None and actor is not None:
             locked_inv.recorded_by = actor
+        _append_invoice_audit(
+            locked_inv,
+            "marked_sent_pending_transfer",
+            previous_status=previous_status,
+            new_status=target_status,
+            actor=actor,
+            now=now,
+            reason=note_clean,
+            transfer_reference=locked_inv.bank_transfer_reference,
+        )
+        locked_inv.save(
+            update_fields=["status", "recorded_by", "audit_log", "updated_at"]
+        )
+
+    notification_sent = (
+        _send_contract_invoice_email(locked_inv, locked_contract)
+        if send_email
+        else False
+    )
+
+    invoice.status = locked_inv.status
+    invoice.recorded_by = locked_inv.recorded_by
+    invoice.audit_log = locked_inv.audit_log
+    return {
+        "invoice": locked_inv,
+        "contract": locked_contract,
+        "previous_status": previous_status,
+        "status": locked_inv.status,
+        "notification_sent": notification_sent,
+    }
+
+
+def mark_contract_invoice_paid(
+    invoice: CustomContractInvoice,
+    *,
+    transfer_reference: str = "",
+    mercury_reference: str = "",
+    paid_at: datetime | None = None,
+    payment_note: str = "",
+    actor=None,
+    now: datetime | None = None,
+) -> dict:
+    """Atomically mark a CustomContractInvoice paid (Stripe or Bank Transfer),
+    activate eligible contracts, trigger due scoped-credit refills, and fund any
+    configured contract commit-wallet credits.
+
+    Guards:
+    - Refuses ``void`` invoices (raises ``ValueError``).
+    - Refuses deleted contracts (raises ``ValueError``).
+    - Never auto-reactivates ``canceled`` or ``expired`` (including past end-date)
+      contracts, and skips credit grants/refills when activation is blocked.
+    """
+    now = now or timezone.now()
+    ref = str(transfer_reference or mercury_reference or "").strip()
+    note_clean = str(payment_note or "").strip()
+
+    with transaction.atomic():
+        locked_inv = (
+            CustomContractInvoice.objects.select_for_update(of=("self",))
+            .select_related("contract", "organization")
+            .get(pk=invoice.pk)
+        )
+        locked_contract = OrganizationBillingContract.objects.select_for_update().get(
+            pk=locked_inv.contract_id
+        )
+        if locked_inv.organization_id != locked_contract.organization_id:
+            raise ValueError(
+                "Invoice organization does not match parent contract organization."
+            )
+        if locked_inv.status == ContractInvoiceStatusChoices.VOID:
+            raise ValueError("Cannot mark a void contract invoice as paid.")
+        if getattr(locked_contract, "deleted", False):
+            raise ValueError("Cannot mark invoice paid for a deleted contract.")
+
+        _lock_organization(locked_contract)
+        activation_blocked_reason = _is_over(locked_contract, now)
+        gives_back_only = bool(activation_blocked_reason) and _was_over_when_taken_back(
+            locked_inv
+        )
+
+        previous_status = locked_inv.status
+        prior_paid_at = locked_inv.paid_at
+        locked_inv.status = ContractInvoiceStatusChoices.PAID
+        if paid_at is not None:
+            locked_inv.paid_at = paid_at
+        elif not locked_inv.paid_at:
+            locked_inv.paid_at = now
+        if ref:
+            locked_inv.bank_transfer_reference = ref
+        if note_clean:
+            prefix = f"{locked_inv.notes}\n" if locked_inv.notes else ""
+            locked_inv.notes = f"{prefix}[Payment note] {note_clean}"
+        if locked_inv.recorded_by_id is None and actor is not None:
+            locked_inv.recorded_by = actor
+
+        _append_invoice_audit(
+            locked_inv,
+            "marked_paid",
+            previous_status=previous_status,
+            new_status=ContractInvoiceStatusChoices.PAID,
+            actor=actor,
+            now=now,
+            reason=note_clean,
+            transfer_reference=locked_inv.bank_transfer_reference,
+            paid_at=locked_inv.paid_at,
+            extra={
+                "prior_paid_at": prior_paid_at.isoformat() if prior_paid_at else None,
+                "commit_number": _commit_number(locked_inv),
+                "gave_credits": (
+                    not activation_blocked_reason
+                    or gives_back_only
+                    or _payment_gave_credits(locked_inv) is True
+                ),
+            },
+        )
         locked_inv.save(
             update_fields=[
                 "status",
                 "paid_at",
-                "mercury_transfer_reference",
+                "bank_transfer_reference",
+                "notes",
                 "recorded_by",
+                "audit_log",
                 "updated_at",
             ]
         )
 
-        if locked_contract.status != ContractStatusChoices.ACTIVE:
+        contract_activated = False
+        if (
+            not activation_blocked_reason
+            and locked_contract.status != ContractStatusChoices.ACTIVE
+        ):
             locked_contract.status = ContractStatusChoices.ACTIVE
             if actor is not None:
                 locked_contract.updated_by = actor
             locked_contract.save(update_fields=["status", "updated_by", "updated_at"])
+            contract_activated = True
 
-        # Trigger due scoped-credit refills for this contract/org, respecting starts_at
-        due_grants = list(
-            ScopedCreditGrant.objects.filter(
-                organization_id=locked_contract.organization_id,
-                active=True,
+        refills: list[dict] = []
+        given_back: list[dict] = []
+        wallet_commit_grant: dict | None = None
+        if (
+            not activation_blocked_reason
+            and locked_contract.status == ContractStatusChoices.ACTIVE
+        ):
+            given_back = _give_scoped_credits_back(
+                locked_inv, locked_contract, now=now, actor=actor
             )
-            .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
-            .order_by("id")
-        )
-        refills = []
-        for grant in due_grants:
-            if grant.next_refill_at is None or grant.next_refill_at <= now:
-                refills.append(
-                    refill_monthly_scoped_credits(grant, actor=actor, now=now)
+            due_grants = list(
+                ScopedCreditGrant.objects.filter(
+                    organization_id=locked_contract.organization_id,
+                    active=True,
+                )
+                .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))
+                .order_by("id")
+            )
+            for grant in due_grants:
+                if grant.next_refill_at is None or grant.next_refill_at <= now:
+                    refills.append(
+                        refill_monthly_scoped_credits(
+                            grant, actor=actor, now=now, paid_invoice=locked_inv
+                        )
+                    )
+            wallet_commit_grant = _fund_contract_wallet_commit(
+                locked_inv, locked_contract, actor=actor
+            )
+        elif gives_back_only:
+            given_back = _give_scoped_credits_back(
+                locked_inv, locked_contract, now=now, only_own=True, actor=actor
+            )
+            if _wallet_commit_history(locked_inv, locked_contract)[1]:
+                wallet_commit_grant = _fund_contract_wallet_commit(
+                    locked_inv, locked_contract, actor=actor
                 )
 
-        # Keep caller's instances fresh
         invoice.status = locked_inv.status
         invoice.paid_at = locked_inv.paid_at
-        invoice.mercury_transfer_reference = locked_inv.mercury_transfer_reference
+        invoice.bank_transfer_reference = locked_inv.bank_transfer_reference
+        invoice.notes = locked_inv.notes
         invoice.recorded_by = locked_inv.recorded_by
+        invoice.audit_log = locked_inv.audit_log
 
         return {
             "invoice": locked_inv,
             "contract": locked_contract,
+            "contract_activated": contract_activated,
+            "activation_blocked_reason": activation_blocked_reason,
             "refills": refills,
+            "scoped_credits_given_back": given_back,
+            "scoped_credits_still_put_aside_usd": str(
+                _exact_usd(
+                    -sum(
+                        (
+                            entry.amount_usd
+                            for entry in _taken_and_not_given_back(locked_contract)
+                        ),
+                        Decimal("0"),
+                    )
+                )
+            ),
+            "wallet_commit_grant": wallet_commit_grant,
+        }
+
+
+def revert_contract_invoice_to_unpaid(
+    invoice: CustomContractInvoice,
+    *,
+    reason: str = "",
+    actor=None,
+    now: datetime | None = None,
+) -> dict:
+    """Safely revert a misclicked ``paid`` or bounced bank-transfer invoice back to
+    ``pending_transfer`` (or ``sent`` / ``overdue``) with a full audit trail entry.
+
+    If the parent contract has no other paid invoices and is currently ``active``
+    (non-comped), reverts the contract status to ``pending_payment``.
+
+    What the payment gave goes with it, in the same transaction: the unspent wallet
+    commit and the scoped credits (``_take_credits_back``). ``audit_log`` keeps the
+    amounts, also what had been spent already.
+    """
+    now = now or timezone.now()
+    reason_clean = str(reason or "").strip()
+
+    with transaction.atomic():
+        locked_inv = (
+            CustomContractInvoice.objects.select_for_update(of=("self",))
+            .select_related("contract", "organization")
+            .get(pk=invoice.pk)
+        )
+        locked_contract = OrganizationBillingContract.objects.select_for_update().get(
+            pk=locked_inv.contract_id
+        )
+        if locked_inv.status != ContractInvoiceStatusChoices.PAID:
+            raise ValueError(
+                f"Only paid contract invoices can be reverted to unpaid "
+                f"(current status: {locked_inv.status})."
+            )
+
+        _lock_organization(locked_contract)
+        prior_paid_at = locked_inv.paid_at
+        prior_ref = locked_inv.bank_transfer_reference
+        if locked_inv.due_date is not None and locked_inv.due_date < now.date():
+            target_status = ContractInvoiceStatusChoices.OVERDUE
+        elif is_bank_transfer_rail(locked_inv.payment_rail):
+            target_status = ContractInvoiceStatusChoices.PENDING_TRANSFER
+        else:
+            target_status = ContractInvoiceStatusChoices.SENT
+
+        locked_inv.status = target_status
+        locked_inv.paid_at = None
+
+        contract_reverted = False
+        has_other_paid = (
+            CustomContractInvoice.objects.filter(
+                contract=locked_contract,
+                status=ContractInvoiceStatusChoices.PAID,
+            )
+            .exclude(pk=locked_inv.pk)
+            .exists()
+        )
+        if (
+            locked_contract.status == ContractStatusChoices.ACTIVE
+            and not has_other_paid
+            and locked_contract.payment_rail != ContractPaymentRailChoices.COMPED
+        ):
+            locked_contract.status = ContractStatusChoices.PENDING_PAYMENT
+            if actor is not None:
+                locked_contract.updated_by = actor
+            locked_contract.save(update_fields=["status", "updated_by", "updated_at"])
+            contract_reverted = True
+
+        taken_back: dict[str, Any] = {"wallet_commit": None, "scoped_credits": []}
+        if _payment_gave_credits(locked_inv) is not False:
+            taken_back = _take_credits_back(
+                locked_inv, locked_contract, reason=reason_clean, now=now, actor=actor
+            )
+        _append_invoice_audit(
+            locked_inv,
+            "reverted_to_unpaid",
+            previous_status=ContractInvoiceStatusChoices.PAID,
+            new_status=target_status,
+            actor=actor,
+            now=now,
+            reason=reason_clean,
+            transfer_reference=prior_ref,
+            paid_at=None,
+            extra={
+                "prior_paid_at": prior_paid_at.isoformat() if prior_paid_at else None,
+                "credits_taken_back": taken_back,
+            },
+        )
+        locked_inv.save(update_fields=["status", "paid_at", "audit_log", "updated_at"])
+
+        invoice.status = locked_inv.status
+        invoice.paid_at = locked_inv.paid_at
+        invoice.audit_log = locked_inv.audit_log
+        return {
+            "invoice": locked_inv,
+            "contract": locked_contract,
+            "previous_status": ContractInvoiceStatusChoices.PAID,
+            "status": target_status,
+            "contract_reverted": contract_reverted,
+            "credits_taken_back": taken_back,
+        }
+
+
+def void_contract_invoice(
+    invoice: CustomContractInvoice,
+    *,
+    reason: str = "",
+    actor=None,
+    now: datetime | None = None,
+) -> dict:
+    """Void a ``draft``, ``sent``, ``pending_transfer``, or ``overdue`` invoice
+    with an audit log entry. Refuses already-paid invoices.
+
+    A payment of it that was taken back by an earlier version left its credits in place;
+    they are taken back here, also when the invoice is void already.
+    """
+    now = now or timezone.now()
+    reason_clean = str(reason or "").strip()
+
+    with transaction.atomic():
+        locked_inv = (
+            CustomContractInvoice.objects.select_for_update(of=("self",))
+            .select_related("contract", "organization")
+            .get(pk=invoice.pk)
+        )
+        if locked_inv.status == ContractInvoiceStatusChoices.PAID:
+            raise ValueError(
+                "Cannot void a paid contract invoice; revert it to unpaid first."
+            )
+        locked_contract = OrganizationBillingContract.objects.select_for_update().get(
+            pk=locked_inv.contract_id
+        )
+        _lock_organization(locked_contract)
+        taken_back = (
+            _take_credits_back(
+                locked_inv, locked_contract, reason=reason_clean, now=now, actor=actor
+            )
+            if _payment_gave_credits(locked_inv)
+            else None
+        )
+        previous_status = locked_inv.status
+        was_void = previous_status == ContractInvoiceStatusChoices.VOID
+        if was_void and taken_back is None:
+            return {
+                "invoice": locked_inv,
+                "voided": False,
+                "previous_status": ContractInvoiceStatusChoices.VOID,
+                "status": ContractInvoiceStatusChoices.VOID,
+                "credits_taken_back": None,
+            }
+
+        locked_inv.status = ContractInvoiceStatusChoices.VOID
+        _append_invoice_audit(
+            locked_inv,
+            "credits_taken_back" if was_void else "voided",
+            previous_status=previous_status,
+            new_status=ContractInvoiceStatusChoices.VOID,
+            actor=actor,
+            now=now,
+            reason=reason_clean,
+            transfer_reference=locked_inv.bank_transfer_reference,
+            extra={"credits_taken_back": taken_back} if taken_back else None,
+        )
+        locked_inv.save(update_fields=["status", "audit_log", "updated_at"])
+
+        invoice.status = locked_inv.status
+        invoice.audit_log = locked_inv.audit_log
+        return {
+            "invoice": locked_inv,
+            "voided": not was_void,
+            "previous_status": previous_status,
+            "status": ContractInvoiceStatusChoices.VOID,
+            "credits_taken_back": taken_back,
         }
 
 
@@ -751,10 +1812,15 @@ def get_org_custom_billing_summary(
                     else None,
                     "due_date": inv.due_date.isoformat() if inv.due_date else None,
                     "payment_rail": inv.payment_rail,
-                    "payment_rail_label": inv.get_payment_rail_display(),
+                    "payment_rail_label": (
+                        "Bank Transfer"
+                        if is_bank_transfer_rail(inv.payment_rail)
+                        else inv.get_payment_rail_display()
+                    ),
                     "status": inv.status,
                     "paid_at": inv.paid_at.isoformat() if inv.paid_at else None,
-                    "mercury_transfer_reference": inv.mercury_transfer_reference,
+                    "bank_transfer_reference": inv.bank_transfer_reference,
+                    "mercury_transfer_reference": inv.bank_transfer_reference,
                 }
             )
 
@@ -778,8 +1844,17 @@ def get_org_custom_billing_summary(
             "billing_cycle_months": contract.billing_cycle_months,
             "contract_price_usd": float(contract.contract_price_usd),
             "payment_rail": contract.payment_rail,
-            "payment_rail_label": contract.get_payment_rail_display(),
+            "payment_rail_label": (
+                "Bank Transfer"
+                if is_bank_transfer_rail(contract.payment_rail)
+                else contract.get_payment_rail_display()
+            ),
             "wire_instructions": contract.wire_instructions,
+            "included_wallet_commit_usd": (
+                float(contract.included_wallet_commit_usd)
+                if contract.included_wallet_commit_usd is not None
+                else 0.0
+            ),
             "contract_start_date": (
                 contract.contract_start_date.isoformat()
                 if contract.contract_start_date
@@ -830,6 +1905,11 @@ def get_org_custom_billing_summary(
             "eligible_category_labels": [
                 CREDIT_SCOPE_LABELS.get(c, c) for c in (g.eligible_categories or [])
             ],
+            "grant_cadence": (
+                getattr(g, "grant_cadence", None)
+                or ScopedCreditGrantCadenceChoices.MONTHLY
+            ),
+            "grant_amount_usd": float(g.monthly_amount_usd),
             "monthly_amount_usd": float(g.monthly_amount_usd),
             "remaining_balance_usd": float(g.remaining_balance_usd),
             "rollover_unused": bool(g.rollover_unused),

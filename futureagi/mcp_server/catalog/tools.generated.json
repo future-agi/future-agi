@@ -503,6 +503,25 @@
           "source": {
             "title": "Source",
             "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "title": "Role",
+                "description": "The role the column plays; \"none\" or null leaves it unmarked.",
+                "type": "string",
+                "enum": [
+                  "input",
+                  "expected",
+                  "metadata",
+                  "id",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -529,7 +548,8 @@
           "body": [
             "new_column_name",
             "column_type",
-            "source"
+            "source",
+            "role"
           ]
         }
       },
@@ -653,6 +673,17 @@
             "type": "string",
             "format": "uuid"
           },
+          "pinned_version_id": {
+            "anyOf": [
+              {
+                "title": "Pinned version id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "composite_weight_overrides": {
             "anyOf": [
               {
@@ -698,6 +729,7 @@
             "run",
             "save_as_template",
             "experiment_id",
+            "pinned_version_id",
             "composite_weight_overrides"
           ]
         }
@@ -1405,6 +1437,16 @@
         "properties": {
           "dataset_id": {
             "type": "string"
+          },
+          "split_ids": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated split ids. Only rows in these splits are summarized."
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Saved dataset version, by id or number."
           }
         },
         "additionalProperties": false,
@@ -1425,7 +1467,10 @@
           "path": [
             "dataset_id"
           ],
-          "query": [],
+          "query": [
+            "split_ids",
+            "version"
+          ],
           "body": []
         }
       },
@@ -2821,6 +2866,37 @@
               "jinja"
             ],
             "default": "mustache"
+          },
+          "model_params": {
+            "anyOf": [
+              {
+                "title": "Model params",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "title": "Reasoning effort",
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -2862,7 +2938,9 @@
             "data_injection",
             "summary",
             "error_localizer_enabled",
-            "template_format"
+            "template_format",
+            "model_params",
+            "reasoning_effort"
           ]
         }
       },
@@ -3200,6 +3278,37 @@
                 "type": "null"
               }
             ]
+          },
+          "model_params": {
+            "anyOf": [
+              {
+                "title": "Model params",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "title": "Reasoning effort",
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3247,7 +3356,9 @@
             "error_localizer_enabled",
             "publish",
             "is_draft",
-            "template_format"
+            "template_format",
+            "model_params",
+            "reasoning_effort"
           ]
         }
       },
@@ -3841,7 +3952,7 @@
           "topic": {
             "type": "string",
             "maxLength": 128,
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window."
           }
         },
         "additionalProperties": false
@@ -4008,6 +4119,10 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute."
           }
         },
         "additionalProperties": false
@@ -4031,7 +4146,8 @@
             "page_size",
             "cursor",
             "cursor_mode",
-            "allow_sampled"
+            "allow_sampled",
+            "attribute_keys"
           ],
           "body": []
         }
@@ -4192,10 +4308,14 @@
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
           },
+          "attribute_keys": {
+            "type": "string",
+            "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id)."
+          },
           "topic": {
             "type": "string",
             "maxLength": 128,
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window."
           }
         },
         "additionalProperties": false
@@ -4223,6 +4343,7 @@
             "cursor_mode",
             "interval",
             "allow_sampled",
+            "attribute_keys",
             "topic"
           ],
           "body": []
@@ -4247,6 +4368,16 @@
           },
           "navigation_context": {
             "type": "string"
+          },
+          "navigation": {
+            "type": "string",
+            "enum": [
+              "list",
+              "none",
+              "only"
+            ],
+            "default": "list",
+            "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces."
           },
           "user_id": {
             "type": "string"
@@ -4293,6 +4424,7 @@
           ],
           "query": [
             "navigation_context",
+            "navigation",
             "user_id",
             "filters",
             "sort_params",
@@ -4383,6 +4515,12 @@
             "default": 30,
             "minimum": 1,
             "maximum": 100
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "dataset"
+            ]
           }
         },
         "additionalProperties": false
@@ -4404,7 +4542,8 @@
             "filters",
             "sort_params",
             "page_number",
-            "page_size"
+            "page_size",
+            "source_type"
           ],
           "body": []
         }
@@ -4585,7 +4724,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -4668,7 +4807,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -4744,6 +4883,19 @@
                 "type": "null"
               }
             ]
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
           },
           "last_run": {
             "anyOf": [
@@ -4852,6 +5004,48 @@
           "evals"
         ],
         "definitions": {
+          "RunCondition": {
+            "anyOf": [
+              {
+                "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5109,6 +5303,42 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5131,6 +5361,9 @@
             "sampling_rate",
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "last_run",
             "spans_limit",
             "run_type",
@@ -5172,6 +5405,19 @@
                 "type": "null"
               }
             ]
+          },
+          "run_condition": {
+            "$ref": "#/definitions/RunCondition"
+          },
+          "webhook_url": {
+            "title": "Webhook url",
+            "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048
+          },
+          "webhook_condition": {
+            "$ref": "#/definitions/WebhookCondition"
           },
           "name": {
             "title": "Name",
@@ -5289,7 +5535,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -5372,7 +5618,7 @@
                           "properties": {
                             "filter_type": {
                               "type": "string",
-                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                              "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                             },
                             "filter_op": {
                               "type": "string",
@@ -5490,6 +5736,12 @@
               "format": "uuid"
             }
           },
+          "eval_config_updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvalConfigUpdateItem"
+            }
+          },
           "edit_type": {
             "title": "Edit type",
             "type": "string",
@@ -5506,6 +5758,126 @@
         },
         "additionalProperties": false,
         "definitions": {
+          "EvalConfigUpdateItem": {
+            "required": [
+              "id"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "title": "Id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "eval_template": {
+                "title": "Eval template",
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "title": "Model",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mapping": {
+                "title": "Mapping",
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "config": {
+                "title": "Config",
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "error_localizer": {
+                "title": "Error localizer",
+                "type": "boolean"
+              },
+              "pinned_version": {
+                "anyOf": [
+                  {
+                    "title": "Pinned version",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "RunCondition": {
+            "anyOf": [
+              {
+                "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+                "required": [
+                  "eval_config_id",
+                  "operator",
+                  "task_id"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  },
+                  "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "SamplingAttribute": {
             "required": [
               "key"
@@ -5763,6 +6135,42 @@
                 ]
               }
             }
+          },
+          "WebhookCondition": {
+            "anyOf": [
+              {
+                "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
+                "required": [
+                  "eval_config_id",
+                  "operator"
+                ],
+                "type": "object",
+                "properties": {
+                  "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt",
+                      "eq",
+                      "fail"
+                    ]
+                  },
+                  "value": {
+                    "title": "Value",
+                    "description": "Any valid JSON value."
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -5781,6 +6189,9 @@
           "body": [
             "sampling_policy",
             "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "name",
             "filters",
             "sampling_rate",
@@ -5789,6 +6200,7 @@
             "row_type",
             "status",
             "evals",
+            "eval_config_updates",
             "edit_type",
             "eval_task_id"
           ]
@@ -5935,6 +6347,19 @@
                 "type": "null"
               }
             ]
+          },
+          "pinned_version": {
+            "anyOf": [
+              {
+                "title": "Pinned version",
+                "description": "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -5964,7 +6389,8 @@
             "filters",
             "error_localizer",
             "kb_id",
-            "model"
+            "model",
+            "pinned_version"
           ]
         }
       },
@@ -6059,6 +6485,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -6119,6 +6549,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",
@@ -6262,6 +6693,11 @@
               }
             ]
           },
+          "eval_template_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only evaluation monitors on a config of this eval template."
+          },
           "sort_by": {
             "type": "string",
             "minLength": 1
@@ -6294,6 +6730,7 @@
             "project_id",
             "status",
             "metric_type",
+            "eval_template_id",
             "sort_by",
             "sort_direction"
           ],
@@ -6358,6 +6795,11 @@
           "eval_task_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "from_now": {
+            "type": "boolean",
+            "default": false,
+            "description": "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too."
           }
         },
         "additionalProperties": false,
@@ -6377,7 +6819,8 @@
         "parameters": {
           "path": [],
           "query": [
-            "eval_task_id"
+            "eval_task_id",
+            "from_now"
           ],
           "body": []
         }
@@ -6627,6 +7070,10 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "additionalProperties": false,
@@ -6649,7 +7096,8 @@
           ],
           "query": [
             "limit",
-            "offset"
+            "offset",
+            "search"
           ],
           "body": []
         }
@@ -7390,6 +7838,9 @@
             "maximum": 10,
             "minimum": 1
           },
+          "trial_reducer": {
+            "$ref": "#/definitions/ExperimentTrialReducer"
+          },
           "max_concurrency": {
             "title": "Max concurrency",
             "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
@@ -7618,6 +8069,35 @@
                 "type": "integer",
                 "maximum": 2147483647,
                 "minimum": 0
+              }
+            }
+          },
+          "ExperimentTrialReducer": {
+            "description": "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+            "required": [
+              "kind"
+            ],
+            "type": "object",
+            "properties": {
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "mean",
+                  "median",
+                  "mode",
+                  "max",
+                  "pass_at_k",
+                  "pass_hat_k",
+                  "at_least"
+                ]
+              },
+              "n": {
+                "title": "N",
+                "description": "With at_least: how many of the row's trials must pass.",
+                "type": "integer",
+                "maximum": 10,
+                "minimum": 1
               }
             }
           },
@@ -8290,6 +8770,7 @@
             "error_policy",
             "limits",
             "trials",
+            "trial_reducer",
             "max_concurrency"
           ]
         }
@@ -8544,7 +9025,8 @@
                   "retell",
                   "bland",
                   "eleven_labs",
-                  "phone"
+                  "phone",
+                  "chat_endpoint"
                 ]
               },
               {
@@ -8559,7 +9041,8 @@
                     "retell",
                     "bland",
                     "eleven_labs",
-                    "phone"
+                    "phone",
+                    "chat_endpoint"
                   ]
                 }
               },
@@ -8627,6 +9110,35 @@
               }
             ]
           },
+          "view": {
+            "type": "string",
+            "enum": [
+              "options"
+            ],
+            "description": "options: only each agent's id and agent_name, for a picker."
+          },
+          "ordering": {
+            "type": "string",
+            "enum": [
+              "agent_name",
+              "-agent_name",
+              "agent_type",
+              "-agent_type",
+              "source",
+              "-source",
+              "latest_version",
+              "-latest_version",
+              "observe_project",
+              "-observe_project",
+              "environment_count",
+              "-environment_count",
+              "updated_at",
+              "-updated_at",
+              "created_at",
+              "-created_at"
+            ],
+            "description": "Agents with no value come last either way. Without it, the last updated first."
+          },
           "page": {
             "type": "integer",
             "default": 1,
@@ -8658,6 +9170,8 @@
             "environments",
             "observe",
             "agent_definition_id",
+            "view",
+            "ordering",
             "page",
             "limit"
           ],
@@ -9000,6 +9514,24 @@
               }
             ]
           },
+          "chat_transport": {
+            "anyOf": [
+              {
+                "title": "Chat transport",
+                "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_connection": {
+            "title": "Check connection",
+            "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+            "type": "boolean",
+            "default": false
+          },
           "replay_session_id": {
             "anyOf": [
               {
@@ -9138,6 +9670,8 @@
             "model_details",
             "websocket_url",
             "websocket_headers",
+            "chat_transport",
+            "check_connection",
             "replay_session_id",
             "livekit_url",
             "livekit_api_key",
@@ -9504,8 +10038,9 @@
                   },
                   "budget_credits": {
                     "title": "Budget credits",
+                    "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
                     "type": "integer",
-                    "maximum": 500,
+                    "maximum": 50000,
                     "minimum": 1
                   },
                   "max_minutes": {
@@ -15383,7 +15918,7 @@
             "anyOf": [
               {
                 "title": "Max credits",
-                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
                 "type": "number",
                 "format": "decimal",
                 "maximum": 2147483647.0,
@@ -19471,13 +20006,13 @@
             "type": "string"
           },
           "tags": {
-            "description": "The scenario's tags; an empty list clears them.",
+            "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
             "type": "array",
             "items": {
               "type": "string",
               "maxLength": 64
             },
-            "maxItems": 20
+            "maxItems": 100
           }
         },
         "additionalProperties": false,
@@ -20229,7 +20764,7 @@
             "anyOf": [
               {
                 "title": "Max credits",
-                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. Here 1 credit is always $1.00.",
                 "type": "number",
                 "format": "decimal",
                 "maximum": 2147483647.0,
@@ -20453,7 +20988,7 @@
     },
     {
       "name": "get_debug_failures",
-      "description": "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs.",
+      "description": "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs. A run whose calls were re-run since they were read reports status not_requested until run_debug_failures is called again, while keeping the saved diagnosis for its unchanged calls; run_debug_failures reads only the calls that were re-run.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20493,7 +21028,7 @@
     },
     {
       "name": "run_debug_failures",
-      "description": "Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed or was cancelled, which may incur charges; calls in progress or already read are kept. Poll get_debug_failures for the diagnosis.",
+      "description": "Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed, was cancelled, or whose call was re-run since it was read (which reports status not_requested until started again), which may incur charges; unchanged calls in progress or already read are kept. Poll get_debug_failures for the diagnosis.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20611,6 +21146,9 @@
           },
           "selection": {
             "$ref": "#/definitions/EvidenceSelection"
+          },
+          "topic": {
+            "$ref": "#/definitions/TopicSource"
           },
           "dataset_id": {
             "title": "Dataset id",
@@ -20869,7 +21407,7 @@
                       "properties": {
                         "filter_type": {
                           "type": "string",
-                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                         },
                         "filter_op": {
                           "type": "string",
@@ -20977,6 +21515,37 @@
                 "minLength": 1
               }
             }
+          },
+          "TopicSource": {
+            "description": "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
+            "required": [
+              "topic_id"
+            ],
+            "type": "object",
+            "properties": {
+              "topic_id": {
+                "title": "Topic id",
+                "description": "The topic, of the same project.",
+                "type": "string",
+                "format": "uuid"
+              },
+              "filters": {
+                "title": "Filters",
+                "description": "What the topic page was narrowed to, in words; blank for the whole topic.",
+                "type": "string",
+                "default": "",
+                "maxLength": 300
+              },
+              "source_ids": {
+                "description": "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 2000
+              }
+            }
           }
         }
       },
@@ -20999,6 +21568,7 @@
             "project_id",
             "ids",
             "selection",
+            "topic",
             "dataset_id",
             "selected_all_rows",
             "columns",
@@ -21515,8 +22085,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
+            "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             "type": "integer",
-            "maximum": 500,
+            "maximum": 50000,
             "minimum": 1
           },
           "max_minutes": {
@@ -21780,9 +22351,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
-            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at $500. Its hold is the most its check runs can hold at once. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             "type": "integer",
-            "maximum": 500,
+            "maximum": 50000,
             "minimum": 1
           },
           "files": {
@@ -22318,8 +22889,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
+            "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             "type": "integer",
-            "maximum": 500,
+            "maximum": 50000,
             "minimum": 1
           },
           "max_minutes": {
@@ -22603,35 +23175,10 @@
             "type": "string",
             "description": "Comma-separated billing modes (managed, byok)."
           },
-          "error_category": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated error categories (denied, budget, rate_limit, provider)."
-          },
           "credential_type": {
             "type": "string",
             "minLength": 1,
             "description": "Comma-separated credential types (managed, byok)."
-          },
-          "agent_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent ids."
-          },
-          "run_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent run ids."
-          },
-          "step": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated agent steps."
-          },
-          "policy_variant": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated routing policy variants (stable, candidate)."
           },
           "env": {
             "type": "string",
@@ -22659,6 +23206,30 @@
           },
           "is_error": {
             "type": "boolean"
+          },
+          "error_category": {
+            "type": "string",
+            "description": "Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Comma-separated agent run ids (x-agentcc-run-id)."
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id."
+          },
+          "step": {
+            "type": "string",
+            "description": "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id."
+          },
+          "policy_variant": {
+            "type": "string",
+            "description": "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id."
+          },
+          "error_class": {
+            "type": "string",
+            "description": "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id."
           },
           "cache_hit": {
             "type": "boolean"
@@ -22732,12 +23303,7 @@
             "api_key_id",
             "account_pool_id",
             "billing_mode",
-            "error_category",
             "credential_type",
-            "agent_id",
-            "run_id",
-            "step",
-            "policy_variant",
             "env",
             "request_id",
             "model",
@@ -22745,6 +23311,12 @@
             "min_status_code",
             "max_status_code",
             "is_error",
+            "error_category",
+            "run_id",
+            "agent_id",
+            "step",
+            "policy_variant",
+            "error_class",
             "cache_hit",
             "fallback_used",
             "guardrail_triggered",
@@ -22926,6 +23498,10 @@
             "type": "string",
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
+          },
+          "cache_savings": {
+            "type": "boolean",
+            "description": "Answer only what the answers served from the cache had cost, without the other figures."
           }
         },
         "additionalProperties": false
@@ -22945,7 +23521,8 @@
             "start",
             "end",
             "granularity",
-            "api_key_id"
+            "api_key_id",
+            "cache_savings"
           ],
           "body": []
         }
@@ -23354,8 +23931,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -23364,7 +23941,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
             "type": "object"
           }
         },
@@ -23443,8 +24020,8 @@
           "height": {
             "title": "Height",
             "type": "integer",
-            "maximum": 2147483647,
-            "minimum": -2147483648
+            "maximum": 10000,
+            "minimum": 1
           },
           "query_config": {
             "title": "Query config",
@@ -23453,7 +24030,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
             "type": "object"
           }
         },
@@ -23686,7 +24263,7 @@
                   "properties": {
                     "filter_type": {
                       "type": "string",
-                      "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                      "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                     },
                     "filter_op": {
                       "type": "string",
@@ -23740,6 +24317,9 @@
               "$ref": "#/definitions/DashboardBreakdown"
             },
             "default": []
+          },
+          "group_by": {
+            "$ref": "#/definitions/DashboardGroupBy"
           },
           "allow_sampled": {
             "title": "Allow sampled",
@@ -23857,6 +24437,36 @@
                   "date"
                 ],
                 "default": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardGroupBy": {
+            "required": [
+              "type",
+              "key"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "title": "Type",
+                "type": "string",
+                "enum": [
+                  "attribute",
+                  "tag"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "minLength": 1
+              },
+              "limit": {
+                "title": "Limit",
+                "type": "integer",
+                "default": 5,
+                "maximum": 10,
+                "minimum": 1
               }
             },
             "additionalProperties": false
@@ -24034,7 +24644,7 @@
                       "properties": {
                         "filter_type": {
                           "type": "string",
-                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                         },
                         "filter_op": {
                           "type": "string",
@@ -24112,6 +24722,11 @@
                 "title": "Custom end",
                 "type": "string",
                 "format": "date-time"
+              },
+              "timezone": {
+                "title": "Timezone",
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false
@@ -24141,6 +24756,7 @@
             "metrics",
             "filters",
             "breakdowns",
+            "group_by",
             "allow_sampled"
           ]
         }
@@ -24236,6 +24852,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -24296,6 +24916,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",

@@ -17,9 +17,11 @@ commit boundary an operator's file can move to private retention while the
 updater candidate becomes live: both entries survive and the run stops on an
 observed conflict (see recovery below). This is preservation, not compare-and-swap.
 
-One exception keeps an upgraded install reachable: releases up to v1.68.0
-published the UI and LLM gateway on every interface, and the compose files now
-default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
+One exception keeps an upgraded install reachable. The compose files publish
+the UI and LLM gateway on every interface while `FI_UI_BIND` and
+`FI_GATEWAY_BIND` are unset, as releases up to v1.68.0 did, and the update
+writes nothing for them. Should a release's compose files or an override
+resolve an unset bind to `127.0.0.1`, this applies: when a container
 publishes one of those ports on every interface today, the variable is unset
 in the env file and the shell, and the release's compose files would narrow
 it, a manual `apply` or `apply --stage` (not the run that finishes a staged
@@ -28,6 +30,25 @@ update, not an automatic update) appends `FI_UI_BIND=` and/or
 keeps them on rollback (older releases ignore them). The empty value means
 every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
 only gets `0.0.0.0` or `::`. See `host_binds.py`.
+
+Another keeps Python code evals working: up to v1.68 Standalone ran them in
+the app container, with its network, and the compose files now run them in
+`code-executor` without one. When the app container is still one of those
+releases', `COMPOSE_PROFILES` does not name `sandbox`, `CODE_EXECUTOR_URL` is
+unset and so is `CODE_EXECUTOR_ALLOW_NETWORK`, the same manual runs append
+`CODE_EXECUTOR_ALLOW_NETWORK=true` in its own env commit and say so. See
+`eval_network.py`.
+
+Another keeps the LLM gateway starting: from v1.68.0 it refuses an
+`AGENTCC_ADMIN_TOKEN` or `AGENTCC_INTERNAL_API_KEY` that is a `CHANGEME-`
+placeholder or contains a default published in this repository, and a
+Distributed install made before `./bin/install` generated them leaves both
+empty, so Compose hands the published defaults to the app and the gateway. A
+manual, non-production `apply` (not `--stage`, not an automatic update, which
+refuses with `required_env_missing`) writes a new 64-hex value for each such
+key, and for an empty one on Distributed, in its own env commit after the
+backup, as `./bin/install` does. Nothing but the env file keeps either value.
+See `gateway_tokens.py`.
 
 ## What an update does
 
@@ -104,7 +125,7 @@ only gets `0.0.0.0` or `::`. See `host_binds.py`.
 
 Each run leaves a receipt in `.futureagi-updates/`.
 
-When an `apply` you run by hand succeeds (not `--stage`; scheduled and automatic updates do not run it), `bin/update` runs the harness versions backfill once and reports its state; a failure only warns. If the product's harness versioning progress still shows `not_started`, run it once by hand with the same one-shot `./bin/install` uses, in `app` (Standalone) or `backend` (Distributed): `docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator app python manage.py harness_versions_backfill --auto`.
+When an `apply` you run by hand succeeds (not `--stage`; scheduled and automatic updates do not run it), `bin/update` runs the harness versions backfill once and reports its state; a failure only warns. If the product's harness versioning progress still shows `not_started`, run it once by hand with the same one-shot `./bin/install` uses, in `app` (Standalone) or `backend` (Distributed): `docker compose exec -T --user 10001 -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator app python manage.py harness_versions_backfill --auto`.
 
 Before a mutating run, including recovery by `rollback` without `--yes`, the
 updater proves ownership under the checkout's update lock. Every container of
@@ -267,6 +288,10 @@ run that was killed (see below) and then stops with exit 0.
 **Rollback does not revert database migrations.** If the previous version
 cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
+A previous version refuses to start while the database has a migration that it does
+not know. When the release notes say that it can run on the newer database, set
+`FI_ALLOW_UNKNOWN_MIGRATIONS=true` for it instead of restoring the backup; see
+"Upgrading" in [INSTALLATION.md](../../INSTALLATION.md).
 
 **Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
 earlier releases compare `secret_key = <plaintext>` in SQL, in Django and in
@@ -293,6 +318,36 @@ values first, while this release's compose files are still checked out and
    rollback. It converts them back to the legacy encoding those releases read
    and prints one JSON line. Continue only when `mode` is `reverse` and
    `skipped_undecryptable` is `0`; running it again reports `reversed: 0`.
+4. Going back to v1.68, let running simulations, experiments and agent
+   playground runs finish before step 1: v1.68 cannot continue one that this
+   release has worked on, and it would stay open for good. Also end the two
+   Temporal workflows that hand out voice calls. They never finish by
+   themselves, and v1.68 cannot continue those either: every voice simulation
+   would then wait without an error. v1.68 starts new ones with its next call.
+   An answer that a workflow is not found is fine. On Standalone, Temporal runs inside `app`, so do this right before
+   step 1.
+5. Going back to v1.68, hide decision tree evaluators, and remote evaluators
+   made through the API. v1.68 does not know these types and shows an error
+   instead of its list of evaluators. The command prints the ids it hides.
+   Keep them, and after the next upgrade show these evaluators again with
+   `UPDATE model_hub_evaltemplate SET visible_ui = true WHERE id IN ('<id>', ...);`.
+6. Going back to v1.68, turn off the API keys whose access is not "Full access",
+   between steps 1 and 2. The command prints the ids it turns off. Keep them, and
+   after the next upgrade turn these keys on again with
+   `UPDATE accounts_orgapikey SET enabled = true WHERE id IN ('<id>', ...);`.
+
+If you already went back without steps 4 to 6, run them on v1.68 now; they
+work there too. Only step 6 does not when you also reversed the `accounts`
+migrations (below): turn those keys off on the page Keys instead.
+
+With the built-in object store, or with `PRIVATE_STORAGE_BUCKET` set, v1.68
+does not find the knowledge base files, agent source code, Falcon attachments
+and other private files saved since the upgrade: this release keeps them in a
+private bucket of their own (`futureagi-private` unless you named another),
+which v1.68 does not read. On Distributed and with external storage they are
+back after the next upgrade, so do not delete that bucket. For Standalone, see
+"To go back to the release you came from" in
+[INSTALLATION.md](../../INSTALLATION.md).
 
 Distributed. For production, use the same commands with `$COMPOSE` from
 [deploy/README.md](../README.md#upgrading-a-production-install):
@@ -301,6 +356,12 @@ Distributed. For production, use the same commands with `$COMPOSE` from
 docker compose stop backend fi-collector worker worker-exact-aggregation worker-sql-workbench \
   worker-default worker-tasks-s worker-tasks-l worker-tasks-xl worker-trace-ingestion \
   worker-agent-compass worker-simulation-runner
+# Step 6, before step 2
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE accounts_orgapikey SET enabled = false
+WHERE scope <> 'full' AND enabled AND NOT deleted
+RETURNING id;
+SQL
 docker compose run --rm --no-deps \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand \
@@ -309,20 +370,47 @@ docker compose run --rm --no-deps \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
   --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
+# Step 4. Put your own TEMPORAL_NAMESPACE in place of "default" if you set one.
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  docker compose exec -T temporal temporal workflow terminate --address temporal:7233 \
+    --namespace default --workflow-id "$id" --reason "rollback" </dev/null
+done
+# Step 5
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
 ```
 
-On Distributed this runs in `post-rollout-reconcile`, the job that seals the
-values, so it reads the same key settings, including any set only in `.env`
-(such as `INTEGRATION_ENCRYPTION_KEYS`). On production it is the service the
+On Distributed, steps 2 and 3 run in `post-rollout-reconcile`, the job that
+seals the values, so they read the same key settings, including any set only in
+`.env` (such as `INTEGRATION_ENCRYPTION_KEYS`). On production it is the service the
 post-rollout step runs in, with the same environment. `--no-deps` keeps `run`
 from starting the backend, workers and fi-collector that job waits for, so it
 starts nothing else and needs the databases step 1 left running.
+
+If you go back on Distributed by hand (`git checkout` of the old tag), start it
+with `docker compose up -d --build`. Unless you set `FI_COLLECTOR_VERSION`, the
+collector's image is built on your machine as `futureagi/fi-collector:local` in
+both releases, so a plain `docker compose up -d` keeps the new one.
 
 Standalone. The fallback reads the key the app keeps on its data volume when
 `.env` sets none:
 
 ```bash
+# Step 4, while the app still runs
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  docker compose exec -T app temporal workflow terminate --address 127.0.0.1:7233 \
+    --namespace default --workflow-id "$id" --reason "rollback" </dev/null
+done
 docker compose stop app
+# Step 6, before step 2
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE accounts_orgapikey SET enabled = false
+WHERE scope <> 'full' AND enabled AND NOT deleted
+RETURNING id;
+SQL
 docker compose run --rm -w /app/backend \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand \
@@ -331,6 +419,12 @@ docker compose run --rm -w /app/backend \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
   app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_provider_credentials --reverse'
+# Step 5
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
 ```
 
 Here `run --rm` starts only the databases `app` needs. To also reverse
@@ -339,10 +433,30 @@ with `migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` in
 place of `seal_org_api_keys --reverse`. With
 `FI_UPGRADE_RECONCILE_PHASE=expand`, the post-migrate reconciliation runs only
 its expand step, so it neither seals the API key secrets nor encrypts the
-Model Hub credentials again. Then run
+Model Hub credentials again. On Standalone, going back to v1.68, also delete
+the `FI_COLLECTOR_ADMIN_TOKEN` line from `.env`: that release's collector asks
+for the token on its health check too, and the app container would never become
+healthy. If you moved the stored files to the new object store, put them back
+(`deploy/standalone/migrate-object-store --restore-legacy`). Then run
 `./bin/update rollback --yes` (`./bin/update --production rollback --yes` for
 production). For Helm, see
 [UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).
+
+### Omega Hub search after a rollback
+
+Earlier releases (v1.68.1 and older) search Hub entries through an index that
+this release's migration `omega_hub.0003_entry_search_vector` drops. On the
+migrated database they answer correctly but slowly: seconds instead of
+milliseconds in a Hub with several thousand entries. An empty or small Hub needs
+nothing.
+
+To bring the old index back, stop the writers as in step 1 above and, before
+`./bin/update rollback --yes`, run the `seal_org_api_keys --reverse` command for
+your setup once more with `migrate omega_hub 0002_repair_pre_squash_schema` in
+place of `seal_org_api_keys --reverse`. It loses no entry and takes about half a
+minute with 50,000 entries. On Standalone it then waits one more minute and
+prints `Omega Hub storage NOT ready`, because the object store runs in the
+stopped `app`: that is expected. The next upgrade applies the migration again.
 
 ## When something fails
 
@@ -969,7 +1083,7 @@ verified but not qualified for this particular installation.
 | `platform_not_rehearsed` | The exact transition was not rehearsed on this host's platform (for example arm64). |
 | `deployment_files_mismatch` | The checkout's Compose or bootstrap files differ from the authenticated retained deployment or the enrolled baseline. |
 | `unsupported_installation`, `ownership_unconfirmed` | The topology, profiles, restart policy, mount/volume layout or Docker-project ownership is outside the supported contract or cannot be proved. |
-| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`). |
+| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`), or `AGENTCC_ADMIN_TOKEN` / `AGENTCC_INTERNAL_API_KEY` holds a value the LLM gateway refuses (a `CHANGEME-` placeholder or one containing a default published in this repository). Automatic updates never replace those two: run `./bin/update apply` by hand once, which gives the install new ones before the rollout, as `./bin/install` does. |
 | `configuration_changed` | `.env`, the Compose configuration, the running images or the recorded setup changed since setup or the last automatic update. |
 | `image_digest_mismatch` | A running or prefetched image does not match the digest authenticated by the signed manifest. |
 | `running_versions_unknown`, `mixed_running_versions` | The updater cannot establish one coherent version for the running app images. |

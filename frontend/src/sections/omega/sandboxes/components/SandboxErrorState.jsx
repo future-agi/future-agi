@@ -5,11 +5,15 @@ import Button from "@mui/material/Button";
 
 import {
   OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
   isCustomerSafe,
   isSignInUnconfirmed,
   refusalEntry,
 } from "src/sections/omega/shared";
 import { defaultMessage } from "src/sections/omega/shared/omegaStates";
+import SignInButton from "src/sections/omega/shared/SignInButton";
 
 import {
   OFF_SERVICE_ANSWER,
@@ -199,10 +203,28 @@ export function errorCopy(
   error,
   { notFoundTitle = "Sandbox not found", canEdit = false } = {},
 ) {
+  if (error?.signInExpired) {
+    return {
+      icon: "lock",
+      title: SIGN_IN_EXPIRED_TITLE,
+      description: SIGN_IN_EXPIRED_DESCRIPTION,
+      reload: true,
+      reloadLabel: SIGN_IN_EXPIRED_ACTION,
+    };
+  }
   const state = error?.state;
   const message = error?.message || null;
   if (state === OMEGA_STATE.SIGNED_OUT) {
-    return { icon: "lock", title: "You're signed out", description: message };
+    return {
+      icon: "lock",
+      title: "You're signed out",
+      description: message,
+      signIn: true,
+    };
+  }
+  // Neither the role nor the sign-in is at fault, so nothing is offered to press.
+  if (error?.code === "support_session") {
+    return { icon: "lock", title: error.title, description: message };
   }
   // EE refused the delegated Future AGI session for this route family (its
   // host-assertion route cap), which is a deployment gap, not the user's role.
@@ -322,14 +344,16 @@ export default function SandboxErrorState({
       description={copy.description}
       action={
         action ||
-        (copy.reload ? (
+        (copy.signIn ? (
+          <SignInButton testId="sandbox-sign-in" />
+        ) : copy.reload ? (
           <Button
             size="small"
             variant="outlined"
             color="inherit"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {copy.reloadLabel || "Reload"}
           </Button>
         ) : copy.retry && onRetry ? (
           <Button

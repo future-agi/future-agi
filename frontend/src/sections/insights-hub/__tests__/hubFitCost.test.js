@@ -14,13 +14,25 @@ const PRICING = {
 const CONFIG = { reading_model: "fast", reading_mode: "model" };
 
 describe("the How they fit together cost line", () => {
-  it("prices Topics at the model it reads with, then Ask and Reports", () => {
+  it("prices Topics at the model it reads with, then Ask and Insights", () => {
     expect(costLine(PRICING, CONFIG, ALL_TABS)).toBe(
-      "Credits per 1,000 sessions: Topics ~1.5 · Ask ~59 · Reports ~1,000",
+      "Est. cost per 1,000 sessions: Topics ~$0.02 · Ask ~$0.59 · Insights ~$10.00",
     );
     expect(
       costLine(PRICING, { ...CONFIG, reading_model: "thorough" }, ALL_TABS),
-    ).toBe("Credits per 1,000 sessions: Topics ~3 · Ask ~59 · Reports ~1,000");
+    ).toBe(
+      "Est. cost per 1,000 sessions: Topics ~$0.03 · Ask ~$0.59 · Insights ~$10.00",
+    );
+  });
+
+  it("shows sub-cent prices as <$0.01 without a tilde", () => {
+    const cheap = {
+      billed: true,
+      per_1k: { topics: { fast: 0.4 }, ask: 0.1, reports: 100 },
+    };
+    expect(costLine(cheap, CONFIG, ALL_TABS)).toBe(
+      "Est. cost per 1,000 sessions: Topics <$0.01 · Ask <$0.01 · Insights ~$1.00",
+    );
   });
 
   it("reads Fast when the settings name no model", () => {
@@ -33,20 +45,22 @@ describe("the How they fit together cost line", () => {
   it("says Topics costs nothing while it reads without a model", () => {
     expect(
       costLine(PRICING, { ...CONFIG, reading_mode: "basic" }, ALL_TABS),
-    ).toBe("Credits per 1,000 sessions: Topics 0 · Ask ~59 · Reports ~1,000");
+    ).toBe(
+      "Est. cost per 1,000 sessions: Topics $0 · Ask ~$0.59 · Insights ~$10.00",
+    );
   });
 
   it("uses the project's own word for its units", () => {
     const config = { ...CONFIG, unit_label: { one: "call", many: "calls" } };
     expect(costLine(PRICING, config, ALL_TABS)).toMatch(
-      /^Credits per 1,000 calls: /,
+      /^Est\. cost per 1,000 calls: /,
     );
   });
 
   it("leaves out a tab the project lacks or the server does not price", () => {
     const pricing = { ...PRICING, per_1k: { ...PRICING.per_1k, ask: null } };
     expect(costLine(pricing, CONFIG, ["ask", "reports"])).toBe(
-      "Credits per 1,000 sessions: Reports ~1,000",
+      "Est. cost per 1,000 sessions: Insights ~$10.00",
     );
   });
 

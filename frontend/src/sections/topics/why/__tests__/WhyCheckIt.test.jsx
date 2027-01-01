@@ -141,13 +141,14 @@ describe("Check it", () => {
         result: {
           with: { value: 60, n: 240 },
           without: { value: 61, n: 980 },
+          days: 4,
         },
       },
     });
     state.query = loaded(unchecked());
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     const popover = screen.getByTestId("why-chip-popover");
     const button = within(popover).getByRole("button", { name: "Check it" });
@@ -176,7 +177,7 @@ describe("Check it", () => {
     state.query = loaded(unchecked());
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Check it" }));
     await waitFor(() =>
@@ -185,6 +186,26 @@ describe("Check it", () => {
       }),
     );
     expect(screen.queryByTestId("why-check-it-result")).toBeNull();
+  });
+
+  it("stays disabled for a change the run does not split traces by", () => {
+    const data = unchecked();
+    const result = {
+      ...data.result,
+      events: data.result.events.map((e) =>
+        e.id === MODEL_EVENT ? { ...e, splits_traces: false } : e,
+      ),
+    };
+    state.query = loaded({ ...data, result });
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
+    );
+    const popover = screen.getByTestId("why-chip-popover");
+    const button = within(popover).getByRole("button", { name: "Check it" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(post).not.toHaveBeenCalled();
   });
 });
 
@@ -268,6 +289,40 @@ describe("checkItRequest", () => {
     expect(checkItRequest(topic, release)).not.toBeNull();
   });
 
+  // The explanation on another metric, with the compare stage's reason.
+  const onMetric = (metric, compareReason) => {
+    const base = explanation();
+    return {
+      ...base,
+      request: { ...base.request, metric },
+      result: { ...base.result, compare_reason: compareReason },
+    };
+  };
+
+  it("runs nothing when the run found the metric not comparable", () => {
+    const latency = onMetric(
+      { type: "system_metric", id: "latency_p95" },
+      "metric_not_supported",
+    );
+    expect(checkItRequest(latency, event())).toBeNull();
+    const errors = onMetric({ type: "system_metric", id: "error_rate" }, null);
+    expect(checkItRequest(errors, event())).toMatchObject({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      candidate: { kind: "model", value: String(event().ref) },
+    });
+    const topic = onMetric(
+      { type: "topic_measure", id: "resolution_rate" },
+      "metric_not_supported",
+    );
+    expect(checkItRequest(topic, event())).toBeNull();
+    const thumbs = onMetric(
+      { type: "topic_measure", id: "thumbs_down_rate" },
+      "metric_not_supported",
+    );
+    expect(checkItRequest(thumbs, event())).toBeNull();
+  });
+
   it("runs nothing for a filtered scope or another lane", () => {
     const base = explanation();
     const filtered = {
@@ -279,10 +334,35 @@ describe("checkItRequest", () => {
     expect(checkItRequest(base, null)).toBeNull();
   });
 
+  it("runs nothing for a change the run does not split traces by", () => {
+    const base = explanation();
+    // A label removed from a version (no ramp) and a speech model: the
+    // server marks neither as one the run splits traces by.
+    const removal = {
+      ...event(),
+      kind: "prompt",
+      id: "prompt:label-7",
+      ref: "3f1c9a52-0000-4000-8000-000000000024",
+      ramp: null,
+      splits_traces: false,
+    };
+    const speech = {
+      ...event(),
+      diff: { part: "stt" },
+      splits_traces: false,
+    };
+    expect(checkItRequest(base, removal)).toBeNull();
+    expect(checkItRequest(base, speech)).toBeNull();
+    // Without the server's mark nothing is assumed either.
+    const unmarked = { ...event(), splits_traces: undefined };
+    expect(checkItRequest(base, unmarked)).toBeNull();
+  });
+
   it("words the answer, or says no day had both", () => {
     const found = {
       with: { value: 55, n: 1200 },
       without: { value: 91, n: 310 },
+      days: 7,
     };
     expect(checkItText(found, "%")).toBe(
       "With it 55% vs without 91%, same days, 1,200 vs 310 traces.",
@@ -290,6 +370,19 @@ describe("checkItRequest", () => {
     expect(checkItText({ with: { value: null }, without: {} })).toBe(
       "No day had traces with and without it.",
     );
+    expect(
+      checkItText(
+        { with: { value: 60, n: 30 }, without: { value: 10, n: 30 }, days: 0 },
+        "%",
+      ),
+    ).toBe("No day had traces with and without it.");
+    expect(
+      checkItText(
+        { with: { value: 60, n: 30 }, without: { value: 10, n: 30 }, days: 0 },
+        "%",
+        "sessions",
+      ),
+    ).toBe("No day had sessions with and without it.");
     // A topic counts its sessions.
     expect(checkItText(found, "%", "sessions")).toBe(
       "With it 55% vs without 91%, same days, 1,200 vs 310 sessions.",
@@ -338,6 +431,7 @@ describe("Check it on a topic's measure", () => {
         result: {
           with: { value: 56, n: 10608 },
           without: { value: 92, n: 1872 },
+          days: 7,
         },
       },
     });
@@ -379,6 +473,26 @@ describe("Check it on a topic's measure", () => {
     const data = topicUnchecked();
     const model = eventById(data.result, MODEL_EVENT);
     expect(checkItRequest(data, model)).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("stays disabled on a metric the run found not comparable, and says why", () => {
+    const base = unchecked();
+    renderChip({
+      ...base,
+      request: {
+        ...base.request,
+        metric: { type: "system_metric", id: "latency_p95" },
+      },
+      result: { ...base.result, compare_reason: "metric_not_supported" },
+    });
+    const button = screen.getByRole("button", { name: "Check it" });
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId("why-check-it")).toHaveAttribute(
+      "aria-label",
+      "This number is not an average of its traces or sessions, so a change can't be compared on the same days.",
+    );
+    fireEvent.click(button);
     expect(post).not.toHaveBeenCalled();
   });
 });

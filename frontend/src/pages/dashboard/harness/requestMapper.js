@@ -1,3 +1,5 @@
+import { parseGitHubInput } from "src/utils/githubRepository";
+
 /**
  * Maps the Harness UI state to the nested futureagi.harness-job.v1 request
  * schema accepted by the platform's HarnessJobCreateSerializer.
@@ -10,62 +12,6 @@
  */
 
 export const MAX_SCENARIO_COUNT = 1000;
-
-const GITHUB_URL_PATTERN =
-  /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\/tree\/(.+?))?(?:\/)?$/;
-
-const EGRESS_HOST_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
-const EGRESS_HOSTNAME_PATTERN = new RegExp(
-  `^${EGRESS_HOST_LABEL}(?:\\.${EGRESS_HOST_LABEL})+$`,
-);
-
-const normalizeEgressDomain = (value) =>
-  typeof value === "string"
-    ? value.trim().toLowerCase().replace(/\.$/, "")
-    : "";
-
-/**
- * Parse comma/newline-separated customer egress hostnames.
- * Schemes, paths, and other obviously malformed values are ignored; backend validation remains
- * authoritative for private/reserved hosts and the resolved Daytona egress cap.
- */
-export function parseEgressDomains(input) {
-  if (typeof input !== "string") return [];
-
-  const domains = new Set();
-  for (const value of input.split(/[,\n]/)) {
-    const domain = normalizeEgressDomain(value);
-    if (!domain || domain.length > 253 || !EGRESS_HOSTNAME_PATTERN.test(domain)) continue;
-    domains.add(domain);
-  }
-  return Array.from(domains).sort();
-}
-
-/**
- * Parse a GitHub repository input which may be:
- * - "owner/repo"
- * - "https://github.com/owner/repo"
- * - "https://github.com/owner/repo/tree/main"
- * - "https://github.com/owner/repo/tree/feature/branch"
- *
- * Returns { repository, ref } or null when unparseable.
- */
-export function parseGitHubInput(input) {
-  const trimmed = (input || "").trim();
-  if (!trimmed) return null;
-
-  // Direct owner/repo format
-  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed)) {
-    return { repository: trimmed, ref: undefined };
-  }
-
-  const match = trimmed.match(GITHUB_URL_PATTERN);
-  if (!match) return null;
-  return {
-    repository: match[1],
-    ref: match[2] || undefined,
-  };
-}
 
 /**
  * Filter secret_refs to only include platform-vault target_provider refs

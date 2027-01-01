@@ -167,9 +167,12 @@ def _able_to(org, server_id, server: str) -> str:
     sign-in asks for. The page fetches nothing, so these are the catalog
     record's own scopes (``connector_catalog.requested_scopes``), which cap
     what the sign-in asks for; a server that lists none gets the plain line.
-    HTML-escaped."""
+    Staying connected is asked for where the vendor offers it, which this page
+    cannot know, so it is always named. HTML-escaped."""
     entry = connect.server_entry(org.pk, server_id, include_hidden=True) or {}
     requested = _catalog_requested_scopes(entry)
+    if requested and connect.OFFLINE_ACCESS not in requested:
+        requested = (*requested, connect.OFFLINE_ACCESS)
     lines = _scope_lines(requested, server)
     items = "".join(f"<li>{line}</li>" for line in lines)
     return (
@@ -180,16 +183,18 @@ def _able_to(org, server_id, server: str) -> str:
 
 def _requested_access(org, server_id, server: str) -> str:
     """What the person gives, all true: what the app will be able to do
-    (``_able_to``), then two plain points: where they type their password,
-    and that the app can take the access away again. The app's backend
+    (``_able_to``), then two plain points: that this page takes no password,
+    with the check to make where they do type one, and that the app can take
+    the access away again. The page cannot know who runs the sign-in page, so
+    it says nothing about who sees the password there. The app's backend
     revokes an end user's connection (``DELETE /agentcc/end-users/...``).
     HTML-escaped."""
     app = _org_label(org)
     facts = (
         (
             _FACT_LOCK,
-            f"You sign in with {server} directly, so neither {app} nor "
-            f"{PRODUCT} sees your password.",
+            f"{PRODUCT} does not ask for your {server} password. When the "
+            "sign-in page opens, check its address before you enter a password.",
         ),
         (_FACT_UNLINK, f"You can disconnect anytime from {app}."),
     )
@@ -1148,6 +1153,8 @@ _CONTINUE_REASONS = {
     "not_found": "This account cannot be connected here.",
     "server_not_found": "This account cannot be connected here.",
     "sign_in_not_served": "This account cannot be connected here.",
+    "app_registration_off": "This account cannot be connected here yet.",
+    "another_vendors_sign_in": "This account cannot be connected here.",
 }
 
 

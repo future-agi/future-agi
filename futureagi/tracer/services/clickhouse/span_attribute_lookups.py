@@ -14,14 +14,8 @@ trace or of a trace set raise a failed read instead of answering it with an
 empty result.
 
 Notes on the schema (the v2 ``spans`` table):
-  - ``attrs_string``/``attrs_number``/``attrs_bool`` are Map columns
-    holding the span attributes by value type. ``mapContains(...)`` over
-    these maps is the cheapest way to test key existence. Trajectory
-    compaction never changes them.
   - ``attributes_extra`` is a String column with the JSON of every other
-    attribute (null, array and object values among them). On a compacted
-    (``items_v1``) row it lacks the promoted content attributes and holds
-    sentinel keys, so SQL here reads only a fixed key that is neither.
+    attribute (null, array and object values among them).
   - ``spans`` is a ReplacingMergeTree: the newest version (``_version``)
     of a span decides its attributes and whether it is deleted
     (``is_deleted``); older versions stay readable until a merge.
@@ -30,8 +24,10 @@ Notes on the schema (the v2 ``spans`` table):
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import structlog
 
@@ -41,6 +37,9 @@ from tracer.services.clickhouse.client import (
     is_clickhouse_enabled,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.services.user_attribute_contract import (
+    UNSUPPORTED_USER_ATTRIBUTE_PREFIXES,
+)
 from tracer.utils.skill_files_read import reserved_value_key, stored_file_attributes
 
 logger = structlog.get_logger(__name__)
@@ -220,7 +219,7 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
     Returns an empty list (with a log) if ClickHouse is disabled. A failed
     read is logged at error level and raises ``TraceAttributesUnavailable``
     (code ``TRACE_ATTRIBUTES_READ_FAILED``): the attributes are unknown, not
-    empty. A trajectory refusal keeps its own type.
+    empty.
 
     Skill file-read evidence is never returned: its keys are left out, and a
     ``fi`` or ``fi.skill`` container value is returned without it.
@@ -285,11 +284,6 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
         ORDER BY attr_key
     """
     params = {"pid": pid, "trace_id": str(trace_id)}
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
-
     try:
         client = ClickHouseClient()
         rows, _column_types, query_time_ms = client.execute_read(
@@ -298,10 +292,6 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
             timeout_ms=_READ_TIMEOUT_MS,
             settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
         )
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # A trajectory refusal reaches the caller as itself, never as a
-        # failed attribute read.
-        raise
     except Exception as e:
         logger.error(
             "ch_trace_attributes_lookup_failed",
@@ -452,21 +442,7 @@ def scoped_trace_ids(
         project_id=pid,
         score_date_scope=False,
     )
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-
-    try:
-        where, params = fb.translate(filters)
-    except TrajectoryHydrationUnavailable as exc:
-        # A content filter this compiler cannot answer exactly in a compacted
-        # scope: unavailable (the caller reports it), never the unfiltered set.
-        logger.warning(
-            "ch_scoped_trace_ids_content_filter_unavailable",
-            error_code=exc.code,
-            project_id=project_id,
-        )
-        return None
+    where, params = fb.translate(filters)
     params = dict(params)
     params["_pid"] = pid
     params["_tids"] = ids
@@ -607,6 +583,134 @@ def aggregate_attribute_over_traces(
     return buckets
 
 
+@dataclass(frozen=True)
+class TraceProperty:
+    """A text attribute that sorts traces into groups: its values, each with
+    the traces that carry it on any span."""
+
+    key: str
+    values: dict[str, frozenset[str]]
+
+
+# Span content attributes (not already excluded by
+# UNSUPPORTED_USER_ATTRIBUTE_PREFIXES).
+_CONTENT_ATTRIBUTE_KEYS = (
+    "span.input",
+    "span.output",
+    "gen_ai.prompt",
+    "gen_ai.completion",
+    "gen_ai.input.messages",
+    "gen_ai.output.messages",
+)
+
+# What a span says and whom it is about sort no traces, and the bookkeeping of
+# the instrumentation does so in no useful way.
+_NO_PROPERTY = "|".join(
+    [
+        *(f"^{re.escape(prefix)}" for prefix in UNSUPPORTED_USER_ATTRIBUTE_PREFIXES),
+        *(f"^{re.escape(key)}$" for key in _CONTENT_ATTRIBUTE_KEYS),
+        r"^gen_ai\.(prompt|completion)\.[0-9]",
+        r"^(fi|telemetry|otel)\.",
+        r"\.span\.kind$",
+        r"(^|[._])(id|ids|uuid)$",
+    ]
+)
+_MAX_GROUP_NAME = 60
+_MAX_PROPERTIES = 50
+PROPERTY_READ_TIMEOUT_MS = 5_000
+
+
+def properties_of_traces(
+    project_id: str,
+    trace_ids: Iterable[str],
+    *,
+    since: datetime,
+    until: datetime,
+    min_traces: int,
+) -> list[TraceProperty]:
+    """The text attributes that sort ``trace_ids`` into groups, by any live
+    span of a trace and regardless of capitals, as a list filtered by the same
+    value does. A group has at least ``min_traces`` traces.
+
+    An attribute is a property when most of the traces that have it are in such
+    a group: a free text or an id is another one each time. The most frequent
+    ``_MAX_PROPERTIES`` come back. ``since`` and ``until`` bound when the spans
+    began. ``ValueError`` without a project, ``TraceAttributesUnavailable``
+    when the read fails.
+    """
+    pid = _require_project(project_id)
+    ids = [str(t) for t in trace_ids if t]
+    if not ids or not is_clickhouse_enabled():
+        return []
+
+    query = """
+        SELECT key,
+               arrayFilter(one -> one.1 != '' AND length(one.2) >= %(min_traces)s,
+                           groupArray((shown, traces))) AS found,
+               length(arrayDistinct(arrayFlatten(groupArray(traces)))) AS carried,
+               length(arrayDistinct(arrayFlatten(
+                   arrayMap(one -> one.2, found)))) AS sorted
+        FROM (
+            SELECT key,
+                   lowerUTF8(if(lengthUTF8(value) <= %(max_name)s, value, ''))
+                       AS folded,
+                   any(if(lengthUTF8(value) <= %(max_name)s, value, '')) AS shown,
+                   groupUniqArray(toString(trace_id)) AS traces
+            FROM spans
+            ARRAY JOIN attrs_string.keys AS key, attrs_string.values AS value
+            PREWHERE project_id = %(pid)s
+              AND start_time >= toDateTime64(%(since)s, 6, 'UTC')
+              AND start_time < toDateTime64(%(until)s, 6, 'UTC')
+            WHERE is_deleted = 0 AND trace_id IN %(tids)s
+              AND NOT match(key, %(no_property)s)
+            GROUP BY key, folded
+        )
+        GROUP BY key
+        HAVING length(found) > 0 AND 2 * sorted >= carried
+        ORDER BY carried DESC, key
+        LIMIT %(max_keys)s
+    """
+    params = {
+        "pid": pid,
+        "tids": ids,
+        "since": since.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        "until": until.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
+        "min_traces": min_traces,
+        "max_name": _MAX_GROUP_NAME,
+        "no_property": _NO_PROPERTY,
+        "max_keys": _MAX_PROPERTIES,
+    }
+    try:
+        rows, _types, query_time_ms = ClickHouseClient().execute_read(
+            query,
+            params,
+            timeout_ms=PROPERTY_READ_TIMEOUT_MS,
+            settings={
+                **_read_settings(max_result_rows=_MAX_PROPERTIES),
+                "max_threads": 4,
+            },
+        )
+    except Exception as e:
+        logger.warning("ch_trace_properties_failed", error=str(e), trace_count=len(ids))
+        raise TraceAttributesUnavailable(TRACE_ATTRIBUTES_READ_FAILED) from e
+    logger.info(
+        "trace_properties_fetched",
+        trace_count=len(ids),
+        key_count=len(rows),
+        query_time_ms=query_time_ms,
+    )
+    found = []
+    for key, groups, *_ in rows:
+        values = {
+            served: frozenset(traces)
+            for value, traces in groups
+            for served in _served_values(key, [value])
+        }
+        if values:
+            found.append(TraceProperty(key=key, values=values))
+    return found
+
+
 def trace_ids_with_simulator_call_execution_id(
     project_id: str,
     trace_ids: Iterable[str],
@@ -618,9 +722,7 @@ def trace_ids_with_simulator_call_execution_id(
     Each span is judged by its newest version: a span whose newest version
     is deleted, or no longer carries the key, does not count. A string,
     number or boolean value is in the typed maps; any other value (null,
-    array, object) is in ``attributes_extra``, whose copy of this key
-    trajectory compaction never removes, so the answer is the same in every
-    trajectory read state.
+    array, object) is in ``attributes_extra``.
 
     Only ``project_id`` is read: the same trace id can be held by another
     project. Without a trace id nothing is read.

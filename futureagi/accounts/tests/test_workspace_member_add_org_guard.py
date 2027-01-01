@@ -1,15 +1,21 @@
 """Regression tests for workspace member add refusal on removed org members,
-effective member_count, deactivated-account filtering, and departed inviter redaction."""
+adding people whose invite is still open, effective member_count,
+deactivated-account filtering, and departed inviter redaction."""
 
 from __future__ import annotations
+
+from datetime import timedelta
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.utils import build_invite_accept_link
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -90,6 +96,161 @@ def test_post_workspace_member_refuses_removed_org_member_without_unlinked_seat(
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
     assert not WorkspaceMembership.no_workspace_objects.filter(
         workspace=workspace, user=removed, is_active=True
+    ).exists()
+
+
+def _second_workspace(organization, user):
+    return Workspace.objects.create(
+        organization=organization,
+        name="Second workspace",
+        is_default=False,
+        created_by=user,
+    )
+
+
+def _invite_waiting_person(client, organization, workspace, email):
+    """Invite ``email`` to ``workspace`` and return the account and the invite."""
+    resp = client.post(
+        "/accounts/organization/invite/",
+        {
+            "emails": [email],
+            "org_level": Level.MEMBER,
+            "workspace_access": [
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    return (
+        User.objects.get(email=email),
+        OrganizationInvite.objects.get(
+            organization=organization, target_email=email, status=InviteStatus.PENDING
+        ),
+    )
+
+
+def _add_members(client, workspace, *emails):
+    return client.post(
+        _members_url(workspace),
+        {
+            "users": [
+                {"email": email, "role": OrganizationRoles.WORKSPACE_MEMBER}
+                for email in emails
+            ]
+        },
+        format="json",
+    )
+
+
+def test_person_with_an_open_invite_can_be_added_to_a_further_workspace(
+    auth_client, organization, workspace, user
+):
+    second = _second_workspace(organization, user)
+    person, invite = _invite_waiting_person(
+        auth_client, organization, workspace, "waiting-person@example.com"
+    )
+    link = build_invite_accept_link(person, offer=invite)
+
+    resp = _add_members(auth_client, second, person.email)
+
+    assert resp.status_code == status.HTTP_201_CREATED, resp.content
+    (added,) = resp.json()["result"]["added_users"]
+    assert added["email"] == person.email
+    assert added["action"] == "added"
+    assert not person.can_access_workspace(second)
+
+    # The link that was already handed out still accepts the invite.
+    uid, token = link.rstrip("/").rsplit("/", 2)[-2:]
+    accepted = APIClient().post(
+        f"/accounts/accept-invitation/{uid}/{token}/",
+        {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+        format="json",
+    )
+    assert accepted.status_code == status.HTTP_200_OK, accepted.content
+
+    person = User.objects.get(pk=person.pk)
+    assert person.can_access_workspace(workspace)
+    assert person.can_access_workspace(second)
+    seat = WorkspaceMembership.no_workspace_objects.get(workspace=second, user=person)
+    assert seat.role == OrganizationRoles.WORKSPACE_MEMBER
+    assert seat.organization_membership.is_active
+
+
+def test_waiting_and_active_people_are_added_in_one_request(
+    auth_client, organization, workspace, user
+):
+    second = _second_workspace(organization, user)
+    waiting, _invite = _invite_waiting_person(
+        auth_client, organization, workspace, "waiting-in-list@example.com"
+    )
+    active = _make_user(organization, "active-in-list@example.com")
+    _make_org_membership(active, organization)
+
+    resp = _add_members(auth_client, second, waiting.email, active.email)
+
+    assert resp.status_code == status.HTTP_201_CREATED, resp.content
+    assert {row["email"] for row in resp.json()["result"]["added_users"]} == {
+        waiting.email,
+        active.email,
+    }
+    assert (
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace=second, user__in=[waiting, active], is_active=True
+        ).count()
+        == 2
+    )
+
+
+def test_cancelling_the_invite_takes_the_further_workspace_away(
+    auth_client, organization, workspace, user
+):
+    second = _second_workspace(organization, user)
+    person, invite = _invite_waiting_person(
+        auth_client, organization, workspace, "cancelled-person@example.com"
+    )
+    resp = _add_members(auth_client, second, person.email)
+    assert resp.status_code == status.HTTP_201_CREATED, resp.content
+
+    cancelled = auth_client.delete(
+        "/accounts/organization/invite/cancel/",
+        {"invite_id": str(invite.id)},
+        format="json",
+    )
+
+    assert cancelled.status_code == status.HTTP_200_OK, cancelled.content
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=person, is_active=True
+    ).exists()
+    refused = _add_members(auth_client, second, person.email)
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+
+
+def test_removed_member_with_an_older_open_invite_is_still_refused(
+    auth_client, organization, workspace, user
+):
+    second = _second_workspace(organization, user)
+    removed = _make_user(organization, "removed-with-invite@example.com")
+    om = _make_org_membership(removed, organization)
+    invite = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=removed.email,
+        level=Level.MEMBER,
+        workspace_access=[],
+        invited_by=user,
+    )
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        created_at=timezone.now() - timedelta(days=1)
+    )
+    OrganizationMembership.no_workspace_objects.filter(pk=om.pk).update(
+        is_active=False, updated_at=timezone.now()
+    )
+
+    resp = _add_members(auth_client, second, removed.email)
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        workspace=second, user=removed
     ).exists()
 
 

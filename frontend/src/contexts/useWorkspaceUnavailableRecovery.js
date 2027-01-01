@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { WORKSPACE_UNAVAILABLE_EVENT } from "./workspaceUnavailableEvent";
 import { holdWorkspaceRefusals } from "./workspaceRefusalHold";
 import axios, { endpoints } from "src/utils/axios";
@@ -18,6 +19,22 @@ const LANDING_READ_TIMEOUT_MS = 10000;
 // The screen that made the refused call may toast its text a little after the
 // landing line; that text stays held this long.
 const LANDED_HOLD_GRACE_MS = 5000;
+
+// Every cached read may hold the lost workspace's data, whether or not its key
+// names a workspace. Deployment info is the exception: it is the same in every
+// workspace, and the router replaces the whole app with the splash screen while
+// it loads.
+const isTenantQuery = ({ queryKey }) => queryKey[0] !== "deployment-info";
+
+// A mounted screen is not told when its query is removed and would keep showing
+// the old result, so those queries are reset to loading instead.
+function dropTenantQueries(queryClient) {
+  const cache = queryClient?.getQueryCache();
+  cache?.findAll({ predicate: isTenantQuery }).forEach((query) => {
+    if (query.getObserversCount() > 0) query.reset();
+    else cache.remove(query);
+  });
+}
 
 // Axios applies `timeout` only in its transport adapters, so the cutoff is
 // enforced here; the abort also frees a real request.
@@ -54,6 +71,10 @@ export function useWorkspaceUnavailableRecovery({
   clearWorkspace,
   applyUserWorkspace,
 }) {
+  // Read from the context, not useQueryClient(), which throws where the
+  // workspace provider is mounted without a query client.
+  const queryClient = useContext(QueryClientContext);
+
   useEffect(() => {
     if (!authenticated) return undefined;
     let active = true;
@@ -76,6 +97,17 @@ export function useWorkspaceUnavailableRecovery({
         active &&
         !axios.defaults.headers.common["X-Workspace-Id"] &&
         axios.defaults.headers.common["X-Organization-Id"] === requestOrgId;
+      // The cache is dropped before the new scope applies, so no screen renders
+      // the lost workspace's data in it. Open screens then read again, after
+      // the request headers name the new scope.
+      const land = (userInfo, fallbackOrgId) => {
+        dropTenantQueries(queryClient);
+        applyUserWorkspace(userInfo, fallbackOrgId);
+        queryClient?.refetchQueries({
+          type: "active",
+          predicate: isTenantQuery,
+        });
+      };
       // Invalidate chat before changing the socket scope, including a failed
       // landing read. The next user send must create a fresh conversation.
       const chat = useFalconStore.getState();
@@ -98,7 +130,7 @@ export function useWorkspaceUnavailableRecovery({
       try {
         const response = await readLanding();
         if (canApply()) {
-          applyUserWorkspace(response.data, organizationId);
+          land(response.data, organizationId);
           graceMs = LANDED_HOLD_GRACE_MS;
           explained = true;
           // The landing already recovered the tab, so say where the user is
@@ -112,7 +144,7 @@ export function useWorkspaceUnavailableRecovery({
         // Do not restore a selector known to be stale if the read fails. Account
         // and workspace switching remain available for manual recovery.
         if (canApply()) {
-          applyUserWorkspace(null);
+          land(null);
           explained = true;
           // Release first: the hold would drop this same text.
           releaseHold();
@@ -141,5 +173,6 @@ export function useWorkspaceUnavailableRecovery({
     organizationId,
     clearWorkspace,
     applyUserWorkspace,
+    queryClient,
   ]);
 }

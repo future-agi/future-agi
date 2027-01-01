@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lunafic
+version: 1.0.0
+name: Lunafic
+description: Build your Lunafic roleplay worlds and their wiki by talking, and read back the stories you played.
+vendor:
+  name: Lunafic
+  domains:
+  - lunafic.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://lunafic.ai/docs/agent-access
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lunafic.ai/docs/agent-access
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

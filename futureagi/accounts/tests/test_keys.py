@@ -443,6 +443,33 @@ class TestGetSecretKeysPagination:
         assert metadata["total_rows"] == 3
         assert metadata["total_pages"] == 2
 
+    def test_type_is_filtered_before_paging(
+        self, auth_client, seeded_keys, user, organization
+    ):
+        """A page of one kind of key is full and counted, whatever else exists."""
+        from accounts.models.user import OrgApiKey
+
+        for index in range(2):  # Newest first, so these head the unfiltered list.
+            OrgApiKey.objects.create(
+                name=f"mcp-{index}",
+                api_key=f"api-mcp-{index}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-mcp-{index}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type="mcp",
+                user=user,
+            )
+
+        everything = auth_client.get(SECRET_KEYS_URL)
+        assert _metadata(everything)["total_rows"] == 5
+
+        first = auth_client.get(f"{SECRET_KEYS_URL}?type=user&page_size=2")
+        second = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&page_size=2&current_page_index=1"
+        )
+        assert _metadata(first)["total_rows"] == 3
+        assert len(_rows(first)) == 2
+        assert _seeded_order(first) + _seeded_order(second) == SEEDED_NAMES[::-1]
+
     def test_current_page_index_is_honoured_like_page_number(
         self, auth_client, seeded_keys
     ):
@@ -492,6 +519,81 @@ class TestGetSecretKeysPagination:
         response = auth_client.get(f"{SECRET_KEYS_URL}?{query}")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_type_filter_paginates_user_keys_without_non_user_displacement(
+        self, auth_client, seeded_keys, user, organization
+    ):
+        """Filtering by type=user counts and paginates only personal user keys."""
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.get_or_create(
+            organization=organization,
+            type="system",
+            deleted=False,
+            defaults={
+                "name": "system-key",
+                "api_key": f"api-system-{uuid.uuid4().hex[:8]}",
+                "secret_key": f"secret-system-{uuid.uuid4().hex[:8]}",
+                "user": user,
+            },
+        )
+        OrgApiKey.objects.create(
+            name="coding_agent-key",
+            api_key=f"api-coding_agent-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-coding_agent-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="coding_agent",
+            user=None,
+            minted_by=user,
+            simulation_environment_id=uuid.uuid4(),
+        )
+        OrgApiKey.objects.create(
+            name="rl_trainer-key",
+            api_key=f"api-rl_trainer-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-rl_trainer-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="rl_trainer",
+            user=None,
+            minted_by=user,
+        )
+
+        page0 = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&current_page_index=0&page_size=2"
+        )
+        page1 = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&current_page_index=1&page_size=2"
+        )
+
+        assert page0.status_code == status.HTTP_200_OK
+        assert page1.status_code == status.HTTP_200_OK
+        assert _metadata(page0)["total_rows"] == len(seeded_keys)
+        assert _metadata(page0)["total_pages"] == 2
+        assert len(_rows(page0)) == 2
+        assert len(_rows(page1)) == 1
+        all_rows = _rows(page0) + _rows(page1)
+        assert all(row["type"] == "user" for row in all_rows)
+        assert {row["key_name"] for row in all_rows} == set(SEEDED_NAMES)
+
+    @pytest.mark.parametrize("excluded_type", ["ingest", "platform_emit"])
+    def test_type_filter_never_exposes_excluded_platform_types(
+        self, auth_client, user, organization, excluded_type
+    ):
+        """Excluded platform key types remain hidden even when requested explicitly."""
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.create(
+            name=f"{excluded_type}-hidden",
+            api_key=f"api-{excluded_type}-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-{excluded_type}-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type=excluded_type,
+            user=user,
+        )
+
+        response = auth_client.get(f"{SECRET_KEYS_URL}?type={excluded_type}")
+        assert response.status_code == status.HTTP_200_OK
+        assert _rows(response) == []
+        assert _metadata(response)["total_rows"] == 0
 
 
 @pytest.mark.integration
@@ -576,14 +678,68 @@ class TestGetSecretKeysSorting:
 
         assert _seeded_order(camel) == _seeded_order(snake) == SEEDED_NAMES
 
-    def test_sort_by_created_by(self, auth_client, seeded_keys):
-        """Sorting on the related user's name resolves without an N+1 blowup."""
+    def test_sort_by_created_by(self, auth_client, db, organization):
+        """Sorting by created_by orders user and minted_by names consistently."""
+        from accounts.models import OrgApiKey, User
+
+        amy = User.objects.create_user(
+            email=f"amy-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Amy",
+            organization=organization,
+        )
+        ben = User.objects.create_user(
+            email=f"ben-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Ben",
+            organization=organization,
+        )
+        bob = User.objects.create_user(
+            email=f"bob-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Bob",
+            organization=organization,
+        )
+
+        target_names = {"amy-key", "ben-key", "bob-key"}
+        OrgApiKey.objects.create(
+            name="bob-key",
+            api_key=f"api-bob-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-bob-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=bob,
+        )
+        OrgApiKey.objects.create(
+            name="ben-key",
+            api_key=f"api-ben-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-ben-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="rl_trainer",
+            user=None,
+            minted_by=ben,
+        )
+        OrgApiKey.objects.create(
+            name="amy-key",
+            api_key=f"api-amy-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-amy-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=amy,
+        )
+
         response = auth_client.get(
-            f"{SECRET_KEYS_URL}?sort_field=createdBy&sort_order=asc"
+            f"{SECRET_KEYS_URL}?sort_field=created_by&sort_order=asc"
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert sorted(_seeded_order(response)) == SEEDED_NAMES
+        matched = [row for row in _rows(response) if row["key_name"] in target_names]
+        assert [row["key_name"] for row in matched] == [
+            "amy-key",
+            "ben-key",
+            "bob-key",
+        ]
+        assert [row["created_by"] for row in matched] == ["Amy", "Ben", "Bob"]
 
     @pytest.mark.parametrize("sort_field", ["enabled", "type"])
     def test_sort_by_mapped_boolean_and_choice_columns(
@@ -812,6 +968,19 @@ class TestIngestKeysStayOffTheKeysPage:
         assert key.user_id == user.id
         assert key.simulation_agent_id is None
 
+    def test_generate_secret_key_response_is_not_stored(self, auth_client):
+        """Creating a secret key sets no-store headers on returned credentials."""
+        response = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "No Store User Key"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response["Cache-Control"] == "no-store"
+        assert response["Pragma"] == "no-cache"
+        assert response.json()["result"]["secret_key"]
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1013,6 +1182,8 @@ class TestGetKeysViewResponse:
         """Get keys returns expected response structure."""
         response = auth_client.get("/accounts/keys/")
         assert response.status_code == status.HTTP_200_OK
+        assert response["Cache-Control"] == "no-store"
+        assert response["Pragma"] == "no-cache"
         data = response.json()
         assert "status" in data
         assert data["status"] == "success"
@@ -1025,6 +1196,18 @@ class TestGetKeysViewResponse:
         # Should have created a system key
         data = response.json()
         assert data.get("data") is not None
+
+    def test_rotate_keys_response_is_not_stored(self, signed_in_client):
+        """Rotating the system key also protects returned credentials."""
+        initial = signed_in_client.get("/accounts/keys/")
+        assert initial.status_code == status.HTTP_200_OK
+
+        response = signed_in_client.post("/accounts/keys/", {}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response["Cache-Control"] == "no-store"
+        assert response["Pragma"] == "no-cache"
+        assert response.json()["data"]["secret_key"]
 
 
 @pytest.mark.integration
@@ -1318,12 +1501,15 @@ class TestKeysNeedTheRequestOrganization:
 
 
 @pytest.mark.django_db
-def test_get_secret_keys_clamps_oversized_page_size(auth_client, user, organization):
+def test_get_secret_keys_clamps_oversized_page_size(
+    auth_client, user, organization, monkeypatch
+):
     """An oversized page_size on get_secret_keys is clamped to API_MAX_PAGE_SIZE."""
     from accounts.models.user import OrgApiKey
-    from common.utils.page_limits import API_MAX_PAGE_SIZE
 
-    total_seeded = API_MAX_PAGE_SIZE + 5
+    small_cap = 20
+    monkeypatch.setattr("common.utils.page_limits.API_MAX_PAGE_SIZE", small_cap)
+    total_seeded = small_cap + 5
     OrgApiKey.objects.bulk_create(
         [
             OrgApiKey(
@@ -1342,7 +1528,7 @@ def test_get_secret_keys_clamps_oversized_page_size(auth_client, user, organizat
 
     assert response.status_code == status.HTTP_200_OK
     metadata = _metadata(response)
-    assert metadata["page_size"] == API_MAX_PAGE_SIZE
+    assert metadata["page_size"] == small_cap
     assert metadata["total_rows"] == total_seeded
     assert metadata["total_pages"] == 2
-    assert len(_rows(response)) == API_MAX_PAGE_SIZE
+    assert len(_rows(response)) == small_cap

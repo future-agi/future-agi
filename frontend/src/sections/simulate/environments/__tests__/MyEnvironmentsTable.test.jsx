@@ -392,10 +392,13 @@ describe("MyEnvironmentsTable", () => {
 
     // The footer reflects the server total, not the four rows on screen.
     expect(screen.getByText(/1–25 of 30/)).toBeInTheDocument();
-    expect(listHarnessEnvironments).toHaveBeenCalledWith({
-      page: 1,
-      limit: 25,
-    });
+    expect(listHarnessEnvironments).toHaveBeenCalledWith(
+      {
+        page: 1,
+        limit: 25,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
 
     // The next chevron is the last button in the tab; clicking it asks the
     // backend for the second page.
@@ -403,11 +406,32 @@ describe("MyEnvironmentsTable", () => {
     await user.click(buttons[buttons.length - 1]);
 
     await waitFor(() =>
-      expect(listHarnessEnvironments).toHaveBeenCalledWith({
-        page: 2,
-        limit: 25,
-      }),
+      expect(listHarnessEnvironments).toHaveBeenCalledWith(
+        {
+          page: 2,
+          limit: 25,
+        },
+        { signal: expect.any(AbortSignal) },
+      ),
     );
+  });
+
+  it("shows the skeleton, not the old page's rows, while the next page loads", async () => {
+    listHarnessEnvironments.mockImplementation(({ page }) =>
+      page === 1
+        ? Promise.resolve({ ...HARNESS_ENVS, count: 30, total_pages: 2 })
+        : new Promise(() => {}),
+    );
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByText("Customer Support Line");
+
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("Customer Support Line")).toBeNull(),
+    );
+    expect(screen.getByText("26–30 of 30")).toBeInTheDocument();
   });
 
   it("removes the environment after confirming delete", async () => {
@@ -482,10 +506,13 @@ describe("MyEnvironmentsTable", () => {
 
       await screen.findByText("1–25 of 25");
       expect(deleteHarnessEnvironment).toHaveBeenCalledWith("env-26");
-      expect(listHarnessEnvironments).toHaveBeenCalledWith({
-        page: 1,
-        limit: 25,
-      });
+      expect(listHarnessEnvironments).toHaveBeenCalledWith(
+        {
+          page: 1,
+          limit: 25,
+        },
+        { signal: expect.any(AbortSignal) },
+      );
       expect(screen.getByText("Environment 1")).toBeInTheDocument();
       expect(screen.queryByText("Environment 26")).not.toBeInTheDocument();
     },
@@ -524,14 +551,20 @@ describe("MyEnvironmentsTable", () => {
 
       await screen.findByText("1–25 of 25");
       expect(deleteHarnessEnvironment).not.toHaveBeenCalled();
-      expect(listHarnessEnvironments).toHaveBeenCalledWith({
-        page: 2,
-        limit: 25,
-      });
-      expect(listHarnessEnvironments).toHaveBeenLastCalledWith({
-        page: 1,
-        limit: 25,
-      });
+      expect(listHarnessEnvironments).toHaveBeenCalledWith(
+        {
+          page: 2,
+          limit: 25,
+        },
+        { signal: expect.any(AbortSignal) },
+      );
+      expect(listHarnessEnvironments).toHaveBeenLastCalledWith(
+        {
+          page: 1,
+          limit: 25,
+        },
+        { signal: expect.any(AbortSignal) },
+      );
       expect(screen.queryByText("Environment 5")).not.toBeInTheDocument();
       expect(screen.getByText("Environment 26")).toBeInTheDocument();
     },

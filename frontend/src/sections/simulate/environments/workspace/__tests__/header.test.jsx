@@ -794,6 +794,43 @@ describe("WorkspaceHeader", () => {
     await user.hover(btn.parentElement);
     expect(await screen.findByText(reason)).toBeInTheDocument();
   });
+
+  it("stacks the header and wraps badges/actions cleanly for narrow viewports", () => {
+    const longName = "qa-compliance-escalation-workflow-environment";
+    const { container } = render(
+      withRouter(
+        <WorkspaceHeader
+          {...baseProps}
+          env={{ ...ENV, name: longName, buildStatus: "building" }}
+          canRun={false}
+          backed
+          allowBuildRename
+        />,
+      ),
+    );
+
+    const headerRoot = container.firstElementChild;
+    const titleEl = screen.getByText(longName);
+    const titleContainer = titleEl.parentElement.parentElement;
+    const actionsEl = screen.getByTestId("workspace-header-actions");
+
+    expect(headerRoot).toHaveStyle({ flexDirection: "column" });
+    expect(getComputedStyle(titleContainer).minWidth).toBe("0");
+    expect(titleEl).toHaveStyle({
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      maxWidth: "100%",
+    });
+    expect(titleEl.parentElement).toHaveStyle({ flexWrap: "wrap" });
+    expect(actionsEl).toHaveStyle({ flexWrap: "wrap" });
+    expect(
+      within(actionsEl).getByRole("button", { name: "Run simulation" }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsEl).getByRole("button", { name: /Cancel build/ }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("the versions' names", () => {

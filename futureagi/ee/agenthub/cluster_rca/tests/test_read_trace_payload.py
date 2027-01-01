@@ -19,7 +19,6 @@ budget stops being enforced:
 import threading
 from unittest.mock import MagicMock, patch
 
-import pytest
 from structlog.testing import capture_logs
 
 from ee.agenthub.cluster_rca.agent import (
@@ -31,9 +30,6 @@ from ee.agenthub.cluster_rca.agent import (
 from tracer.services.clickhouse.span_attribute_lookups import (
     TraceAttribute,
     TraceAttributesUnavailable,
-)
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryHydrationUnavailable,
 )
 
 TRACE_UUID = "11111111-1111-1111-1111-111111111111"
@@ -161,13 +157,6 @@ class TestAFailedAttributeLookupIsNotReadAsNoAttributes:
         ]
         assert logged["log_level"] == "warning"
         assert logged["error_code"] == "trace_attributes_read_failed"
-
-    def test_a_trajectory_refusal_is_not_swallowed(self):
-        # The tool dispatch reports it; it never becomes an empty attribute set.
-        refusal = TrajectoryHydrationUnavailable("items_not_yet_visible")
-        with pytest.raises(TrajectoryHydrationUnavailable) as err:
-            _read_with_failing_lookup(_agent([_span(0)]), refusal)
-        assert err.value is refusal
 
     def test_a_later_read_runs_the_lookup_again(self):
         # The failure is usually transient. Serving the degraded copy from the

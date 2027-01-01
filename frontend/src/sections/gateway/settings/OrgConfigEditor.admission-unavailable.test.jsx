@@ -39,7 +39,9 @@ vi.mock("../hooks/useGatewayAdmin", () => ({
 vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw-1" }),
 }));
-vi.mock("../providers/hooks/useGatewayConfig", () => ({
+vi.mock("../providers/hooks/useGatewayConfig", async () => ({
+  // Its real query key: a save reads the config under it again.
+  ...(await vi.importActual("../providers/hooks/gatewayConfigCache")),
   useGatewayConfig: () => ({
     data: { org_sections_enforced: ["budgets", "routing", "cost_tracking"] },
   }),
@@ -139,7 +141,7 @@ describe("stored daily admission caps while the switch can't be turned on", () =
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { cost_tracking: { enabled: true } },
+        { cost_tracking: { enabled: true }, expected_version: 4 },
         expect.anything(),
       );
       // The stored switch is untouched: no admission write, still on.

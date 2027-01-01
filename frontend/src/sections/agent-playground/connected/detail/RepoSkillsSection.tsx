@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useCodeTree } from "src/api/agents/agentDetail";
+import { useArchiveSkillFiles } from "src/api/agents/archiveSkillFiles";
 import ImportSkillsDialog from "src/sections/skills/library/ImportSkillsDialog";
 import { Card, LineSkeleton, Pill } from "./bits";
 import { MONO } from "./format";
 import {
   buildGithubImportSource,
   extractRepoSkillFolders,
+  selectRepoSkillFiles,
   type AgentSourceSnapshot,
+  type ArchiveSkillSkippedFile,
   type CodeTreeFileEntry,
 } from "./agentSkillsUtils";
 
@@ -44,6 +47,71 @@ export default function RepoSkillsSection({
         : undefined,
     [versionSource, importFolder],
   );
+
+  const useArchiveImport =
+    importFolder !== null && !importSeed && Boolean(versionId);
+
+  const archiveSelection = useMemo(
+    () =>
+      useArchiveImport
+        ? selectRepoSkillFiles(
+            (tree.data?.files || []) as CodeTreeFileEntry[],
+            importFolder,
+          )
+        : null,
+    [useArchiveImport, tree.data, importFolder],
+  );
+
+  const archiveFilesQuery = useArchiveSkillFiles(
+    agentId,
+    versionId,
+    importFolder ?? "",
+    archiveSelection?.entries ?? [],
+    {
+      enabled:
+        useArchiveImport && Boolean(archiveSelection?.entries.length),
+    },
+  );
+
+  const uploadSeed = useMemo(() => {
+    if (!useArchiveImport || importFolder === null) return undefined;
+    const sourceLabel = importFolder || "Repository root";
+    const skipped: ArchiveSkillSkippedFile[] = [
+      ...(archiveSelection?.skipped ?? []),
+      ...(archiveFilesQuery.data?.skipped ?? []),
+    ];
+    if (tree.data?.truncated) {
+      skipped.push({
+        path: sourceLabel,
+        reason:
+          "Archive file listing was truncated; some supporting files may be omitted.",
+      });
+    }
+    const hasEntries = Boolean(archiveSelection?.entries.length);
+    const loadingArchive =
+      hasEntries &&
+      (archiveFilesQuery.isPending ||
+        (archiveFilesQuery.isFetching && !archiveFilesQuery.data));
+    const error = !hasEntries
+      ? "No readable SKILL.md file was found in this folder."
+      : !loadingArchive && archiveFilesQuery.isError
+        ? "Couldn't load this skill's files from the uploaded agent archive."
+        : null;
+    return {
+      sourceLabel,
+      files: archiveFilesQuery.data?.files ?? [],
+      skipped,
+      isLoading: loadingArchive,
+      error,
+      onRetry: hasEntries ? () => archiveFilesQuery.refetch() : undefined,
+    };
+  }, [
+    useArchiveImport,
+    importFolder,
+    archiveSelection,
+    archiveFilesQuery,
+    tree.data?.truncated,
+  ]);
 
   const initialTab = importSeed ? "github" : "upload";
 
@@ -132,6 +200,7 @@ export default function RepoSkillsSection({
           onClose={() => setImportFolder(null)}
           initialTab={initialTab}
           initialGithubSource={importSeed}
+          initialUploadSeed={uploadSeed}
         />
       )}
     </>

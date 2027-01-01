@@ -43,6 +43,13 @@ def _price(model, tokens, at):
     return calculate_total_cost(model, dict(tokens), at=at)["total_cost"]
 
 
+@pytest.fixture(autouse=True)
+def prices_follow_the_schedule(settings):
+    """Cloud holds the prices of 2026 for these charges until somebody decides
+    otherwise. Which instant decides is only seen where nothing is held."""
+    settings.PLATFORM_AI_PRICES_AT = None
+
+
 @pytest.fixture
 def clock(monkeypatch):
     now = {"at": DECEMBER}
@@ -254,7 +261,7 @@ def test_no_call_site_counts_and_prices_in_two_steps():
     root = Path(llm_module.__file__).parent
     steps = ("_count_usage", "_price_new_usage")
     calls = {step: [] for step in steps}
-    for name in ("llm.py", "platform_model.py"):
+    for name in ("llm.py", "platform_model.py", "direct_metering.py"):
         source = (root / name).read_text()
         assert "_update_token_usage(" not in source, name
         assert "_update_cost(" not in source, name

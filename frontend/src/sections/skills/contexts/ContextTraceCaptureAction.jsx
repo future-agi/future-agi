@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
-import { Alert, Button, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from '@mui/material';
+import { Alert, Button, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Tooltip } from '@mui/material';
 import { ClosableDialog } from 'src/components/custom-dialog';
 import ContentSkeleton from 'src/components/content-skeleton';
 import ErrorState from 'src/components/error-state';
 import EmptyState from 'src/components/empty-state';
 import { useContexts, useContextDetail } from 'src/api/skills/context-authoring';
 import { useSkillV11Scope } from 'src/api/skills/testing';
+import { useSkillsAccess } from '../utils/access';
 import ContextCaptureController from './ContextCaptureController';
 
 // Intent: the responder chooses a destination, not four physical identity fields.
@@ -48,9 +49,11 @@ function ChooseContext({ traceRef, contextHint, onClose }) {
   </ClosableDialog>;
 }
 ChooseContext.propTypes = { traceRef: PropTypes.object.isRequired, contextHint: PropTypes.string, onClose: PropTypes.func.isRequired };
+const VIEWER_CAPTURE_REASON = "Viewers can't save test cases. Ask a workspace admin for edit access.";
 function ScopedAction({ traceRef, contextHint }) {
   const [open, setOpen] = useState(false);
-  return <><Button size="small" variant="outlined" onClick={() => setOpen(true)}>Save as test case</Button>
+  const { isViewer } = useSkillsAccess();
+  return <><Tooltip title={isViewer ? VIEWER_CAPTURE_REASON : ''}><span><Button size="small" variant="outlined" disabled={isViewer} onClick={() => setOpen(true)}>Save as test case</Button></span></Tooltip>
     {open && <ChooseContext traceRef={traceRef} contextHint={contextHint} onClose={() => setOpen(false)} />}</>;
 }
 ScopedAction.propTypes = { traceRef: PropTypes.object.isRequired, contextHint: PropTypes.string };

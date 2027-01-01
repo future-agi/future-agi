@@ -7,9 +7,12 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import CreateKeyDialog from "../keys/CreateKeyDialog";
 import { Secret } from "../keys/OneTimeKeyReveal";
 import { permits } from "../keys/keyRouteAccess";
+import { GATEWAY_VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
+import { useKeyCreateAccess } from "../hooks/useKeyCreateAccess";
 import { NO_RECORDING_CLASS } from "src/sections/omega/code/noRecording";
 
 function Session({ gatewayId, route, children }) {
+  const { canCreate, denied, isLoading } = useKeyCreateAccess();
   const [open, setOpen] = useState(false);
   const [reveal, setReveal] = useState(null);
   const secret = reveal?.secret || "";
@@ -29,6 +32,16 @@ function Session({ gatewayId, route, children }) {
       active.current = false;
     };
   }, []);
+  // While the roles load, the button opens nothing. A form that is already
+  // open stays open, so a new check of the roles does not clear it.
+  const createShown = open && (canCreate || isLoading);
+  React.useEffect(() => {
+    if (!canCreate && !isLoading) setOpen(false);
+  }, [canCreate, isLoading]);
+  const handleClick = () => {
+    if (secret) setReveal(null);
+    else if (canCreate) setOpen(true);
+  };
   return (
     <Box className={NO_RECORDING_CLASS}>
       <Box
@@ -43,12 +56,15 @@ function Session({ gatewayId, route, children }) {
         <Typography typography="s2" color="text.secondary">
           {secret
             ? "This is the only time this secret is shown. Copy your key before leaving or forgetting it."
-            : "Create a personal key to fill this snippet."}
+            : denied
+              ? GATEWAY_VIEWER_KEY_REASON
+              : "Create a personal key to fill this snippet."}
         </Typography>
         <Button
           size="small"
           variant="outlined"
-          onClick={() => (secret ? setReveal(null) : setOpen(true))}
+          disabled={!canCreate && !secret}
+          onClick={handleClick}
         >
           {secret ? "Forget key" : "Create a key"}
         </Button>
@@ -66,7 +82,7 @@ function Session({ gatewayId, route, children }) {
       ) : (
         children(secret)
       )}
-      {open && (
+      {createShown && (
         <CreateKeyDialog
           open
           gatewayId={gatewayId}

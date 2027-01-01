@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toCsv } from "../writers";
+import { sanitizeCsvFormula, toCsv } from "../writers";
 
 describe("CSV formula injection neutralization (OME-1854)", () => {
   it("neutralizes OWASP spreadsheet formula triggers (=, +, -, @, tab, CR, leading whitespace)", () => {
@@ -48,5 +48,48 @@ describe("CSV formula injection neutralization (OME-1854)", () => {
     // Pure numeric negative literal and benign string remain untouched.
     expect(dataLine).toContain(",-42.5,");
     expect(dataLine).toContain(",normal text");
+  });
+
+  it.each([
+    "-5",
+    "-1,234.50",
+    "+4915",
+    "-5%",
+    "-",
+    "+14155550100",
+    "+1 (415) 555-0100",
+    "@cf/meta/llama-3.1-8b",
+    "- Paris",
+    "- too long\n- too vague",
+  ])("leaves a number and plain text alone: %j", (text) => {
+    expect(sanitizeCsvFormula(text)).toBe(text);
+  });
+
+  it.each([
+    "=1+1",
+    "+1+1",
+    "-2+3",
+    "@SUM(1)",
+    "-cmd",
+    "- x|' /C calc'!A0",
+    '- HYPERLINK("https://example.com")',
+    "- 1=1",
+    "\t-5",
+    "\r-5",
+    "-٥",
+    "-5\n=1+1",
+  ])("still escapes what may be a formula: %j", (text) => {
+    expect(sanitizeCsvFormula(text)).toBe(`'${text}`);
+  });
+
+  it("writes headers and values as they are when told to", () => {
+    const rows = [{ a: "=1+1", b: "- a (b)", c: 'x, "y"' }];
+    const cols = [{ key: "a", label: "=A" }, "b", "c"];
+    expect(toCsv(rows, cols, { escapeFormulas: false })).toBe(
+      '=A,b,c\r\n=1+1,- a (b),"x, ""y"""\r\n',
+    );
+    expect(toCsv(rows, cols)).toBe(
+      '\'=A,b,c\r\n\'=1+1,\'- a (b),"x, ""y"""\r\n',
+    );
   });
 });

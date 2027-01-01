@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nodemcp
+version: 1.0.0
+name: NodeMCP
+description: Remote MCP access to user-authorized Linux, Windows and Intel Mac devices for AI assistants.
+vendor:
+  name: NodeMCP
+  domains:
+  - nodemcp.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://nodemcp.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nodemcp.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

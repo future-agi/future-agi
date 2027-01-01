@@ -180,10 +180,6 @@ func (in Inputs) status(spec endpointSpec, p Provider) (string, string) {
 		return StatusUnsupported, SourceConfig
 	case gateHosted:
 		return StatusSupported, SourceConfig
-	case gateAdmin:
-		if in.Audience != AudienceAdmin {
-			return StatusUnsupported, SourceConfig
-		}
 	case gateScheduled:
 		if !in.ScheduledEnabled {
 			return StatusUnsupported, SourceConfig

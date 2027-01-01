@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import OrgConfigEditor from "./OrgConfigEditor";
 import {
-  CREATE_URL,
+  UPDATE_URL,
   createFakeBackend,
+  isCapSave,
 } from "../budgets/admission/testing/serverFake";
 
 const { get, post, context, budgetForm, stub } = vi.hoisted(() => ({
@@ -39,7 +40,9 @@ vi.mock("../hooks/useGatewayAdmin", () => ({
 vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw-1" }),
 }));
-vi.mock("../providers/hooks/useGatewayConfig", () => ({
+vi.mock("../providers/hooks/useGatewayConfig", async () => ({
+  // Its real query key: a save reads the config under it again.
+  ...(await vi.importActual("../providers/hooks/gatewayConfigCache")),
   useGatewayConfig: () => ({
     data: { org_sections_enforced: ["budgets", "routing", "cost_tracking"] },
   }),
@@ -70,7 +73,6 @@ vi.mock("./BudgetsConfigTab", async (importOriginal) => {
   };
 });
 
-const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 const ACTIVE_POLICIES = [
   ["canonical", { admission_caps_enabled: true, policy_revision: 3 }],
   ["alias-only", { admissionCapsEnabled: true, policyRevision: 3 }],
@@ -118,7 +120,7 @@ function openEditor(policy, enabled = true) {
   backend = createFakeBackend({ config });
   get.mockImplementation(backend.get);
   post.mockImplementation((url, body, options) =>
-    url === UPDATE_URL
+    !isCapSave(url, body)
       ? Promise.resolve({ data: { result: { gateway_synced: true } } })
       : backend.post(url, body, options),
   );
@@ -194,7 +196,7 @@ describe("Org Config enforcement-off dependency", () => {
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { cost_tracking: { enabled: true } },
+        { cost_tracking: { enabled: true }, expected_version: 4 },
         expect.anything(),
       );
     },
@@ -216,10 +218,9 @@ describe("Org Config enforcement-off dependency", () => {
       await screen.findByText("Daily caps inactive");
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
-        CREATE_URL,
+        UPDATE_URL,
         expect.objectContaining({
           budgets: expect.objectContaining({
-            enabled: true,
             admission_caps_enabled: false,
             policy_revision: 3,
           }),
@@ -233,7 +234,7 @@ describe("Org Config enforcement-off dependency", () => {
       await save(onClose);
       expect(post).toHaveBeenLastCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 5 },
         expect.anything(),
       );
     },
@@ -266,7 +267,7 @@ describe("Org Config enforcement-off dependency", () => {
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 4 },
         expect.anything(),
       );
     },
@@ -282,7 +283,7 @@ describe("Org Config enforcement-off dependency", () => {
     await save(onClose);
     expect(post).toHaveBeenCalledWith(
       UPDATE_URL,
-      { budgets: { enabled: true } },
+      { budgets: { enabled: true }, expected_version: 4 },
       expect.anything(),
     );
   });

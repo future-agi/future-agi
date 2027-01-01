@@ -3,10 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +19,41 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/routing/reqopts"
 )
+
+var holdExportWait func() (string, []byte, error)
+
+func startHoldExportPrefetch() func() {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); os.Getenv("HOLD_CATALOGUE") != "" || raceEnabled || testing.Short() || (f != nil && f.Value.String() != "") {
+		return func() {}
+	}
+	for _, name := range []string{"test.run", "test.skip"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != "" && (name == "test.run" || !strings.Contains(f.Value.String(), "/")) {
+			if re, err := regexp.Compile(strings.SplitN(f.Value.String(), "/", 2)[0]); (err == nil && re.MatchString("TestWorstCaseAdmissionParity")) != (name == "test.run") {
+				return func() {}
+			}
+		}
+	}
+	dir, err := os.MkdirTemp("", "hold-export-*")
+	if err != nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done, path, out := make(chan struct{}), filepath.Join(dir, "catalogue.json"), []byte(nil)
+	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "../plugins/credits", "-run", "^TestWorstCaseCatalogueExport$")
+	cmd.Env = append(os.Environ(), "HOLD_EXPORT="+path, "GIT_NO_LAZY_FETCH=1")
+	cmd.WaitDelay = 5 * time.Second
+	go func() {
+		defer close(done)
+		out, err = cmd.CombinedOutput()
+	}()
+	holdExportWait = func() (string, []byte, error) { <-done; return path, out, err }
+	return func() { cancel(); <-done; _ = os.RemoveAll(dir) }
+}
 
 // Replays EVERY exported row, including every model's maximizer, through the
 // real managed field gate, eligibility, production applyVerdict (each endpoint
@@ -28,16 +64,35 @@ import (
 func TestWorstCaseAdmissionParity(t *testing.T) {
 	path := os.Getenv("HOLD_CATALOGUE")
 	if path == "" {
-		t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
+		if raceEnabled || testing.Short() {
+			t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
+		}
+		if holdExportWait != nil {
+			p, out, err := holdExportWait()
+			if err != nil {
+				t.Fatalf("generating hold export: %v\n%s", err, out)
+			}
+			path = p
+		}
+	}
+	if path == "" {
+		path = filepath.Join(t.TempDir(), "catalogue.json")
+		cmd := exec.Command("go", "test", "-count=1", "../plugins/credits", "-run", "^TestWorstCaseCatalogueExport$")
+		cmd.Env = append(os.Environ(), "HOLD_EXPORT="+path, "GIT_NO_LAZY_FETCH=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generating hold export: %v\n%s", err, out)
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Variant string `json:"variant"`
-		AsOf    string `json:"as_of"`
-		Rows    []struct {
+		Variant                    string  `json:"variant"`
+		AsOf                       string  `json:"as_of"`
+		MarkupPercent              float64 `json:"markup_percent"`
+		ReserveDefaultOutputTokens int     `json:"reserve_default_output_tokens"`
+		Rows                       []struct {
 			Model        string   `json:"model"`
 			Scenario     string   `json:"scenario"`
 			Input        int      `json:"input_tokens"`
@@ -47,6 +102,7 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			Modalities   []string `json:"modalities"`
 			ProviderOnly string   `json:"provider_only"`
 			GoMicros     int64    `json:"go_micros"`
+			HoldMicros   int64    `json:"hold_micros"`
 			Endpoints    []struct {
 				Ref          models.EndpointRef `json:"ref"`
 				ExplicitFree bool               `json:"explicit_free"`
@@ -82,6 +138,10 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 	}
 	catalog.Seed(store, sources)
 	cat := store.Load()
+	cfg.Managed.MarkupPercent = doc.MarkupPercent
+	if doc.ReserveDefaultOutputTokens > 0 {
+		cfg.Managed.ReserveDefaultOutputTokens = doc.ReserveDefaultOutputTokens
+	}
 	g.srv.cfg.Managed = cfg.Managed
 	g.srv.RefreshModelDB()
 	answer := upstreamStream(func(w http.ResponseWriter, _ *http.Request, model string) {
@@ -109,6 +169,13 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	creditSettings := creditsplugin.DefaultSettings()
+	creditSettings.MarkupPercent = cfg.Managed.MarkupPercent
+	creditSettings.ReserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	g.credits.SetSettings(creditSettings)
+	g.cost.SetManagedMarkup(cfg.Managed.MarkupPercent)
+	g.srv.handlers.managedMarkupPercent = cfg.Managed.MarkupPercent
+	g.srv.handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
 	g.credits.SetPrices(store.PriceCard)
 	g.credits.SetMaxOutput(func(provider, id string) int { m, _ := cat.Get(provider, id); return m.MaxOutputTokens })
 	g.grant(t, "org-m", 1_000_000_000_000)
@@ -187,8 +254,13 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 			if result := g.credits.ProcessRequest(context.Background(), rc); result.Error != nil {
 				t.Fatalf("actual credit admission refused: %v", result.Error)
 			}
-			if !rc.Billing.Reserved || rc.Billing.HoldMicros != row.GoMicros {
-				t.Fatalf("actual hold=%d exported=%d reserved=%t", rc.Billing.HoldMicros, row.GoMicros, rc.Billing.Reserved)
+			defer g.credits.Void(rc, "audit")
+			wantHold := row.HoldMicros
+			if wantHold == 0 {
+				wantHold = row.GoMicros
+			}
+			if !rc.Billing.Reserved || rc.Billing.HoldMicros != wantHold {
+				t.Fatalf("actual hold=%d exported=%d (base=%d) reserved=%t", rc.Billing.HoldMicros, wantHold, row.GoMicros, rc.Billing.Reserved)
 			}
 			if maxRows[row.Model] == i {
 				before := g.managed.calls()

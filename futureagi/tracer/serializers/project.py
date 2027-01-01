@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from tfc.utils.pagination import MAX_PAGE_SIZE
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.filters import (
     OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES,
@@ -13,6 +14,7 @@ from tracer.serializers.filters import (
 from tracer.serializers.usage_coverage import CostCoverageBucketSerializer
 from tracer.services.project_kind import PROJECT_KINDS
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.pii_custom_rules import CustomRuleError, validate_custom_rules
 from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
 
 
@@ -119,6 +121,14 @@ class ProjectDetailResponseSerializer(serializers.Serializer):
     result = ProjectDetailResultSerializer()
 
 
+class ProjectIdListQuerySerializer(serializers.Serializer):
+    name = serializers.CharField(required=False, allow_blank=True)
+    project_type = serializers.CharField(required=False, allow_blank=True)
+    sort_by = serializers.CharField(required=False, allow_blank=True)
+    sort_direction = serializers.CharField(required=False, allow_blank=True)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
+
+
 class ProjectIdListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -127,6 +137,7 @@ class ProjectIdListItemSerializer(serializers.Serializer):
 
 class ProjectIdListResultSerializer(serializers.Serializer):
     projects = ProjectIdListItemSerializer(many=True)
+    has_more = serializers.BooleanField(required=False)
 
 
 class ProjectIdListResponseSerializer(serializers.Serializer):
@@ -234,12 +245,31 @@ class ProjectNameUpdateSerializer(serializers.Serializer):
     project_id = serializers.UUIDField(required=True)
     name = serializers.CharField(required=True)
     sampling_rate = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    pii_redaction_enabled = serializers.BooleanField(required=False)
+    pii_redaction_mode = serializers.ChoiceField(
+        choices=("mask_pii", "hide_io"), required=False
+    )
+    pii_custom_rules = serializers.ListField(
+        child=serializers.DictField(), required=False
+    )
+
+    def validate_pii_custom_rules(self, value):
+        try:
+            return validate_custom_rules(value)
+        except CustomRuleError as exc:
+            raise serializers.ValidationError(str(exc)) from None
 
 
 class ProjectVersionExportSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField(required=True)
+    # One export page holds at most MAX_PAGE_SIZE runs, so a longer selection
+    # could never be returned in full.
     runs_ids = serializers.ListField(
-        child=serializers.UUIDField(), required=False, allow_null=True, default=list
+        child=serializers.UUIDField(),
+        required=False,
+        allow_null=True,
+        default=list,
+        max_length=MAX_PAGE_SIZE,
     )
     filters = skill_filter_list_field(required=False, default=list)
     sort_params = MetricSortParamListField(required=False, default=list)

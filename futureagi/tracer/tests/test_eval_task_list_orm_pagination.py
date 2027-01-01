@@ -286,8 +286,9 @@ def test_unicode_text_filters_keep_filter_engine_semantics(
         "/tracer/eval-task/list_eval_tasks_with_project_name/",
     ],
 )
+@pytest.mark.parametrize("direction", ["asc", "desc"])
 def test_unicode_text_sort_keeps_python_ordering(
-    auth_client, project, custom_eval_config, path
+    auth_client, project, custom_eval_config, path, direction
 ):
     names = ["éclair", "Zebra", "alpha", "Äther"]
     _tasks(
@@ -304,24 +305,143 @@ def test_unicode_text_sort_keeps_python_ordering(
                 project,
                 page_number=0,
                 page_size=10,
-                sort_params=json.dumps([{"column_id": "name", "direction": "asc"}]),
+                sort_params=json.dumps([{"column_id": "name", "direction": direction}]),
             ),
         )
 
     assert response.status_code == 200, response.json()
     data = _result(response)
     assert data["metadata"]["total_rows"] == len(names)
-    assert [row["name"] for row in data["table"]] == sorted(names)
+    assert [row["name"] for row in data["table"]] == sorted(
+        names, reverse=(direction == "desc")
+    )
 
-    _assert_bounded_compatibility_task_reads(captured)
-    hydration_read = next(
+    task_reads = [
         query["sql"]
         for query in captured.captured_queries
         if 'FROM "tracer_eval_task"' in query["sql"]
-        and "_compat_filter_chars" not in query["sql"]
+    ]
+    count_reads = [sql for sql in task_reads if "COUNT(*)" in sql]
+    page_reads = [sql for sql in task_reads if "COUNT(*)" not in sql]
+    assert len(count_reads) == 1
+    assert len(page_reads) == 1
+    assert "LIMIT" in page_reads[0]
+    order_by = page_reads[0].rpartition("ORDER BY")[2]
+    assert 'COLLATE "C"' in order_by
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("column_id", ["name", "status", "project_name"])
+def test_text_sort_stays_paged_beyond_compatibility_cap(
+    auth_client, project, custom_eval_config, monkeypatch, column_id
+):
+    from tracer.views import eval_task as eval_task_view
+
+    monkeypatch.setattr(eval_task_view, "_EVAL_TASK_LIST_COMPATIBILITY_SCAN_LIMIT", 2)
+    _tasks(
+        project,
+        custom_eval_config,
+        [
+            {"name": "charlie", "status": EvalTaskStatus.FAILED},
+            {"name": "alpha", "status": EvalTaskStatus.COMPLETED},
+            {"name": "bravo", "status": EvalTaskStatus.RUNNING},
+        ],
     )
-    order_by = hydration_read.rpartition("ORDER BY")[2]
-    assert '"tracer_eval_task"."name"' not in order_by
+    path = "/tracer/eval-task/list_eval_tasks_with_project_name/"
+    sort_json = json.dumps([{"column_id": column_id, "direction": "asc"}])
+
+    page0 = auth_client.get(
+        path, {"page_number": 0, "page_size": 2, "sort_params": sort_json}
+    )
+    page1 = auth_client.get(
+        path, {"page_number": 1, "page_size": 2, "sort_params": sort_json}
+    )
+    assert page0.status_code == 200, page0.json()
+    assert page1.status_code == 200, page1.json()
+    d0, d1 = _result(page0), _result(page1)
+    assert d0["metadata"]["total_rows"] == 3
+    assert d1["metadata"]["total_rows"] == 3
+    ids0 = [row["id"] for row in d0["table"]]
+    ids1 = [row["id"] for row in d1["table"]]
+    assert len(ids0) == 2 and len(ids1) == 1
+    assert set(ids0).isdisjoint(ids1)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [
+        ("asc", ["Alpha", "Beta", None]),
+        ("desc", [None, "Beta", "Alpha"]),
+    ],
+)
+def test_name_sort_nulls_match_python(
+    auth_client, project, custom_eval_config, direction, expected
+):
+    _tasks(
+        project,
+        custom_eval_config,
+        [{"name": None}, {"name": "Beta"}, {"name": "Alpha"}],
+    )
+    response = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks_with_project_name/",
+        {
+            "page_number": 0,
+            "page_size": 10,
+            "sort_params": json.dumps([{"column_id": "name", "direction": direction}]),
+        },
+    )
+    assert response.status_code == 200, response.json()
+    assert [row["name"] for row in _result(response)["table"]] == expected
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_project_name_sort_across_projects(
+    auth_client, organization, workspace, eval_template
+):
+    from tracer.models.project import Project
+
+    proj_b = Project.objects.create(
+        name="b-proj",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="experiment",
+    )
+    proj_a = Project.objects.create(
+        name="A-proj",
+        organization=organization,
+        workspace=workspace,
+        model_type="GenerativeLLM",
+        trace_type="experiment",
+    )
+    cfg_b = CustomEvalConfig.objects.create(
+        name="cfg-b", project=proj_b, eval_template=eval_template
+    )
+    cfg_a = CustomEvalConfig.objects.create(
+        name="cfg-a", project=proj_a, eval_template=eval_template
+    )
+    _tasks(proj_b, cfg_b, [{"name": "task-b"}])
+    _tasks(proj_a, cfg_a, [{"name": "task-a"}])
+
+    response = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks_with_project_name/",
+        {
+            "page_number": 0,
+            "page_size": 10,
+            "sort_params": json.dumps(
+                [{"column_id": "project_name", "direction": "asc"}]
+            ),
+        },
+    )
+    assert response.status_code == 200, response.json()
+    assert [row["project_name"] for row in _result(response)["table"]] == [
+        "A-proj",
+        "b-proj",
+    ]
 
 
 @pytest.mark.integration
@@ -456,3 +576,115 @@ def test_list_rows_carry_the_saved_sampling_policy(
     assert rows["Cohort"]["sampling_rate"] == 100
     assert rows["Legacy"]["sampling_policy"] is None
     assert rows["Legacy"]["sampling_rate"] == 40
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/tracer/eval-task/list_eval_tasks/",
+        "/tracer/eval-task/list_eval_tasks_with_project_name/",
+    ],
+)
+def test_runs_of_thousands_of_rows_do_not_stop_the_list(
+    auth_client, project, custom_eval_config, path
+):
+    """An Ask run keeps each row it was handed; the list counts them."""
+    ids = [f"00000000-0000-4000-8000-{n:012d}" for n in range(12_500)]
+    topic = {"lens": "want", "topic_id": ids[0]}
+    _tasks(
+        project,
+        custom_eval_config,
+        [
+            {
+                "name": f"Run {n}",
+                "filters": {"instant_ids": ids, "instant_topic": topic},
+            }
+            for n in range(3)
+        ]
+        + [{"name": "Plain", "filters": {"observation_type": ["llm"]}}],
+    )
+
+    response = auth_client.get(
+        path, _list_params(path, project, page_number=0, page_size=10)
+    )
+
+    assert response.status_code == 200, response.json()
+    rows = {row["name"]: row["filters_applied"] for row in _result(response)["table"]}
+    assert rows["Run 0"] == {"instant_topic": topic, "instant_ids_count": 12_500}
+    assert rows["Plain"] == {"observation_type": ["llm"]}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_list_eval_tasks_source_type_dataset(auth_client, project, custom_eval_config):
+    """list_eval_tasks?source_type=dataset returns only non-continuous dataset tasks."""
+    _tasks(
+        project,
+        custom_eval_config,
+        [
+            {
+                "name": "Span Task",
+                "run_type": RunType.CONTINUOUS,
+                "filters": {"project_id": str(project.id)},
+            },
+            {
+                "name": "Continuous Dataset Filters Task",
+                "run_type": RunType.CONTINUOUS,
+                "filters": {
+                    "project_id": str(project.id),
+                    "source_type": "dataset",
+                    "dataset_id": "00000000-0000-0000-0000-000000000001",
+                },
+            },
+            {
+                "name": "Historical Dataset Task",
+                "run_type": RunType.HISTORICAL,
+                "filters": {
+                    "project_id": str(project.id),
+                    "source_type": "dataset",
+                    "dataset_id": "00000000-0000-0000-0000-000000000002",
+                },
+            },
+        ],
+    )
+
+    filtered = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks/",
+        {
+            "project_id": str(project.id),
+            "page_number": 0,
+            "page_size": 10,
+            "source_type": "dataset",
+        },
+    )
+    assert filtered.status_code == 200, filtered.json()
+    filtered_names = [row["name"] for row in _result(filtered)["table"]]
+    assert filtered_names == ["Historical Dataset Task"]
+
+    unfiltered = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks/",
+        {
+            "project_id": str(project.id),
+            "page_number": 0,
+            "page_size": 10,
+        },
+    )
+    assert unfiltered.status_code == 200, unfiltered.json()
+    unfiltered_names = {row["name"] for row in _result(unfiltered)["table"]}
+    assert unfiltered_names == {
+        "Span Task",
+        "Continuous Dataset Filters Task",
+        "Historical Dataset Task",
+    }
+
+    with_project_name = auth_client.get(
+        "/tracer/eval-task/list_eval_tasks_with_project_name/",
+        {
+            "page_number": 0,
+            "page_size": 10,
+            "source_type": "dataset",
+        },
+    )
+    assert with_project_name.status_code == 400

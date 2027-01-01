@@ -1102,7 +1102,7 @@ describe("the hub composer", () => {
     expect(screen.queryByText(/Jev answers your question/)).toBeNull();
     fireEvent.mouseOver(screen.getByLabelText("About Ask"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Scores each session with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use Reports.",
+      "Scores each session with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use the Insights tab.",
     );
   });
 
@@ -1176,21 +1176,21 @@ describe("the hub composer's size choices", () => {
     expect(sample).toHaveAccessibleName("A random sample of 1,000");
     expect(sample).toHaveAttribute("aria-checked", "true");
     expect(within(sample).getByTestId("choice-cost")).toHaveTextContent(
-      "~60 credits · ~4 min",
+      "~$0.60 · ~4 min",
     );
     expect(within(every).getByTestId("choice-cost")).toHaveTextContent(
-      "~1,200 credits · ~1 h 7 min",
+      "~$12.00 · ~1 h 7 min",
     );
     // The long line is the ⓘ's; the confirm note stays in sight.
     expect(screen.queryByText(/^Reads 1,000 sessions/)).toBeNull();
     expect(
-      screen.getByText("You confirm the credits before it starts."),
+      screen.getByText("You confirm the cost before it starts."),
     ).toBeInTheDocument();
     fireEvent.mouseOver(
       within(sample).getByLabelText("What this choice reads"),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Reads 1,000 sessions · about 60 credits · about 4 min. Picked at random; the same rows each time.",
+      "Reads 1,000 sessions · about $0.60 · about 4 min. Picked at random; the same rows each time.",
     );
   });
 
@@ -1218,7 +1218,7 @@ describe("the hub composer's size choices", () => {
     ).toBeInTheDocument();
     expect(
       within(drawer).getByText(/^Reads every one of the 20,000/),
-    ).toHaveTextContent("That is about 1,200 credits");
+    ).toHaveTextContent("That is about $12.00");
     expect(
       within(drawer).getByText(/keep coming in the background if you leave/),
     ).toHaveTextContent("A random sample of 1,000 gives the same shares");

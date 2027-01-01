@@ -73,17 +73,23 @@ LIMIT 20""",
     Example(
         "sessions-per-user",
         "Sessions per user",
-        "Distinct sessions and spans per end user; the external user id appears "
-        "when the user was first seen in the selected window.",
-        """SELECT s.user_id AS user_id,
+        "Distinct sessions and spans per end user. A span without a user id counts "
+        "for the user of its trace, or for one of them if there are several. The "
+        "external user id is NULL when users.first_seen is outside the selected window.",
+        """WITH owned AS (
+  SELECT coalesce(user_id, max(user_id) OVER (PARTITION BY trace_id)) AS owner_id,
+    session_id
+  FROM spans
+)
+SELECT o.owner_id AS user_id,
   u.external_id AS external_user_id,
-  count(DISTINCT s.session_id) AS session_count,
+  count(DISTINCT o.session_id) AS session_count,
   count() AS span_count
-FROM spans AS s
-LEFT JOIN users AS u ON s.user_id = u.id
-WHERE s.user_id IS NOT NULL
-GROUP BY s.user_id, u.external_id
-ORDER BY session_count DESC, span_count DESC, s.user_id
+FROM owned AS o
+LEFT JOIN users AS u ON o.owner_id = u.id
+WHERE o.owner_id IS NOT NULL
+GROUP BY o.owner_id, u.external_id
+ORDER BY session_count DESC, span_count DESC, o.owner_id
 LIMIT 100""",
     ),
     Example(
@@ -164,15 +170,21 @@ LIMIT 50""",
     Example(
         "costly-users-ranked",
         "Costliest users, ranked",
-        "Window functions over per-user spend: dense rank and share of the "
-        "project's total cost.",
-        """WITH spend AS (
-  SELECT user_id, sum(cost) AS user_cost, count() AS span_count
+        "Dense rank and share of the project's cost in traces with a user. Often only "
+        "the root span has the user id and its child spans have the cost, so a "
+        "span without a user id counts for the user of its trace, or for one of "
+        "them if there are several. With several million spans, use a shorter window.",
+        """WITH owned AS (
+  SELECT coalesce(user_id, max(user_id) OVER (PARTITION BY trace_id)) AS owner_id,
+    cost
   FROM spans
-  WHERE user_id IS NOT NULL
-  GROUP BY user_id
+), spend AS (
+  SELECT owner_id, sum(cost) AS user_cost, count() AS span_count
+  FROM owned
+  WHERE owner_id IS NOT NULL
+  GROUP BY owner_id
 )
-SELECT user_id,
+SELECT owner_id AS user_id,
   round(user_cost, 6) AS total_cost,
   span_count,
   dense_rank() OVER (ORDER BY user_cost DESC) AS cost_rank,
@@ -207,13 +219,21 @@ ORDER BY s.model""",
     Example(
         "retention-cohorts",
         "Retention-style user cohorts",
-        "Users grouped by the UTC day they were first seen and how many days "
-        "later they had spans.",
-        """SELECT toDate(u.first_seen) AS cohort_day,
-  dateDiff('day', toDate(u.first_seen), toDate(s.start_time)) AS days_later,
-  count(DISTINCT u.id) AS active_users
-FROM users AS u
-INNER JOIN spans AS s ON s.user_id = u.id
+        "Users grouped by the UTC day of their first span in the selected window "
+        "and how many days later they had spans.",
+        """WITH days AS (
+  SELECT user_id, toDate(start_time) AS active_day
+  FROM spans
+  WHERE user_id IS NOT NULL
+  GROUP BY user_id, active_day
+), cohorts AS (
+  SELECT active_day, min(active_day) OVER (PARTITION BY user_id) AS cohort_day
+  FROM days
+)
+SELECT cohort_day,
+  dateDiff('day', cohort_day, active_day) AS days_later,
+  count() AS active_users
+FROM cohorts
 GROUP BY cohort_day, days_later
 ORDER BY cohort_day, days_later""",
     ),

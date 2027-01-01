@@ -28,6 +28,7 @@ class DeactivateUserTool(BaseTool):
         from django.db import transaction
         from django.utils import timezone
 
+        from accounts.key_cache import disable_member_org_keys_on_commit
         from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
@@ -132,12 +133,16 @@ class DeactivateUserTool(BaseTool):
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists()
-                # Every organization's gateway keys go with an account that is
-                # turned off, else only the keys this organization issued.
+                # Every organization's AI Gateway keys go with an account that
+                # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
-                    org if has_other_orgs else None, target_user.id
+                    org if has_other_orgs else None,
+                    target_user.id,
+                    report_organization=org,
+                    actor=actor,
                 )
                 revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
+                disable_member_org_keys_on_commit(target_user.id, org)
                 if not has_other_orgs:
                     # Recorded as this organization's, so only it can turn the
                     # account back on.

@@ -3,9 +3,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agent_playground.models.choices import GraphVersionStatus
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
@@ -58,6 +59,14 @@ class GraphDatasetViewSet(GenericViewSet):
     serializer_class = CellUpdateSerializer  # default; overridden per action
     lookup_url_kwarg = "graph_id"
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read the dataset, not change or run it.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         """GraphDataset filtered by user's organization and workspace."""
@@ -379,7 +388,6 @@ class GraphDatasetViewSet(GenericViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             row_ids = serializer.validated_data.get("row_ids")
-            task_queue = serializer.validated_data.get("task_queue")
             max_concurrent_nodes = serializer.validated_data.get("max_concurrent_nodes")
             dataset = graph_dataset.dataset
 
@@ -407,7 +415,6 @@ class GraphDatasetViewSet(GenericViewSet):
                 graph_version=graph_version,
                 dataset=dataset,
                 row_ids=row_ids,
-                task_queue=task_queue,
                 max_concurrent_nodes=max_concurrent_nodes,
             )
 

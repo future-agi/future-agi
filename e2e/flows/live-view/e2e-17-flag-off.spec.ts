@@ -161,18 +161,22 @@ async function assertMatchesLegacyDevBaseline(
     .locator('.sim-status-dot--pulse')
     .filter({ hasText: /^Running$/i })
     .first();
-  const exportButton = page.getByRole('button', { name: /^Export$/i });
-  await expect(exportButton).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+  const moreActions = page.getByRole('button', { name: 'More actions' });
+  await expect(moreActions).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
   if (options.isRunning) {
     await expect(runningStatusBadge).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
-    await expect(exportButton).toBeDisabled();
   } else {
     await expect(page.getByText(/^Completed$/i).first()).toBeVisible({
       timeout: UI_READY_TIMEOUT_MS,
     });
     await expect(runningStatusBadge).toHaveCount(0);
-    await expect(exportButton).toBeEnabled();
   }
+  await moreActions.click();
+  const exportCsv = page.getByRole('menuitem', { name: /^Export CSV/ });
+  if (options.isRunning) await expect(exportCsv).toBeDisabled();
+  else await expect(exportCsv).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(exportCsv).toHaveCount(0);
 }
 
 test(
@@ -363,10 +367,10 @@ test(
             await page.getByText('Expand all', { exact: true }).click();
           }
           await expect(
-            page.getByRole('table').getByText(completedSeeded.scenarioKeys[0], { exact: false }).first(),
+            page.getByRole('table').getByText(completedSeeded.scenarioNames[0], { exact: false }).first(),
           ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
           await expect(
-            page.getByRole('table').getByText(completedSeeded.scenarioKeys[1], { exact: false }).first(),
+            page.getByRole('table').getByText(completedSeeded.scenarioNames[1], { exact: false }).first(),
           ).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
 
           await assertLiveOnlyControlsAbsent(page, { expectStopAbsent: true });

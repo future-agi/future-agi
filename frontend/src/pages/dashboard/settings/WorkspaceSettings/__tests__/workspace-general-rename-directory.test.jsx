@@ -172,6 +172,26 @@ describe("H15-C25-003 workspace rename directory cache", () => {
     },
   );
 
+  it("shows the server's reason when it refuses the rename", async () => {
+    // The API client rejects with the response body, flat, plus statusCode.
+    const reason = "You do not have permission to update this workspace.";
+    mocks.put.mockRejectedValueOnce({
+      status: false,
+      result: reason,
+      message: reason,
+      code: "permission_denied",
+      statusCode: 403,
+    });
+    saveRename();
+    await waitFor(() =>
+      expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(reason, {
+        variant: "error",
+      }),
+    );
+    expect(mocks.enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(mocks.updateWorkspaceName).not.toHaveBeenCalled();
+  });
+
   it("keeps directory caches and current workspace unchanged when saving fails", async () => {
     await client.fetchQuery(directoryOptions[0]);
     mocks.put.mockRejectedValueOnce(new Error("Save failed"));

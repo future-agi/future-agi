@@ -5,18 +5,51 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 const (
 	codexOriginatorHeader = "codex_cli_rs"
+	codexBackendBase      = "https://chatgpt.com"
+
+	// defaultCodexClientVersion is the Codex client version sent upstream. The model
+	// list leaves out every model whose minimal_client_version is above it, so one that
+	// is too old finds no usable model.
+	defaultCodexClientVersion = "0.180.0"
 )
+
+var codexVersionPattern = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6}){1,3}(-[0-9A-Za-z.]{1,32})?$`)
+
+// codexClientVersion is AGENTCC_CODEX_CLIENT_VERSION when that is a version number, else
+// the default.
+func codexClientVersion() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_CODEX_CLIENT_VERSION")); codexVersionPattern.MatchString(v) {
+		return v
+	}
+	return defaultCodexClientVersion
+}
+
+func codexUserAgent() string { return codexOriginatorHeader + "/" + codexClientVersion() }
+
+// codexModelsURL is the model list of the Codex backend at base.
+func codexModelsURL(base string) string {
+	return base + "/backend-api/codex/models?client_version=" + url.QueryEscape(codexClientVersion())
+}
 
 // IsCodexOAuthAccount reports whether acct/creds represent an OpenAI Codex OAuth
 // subscription account that should route through the ChatGPT Codex Responses backend.
@@ -56,40 +89,22 @@ type CodexReasoningConfig struct {
 
 // CodexResponsesRequest is the request payload sent to chatgpt.com/backend-api/codex/responses.
 //
-// There is no temperature field: the ChatGPT Codex backend does not accept
-// one, so TranslateChatToCodexResponses refuses a non-default temperature
-// instead of dropping it.
+// Chat Completions features the ChatGPT Codex backend does not accept
+// (temperature, an output token limit, audio input and output, file parts,
+// unknown response formats) have no field here: TranslateChatToCodexResponses
+// leaves them out and still sends the call. Many SDKs set a temperature on
+// every request, and the Messages API requires max_tokens. A format, an effort or
+// an image that the backend refuses is left out of a second request (doRequest).
 type CodexResponsesRequest struct {
-	Model           string                `json:"model"`
-	Instructions    string                `json:"instructions"`
-	Input           []map[string]any      `json:"input"`
-	Tools           []map[string]any      `json:"tools,omitempty"`
-	ToolChoice      json.RawMessage       `json:"tool_choice,omitempty"`
-	MaxOutputTokens *int                  `json:"max_output_tokens,omitempty"`
-	Text            *CodexTextConfig      `json:"text,omitempty"`
-	Reasoning       *CodexReasoningConfig `json:"reasoning,omitempty"`
-	Store           bool                  `json:"store"`
-	Stream          bool                  `json:"stream"`
-}
-
-// codexMinOutputTokens is the smallest max_output_tokens the ChatGPT Codex
-// backend accepts; smaller limits are raised to it rather than refused.
-const codexMinOutputTokens = 16
-
-// codexUnsupported builds the 400 returned for a Chat Completions feature that
-// cannot be sent to a Codex subscription account.
-func codexUnsupported(code, param, what string) *models.APIError {
-	apiErr := &models.APIError{
-		Status:  http.StatusBadRequest,
-		Type:    "invalid_request_error",
-		Code:    code,
-		Message: what + " is not supported for Codex subscription accounts",
-	}
-	if param != "" {
-		p := param
-		apiErr.Param = &p
-	}
-	return apiErr
+	Model        string                `json:"model"`
+	Instructions string                `json:"instructions"`
+	Input        []map[string]any      `json:"input"`
+	Tools        []map[string]any      `json:"tools,omitempty"`
+	ToolChoice   json.RawMessage       `json:"tool_choice,omitempty"`
+	Text         *CodexTextConfig      `json:"text,omitempty"`
+	Reasoning    *CodexReasoningConfig `json:"reasoning,omitempty"`
+	Store        bool                  `json:"store"`
+	Stream       bool                  `json:"stream"`
 }
 
 // CodexUpstreamProvider implements providers.Provider for OpenAI Codex OAuth accounts,
@@ -173,27 +188,13 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 			Message: "model is required for Codex requests",
 		}
 	}
-	if req.Audio != nil {
-		return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "audio", "audio output")
-	}
-	for _, m := range req.Modalities {
-		if strings.EqualFold(strings.TrimSpace(m), "audio") {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "modalities", "modalities=audio")
-		}
-	}
-	// 1 is the backend's own default, so dropping it changes nothing.
-	if req.Temperature != nil && *req.Temperature != 1 {
-		return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "temperature", "temperature")
-	}
 
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
+	custom := map[string]bool{} // the ids of the calls of custom tools, whose results have a type of their own
 
-	for i, msg := range req.Messages {
+	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
-		if role != "user" && role != "" && contentHasAudioPart(msg.Content) {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_content_part", fmt.Sprintf("messages[%d].content", i), "audio input (input_audio)")
-		}
 		switch role {
 		case "system", "developer":
 			text := extractMessagePlainText(msg.Content)
@@ -201,14 +202,10 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				sysParts = append(sysParts, text)
 			}
 		case "user":
-			parts, err := translateUserContentToCodex(msg.Content)
-			if err != nil {
-				return CodexResponsesRequest{}, err
-			}
 			input = append(input, map[string]any{
 				"type":    "message",
 				"role":    "user",
-				"content": parts,
+				"content": translateUserContentToCodex(msg.Content),
 			})
 		case "assistant":
 			text := extractMessagePlainText(msg.Content)
@@ -226,6 +223,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				if callID == "" {
 					callID = models.NewToolCallID()
 				}
+				if custom[callID] = tc.IsCustom(); custom[callID] {
+					input = append(input, map[string]any{
+						"type":    "custom_tool_call",
+						"call_id": callID,
+						"name":    tc.Function.Name,
+						"input":   tc.Function.Arguments,
+					})
+					continue
+				}
 				input = append(input, map[string]any{
 					"type":      "function_call",
 					"call_id":   callID,
@@ -234,17 +240,17 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				})
 			}
 		case "tool":
+			kind := "function_call_output"
+			if custom[msg.ToolCallID] {
+				kind = "custom_tool_call_output"
+			}
 			input = append(input, map[string]any{
-				"type":    "function_call_output",
+				"type":    kind,
 				"call_id": msg.ToolCallID,
 				"output":  extractMessagePlainText(msg.Content),
 			})
 		default:
-			parts, err := translateUserContentToCodex(msg.Content)
-			if err != nil {
-				return CodexResponsesRequest{}, err
-			}
-			if len(parts) > 0 {
+			if parts := translateUserContentToCodex(msg.Content); len(parts) > 0 {
 				input = append(input, map[string]any{
 					"type":    "message",
 					"role":    "user",
@@ -277,26 +283,11 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 		tools = append(tools, entry)
 	}
 
-	var maxOut *int
-	if req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0 {
-		v := *req.MaxCompletionTokens
-		maxOut = &v
-	} else if req.MaxTokens != nil && *req.MaxTokens > 0 {
-		v := *req.MaxTokens
-		maxOut = &v
-	}
-	if maxOut != nil && *maxOut < codexMinOutputTokens {
-		v := codexMinOutputTokens
-		maxOut = &v
-	}
-
 	var textCfg *CodexTextConfig
 	if req.ResponseFormat != nil && strings.TrimSpace(req.ResponseFormat.Type) != "" {
-		fmtCfg, err := translateResponseFormatToCodex(req.ResponseFormat)
-		if err != nil {
-			return CodexResponsesRequest{}, err
+		if fmtCfg := translateResponseFormatToCodex(req.ResponseFormat); fmtCfg != nil {
+			textCfg = &CodexTextConfig{Format: fmtCfg}
 		}
-		textCfg = &CodexTextConfig{Format: fmtCfg}
 	}
 
 	var reasoningCfg *CodexReasoningConfig
@@ -305,26 +296,28 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	}
 
 	return CodexResponsesRequest{
-		Model:           model,
-		Instructions:    instructions,
-		Input:           input,
-		Tools:           tools,
-		ToolChoice:      req.ToolChoice,
-		MaxOutputTokens: maxOut,
-		Text:            textCfg,
-		Reasoning:       reasoningCfg,
-		Store:           false,
-		Stream:          true,
+		Model:        model,
+		Instructions: instructions,
+		Input:        input,
+		Tools:        tools,
+		ToolChoice:   req.ToolChoice,
+		Text:         textCfg,
+		Reasoning:    reasoningCfg,
+		Store:        false,
+		Stream:       true,
 	}, nil
 }
 
-func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) {
+// translateUserContentToCodex maps the content of a user message to the parts of
+// an input message, at least one. A part that cannot be sent, such as an image
+// without a url, is left out.
+func translateUserContentToCodex(raw json.RawMessage) []map[string]any {
 	if len(raw) == 0 {
-		return []map[string]any{{"type": "input_text", "text": ""}}, nil
+		return []map[string]any{{"type": "input_text", "text": ""}}
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return []map[string]any{{"type": "input_text", "text": s}}, nil
+		return []map[string]any{{"type": "input_text", "text": s}}
 	}
 	var parts []struct {
 		Type     string          `json:"type"`
@@ -333,7 +326,7 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 		Detail   string          `json:"detail,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		return []map[string]any{{"type": "input_text", "text": extractMessagePlainText(raw)}}, nil
+		return []map[string]any{{"type": "input_text", "text": extractMessagePlainText(raw)}}
 	}
 	out := make([]map[string]any, 0, len(parts))
 	for _, part := range parts {
@@ -347,12 +340,13 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 		case "image_url", "input_image":
 			url, detail := parseCodexImageURL(part.ImageURL)
 			if url == "" {
-				return nil, &models.APIError{
-					Status:  http.StatusBadRequest,
-					Type:    "invalid_request_error",
-					Code:    "invalid_image_url",
-					Message: "image_url part is missing url",
+				if part.Text != "" {
+					out = append(out, map[string]any{
+						"type": "input_text",
+						"text": part.Text,
+					})
 				}
+				continue
 			}
 			if detail == "" {
 				detail = strings.TrimSpace(part.Detail)
@@ -366,52 +360,50 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 			}
 			out = append(out, item)
 		default:
-			return nil, codexUnsupported("unsupported_content_part", "", fmt.Sprintf("content part type %q", part.Type))
+			// Files, audio and other parts cannot be sent: keep any text they
+			// carry, as extractMessagePlainText does, and skip the rest.
+			if part.Text != "" {
+				out = append(out, map[string]any{
+					"type": "input_text",
+					"text": part.Text,
+				})
+			}
 		}
 	}
 	if len(out) == 0 {
 		out = append(out, map[string]any{"type": "input_text", "text": ""})
 	}
-	return out, nil
+	return out
 }
 
-func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat, error) {
+// translateResponseFormatToCodex maps response_format to text.format. It
+// returns nil for a type the Responses API does not have and for a json_schema
+// without a readable schema: both are left out.
+func translateResponseFormatToCodex(rf *models.ResponseFormat) *CodexTextFormat {
 	t := strings.ToLower(strings.TrimSpace(rf.Type))
 	switch t {
 	case "text", "json_object":
-		return &CodexTextFormat{Type: t}, nil
+		return &CodexTextFormat{Type: t}
 	case "json_schema":
 		var js struct {
 			Name   string          `json:"name"`
 			Schema json.RawMessage `json:"schema"`
 			Strict *bool           `json:"strict,omitempty"`
 		}
-		if len(rf.JSONSchema) > 0 {
-			if err := json.Unmarshal(rf.JSONSchema, &js); err != nil {
-				return nil, &models.APIError{
-					Status:  http.StatusBadRequest,
-					Type:    "invalid_request_error",
-					Code:    "invalid_response_format",
-					Message: "invalid response_format.json_schema payload",
-				}
-			}
+		if json.Unmarshal(rf.JSONSchema, &js) != nil {
+			return nil
 		}
-		if len(bytes.TrimSpace(js.Schema)) == 0 {
-			return nil, &models.APIError{
-				Status:  http.StatusBadRequest,
-				Type:    "invalid_request_error",
-				Code:    "invalid_response_format",
-				Message: "response_format.json_schema.schema is required",
-			}
+		if schema := bytes.TrimSpace(js.Schema); len(schema) == 0 || string(schema) == "null" {
+			return nil
 		}
 		return &CodexTextFormat{
 			Type:   "json_schema",
 			Name:   js.Name,
 			Schema: js.Schema,
 			Strict: js.Strict,
-		}, nil
+		}
 	default:
-		return nil, codexUnsupported("unsupported_response_format", "response_format", fmt.Sprintf("response_format.type %q", rf.Type))
+		return nil
 	}
 }
 
@@ -435,29 +427,6 @@ func parseCodexImageURL(raw json.RawMessage) (url, detail string) {
 	return strings.TrimSpace(obj.URL), strings.TrimSpace(obj.Detail)
 }
 
-// contentHasAudioPart reports whether a message's content array holds an
-// audio part. Non-user messages are sent as plain text, so without this check
-// an audio part there would be dropped without notice.
-func contentHasAudioPart(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return false
-	}
-	var parts []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return false
-	}
-	for _, part := range parts {
-		switch strings.ToLower(strings.TrimSpace(part.Type)) {
-		case "input_audio", "audio":
-			return true
-		}
-	}
-	return false
-}
-
 func extractReasoningEffort(extra map[string]json.RawMessage) string {
 	if len(extra) == 0 {
 		return ""
@@ -479,6 +448,16 @@ func extractReasoningEffort(extra map[string]json.RawMessage) string {
 	return ""
 }
 
+// ChatRouteDrops names what the translation leaves out, for the answer's
+// x-agentcc-translation-drops header and the log.
+func (p *CodexUpstreamProvider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	return models.RouteAccount, models.OmittedParams(models.RouteAccount, req)
+}
+
+// doRequest sends req as an account's model may take it, and again with less of it
+// when OpenAI refuses it with a 400: first without the answer's format and the
+// effort, then without the images. A refused request ran nothing. The error of the
+// last request is returned. An answer names what was left out for it.
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {
 	if !isAllowedCodexEndpoint(p.endpointURL) {
 		return nil, "", &models.APIError{
@@ -491,6 +470,83 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	if err != nil {
 		return nil, "", err
 	}
+	resp, model, err := p.send(ctx, payload)
+	var leftOut []string
+	if codexRefusesRequest(err) && (payload.Text != nil || payload.Reasoning != nil) {
+		leftOut = codexSettingNames(req, payload)
+		payload.Text, payload.Reasoning = nil, nil
+		ctx = models.NextRequest(ctx)
+		resp, model, err = p.send(ctx, payload)
+	}
+	if codexRefusesRequest(err) && leaveOutCodexImages(payload.Input) {
+		leftOut = append(leftOut, "image")
+		ctx = models.NextRequest(ctx)
+		resp, model, err = p.send(ctx, payload)
+	}
+	if err == nil && len(leftOut) > 0 {
+		models.LeaveOut(ctx, req, leftOut...)
+		slog.Info("codex upstream: sent again without what the account does not take", "model", model, "left_out", leftOut)
+	}
+	return resp, model, err
+}
+
+// codexRefusesRequest reports whether err is OpenAI's 400 for a request.
+func codexRefusesRequest(err error) bool {
+	var refusal *models.APIError
+	return errors.As(err, &refusal) && refusal.UpstreamStatus == http.StatusBadRequest
+}
+
+// codexSettingNames names the answer's format and the effort of payload as req has
+// them, in the words of x-agentcc-translation-drops.
+func codexSettingNames(req *models.ChatCompletionRequest, payload CodexResponsesRequest) []string {
+	var names []string
+	if payload.Text != nil && payload.Text.Format != nil {
+		switch payload.Text.Format.Type {
+		case "json_object":
+			names = append(names, "response_format")
+		case "json_schema":
+			names = append(names, "json_schema")
+		}
+	}
+	if payload.Reasoning != nil {
+		name := "reasoning"
+		if extractReasoningEffort(map[string]json.RawMessage{"reasoning_effort": req.Extra["reasoning_effort"]}) != "" {
+			name = "reasoning_effort"
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// leaveOutCodexImages leaves only the texts in the user messages of input that have
+// an image, and reports whether there was one.
+func leaveOutCodexImages(input []map[string]any) bool {
+	found := false
+	for _, item := range input {
+		parts, ok := item["content"].([]map[string]any)
+		if !ok {
+			continue
+		}
+		texts := make([]map[string]any, 0, len(parts))
+		for _, part := range parts {
+			if part["type"] != "input_image" {
+				texts = append(texts, part)
+			}
+		}
+		if len(texts) == len(parts) {
+			continue
+		}
+		found = true
+		if len(texts) == 0 {
+			texts = append(texts, map[string]any{"type": "input_text", "text": ""})
+		}
+		item["content"] = texts
+	}
+	return found
+}
+
+// send makes one request of payload. Its answer is open when it is a 2xx.
+func (p *CodexUpstreamProvider) send(ctx context.Context, payload CodexResponsesRequest) (*http.Response, string, error) {
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, "", err
@@ -508,23 +564,22 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, payload.Model, ctxErr
+		}
 		return nil, payload.Model, &models.APIError{
 			Status:  http.StatusBadGateway,
 			Code:    "codex_upstream_unreachable",
 			Message: "Failed to reach OpenAI Codex upstream",
 		}
 	}
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		_, _ = io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, payload.Model, &models.APIError{
-			Status:         resp.StatusCode,
-			UpstreamStatus: resp.StatusCode,
-			Code:           "codex_upstream_error",
-			Message:        fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", resp.StatusCode),
-		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, payload.Model, parseCodexHTTPError(resp.StatusCode, resp.Header, body, p.accessToken)
 	}
 	return resp, payload.Model, nil
 }
@@ -545,13 +600,14 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolOrder    []string
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
-		finishReason = "stop"
+		finishReason string
 		incomplete   string
+		ended        bool
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
+	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 4*1024*1024)
+	for !ended && scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -560,8 +616,11 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		if data == "" || data == "[DONE]" {
 			continue
 		}
+		if err := answer.Check(data); err != nil {
+			return nil, common.ReadError(err, 0, "codex upstream")
+		}
 		var ev codexSSEEvent
-		if json.Unmarshal([]byte(data), &ev) != nil {
+		if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 			continue
 		}
 		switch ev.Type {
@@ -621,6 +680,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.completed", "response.incomplete":
+			ended = true
 			if ev.Type == "response.incomplete" {
 				incomplete = codexIncompleteFinishReason(ev.Response)
 			}
@@ -639,8 +699,14 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			return nil, sanitizeCodexStreamError(ev.Error)
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	if !ended { // after its terminal event, how the stream closes no longer matters
+		if err := scanner.Err(); err != nil {
+			return nil, readError(err)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, codexStreamCutShort()
 	}
 
 	toolCalls := make([]models.ToolCall, 0, len(toolOrder))
@@ -649,11 +715,13 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			toolCalls = append(toolCalls, *tc)
 		}
 	}
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
-	if incomplete != "" {
+	switch {
+	case incomplete != "":
 		finishReason = incomplete
+	case len(toolCalls) > 0:
+		finishReason = "tool_calls"
+	default:
+		finishReason = "stop"
 	}
 
 	var contentRaw json.RawMessage
@@ -699,9 +767,13 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		}
 		defer resp.Body.Close()
 
+		answered := false // a part of the answer went out
+		size := 0         // of the last event
 		sendChunk := func(chunk models.StreamChunk) bool {
 			select {
 			case chunks <- chunk:
+				answered = answered || chunk.CarriesAnswer()
+				answer.Taken(ctx, chunks, size)
 				return true
 			case <-ctx.Done():
 				return false
@@ -723,7 +795,7 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		nextToolIdx := 0
 
 		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		scanner.Buffer(make([]byte, 0, common.StreamBuffer), 4*1024*1024)
 		for scanner.Scan() {
 			if ctx.Err() != nil {
 				sendErr(ctx.Err())
@@ -737,9 +809,17 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			if data == "" || data == "[DONE]" {
 				continue
 			}
+			if err := answer.Check(data); err != nil {
+				sendErr(common.ReadError(err, 0, "codex upstream"))
+				return
+			}
+			size = len(data)
 			var ev codexSSEEvent
-			if json.Unmarshal([]byte(data), &ev) != nil {
+			if answer.UnmarshalEvent(ctx, data, &ev) != nil {
 				continue
+			}
+			if common.ResponsesModelBegun(ev.Type) {
+				models.StreamStarted(ctx)
 			}
 			switch ev.Type {
 			case "response.created":
@@ -930,33 +1010,70 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 						usage = codexUsageToModelUsage(ev.Response.Usage)
 					}
 				}
-				if !sendChunk(models.StreamChunk{
+				sendChunk(models.StreamChunk{
 					ID:      respID,
 					Object:  "chat.completion.chunk",
 					Created: created,
 					Model:   respModel,
 					Choices: []models.StreamChoice{{Index: 0, Delta: models.Delta{}, FinishReason: &finish}},
 					Usage:   usage,
-				}) {
-					return
-				}
+				})
+				return // the answer is complete, however the stream closes
 			case "response.failed", "error":
-				sendErr(sanitizeCodexStreamError(ev.Error))
+				failure := sanitizeCodexStreamError(ev.Error)
+				if answered && ev.Response != nil {
+					// The call costs the account what it used until then.
+					failure = failure.WithUsage(ev.Response.ID, codexUsageToModelUsage(ev.Response.Usage))
+				}
+				sendErr(failure)
 				return
 			}
 		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			sendErr(err)
+		if ctx.Err() != nil {
+			return // the caller reads the end of the call from ctx
 		}
+		if err := scanner.Err(); err != nil {
+			sendErr(readError(err))
+			return
+		}
+		sendErr(codexStreamCutShort())
 	}()
 
 	return chunks, errCh
+}
+
+// codexStreamCutShort is the error of an answer whose stream closed without
+// response.completed or response.incomplete: a part of it may be missing.
+func codexStreamCutShort() *models.APIError {
+	return models.ErrStreamEnded("OpenAI Codex upstream stream ended before the response completed")
+}
+
+// readError is err, which ended an answer of an account. When the gateway had let that
+// answer wait for memory, it says nothing about the account (models.NotTheProviders).
+func readError(err error) error {
+	if answer.HasWaited(err) {
+		return common.ReadError(err, 0, "upstream")
+	}
+	return err
 }
 
 type codexSSEError struct {
 	Code    string `json:"code,omitempty"`
 	Type    string `json:"type,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+// codexPlanUsedUp reports whether a 429 says that the plan's usage limit is
+// reached. Codex also has limits for some models only, and names the reached one
+// in a header: "codex_<name>" is such a limit, anything else the plan's.
+func codexPlanUsedUp(body []byte, h http.Header) bool {
+	var answer struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	limit := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(h.Get("x-codex-active-limit"))), "-", "_")
+	return json.Unmarshal(body, &answer) == nil && answer.Error.Type == "usage_limit_reached" && !strings.HasPrefix(limit, "codex_")
 }
 
 // sanitizeCodexStreamError maps upstream Codex SSE error payloads to safe,
@@ -1053,29 +1170,34 @@ func codexIncompleteFinishReason(resp *codexResponseBody) string {
 }
 
 type codexUsage struct {
-	InputTokens        int `json:"input_tokens"`
-	OutputTokens       int `json:"output_tokens"`
-	TotalTokens        int `json:"total_tokens"`
+	InputTokens        models.ReportedCount `json:"input_tokens"`
+	OutputTokens       models.ReportedCount `json:"output_tokens"`
+	TotalTokens        models.ReportedCount `json:"total_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int `json:"cached_tokens"`
-	} `json:"input_tokens_details,omitempty"`
+		CachedTokens     models.ReportedCount `json:"cached_tokens"`
+		CacheWriteTokens models.ReportedCount `json:"cache_write_tokens"`
+	} `json:"input_tokens_details"`
+}
+
+// UnmarshalJSON never fails: a usage of another form reports nothing, and does not cost
+// the answer.
+func (u *codexUsage) UnmarshalJSON(data []byte) error {
+	type plain codexUsage
+	var read plain
+	if json.Unmarshal(data, &read) == nil {
+		*u = codexUsage(read)
+	}
+	return nil
 }
 
 func codexUsageToModelUsage(u *codexUsage) *models.Usage {
 	if u == nil {
 		return nil
 	}
-	total := u.TotalTokens
-	if total == 0 {
-		total = u.InputTokens + u.OutputTokens
-	}
-	out := &models.Usage{
-		PromptTokens:     u.InputTokens,
-		CompletionTokens: u.OutputTokens,
-		TotalTokens:      total,
-	}
-	if u.InputTokensDetails != nil && u.InputTokensDetails.CachedTokens > 0 {
-		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens
+	out := models.ReportedUsage(u.InputTokens, u.OutputTokens, u.TotalTokens) // not estimated
+	if u.InputTokensDetails != nil {
+		out.PromptDetails.CachedTokens = u.InputTokensDetails.CachedTokens.Int()
+		out.PromptDetails.CacheWriteTokens = u.InputTokensDetails.CacheWriteTokens.Int()
 		out.MergeDetails()
 	}
 	return out
@@ -1103,4 +1225,331 @@ func extractMessagePlainText(raw json.RawMessage) string {
 		return b.String()
 	}
 	return ""
+}
+
+func normalizeCodexResponsesPayload(reqBody []byte) ([]byte, error) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(reqBody, &payload); err != nil {
+		return nil, &models.APIError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "request body must be valid JSON"}
+	}
+	if raw, ok := payload["model"]; ok {
+		var model string
+		if json.Unmarshal(raw, &model) == nil {
+			if prefix, suffix, found := strings.Cut(strings.TrimSpace(model), "/"); found && (strings.EqualFold(prefix, "openai") || strings.EqualFold(prefix, "openai-codex") || strings.EqualFold(prefix, "codex")) {
+				model = strings.TrimSpace(suffix)
+			}
+			if model != "" {
+				payload["model"], _ = json.Marshal(model)
+			}
+		}
+	}
+	// The Codex backend takes only a list of items, not the plain string that
+	// the Responses API also accepts.
+	var text string
+	if raw, ok := payload["input"]; ok && json.Unmarshal(raw, &text) == nil && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		payload["input"], _ = json.Marshal([]map[string]any{{
+			"type":    "message",
+			"role":    "user",
+			"content": []map[string]any{{"type": "input_text", "text": text}},
+		}})
+	}
+	payload["store"], _ = json.Marshal(false)
+	payload["stream"], _ = json.Marshal(true)
+	if raw, ok := payload["instructions"]; !ok || strings.TrimSpace(extractMessagePlainText(raw)) == "" {
+		payload["instructions"], _ = json.Marshal("You are a helpful assistant.")
+	}
+	for _, unsupported := range []string{
+		"temperature",
+		"top_p",
+		"max_output_tokens",
+		"max_tokens",
+		"conversation",
+		"prompt",
+		"previous_response_id",
+	} {
+		delete(payload, unsupported)
+	}
+	return json.Marshal(payload)
+}
+
+func applyCodexUpstreamHeaders(req *http.Request, accountID string) {
+	req.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
+	req.Header.Set("originator", codexOriginatorHeader)
+	if accountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", accountID)
+	}
+}
+
+// codexDoneItem is one finished item of a streamed answer's output.
+type codexDoneItem struct {
+	Index int             `json:"output_index"`
+	Item  json.RawMessage `json:"item"`
+}
+
+// withStreamedOutput is response with items as its output when it has none of
+// its own: the Codex backend can finish with an empty or null output after it
+// has streamed every item.
+func withStreamedOutput(response json.RawMessage, items []codexDoneItem) json.RawMessage {
+	var fields map[string]json.RawMessage
+	var output []json.RawMessage
+	if len(items) == 0 || json.Unmarshal(response, &fields) != nil || fields == nil {
+		return response
+	}
+	if raw, ok := fields["output"]; ok && (json.Unmarshal(raw, &output) != nil || len(output) > 0) {
+		return response
+	}
+	slices.SortStableFunc(items, func(a, b codexDoneItem) int { return a.Index - b.Index })
+	for _, it := range items {
+		output = append(output, it.Item)
+	}
+	fields["output"], _ = json.Marshal(output)
+	filled, err := json.Marshal(fields)
+	if err != nil {
+		return response
+	}
+	return filled
+}
+
+func aggregateCodexResponsesSSE(body []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return nil, codexStreamCutShort()
+	}
+	if trimmed[0] == '{' && !bytes.Contains(body, []byte("data:")) {
+		return trimmed, nil
+	}
+	if !bytes.Contains(body, []byte("data:")) {
+		return nil, codexStreamCutShort()
+	}
+	var items []codexDoneItem
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			continue
+		}
+		data := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+			continue
+		}
+		var ev struct {
+			Type     string          `json:"type"`
+			Response json.RawMessage `json:"response"`
+			Error    *codexSSEError  `json:"error"`
+			codexDoneItem
+		}
+		if json.Unmarshal(data, &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "response.output_item.done":
+			if len(ev.Item) > 0 {
+				items = append(items, ev.codexDoneItem)
+			}
+		case "response.completed":
+			if len(ev.Response) > 0 {
+				return withStreamedOutput(ev.Response, items), nil
+			}
+		case "response.failed", "error":
+			evErr := ev.Error
+			if evErr == nil && len(ev.Response) > 0 {
+				var failedResp struct {
+					Error *codexSSEError `json:"error"`
+				}
+				if json.Unmarshal(ev.Response, &failedResp) == nil {
+					evErr = failedResp.Error
+				}
+			}
+			return nil, sanitizeCodexStreamError(evErr)
+		}
+	}
+	return nil, codexStreamCutShort()
+}
+
+type codexHTTPErrorDetail struct {
+	Type     string          `json:"type"`
+	Code     string          `json:"code"`
+	Message  string          `json:"message"`
+	ResetsAt json.RawMessage `json:"resets_at"`
+	ResetsIn json.RawMessage `json:"resets_in_seconds"`
+}
+
+func parseCodexResetAfter(detail codexHTTPErrorDetail, now time.Time) (retry string, retrySec int) {
+	if len(detail.ResetsIn) > 0 {
+		var text string
+		if json.Unmarshal(detail.ResetsIn, &text) != nil {
+			text = string(detail.ResetsIn)
+		}
+		if f, err := strconv.ParseFloat(strings.TrimSpace(text), 64); err == nil && f > 0 {
+			sec := int(f)
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+	}
+	if len(detail.ResetsAt) == 0 || bytes.Equal(bytes.TrimSpace(detail.ResetsAt), []byte("null")) {
+		return "", 0
+	}
+	var text string
+	if json.Unmarshal(detail.ResetsAt, &text) == nil && strings.TrimSpace(text) != "" {
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(text)); err == nil {
+			sec := int(t.Sub(now).Seconds())
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+		if n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil {
+			sec := int(time.Unix(n, 0).Sub(now).Seconds())
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+	}
+	var n json.Number
+	if json.Unmarshal(detail.ResetsAt, &n) == nil {
+		if f, err := strconv.ParseFloat(string(n), 64); err == nil && f > 0 {
+			sec := int(time.Unix(int64(f), 0).Sub(now).Seconds())
+			if sec < 1 {
+				sec = 1
+			}
+			return strconv.Itoa(sec), sec
+		}
+	}
+	return "", 0
+}
+
+func parseCodexHTTPError(status int, headers http.Header, body []byte, secret string) *models.APIError {
+	detail := codexHTTPErrorDetail{}
+	_ = json.Unmarshal(body, &detail)
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) == nil && len(envelope.Error) > 0 {
+		var nested codexHTTPErrorDetail
+		if json.Unmarshal(envelope.Error, &nested) == nil {
+			if nested.Type != "" {
+				detail.Type = nested.Type
+			}
+			if nested.Code != "" {
+				detail.Code = nested.Code
+			}
+			if nested.Message != "" {
+				detail.Message = nested.Message
+			}
+			if len(nested.ResetsAt) > 0 {
+				detail.ResetsAt = nested.ResetsAt
+			}
+			if len(nested.ResetsIn) > 0 {
+				detail.ResetsIn = nested.ResetsIn
+			}
+		}
+	}
+	code := strings.TrimSpace(detail.Code)
+	if code == "" {
+		code = strings.TrimSpace(detail.Type)
+	}
+	if code == "" {
+		code = "codex_upstream_error"
+	}
+	if status == http.StatusTooManyRequests && !strings.EqualFold(code, "codex_quota_exceeded") {
+		code = "codex_upstream_error"
+	}
+	if status == http.StatusTooManyRequests && codexPlanUsedUp(body, headers) {
+		code = "codex_quota_exceeded"
+	} else if status == http.StatusTooManyRequests && (strings.EqualFold(detail.Type, "usage_limit_reached") || strings.EqualFold(detail.Code, "usage_limit_reached")) {
+		limit := strings.ToLower(strings.TrimSpace(headers.Get("x-codex-active-limit")))
+		if limit == "" || !strings.HasPrefix(strings.ReplaceAll(limit, "-", "_"), "codex_") {
+			code = "codex_quota_exceeded"
+		} else {
+			code = "codex_upstream_error"
+		}
+	}
+	message := fmt.Sprintf("OpenAI Codex upstream returned HTTP %d", status)
+	err := &models.APIError{
+		Status: status, UpstreamStatus: status, ProviderStatus: status, Code: common.RedactProviderText(code, secret),
+		Message: message, UpstreamHeaders: models.CopyRateLimitHeaders(headers), RetryAfter: strings.TrimSpace(headers.Get("Retry-After")),
+	}
+	if retry, sec := parseCodexResetAfter(detail, time.Now().UTC()); err.RetryAfter == "" && retry != "" {
+		err.RetryAfter, err.RetryAfterSec = retry, sec
+	}
+	return err
+}
+
+func (p *CodexUpstreamProvider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, int, error) {
+	if !isAllowedCodexEndpoint(p.endpointURL) {
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_unsafe_endpoint", Message: "Codex upstream endpoint must be pinned"}
+	}
+	body, err := normalizeCodexResponsesPayload(reqBody)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.accessToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	applyCodexUpstreamHeaders(req, p.chatGPTAccountID)
+	resp, err := common.DoStream(p.httpClient, req)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, 0, ctxErr
+		}
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
+	}
+	defer resp.Body.Close()
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
+	respBody, readErr := answer.Read(ctx, resp, 10*1024*1024)
+	if readErr != nil {
+		return nil, resp.StatusCode, readErr
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, parseCodexHTTPError(resp.StatusCode, resp.Header, respBody, p.accessToken)
+	}
+	agg, aggErr := aggregateCodexResponsesSSE(respBody)
+	if aggErr != nil {
+		status := http.StatusBadGateway
+		var apiErr *models.APIError
+		if errors.As(aggErr, &apiErr) && apiErr != nil && apiErr.Status > 0 {
+			status = apiErr.Status
+		}
+		return nil, status, aggErr
+	}
+	return agg, resp.StatusCode, nil
+}
+
+func (p *CodexUpstreamProvider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadCloser, int, error) {
+	if !isAllowedCodexEndpoint(p.endpointURL) {
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_unsafe_endpoint", Message: "Codex upstream endpoint must be pinned"}
+	}
+	body, err := normalizeCodexResponsesPayload(reqBody)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpointURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+p.accessToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	applyCodexUpstreamHeaders(req, p.chatGPTAccountID)
+	resp, err := common.DoStream(p.httpClient, req)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, 0, ctxErr
+		}
+		return nil, http.StatusBadGateway, &models.APIError{Status: http.StatusBadGateway, Code: "codex_upstream_unreachable", Message: "Failed to reach OpenAI Codex upstream"}
+	}
+	models.ObserveUpstreamHeaders(ctx, resp.Header)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := answer.Read(ctx, resp, 4096)
+		resp.Body.Close()
+		return nil, resp.StatusCode, parseCodexHTTPError(resp.StatusCode, resp.Header, body, p.accessToken)
+	}
+	models.MarkStreamAccepted(ctx)
+	return resp.Body, resp.StatusCode, nil
 }

@@ -350,6 +350,7 @@ type PolicyStore interface {
 type OAuthConfigStore interface {
 	GetOAuthClientConfig(workspaceID, provider string) (StoredOAuthClientConfig, bool)
 	PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClientConfig) error
+	DeleteOAuthClientConfig(workspaceID, provider string) error
 	ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig
 }
 
@@ -390,6 +391,8 @@ type FileStore struct {
 	oauthClientConfigs map[string]map[string]StoredOAuthClientConfig
 	pendingOAuth       map[string]StoredPendingOAuth
 	quotaUsage         map[string]StoredQuotaUsage
+	shared             map[string]sharedEntry // SharedState
+	locks              map[string]sharedEntry // SharedState; not written to disk
 }
 
 type persistedState struct {
@@ -399,6 +402,7 @@ type persistedState struct {
 	OAuthClientConfigs map[string]map[string]StoredOAuthClientConfig `json:"oauth_client_configs,omitempty"`
 	PendingOAuth       map[string]StoredPendingOAuth                 `json:"pending_oauth,omitempty"`
 	QuotaUsage         map[string]StoredQuotaUsage                   `json:"quota_usage,omitempty"`
+	Shared             map[string]sharedEntry                        `json:"shared,omitempty"`
 }
 
 // NewFileStore opens or initializes an atomic JSON store at path.
@@ -412,6 +416,8 @@ func NewFileStore(path string) (*FileStore, error) {
 		oauthClientConfigs: make(map[string]map[string]StoredOAuthClientConfig),
 		pendingOAuth:       make(map[string]StoredPendingOAuth),
 		quotaUsage:         make(map[string]StoredQuotaUsage),
+		shared:             make(map[string]sharedEntry),
+		locks:              make(map[string]sharedEntry),
 	}
 	if fs.path != "" {
 		if err := fs.load(); err != nil {
@@ -478,13 +484,28 @@ func (s *FileStore) load() error {
 			s.quotaUsage[aid] = qu
 		}
 	}
+	for name, entry := range st.Shared {
+		if now.Before(entry.ExpiresAt) {
+			s.shared[name] = entry
+		}
+	}
 	return nil
 }
 
+// persistLocked saves the store to its file. A failure is an
+// ErrStoreUnavailable: without GATEWAY_POOL_STORE_PATH or Redis the file is in
+// the working directory, which the gateway image's user cannot write.
 func (s *FileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
+	if err := s.writeFileLocked(); err != nil {
+		return fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
+	}
+	return nil
+}
+
+func (s *FileStore) writeFileLocked() error {
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating store dir: %w", err)
@@ -541,6 +562,7 @@ func (s *FileStore) persistLocked() error {
 		OAuthClientConfigs: oauthCfgs,
 		PendingOAuth:       pending,
 		QuotaUsage:         quotaUsageCopy,
+		Shared:             s.shared,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding account pool store: %w", err)
@@ -813,6 +835,25 @@ func (s *FileStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClie
 	return nil
 }
 
+// DeleteOAuthClientConfig removes a persisted OAuth client registration.
+func (s *FileStore) DeleteOAuthClientConfig(workspaceID, provider string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	byProv := s.oauthClientConfigs[workspaceID]
+	if byProv == nil {
+		return nil
+	}
+	prev, existed := byProv[provider]
+	delete(byProv, provider)
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			byProv[provider] = prev
+		}
+		return err
+	}
+	return nil
+}
+
 // ListOAuthClientConfigs returns all persisted OAuth client registrations for workspaceID.
 func (s *FileStore) ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig {
 	s.mu.RLock()
@@ -974,6 +1015,14 @@ func cloneAccount(a *Account) *Account {
 	if a.LastModelsSyncAt != nil {
 		t := *a.LastModelsSyncAt
 		cp.LastModelsSyncAt = &t
+	}
+	if a.LastModelsAttemptAt != nil {
+		t := *a.LastModelsAttemptAt
+		cp.LastModelsAttemptAt = &t
+	}
+	if a.NextModelsAttemptAt != nil {
+		t := *a.NextModelsAttemptAt
+		cp.NextModelsAttemptAt = &t
 	}
 	return &cp
 }

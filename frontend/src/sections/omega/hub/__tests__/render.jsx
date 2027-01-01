@@ -4,11 +4,15 @@ import PropTypes from "prop-types";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { afterEach } from "vitest";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
+
+// An unsent review stays in the browser; each test starts with a clean one.
+afterEach(() => window.localStorage.clear());
 
 const theme = createTheme({ palette: palette("light"), typography });
 

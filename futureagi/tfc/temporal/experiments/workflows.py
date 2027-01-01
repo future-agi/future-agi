@@ -116,7 +116,9 @@ with workflow.unsafe.imports_passed_through():
         SetupAgentInput,
         SetupExperimentInput,
         SetupPromptV2Input,
+        StartWaitingRerunInput,
         StopExperimentCleanupInput,
+        WaitThenRerunInput,
     )
 
 
@@ -190,8 +192,26 @@ class ControlledRun:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
+    def _should_pause_on_late_stop(self) -> bool:
+        """Return True only when replaying a pre-patch history that paused on
+        a late stop signal after all work had already finished."""
+        if not self._control_stopped:
+            return False
+        return workflow.in_workflow() and not workflow.patched(
+            _COMPLETE_CONTROL_NO_LATE_STOP_PATCH
+        )
+
+    async def post_loop_control_checkpoint(self, pending=()):
+        """Honor legacy post-loop pauses during replay only; new runs finish
+        rather than blocking forever once all rows have completed."""
+        if self._should_pause_on_late_stop():
+            await self.control_checkpoint(pending)
+
     async def complete_control(self):
-        await self.control_checkpoint()
+        if self._should_pause_on_late_stop():
+            await self.control_checkpoint()
+        self._control_stopped = False
+        self._control_drained = False
         self._control_finished = True
         await self.persist_control("COMPLETED")
 
@@ -331,6 +351,12 @@ _AGENT_ROW_SETTLEMENT_PATCH = "agent-row-settlement-v1"
 # across batch hops (skipping setup on continued runs). Checked before the
 # first command so pre-patch histories replay on the legacy path unchanged.
 _AGENT_ROW_BATCHING_PATCH = "agent-experiment-row-batching-v1"
+# A late stop signal arriving during the final batch (or after all rows are
+# already done) must not block completion waiting forever for a resume signal
+# that can never arrive once the run is completed. Pre-patch histories that
+# paused at post-loop or complete_control replay on the old path when this
+# marker is absent.
+_COMPLETE_CONTROL_NO_LATE_STOP_PATCH = "complete-control-no-late-stop-v1"
 
 
 def _should_continue_as_new(batches: int, threshold: int | None) -> bool:
@@ -1804,7 +1830,7 @@ class ProcessAgentWorkflow(ControlledRun):
                     )
                 )
 
-        await self.control_checkpoint(eval_handles)
+        await self.post_loop_control_checkpoint(eval_handles)
 
         # All agent rows are done — update agent output column statuses immediately
         # so the UI reflects completion while evals may still be running
@@ -2018,7 +2044,7 @@ class ProcessAgentWorkflow(ControlledRun):
                                 )
                             )
 
-        await self.control_checkpoint(eval_handles)
+        await self.post_loop_control_checkpoint(eval_handles)
 
         # All agent rows are done — update agent output column statuses immediately
         # so the UI reflects completion while evals may still be running
@@ -2069,8 +2095,12 @@ class ProcessAgentWorkflow(ControlledRun):
         native_context: dict | None = None,
         *,
         legacy_graph_failure_only: bool = False,
+        failure: dict[str, str] | None = None,
     ) -> str:
-        """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'."""
+        """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'.
+
+        ``failure`` gets the graph's own reason, such as the missing input.
+        """
 
         # Step 1: Prepare row data + create GraphExecution
         prep_result = await workflow.execute_activity(
@@ -2144,6 +2174,8 @@ class ProcessAgentWorkflow(ControlledRun):
 
         graph_status = get_result_field(graph_result, "status")
         if graph_status != "SUCCESS":
+            if failure is not None:
+                failure["reason"] = str(get_result_field(graph_result, "error") or "")
             if legacy_graph_failure_only:
                 # Write error cells for agent output columns still in RUNNING state
                 await workflow.execute_activity(
@@ -2199,6 +2231,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 native_context=native_context,
                 legacy_graph_failure_only=True,
             )
+        failure: dict[str, str] = {}
         try:
             result = await self._execute_agent_for_row(
                 row_id=row_id,
@@ -2209,6 +2242,7 @@ class ProcessAgentWorkflow(ControlledRun):
                 task_queue=task_queue,
                 experiment_agent_config_id=experiment_agent_config_id,
                 native_context=native_context,
+                failure=failure,
             )
         except Exception:  # noqa: BLE001
             result = "FAILED"
@@ -2222,7 +2256,8 @@ class ProcessAgentWorkflow(ControlledRun):
                     node_column_mapping=node_column_mapping,
                     experiment_agent_config_id=experiment_agent_config_id,
                     native_context=native_context,
-                    error_message="Agent preparation or execution failed",
+                    error_message=failure.get("reason")
+                    or "Agent preparation or execution failed",
                 ),
                 start_to_close_timeout=timedelta(minutes=2),
                 retry_policy=SETUP_RETRY_POLICY,
@@ -3370,6 +3405,58 @@ class RerunCellsV2Workflow:
             raise
 
 
+# A look that fails is taken again: the rerun was accepted, so a restart of the
+# database or of this service must not lose it.
+WAITING_RERUN_RETRY_POLICY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=60,
+    backoff_coefficient=2.0,
+)
+# How long a run may have no workflow before it counts as lost.
+LOST_RUN_AFTER = timedelta(minutes=2)
+
+
+@workflow.defn
+class WaitThenRerunWorkflow:
+    """Starts an accepted rerun when the run that is going has ended.
+
+    A Stop cancels it like any other rerun, and ends the note that it waits.
+    It ran nothing, so there is nothing else to clean up.
+    """
+
+    @workflow.run
+    async def run(self, input: WaitThenRerunInput) -> str:
+        info = workflow.info()
+        pause = 2.0
+        quiet_since = None
+        for _ in range(300):
+            outcome: str = await workflow.execute_activity(
+                "start_waiting_rerun_activity",
+                StartWaitingRerunInput(
+                    rerun=input,
+                    execution_key=f"{info.workflow_id}:{info.run_id}",
+                    take_over=(
+                        quiet_since is not None
+                        and workflow.now() - quiet_since >= LOST_RUN_AFTER
+                    ),
+                ),
+                result_type=str,
+                start_to_close_timeout=timedelta(minutes=10),
+                retry_policy=WAITING_RERUN_RETRY_POLICY,
+            )
+            if outcome == "DONE":
+                return outcome
+            if outcome != "QUIET":
+                quiet_since = None
+            elif quiet_since is None:
+                quiet_since = workflow.now()
+            await workflow.sleep(timedelta(seconds=pause))
+            pause = min(pause * 1.5, 10.0)
+        # Bound the history of a long wait.
+        workflow.continue_as_new(input)
+
+
 # Export workflows
 __all__ = [
     "RunExperimentInput",
@@ -3390,6 +3477,7 @@ __all__ = [
     "RerunCellsV2Workflow",
     "RerunCellsV2WorkflowInput",
     "RerunCellsV2WorkflowOutput",
+    "WaitThenRerunWorkflow",
 ]
 
 

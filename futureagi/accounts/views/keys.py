@@ -4,8 +4,10 @@ from math import ceil
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import BasePermission, IsAuthenticated
@@ -14,6 +16,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
+from accounts.api_key_constants import PERSONAL_KEY_CREATE_URL
+from accounts.api_key_policy import APIKeyRetired, org_key_retirement_enforced
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.key_scopes import SCOPE_FULL
 from accounts.middleware.require_2fa import _user_has_2fa, org_requires_caller_2fa
@@ -55,7 +59,7 @@ from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_errors import ApiErrorCode
+from tfc.utils.api_errors import ApiErrorCode, build_error_envelope
 from tfc.utils.audit import log_audit
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -63,10 +67,46 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-def _managed_keys(organization):
+def _workspace_bound_caller_key(request: Request | None) -> OrgApiKey | None:
+    if request is None:
+        return None
+    caller_key = getattr(request, "org_api_key", None)
+    if (
+        isinstance(caller_key, OrgApiKey)
+        and caller_key.workspace_id is not None
+        and caller_key.type != "system"
+    ):
+        return caller_key
+    return None
+
+
+def _org_key_retired_response() -> Response:
+    return Response(
+        build_error_envelope(
+            {"detail": APIKeyRetired.default_detail},
+            status_code=status.HTTP_410_GONE,
+            code=APIKeyRetired.default_code,
+            extra={"create_url": PERSONAL_KEY_CREATE_URL},
+        ),
+        status=status.HTTP_410_GONE,
+    )
+
+
+def _managed_keys(organization, request: Request | None = None):
     """The keys a member manages from any workspace: those the workspace sees, and
     every coding agent key of the organization, which is bound to its environment's
-    workspace but must stay revocable from anywhere."""
+    workspace but must stay revocable from anywhere.
+
+    A workspace-bound API key acts only inside its own workspace and never sees
+    organization-level (system or unbound) keys or another workspace's keys.
+    """
+    bound_key = _workspace_bound_caller_key(request)
+    bound_workspace_id = bound_key.workspace_id if bound_key is not None else None
+    if bound_workspace_id is not None:
+        return OrgApiKey.no_workspace_objects.filter(
+            organization=organization,
+            workspace_id=bound_workspace_id,
+        ).exclude(type__in=("platform_emit", "system"))
     keys = OrgApiKey.objects.filter(
         organization=organization
     ) | OrgApiKey.no_workspace_objects.filter(
@@ -74,6 +114,41 @@ def _managed_keys(organization):
     )
     # The platform's own per-workspace export key is not the member's to manage.
     return keys.exclude(type="platform_emit")
+
+
+def _resolve_key_for_mutation(
+    request: Request, organization, key_id
+) -> OrgApiKey | Response:
+    """Resolve a target key for enable/disable/delete, keeping workspace-bound keys
+    confined to their own keys inside their bound workspace."""
+    bound_key = _workspace_bound_caller_key(request)
+    if bound_key is None:
+        found: OrgApiKey = _managed_keys(organization).get(id=key_id)
+        return found
+    apikey: OrgApiKey = (
+        OrgApiKey.no_workspace_objects.filter(
+            organization=organization,
+            deleted=False,
+        )
+        .exclude(type="platform_emit")
+        .get(id=key_id)
+    )
+    if apikey.type == "system" or apikey.workspace_id != bound_key.workspace_id:
+        logger.info(
+            "access_denied",
+            reason="workspace_bound_key_org_or_cross_workspace_refused",
+            user_id=str(request.user.id),
+            key_id=str(apikey.id),
+            key_type=apikey.type,
+        )
+        refused: Response = GeneralMethods().forbidden_response(
+            RefusesWorkspaceBoundKey.message
+        )
+        return refused
+    user = request.user
+    if not isinstance(user, User) or not can_switch_key(user, apikey, is_admin=False):
+        return _switch_denied(request, apikey)
+    return apikey
 
 
 KEY_SWITCH_DENIED = (
@@ -102,6 +177,13 @@ def _key_organization(request: Request):
 def _no_key_organization() -> Response:
     refused: Response = GeneralMethods().forbidden_response(NO_KEY_ORGANIZATION)
     return refused
+
+
+def _caller_key_expiry(request: Request):
+    caller_key = getattr(request, "org_api_key", None)
+    if isinstance(caller_key, OrgApiKey):
+        return caller_key.expires_at
+    return None
 
 
 def _is_organization_admin(request: Request) -> bool:
@@ -223,6 +305,15 @@ class GetKeysView(APIView):
         user_organization = _key_organization(request)
         if user_organization is None:
             return _no_key_organization()
+        if org_key_retirement_enforced():
+            return _org_key_retired_response()
+        if _caller_key_expiry(request) is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_403_FORBIDDEN,
+                "Expiring API keys cannot access or provision the organization "
+                "system key. Use a signed-in user session or a non-expiring API key.",
+                code="expiring_api_key_system_key_forbidden",
+            )
         # The answer is the system key pair, which is never checked against a
         # second factor: while the organization requires 2FA, the caller needs
         # their own before seeing it or having it created.
@@ -308,7 +399,10 @@ class GetKeysView(APIView):
                 )
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
-            return Response({"status": "success", "data": serialized_keys.data})
+            response = Response({"status": "success", "data": serialized_keys.data})
+            response["Cache-Control"] = "no-store"
+            response["Pragma"] = "no-cache"
+            return response
 
         except Exception:
             traceback.print_exc()
@@ -328,6 +422,8 @@ class GetKeysView(APIView):
         user_organization = _key_organization(request)
         if user_organization is None:
             return _no_key_organization()
+        if org_key_retirement_enforced():
+            return _org_key_retired_response()
         if _machine_key_needs_caller_2fa(request):
             return _machine_key_2fa_required(request, "system_key_rotate_needs_2fa")
 
@@ -410,7 +506,7 @@ class GetKeysView(APIView):
             },
             actor=request.user,
         )
-        return Response(
+        response = Response(
             {
                 "status": "success",
                 "data": {
@@ -422,6 +518,9 @@ class GetKeysView(APIView):
                 },
             }
         )
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
 
 
 # A session support started for the user may not switch or delete the
@@ -448,8 +547,8 @@ class SecretKeyAPIViewSet(ViewSet):
         "key_name": "name",
         "createdAt": "created_at",
         "created_at": "created_at",
-        "createdBy": "user__name",
-        "created_by": "user__name",
+        "createdBy": "creator_name",
+        "created_by": "creator_name",
         "enabled": "enabled",
         "type": "type",
         "expiresAt": "expires_at",
@@ -498,15 +597,22 @@ class SecretKeyAPIViewSet(ViewSet):
             # Sandbox ingest keys and the platform's own emit keys belong to
             # the platform, not to the user.
             apiKeys = (
-                _managed_keys(user_organization)
+                _managed_keys(user_organization, request)
                 .filter(deleted=False)
                 .exclude(type__in=("ingest", "platform_emit"))
                 .select_related("user", "minted_by")
+                .annotate(creator_name=Coalesce("user__name", "minted_by__name"))
                 .order_by(order_by, "id")
             )
 
             if search:
                 apiKeys = apiKeys.filter(name__icontains=search)
+
+            # A page that shows one kind of key asks for it here: leaving the
+            # others out after paging would leave gaps in every page.
+            key_type = (request.query_params.get("type") or "").strip()
+            if key_type:
+                apiKeys = apiKeys.filter(type=key_type)
 
             # Get total count for pagination metadata
             total_count = apiKeys.count()
@@ -528,7 +634,11 @@ class SecretKeyAPIViewSet(ViewSet):
             start = page_number * page_size
             paginated_keys = apiKeys[start : start + page_size]
 
-            is_admin = _is_organization_admin(request)
+            is_admin = (
+                False
+                if _workspace_bound_caller_key(request) is not None
+                else _is_organization_admin(request)
+            )
             table = [
                 {
                     "id": key.id,
@@ -585,7 +695,9 @@ class SecretKeyAPIViewSet(ViewSet):
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = _managed_keys(organization).get(id=key_id)
+                apikey = _resolve_key_for_mutation(request, organization, key_id)
+                if isinstance(apikey, Response):
+                    return apikey
                 if not can_switch_key(
                     request.user, apikey, _is_organization_admin(request)
                 ):
@@ -654,7 +766,9 @@ class SecretKeyAPIViewSet(ViewSet):
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = _managed_keys(organization).get(id=key_id)
+                apikey = _resolve_key_for_mutation(request, organization, key_id)
+                if isinstance(apikey, Response):
+                    return apikey
                 if not can_switch_key(
                     request.user, apikey, _is_organization_admin(request)
                 ):
@@ -704,6 +818,19 @@ class SecretKeyAPIViewSet(ViewSet):
         if organization is None:
             return _no_key_organization()
         key_type = request.validated_data["type"]
+        expires_at = request.validated_data.get("expires_at")
+        caller_expiry = _caller_key_expiry(request)
+        if caller_expiry is not None:
+            if expires_at is not None and expires_at > caller_expiry:
+                return self._gm.bad_request(
+                    {
+                        "expires_at": (
+                            "Expiry cannot be later than the API key used to create "
+                            "this key."
+                        )
+                    }
+                )
+            expires_at = expires_at or caller_expiry
         # A machine key is never checked against a second factor, so while the
         # organization requires 2FA its minter needs their own. Personal keys
         # are checked on each use instead.
@@ -781,7 +908,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 workspace=workspace,
                 simulation_environment_id=environment_id,
                 **owner,
-                expires_at=request.validated_data.get("expires_at"),
+                expires_at=expires_at,
                 scope=request.validated_data.get("scope", SCOPE_FULL),
             )
             # A user key minted with an unbound or system API key stays unbound.
@@ -838,7 +965,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 "expires_at": org_key.expires_at,
                 "scope": org_key.scope or SCOPE_FULL,
             }
-            return self._gm.success_response(response)
+            http_response = self._gm.success_response(response)
+            http_response["Cache-Control"] = "no-store"
+            http_response["Pragma"] = "no-cache"
+            return http_response
         except APIException:
             # A refusal with its own status and code, such as an environment a coding
             # agent key cannot be bound to.
@@ -874,7 +1004,9 @@ class SecretKeyAPIViewSet(ViewSet):
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
-            org_key = _managed_keys(_current_org).get(id=key_id)
+            org_key = _resolve_key_for_mutation(request, _current_org, key_id)
+            if isinstance(org_key, Response):
+                return org_key
             org_key.deleted = True
             org_key.deleted_at = timezone.now()
             org_key.save(update_fields=["deleted", "deleted_at"])

@@ -42,10 +42,20 @@ describe("buildSummaryRow", () => {
     expect(row.scores).toEqual({ task_success: 49, policy: 28 });
   });
 
-  it("leaves tokens and cost empty: the runs list has no field for them", () => {
-    const row = buildSummaryRow(run, {});
-    expect(row.tokens).toBeNull();
-    expect(row.cost).toBeNull();
+  it("forwards tokens and cost when present and keeps them null when absent", () => {
+    const absent = buildSummaryRow(run, {});
+    expect(absent.tokens).toBeNull();
+    expect(absent.cost).toBeNull();
+
+    const cost = {
+      credits: 0.05,
+      basis: "list_rate",
+      state: "final",
+      reason: null,
+    };
+    const populated = buildSummaryRow({ ...run, tokens: 1069, cost }, {});
+    expect(populated.tokens).toBe(1069);
+    expect(populated.cost).toEqual(cost);
   });
 
   it("carries no columns the API has no data for", () => {

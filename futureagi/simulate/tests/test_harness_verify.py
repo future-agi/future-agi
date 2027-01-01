@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 
-from accounts.models import OrgApiKey
+from accounts.models import Organization, OrgApiKey
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
@@ -458,6 +458,18 @@ class TestOnALockedPair:
         assert again.id == before.id
         before.refresh_from_db()
         result = verify_result(before)
+        assert result["held_back_by"] == "sample"
+        assert result["locked_version"] is None
+
+    def test_a_verify_reports_only_a_lock_of_its_own_organization(self, environment):
+        _hold(environment, [KEYS[1]])
+        locked = _lock(environment, test=[KEYS[0]], train=[KEYS[1]])
+        run = _verify(environment, _second_agent(environment))
+        assert verify_result(run)["locked_version"]["id"] == str(locked.id)
+
+        run.organization = Organization.objects.create(name="Other Organization")
+        result = verify_result(run)
+
         assert result["held_back_by"] == "sample"
         assert result["locked_version"] is None
 
@@ -2091,7 +2103,7 @@ class TestWhatACodingAgentReads:
 
         assert response.status_code == 200, response.content
         rows = {row["id"]: row for row in response.json()["results"]}
-        assert rows[str(calls[0].id)]["failure_domain"] == "simulator"
+        assert rows[str(calls[0].id)]["failure_domain"] == "artifact"
         assert rows[str(calls[0].id)]["failure_code"] == "evidence_missing"
         # A code that is not a code is free text; it is left out.
         assert rows[str(calls[1].id)]["failure_domain"] == "simulator"

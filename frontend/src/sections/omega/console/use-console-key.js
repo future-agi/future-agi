@@ -4,8 +4,9 @@
 // The frame repeats its hello until it gets a key, and asks again whenever its
 // pool runs low. A failed mint is kept so those hellos do not each ask the
 // backend again:
-// - signed out, refused, or a viewer: kept until the user presses Reconnect,
-//   because only the user (signing in, a new role) can change the answer;
+// - signed out, support, refused, a viewer or an operator: kept until the user presses
+//   Reconnect, because only the user (signing in, a new role) can change the
+//   answer;
 // - unavailable (no answer, a 5xx, a 429): kept for a short backoff (2 s,
 //   doubling to 30 s, or the Retry-After a 429 gave), then the next hello
 //   tries again. So a blip of the backend while the Console is open, which
@@ -31,8 +32,10 @@ const defaultMint = createAssertionMinter();
 const KNOWN_FAILURES = new Set(Object.values(MINT_STATE));
 const KEPT_UNTIL_RECONNECT = new Set([
   MINT_STATE.SIGNED_OUT,
+  MINT_STATE.SUPPORT,
   MINT_STATE.REFUSED,
   MINT_STATE.VIEWER,
+  MINT_STATE.OPERATOR,
   MINT_STATE.NO_WORKSPACE,
 ]);
 export const MINT_BACKOFF_MS = Object.freeze([2000, 4000, 8000, 16000, 30000]);
@@ -179,6 +182,11 @@ export function useConsoleKey({
     [getTokens],
   );
 
+  const forgetFailure = useCallback(() => {
+    failed.current = null;
+    setMintFailure(null);
+  }, []);
+
   // EmbeddedSurface reports "connecting" again when the user reconnects. It
   // also goes back to "connecting" when a hello arrives after the no-answer
   // timeout; that is the frame waking up, not a Reconnect, so a failure from
@@ -186,14 +194,16 @@ export function useConsoleKey({
   // above, not a delayed React status effect: that effect can arrive AFTER
   // the replacement's own failed mint and must not clear its new refusal.
   const lastStatus = useRef(null);
-  const onStatusChange = useCallback((status) => {
-    const previous = lastStatus.current;
-    lastStatus.current = status;
-    if (status !== EMBED_STATUS.connecting || previous === status) return;
-    if (LATE_HELLO_FROM.has(previous) || documentSignal.current) return;
-    failed.current = null;
-    setMintFailure(null);
-  }, []);
+  const onStatusChange = useCallback(
+    (status) => {
+      const previous = lastStatus.current;
+      lastStatus.current = status;
+      if (status !== EMBED_STATUS.connecting || previous === status) return;
+      if (LATE_HELLO_FROM.has(previous) || documentSignal.current) return;
+      forgetFailure();
+    },
+    [forgetFailure],
+  );
 
   return { getToken, getTokens, mintFailure, onStatusChange };
 }

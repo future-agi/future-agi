@@ -12,6 +12,7 @@ vi.mock("../../useTopicsRefetchInterval", () => ({
   useTopicsRefetchInterval: () => false,
 }));
 
+import { REFRESH_POLL_MS } from "../refreshing";
 import { topicsKeys } from "../topicsKeys";
 import {
   DETAIL_SORTING_POLL_MS,
@@ -211,6 +212,35 @@ describe("detailPoll", () => {
     const [query] = client.getQueryCache().getAll();
     expect(query.options.refetchInterval(query)).toBe(DETAIL_SORTING_POLL_MS);
   });
+
+  // After a new batch the page is answered with its last build: its strip
+  // read an older count than the live rows below it until a reload.
+  it("reads again while a newer page is built, then goes back to the auto refresh", () => {
+    const behind = { ...DETAIL, refreshing: true };
+    expect(detailPoll({ data: behind, dataUpdateCount: 1 }, 60000)).toBe(
+      REFRESH_POLL_MS,
+    );
+    expect(detailPoll({ data: DETAIL, dataUpdateCount: 2 }, 60000)).toBe(60000);
+    expect(detailPoll({ data: behind, dataUpdateCount: 24 }, false)).toBe(
+      false,
+    );
+  });
+
+  it("keeps the page on the screen when asking for the newer one fails", async () => {
+    http.get
+      .mockResolvedValueOnce({
+        data: { result: { ...DETAIL, refreshing: true } },
+      })
+      .mockRejectedValue({ response: { status: 502 } });
+    const { result } = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.data?.refreshing).toBe(true));
+    await result.current.refetch();
+    await waitFor(() => expect(result.current.data.refreshing).toBe(false));
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data.topic).toEqual(DETAIL.topic);
+  });
 });
 
 describe("E10b · one card", () => {
@@ -356,6 +386,11 @@ describe("E10u · the topic's units", () => {
     expect(
       http.get.mock.calls.map(([, config]) => config.params.part).sort(),
     ).toEqual(["head", undefined]);
+    expect(
+      http.get.mock.calls.every(
+        ([, config]) => config.upgradeRefusalHandled === true,
+      ),
+    ).toBe(true);
   });
 
   it("shows a topic the early read found missing without asking again", async () => {

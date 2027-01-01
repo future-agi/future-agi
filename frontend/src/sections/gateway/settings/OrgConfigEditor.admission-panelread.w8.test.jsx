@@ -5,8 +5,9 @@ import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import OrgConfigEditor from "./OrgConfigEditor";
 import {
   ACTIVE_URL,
-  CREATE_URL,
+  UPDATE_URL,
   createFakeBackend,
+  isCapSave,
 } from "../budgets/admission/testing/serverFake";
 
 // The page's cached Org Config read (useOrgConfig, 60 s
@@ -49,7 +50,9 @@ vi.mock("../hooks/useGatewayAdmin", () => ({
 vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw-1" }),
 }));
-vi.mock("../providers/hooks/useGatewayConfig", () => ({
+vi.mock("../providers/hooks/useGatewayConfig", async () => ({
+  // Its real query key: a save reads the config under it again.
+  ...(await vi.importActual("../providers/hooks/gatewayConfigCache")),
   useGatewayConfig: () => ({
     data: { org_sections_enforced: ["budgets", "routing", "cost_tracking"] },
   }),
@@ -70,7 +73,6 @@ vi.mock("./AlertingConfigTab", stub);
 vi.mock("./ModelDatabaseConfigTab", stub);
 vi.mock("./ModelMapConfigTab", stub);
 
-const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 // Active spellings in the panel's read: canonical, else the alias.
 const ACTIVE = [
   ["canonical", { admission_caps_enabled: true, policy_revision: 4 }],
@@ -151,7 +153,7 @@ function openOnPageRead(server, { hold = false } = {}) {
       : backend.get(url, options),
   );
   post.mockImplementation((url, body, options) =>
-    url === UPDATE_URL ? synced() : backend.post(url, body, options),
+    !isCapSave(url, body) ? synced() : backend.post(url, body, options),
   );
   const onClose = vi.fn();
   const ui = (initialConfig) => (
@@ -193,7 +195,7 @@ function expectOnlyTheOtherEditSaved() {
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith(
     UPDATE_URL,
-    { cost_tracking: { enabled: true } },
+    { cost_tracking: { enabled: true }, expected_version: 4 },
     expect.anything(),
   );
 }
@@ -317,7 +319,7 @@ describe("the newest read decides", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       UPDATE_URL,
-      { budgets: { enabled: false } },
+      { budgets: { enabled: false }, expected_version: 4 },
       expect.anything(),
     );
   });
@@ -333,10 +335,9 @@ describe("the newest read decides", () => {
     await screen.findByText(PANEL_INACTIVE);
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
-      CREATE_URL,
+      UPDATE_URL,
       expect.objectContaining({
         budgets: expect.objectContaining({
-          enabled: true,
           admission_caps_enabled: false,
           policy_revision: 4,
         }),
@@ -349,7 +350,7 @@ describe("the newest read decides", () => {
     expect(post).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenLastCalledWith(
       UPDATE_URL,
-      { budgets: { enabled: false } },
+      { budgets: { enabled: false }, expected_version: 6 },
       expect.anything(),
     );
   });
@@ -368,7 +369,7 @@ describe("the newest read decides", () => {
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 4 },
         expect.anything(),
       );
     },

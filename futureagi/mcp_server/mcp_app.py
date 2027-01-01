@@ -277,6 +277,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         decrypt_oauth_token,
         is_canonical_oauth_token,
         session_hash_matches,
+        widen_pre_split_scopes,
     )
     from mcp_server.refresh_tokens import refresh_family_revocation_reason
 
@@ -381,12 +382,15 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
+    oauth_scopes = _parse_oauth_scopes(payload.get("scope"))
+    if payload.get("scope_version") is None:
+        oauth_scopes = frozenset(widen_pre_split_scopes(oauth_scopes))
     return _bind_context(
         MCPRequestContext(
             user=user,
             organization=organization,
             workspace=workspace,
-            oauth_scopes=_parse_oauth_scopes(payload.get("scope")),
+            oauth_scopes=oauth_scopes,
         )
     )
 

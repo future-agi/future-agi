@@ -498,7 +498,12 @@ CARRIED_RUN_CONFIG_KEYS: tuple[str, ...] = (
     "knowledge_base_id",
     "knowledge_bases",
     "summary",
+    "model_params",
+    "reasoning_effort",
 )
+# Carried keys where an explicit None in run_config is meaningful (e.g.
+# reasoning_effort: None selects Auto and clears a template-level effort).
+CARRIED_NULLABLE_RUN_CONFIG_KEYS: frozenset[str] = frozenset({"reasoning_effort"})
 REFUSED_DIFF_RUN_CONFIG_CODES: Mapping[str, str] = {
     "output_type": "eval_setting_output_type_unsupported",
     "choices": "eval_setting_choices_unsupported",
@@ -575,6 +580,8 @@ AGENT_SETTING_PLACEMENTS: Mapping[str, tuple[str, str]] = {
     "knowledge_base_id": ("carried", "Passed in run_config to match the run."),
     "knowledge_bases": ("carried", "Passed in run_config to match the run."),
     "summary": ("carried", "Passed in run_config to match the run."),
+    "model_params": ("carried", "Passed in run_config to match the run."),
+    "reasoning_effort": ("carried", "Passed in run_config to match the run."),
     "output_type": (
         "refused_when_different",
         "Ask answers use the template's labels and scores.",
@@ -785,7 +792,8 @@ def _extract_eval_config_settings(
     carried_run_config = {
         key: copy.deepcopy(raw_run_config[key])
         for key in CARRIED_RUN_CONFIG_KEYS
-        if key in raw_run_config and raw_run_config[key] is not None
+        if key in raw_run_config
+        and (raw_run_config[key] is not None or key in CARRIED_NULLABLE_RUN_CONFIG_KEYS)
     }
     runtime_config: dict[str, Any] = {}
     if "model" in raw_config and raw_config["model"] is not None:
@@ -2240,7 +2248,7 @@ def _notify_ask_status(ask_id, status_value: str) -> None:
     if row is None:
         return
     selection = row["selection"] if isinstance(row["selection"], dict) else {}
-    run_ids = selection.get("run_ids") or []
+    run_ids = (selection.get("description") or {}).get("run_ids") or []
     from simulate.utils.websocket_notifications import (
         EnvironmentUpdateResource,
         schedule_environment_update,

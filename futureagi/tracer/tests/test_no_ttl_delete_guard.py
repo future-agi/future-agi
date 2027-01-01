@@ -187,11 +187,6 @@ MUTATION_ALLOWLIST = {
         "organization_id (reviewed in #12384); per-file removal now uses "
         "soft_delete_file_chunks",
     ),
-    "futureagi/tfc/temporal/backfill/minimal_backfill.py": (
-        {_DROP_TABLE: 1},
-        "Vapi recording backfill drops its own per-run scratch mapping table "
-        "(vapi-drop-observability-mapping) after the run; no customer table",
-    ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
     "futureagi/accounts/services/envelope_store.py": (
         {_DELETE_FROM: 1},
@@ -201,6 +196,12 @@ MUTATION_ALLOWLIST = {
     "futureagi/tracer/services/instant_eval_answers.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
+    ),
+    "scripts/omega-hub/dev-down.sh": (
+        {_DROP_TABLE: 1},
+        "PostgreSQL local dev only: drops the disposable local Hub dev "
+        "database via psycopg on localhost:${PG_PORT:-15432}; never touches "
+        "ClickHouse or production",
     ),
     "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
         {_DELETE_FROM: 1},

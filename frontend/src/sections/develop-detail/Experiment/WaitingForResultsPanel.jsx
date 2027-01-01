@@ -1,9 +1,11 @@
 import {
+  SDK_CREDENTIALS_LINE,
   YOUR_CODE_DOCS_TEXT,
   YOUR_CODE_DOCS_URL,
   sdkInstallInfo,
+  sdkShortInstall,
 } from "./sdkRunner";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -39,7 +41,31 @@ import {
   waitingOf,
   waitTitleOf,
 } from "./waitingModel";
-import ScriptBlock from "src/sections/common/RunSources/ScriptBlock";
+import ScriptBlock, {
+  downloadText,
+} from "src/sections/common/RunSources/ScriptBlock";
+import {
+  CodeLine,
+  Hint,
+  ShortRunDownloads,
+  StandaloneDisclosure,
+} from "src/sections/common/RunSources/CliSdkPanel";
+import { fileFor } from "src/sections/common/RunSources/snippets";
+import { RUNNER_FILES } from "src/sections/common/RunSources/snippets/lines";
+import {
+  HARNESS_FILE,
+  steps as harnessSteps,
+} from "src/sections/common/RunSources/snippets/prototypeHarness";
+import {
+  CLI_INSTALL,
+  CLI_NEEDS,
+  CLI_RESULTS_LINE,
+  CLI_TARGET_LINE,
+  PY_SDK_INSTALL,
+  cliCommands,
+  cliSignIn,
+  shortScript,
+} from "src/sections/common/RunSources/snippets/sdkShort";
 
 /**
  * L2 G3 (L4): a CI run's `How to run` is the workflow's own setup (the
@@ -96,6 +122,142 @@ const CiHowToRun = ({ yaml }) => {
 CiHowToRun.propTypes = { yaml: PropTypes.string };
 
 /**
+ * What the workflow needs besides itself: the files it runs (to commit) and
+ * the `gh` lines that set its secrets and this run's id.
+ */
+const CiSetup = ({ commit, setup }) => (
+  <Stack spacing={0.75} data-testid="ci-setup">
+    <Hint>Commit these files with the workflow; the job runs them:</Hint>
+    <Stack direction="row" gap={0.75} flexWrap="wrap">
+      {commit.map((f) => (
+        <Button
+          key={f.fileName}
+          size="small"
+          variant="outlined"
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
+          onClick={() => downloadText(f.fileName, f.text)}
+          data-testid="ci-setup-download"
+          sx={{ typography: "s2" }}
+        >
+          {`Download ${f.fileName}`}
+        </Button>
+      ))}
+    </Stack>
+    <Hint>
+      Set the repository secrets and this run&apos;s id, so the job fills this
+      run:
+    </Hint>
+    <CodeLine text={setup} testId="ci-setup-commands" copy="Copy gh commands" />
+  </Stack>
+);
+CiSetup.propTypes = {
+  commit: PropTypes.arrayOf(PropTypes.object).isRequired,
+  setup: PropTypes.string.isRequired,
+};
+
+/**
+ * The commands are held: keep the run command slot and point to Your code's
+ * runner, with no line to copy.
+ */
+const CommandUnavailable = ({ text }) => (
+  <Stack
+    direction="row"
+    alignItems="center"
+    flexWrap="wrap"
+    gap={1}
+    data-testid="run-command-unavailable"
+  >
+    <Typography typography="s2" fontWeight="fontWeightMedium">
+      Run command
+    </Typography>
+    <Typography typography="s2" color="text.secondary" data-not-in-release="">
+      {text}
+    </Typography>
+    <Link
+      href={YOUR_CODE_DOCS_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      typography="s2"
+      data-testid="run-command-docs-link"
+    >
+      {YOUR_CODE_DOCS_TEXT}
+    </Link>
+  </Stack>
+);
+CommandUnavailable.propTypes = { text: PropTypes.string.isRequired };
+
+/** Fill the run with a results file: the line, its install and its format. */
+const UploadResults = ({ ids }) => (
+  <Stack spacing={0.75}>
+    <CodeLine
+      text={cliCommands(ids).upload}
+      testId="run-upload-command"
+      copy="Copy upload command"
+    />
+    <Hint>{CLI_RESULTS_LINE}</Hint>
+    <CodeLine
+      text={CLI_INSTALL}
+      testId="run-upload-install"
+      copy="Copy install command"
+    />
+    <Hint>
+      {`Sign in with ${cliSignIn()}, or set FI_API_KEY and FI_SECRET_KEY in that shell. ${CLI_NEEDS}`}
+    </Hint>
+  </Stack>
+);
+UploadResults.propTypes = { ids: PropTypes.object.isRequired };
+
+/**
+ * A harness run on the user's machine: its runner (the ids are inside), the
+ * command that starts this run, and the upload of results made another way.
+ */
+const HarnessRun = ({ entry, ids, recipe, command }) => {
+  const steps = useMemo(
+    () => harnessSteps({ entry, ids: { ...ids, recipe } }),
+    [entry, ids, recipe],
+  );
+  const codeOf = (id) => steps.find((s) => s.id === id)?.code ?? "";
+  return (
+    <Stack spacing={0.75}>
+      <CodeLine text={command} testId="run-command-line" copy="Copy command" />
+      <Hint testId="run-command-about">
+        {`Download ${HARNESS_FILE}, then run this command in its folder. It runs ${entry.name} on every row and fills this run; the run's id is already in the file.`}
+      </Hint>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => downloadText(HARNESS_FILE, codeOf("file"))}
+        startIcon={
+          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+        }
+        data-testid="run-harness-download"
+        sx={{ typography: "s2", alignSelf: "flex-start" }}
+      >
+        {`Download ${HARNESS_FILE}`}
+      </Button>
+      <CodeLine
+        text={codeOf("install")}
+        testId="run-install-line"
+        copy="Copy install commands"
+      />
+      <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
+      <Typography typography="s2" fontWeight="fontWeightMedium">
+        Already have the results?
+      </Typography>
+      <UploadResults ids={ids} />
+    </Stack>
+  );
+};
+HarnessRun.propTypes = {
+  entry: PropTypes.object.isRequired,
+  ids: PropTypes.object.isRequired,
+  recipe: PropTypes.object,
+  command: PropTypes.string.isRequired,
+};
+
+/**
  * R4 (lane Ra): a Trace + upload run created from Level 3 keeps the same
  * two path tabs and the same complete script (the ids were reserved, so
  * nothing changed), with the checklist waiting for its uploads.
@@ -109,7 +271,7 @@ const R4RunWaiting = ({
   onOpen,
 }) => {
   const entry = catalogEntry(r4.entryId);
-  const [form, setForm] = useState(r4.form ?? "upload");
+  const form = r4.form ?? "upload";
   const [view, setView] = useState(r4.view ?? "cli");
   const [lang, setLang] = useState(r4.lang ?? entry?.languages?.[0]);
   // IT-R1 G1 P5: the draft's checklist carries over (a passed T1 stays
@@ -161,7 +323,12 @@ const R4RunWaiting = ({
     columns: rowColumnsOf(launched.sample?.columns),
   };
   // How this run waits, by its mode (local / ci / sandbox; S2 stand-ins).
-  const wait = waitingOf(run, r4, { datasetName: launched.datasetName });
+  const wait = waitingOf(run, r4, {
+    datasetId,
+    datasetName: launched.datasetName,
+    experimentId,
+    inputColumn: launched.inputColumn,
+  });
   const runCfg = r4.config ?? run.config ?? {};
   // L5 (I6): the run's own flags (tries, at a time, cap, time limit,
   // changed params, picked rows) ride on every command this panel prints.
@@ -169,7 +336,7 @@ const R4RunWaiting = ({
   ids.run = args.flags;
   ids.tries = args.tries;
   const sandbox = wait?.mode === "sandbox";
-  const ci = wait?.mode === "ci";
+  const ciOpen = wait?.mode === "ci" && !arrival?.finished;
   // The same line the experiment banner, the tray and Review print.
   const command = wait?.mode === "local" ? wait.command : null;
   const rowNoun = datasetKind === "task_suite" ? "task" : "row";
@@ -190,7 +357,10 @@ const R4RunWaiting = ({
           </Typography>
         ) : null}
       </Box>
-      {wait?.mode === "ci" && !arrival?.finished ? (
+      {ciOpen && wait.unavailable ? (
+        <CommandUnavailable text={wait.unavailable} />
+      ) : null}
+      {ciOpen && wait.command ? (
         <ScriptBlock
           text={wait.command}
           language="yaml"
@@ -230,7 +400,12 @@ const R4RunWaiting = ({
         runId={run.run_id}
         noun={rowNoun}
       />
-      {ci && !arrival?.finished ? <CiHowToRun yaml={wait.command} /> : null}
+      {ciOpen && wait.command ? (
+        <>
+          <CiSetup commit={wait.commit} setup={wait.setup} />
+          <CiHowToRun yaml={wait.command} />
+        </>
+      ) : null}
       {entry && command && !arrival?.finished ? (
         <Stack
           direction="row"
@@ -278,7 +453,6 @@ const R4RunWaiting = ({
             rowNoun={rowNoun}
             entry={entry}
             form={form}
-            onForm={setForm}
             view={view}
             onView={setView}
             lang={lang}
@@ -300,17 +474,83 @@ R4RunWaiting.propTypes = {
   onOpen: PropTypes.func,
 };
 
-// Local framework runs read their persisted header/items directly. Do not mount
+/** The full script for this run: its file, install line, start and retry. */
+const StandaloneRun = ({ entry, ids, lang, commands }) => {
+  const ts = lang === "typescript";
+  const file = useMemo(
+    () => fileFor({ entryId: entry?.id, lang, ids }),
+    [entry?.id, lang, ids],
+  );
+  const fileName = ts ? RUNNER_FILES.typescript : RUNNER_FILES.python;
+  return (
+    <>
+      <Hint testId="run-standalone-about">
+        {`${fileName} calls the API itself, without the Future AGI SDK client or fagi. It can also retry only the failed rows. Replace the file:export target with your own runnable.`}
+      </Hint>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => downloadText(fileName, file)}
+        startIcon={
+          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+        }
+        data-testid="run-standalone-download"
+        sx={{ typography: "s2", alignSelf: "flex-start" }}
+      >
+        {`Download ${fileName}`}
+      </Button>
+      <CodeLine
+        text={ts ? `npm i ${npmPackages(entry)}` : sdkInstallInfo().install}
+        testId="run-standalone-install"
+        copy="Copy install command"
+      />
+      <CodeLine
+        text={commands.command}
+        testId="run-standalone-command"
+        copy="Copy command"
+      />
+      <Hint>Retry only the failed rows:</Hint>
+      <CodeLine
+        text={commands.resumeCommand}
+        testId="resume-command-line"
+        copy="Copy retry command"
+      />
+    </>
+  );
+};
+StandaloneRun.propTypes = {
+  entry: PropTypes.object,
+  ids: PropTypes.object.isRequired,
+  lang: PropTypes.string.isRequired,
+  commands: PropTypes.object.isRequired,
+};
+
+// Local framework and harness runs read their persisted header/items directly. Do not mount
 // the prototype activity/ledger or invalidate the launch-held run catalogue.
-const LocalRunWaiting = ({ run, r4 }) => {
+const LocalRunWaiting = ({ run, r4, launched, datasetId }) => {
   const entry = catalogEntry(r4.entryId);
-  const wait = waitingOf(run, r4);
-  const scriptLang =
-    wait?.scriptLang ?? r4.lang ?? entry?.languages?.[0] ?? "python";
+  const wait = waitingOf(run, r4, {
+    datasetId,
+    experimentId: launched.experimentId,
+  });
+  const lang = wait?.scriptLang ?? r4.lang ?? entry?.languages?.[0] ?? "python";
+  // The short script is Python's own SDK install (or a staging build's pinned
+  // wheel); the CLI and TypeScript carry their install line themselves.
   const install =
-    scriptLang === "typescript"
-      ? { install: `npm i ${npmPackages(entry)}` }
-      : sdkInstallInfo();
+    wait?.way === "script" && lang !== "typescript"
+      ? sdkShortInstall(sdkInstallInfo())
+      : { install: wait?.install };
+  const key = JSON.stringify({
+    datasetId,
+    datasetName: launched.datasetName,
+    experimentId: launched.experimentId,
+    runId: run.run_id,
+    runLabel: run.label,
+    inputColumn: launched.inputColumn,
+    tries: (r4.config ?? run.config)?.limits?.tries ?? run.trials,
+    rowIds: run.row_ids,
+  });
+  const ids = useMemo(() => JSON.parse(key), [key]);
   const markIn = useCallback(
     (arrival) => {
       const st = useRunExperimentStore.getState();
@@ -350,61 +590,37 @@ const LocalRunWaiting = ({ run, r4 }) => {
         runId={run.run_id}
         onArrival={markIn}
       />
-      {wait?.command ? (
-        <Stack spacing={0.5}>
-          <Stack
-            direction="row"
-            alignItems="center"
-            gap={1}
-            data-testid="run-command-line"
-          >
-            <Box
-              component="code"
-              sx={{ minWidth: 0, overflowWrap: "anywhere" }}
-            >
-              {wait.command}
-            </Box>
-            <CopyButton value={wait.command} tooltip="Copy command" />
-          </Stack>
-          {wait.resumeCommand ? (
-            <Stack
-              direction="row"
-              alignItems="center"
-              gap={1}
-              data-testid="resume-command-line"
-            >
-              <Typography typography="s2" color="text.secondary">
-                Resume
-              </Typography>
-              <Box
-                component="code"
-                sx={{ minWidth: 0, overflowWrap: "anywhere" }}
-              >
-                {wait.resumeCommand}
-              </Box>
-              <CopyButton
-                value={wait.resumeCommand}
-                tooltip="Copy resume command"
-              />
-            </Stack>
-          ) : null}
-          <Stack
-            direction="row"
-            alignItems="center"
-            gap={1}
-            data-testid="run-install-line"
-          >
-            <Box
-              component="code"
-              sx={{ minWidth: 0, overflowWrap: "anywhere" }}
-            >
-              {install.install}
-            </Box>
-            <CopyButton
-              value={install.install}
-              tooltip="Copy install command"
+      {wait?.command && wait.way === "harness" ? (
+        <HarnessRun
+          entry={entry}
+          ids={ids}
+          recipe={r4.slot?.harness ?? (r4.config ?? run.config)?.harness}
+          command={wait.command}
+        />
+      ) : wait?.command ? (
+        <Stack spacing={0.75}>
+          <CodeLine
+            text={wait.command}
+            testId="run-command-line"
+            copy="Copy command"
+          />
+          <Hint testId="run-command-about">
+            {wait.way === "cli"
+              ? `${CLI_TARGET_LINE} The results fill this run.`
+              : `Download ${wait.fileName} below, put the call to your agent in it, then run this command. The run's id is already in the file.`}
+          </Hint>
+          <CodeLine
+            text={install.install}
+            testId="run-install-line"
+            copy="Copy install command"
+          />
+          {wait.way === "cli" ? (
+            <CodeLine
+              text={PY_SDK_INSTALL}
+              testId="run-python-install-line"
+              copy="Copy Python SDK install command"
             />
-          </Stack>
+          ) : null}
           {install.label ? (
             <Typography
               typography="s2"
@@ -425,52 +641,28 @@ const LocalRunWaiting = ({ run, r4 }) => {
             </Typography>
           ) : null}
           {install.httpsLine ? (
-            <Typography
-              typography="s2"
-              color="text.secondary"
-              data-testid="run-install-https"
-            >
-              {install.httpsLine}
-            </Typography>
+            <Hint testId="run-install-https">{install.httpsLine}</Hint>
           ) : null}
-          <Typography typography="s2" color="text.secondary">
-            Run the script from your project with the packages in the install
-            line and your API keys set in that shell. Replace the file:export
-            target with your own runnable. Keep this run ID to send results
-            here. This page only reads results; Retry does not execute your
-            code.
-          </Typography>
+          <Hint testId="run-credentials">
+            {wait.way === "cli"
+              ? `Sign in with ${cliSignIn()}, or set FI_API_KEY and FI_SECRET_KEY in that shell. ${CLI_NEEDS} On an older release, use the standalone script below.`
+              : `${SDK_CREDENTIALS_LINE}${install.label ? "" : ` ${shortScript({ lang }).needs} On an older release, use the standalone script below.`}`}
+          </Hint>
+          <ShortRunDownloads ids={ids} lang={lang} testId="run" />
+          <Hint>
+            This page only reads results; Retry does not execute your code.
+          </Hint>
+          <StandaloneDisclosure testId="run">
+            <StandaloneRun
+              entry={entry}
+              ids={ids}
+              lang={lang}
+              commands={wait.standalone}
+            />
+          </StandaloneDisclosure>
         </Stack>
       ) : wait?.unavailable ? (
-        // The futureagi-py command is not yet available: keep the run command
-        // slot and point to Your code's runner, with no line to copy.
-        <Stack
-          direction="row"
-          alignItems="center"
-          flexWrap="wrap"
-          gap={1}
-          data-testid="run-command-unavailable"
-        >
-          <Typography typography="s2" fontWeight="fontWeightMedium">
-            Run command
-          </Typography>
-          <Typography
-            typography="s2"
-            color="text.secondary"
-            data-not-in-release=""
-          >
-            {wait.unavailable}
-          </Typography>
-          <Link
-            href={YOUR_CODE_DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            typography="s2"
-            data-testid="run-command-docs-link"
-          >
-            {YOUR_CODE_DOCS_TEXT}
-          </Link>
-        </Stack>
+        <CommandUnavailable text={wait.unavailable} />
       ) : null}
     </Stack>
   );
@@ -478,21 +670,34 @@ const LocalRunWaiting = ({ run, r4 }) => {
 LocalRunWaiting.propTypes = {
   run: PropTypes.object.isRequired,
   r4: PropTypes.object.isRequired,
+  launched: PropTypes.object.isRequired,
+  datasetId: PropTypes.string,
 };
 
-const RunUpload = ({ run }) => (
-  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-    <RunLetterBadge letter={run.label.replace(/^#\d+/, "")} />
-    <Typography typography="s1" fontWeight="fontWeightMedium">
-      {run.label} · {run.name}
-    </Typography>
-    <Typography typography="s2" color="text.secondary">
-      {`${run.label} waits for ${waitNounOf({ target_type: "external", ...run })}`}
-    </Typography>
-  </Box>
-);
+const RunUpload = ({ run, datasetId }) => {
+  const wait = waitingOf({ target_type: "external", ...run }, null, {
+    datasetId,
+  });
+  return (
+    <Stack spacing={1}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <RunLetterBadge letter={run.label.replace(/^#\d+/, "")} />
+        <Typography typography="s1" fontWeight="fontWeightMedium">
+          {run.label} · {run.name}
+        </Typography>
+        <Typography typography="s2" color="text.secondary">
+          {`${run.label} waits for ${waitNounOf({ target_type: "external", ...run })}`}
+        </Typography>
+      </Box>
+      {wait?.mode === "upload" && wait.command ? (
+        <UploadResults ids={{ datasetId, runId: run.run_id }} />
+      ) : null}
+    </Stack>
+  );
+};
 RunUpload.propTypes = {
   run: PropTypes.object.isRequired,
+  datasetId: PropTypes.string,
 };
 
 /**
@@ -512,13 +717,14 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
   };
   // R4 (lane Ra): runs added from Level 3 keep their path tabs.
   const r4 = launched.r4 ?? [];
+  const kindOf = (i) => catalogEntry(r4[i]?.entryId)?.kind;
   const localRuns = runs.map(
     (run, i) =>
-      r4[i] &&
-      catalogEntry(r4[i].entryId)?.kind === "code" &&
+      ["code", "harness"].includes(kindOf(i)) &&
       waitingOf(run, r4[i])?.mode === "local",
   );
-  const onlyLocal = runs.length > 0 && localRuns.every(Boolean);
+  const onlyLocal =
+    runs.length > 0 && localRuns.every((on, i) => on && kindOf(i) === "code");
   if (r4.some(Boolean))
     return (
       <Stack spacing={2} sx={{ flex: 1, overflowY: "auto", pb: 2, pr: 1 }}>
@@ -526,7 +732,12 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
           <React.Fragment key={run.run_id}>
             {i > 0 ? <Divider /> : null}
             {localRuns[i] ? (
-              <LocalRunWaiting run={run} r4={r4[i]} />
+              <LocalRunWaiting
+                run={run}
+                r4={r4[i]}
+                launched={launched}
+                datasetId={datasetId}
+              />
             ) : r4[i] ? (
               <R4RunWaiting
                 run={run}
@@ -537,7 +748,7 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
                 onOpen={openExperiment}
               />
             ) : (
-              <RunUpload run={run} />
+              <RunUpload run={run} datasetId={datasetId} />
             )}
           </React.Fragment>
         ))}
@@ -597,7 +808,7 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
       {runs.map((run, i) => (
         <React.Fragment key={run.run_id}>
           {i > 0 ? <Divider /> : null}
-          <RunUpload run={run} />
+          <RunUpload run={run} datasetId={datasetId} />
         </React.Fragment>
       ))}
       <Box

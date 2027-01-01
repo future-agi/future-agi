@@ -1,6 +1,8 @@
 import PropTypes from "prop-types";
-import { Box, Skeleton, Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { ROW_HEIGHT } from "src/theme/sizes";
+
+export { default as LineSkeleton } from "src/sections/common/agents/LineSkeleton";
 
 // Small pieces shared by the agent detail tabs, from the designer prototype.
 
@@ -181,15 +183,6 @@ export function QuietTag({ children }) {
   );
 }
 QuietTag.propTypes = { children: PropTypes.node };
-
-// A text skeleton as tall as the line of text it stands in for. MUI's text
-// Skeleton is 1.2em, which is shorter than our line heights, so a loading
-// row would be shorter than the row that replaces it.
-/** @param {{ sx?: object, [key: string]: any }} props */
-export function LineSkeleton({ sx, ...rest }) {
-  return <Skeleton sx={{ height: "1lh", ...sx }} {...rest} />;
-}
-LineSkeleton.propTypes = { sx: PropTypes.object };
 
 export function LabeledField({
   id,

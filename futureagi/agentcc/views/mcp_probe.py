@@ -19,7 +19,7 @@ from rest_framework.status import HTTP_404_NOT_FOUND, HTTP_502_BAD_GATEWAY
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import IsOrgGatewayAdmin, RefusesSupportWritesMixin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.mcp_credentials import (
     MCPProbeRequestSerializer,
@@ -49,7 +49,7 @@ class MCPProbeOrgThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": org.pk}
 
 
-class MCPProbeView(APIView):
+class MCPProbeView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
     throttle_classes = [MCPProbeOrgThrottle]
     _gm = GeneralMethods()

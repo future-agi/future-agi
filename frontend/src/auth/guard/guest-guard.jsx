@@ -15,9 +15,13 @@ import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 // ----------------------------------------------------------------------
 
 export default function GuestGuard({ children }) {
-  const { loading } = useAuthContext();
+  const { loading, startupWait, startupUnavailable } = useAuthContext();
 
-  return <>{loading ? <SplashScreen /> : <Container> {children}</Container>}</>;
+  // A sign-in page stays usable while the start-up read waits after a 429 or
+  // transient server outage.
+  const hold = loading && !startupWait && !startupUnavailable;
+
+  return <>{hold ? <SplashScreen /> : <Container> {children}</Container>}</>;
 }
 
 GuestGuard.propTypes = {
@@ -44,6 +48,7 @@ function Container({ children }) {
       const isExemptPath =
         pathname.startsWith("/auth/jwt/invitation/") ||
         pathname.startsWith("/auth/jwt/verify/") ||
+        pathname.replace(/\/+$/, "") === "/auth/jwt/unlock-account" ||
         pathname === "/auth/jwt/setup-org" ||
         pathname === "/auth/jwt/waitlist" ||
         pathname === "/auth/jwt/org-removed";

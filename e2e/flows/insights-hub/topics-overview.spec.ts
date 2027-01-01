@@ -39,7 +39,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       'Sign in, open Insights in the sidebar and select the project, which opens on its report\'s topics, or on Topics setup where live Topics is on.',
       'Open the report grouping\'s link to its failures overview.',
       'Inspect Map, switch back to Outcome bars and open Order lookups stall.',
-      'Follow the sample link to Reports, switch to Ask, then return to Topics and open the original project Insights link.',
+      'Follow the sample link to the Insights tab, switch to Ask, then return to Topics and open the original project Insights link.',
     ],
     backendChecks: [
       'Postgres holds the completed run for this organization and project with five analyzed sessions.',
@@ -48,7 +48,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     browserChecks: [
       'With live Topics off on the server, the project opens on its report\'s topics and offers no setup; with it on, a project not set up opens on the setup page. The failures overview lists two topics. Map reports that no sessions are available.',
       'The detail page opens the right project, lens and topic.',
-      'The sample link opens its exact report and run. All three tabs retain the project, and the original Observe Insights link opens the same report and run in the hub\'s Reports.',
+      'The sample link opens its exact report and run. All three tabs retain the project, and the original Observe Insights link opens the same report and run in the hub\'s Insights tab.',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -79,8 +79,8 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
   }, { timeout: 2 * UI_READY });
 
   await test.step('Open the failures overview and check the source run', async () => {
-    // LiveBoundary.jsx: with live Topics off on the server, as in the ordinary
-    // E2E jobs, a project opens on its report's topics and nothing offers a
+    // LiveBoundary.jsx: with live Topics off on the server, as in the Standalone
+    // stack, a project opens on its report's topics and nothing offers a
     // setup. With it on, a project not set up opens on the setup page, report
     // or not, and only a link naming the report's grouping opens its topics.
     await openLicensedTopics(page, seed.projectId, seed.projectName);
@@ -138,20 +138,20 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await ui(page.getByRole('heading', { name: ORDER_TOPIC, level: 2, exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
-  await test.step('Open the exact report in the Reports tab', async () => {
+  await test.step('Open the exact report in the Insights tab', async () => {
     await page.getByRole('link', { name: /^From report · sample of 5 ·/ }).click();
     await ui(page).toHaveURL(url => url.pathname === `${HUB}/${seed.projectId}/reports`
       && url.searchParams.get('report') === seed.configId && url.searchParams.get('run') === seed.runId);
     await ui(page.getByRole('link', { name: `Open report ${REPORT}`, exact: true }))
       .toHaveAttribute('aria-current', 'page');
-    await ui(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'true');
+    await ui(hubTab(page, 'Insights')).toHaveAttribute('aria-pressed', 'true');
   }, { timeout: UI_READY });
 
   await test.step('Move between all three tabs within this project', async () => {
     const picker = page.getByRole('combobox', { name: 'Project', exact: true });
-    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Reports)$/ });
+    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Insights)$/ });
     await ui(buttons).toHaveCount(3);
-    for (const [index, label] of ['Topics', 'Ask', 'Reports'].entries()) {
+    for (const [index, label] of ['Topics', 'Ask', 'Insights'].entries()) {
       await ui(buttons.nth(index)).toHaveAccessibleName(label);
     }
     await hubTab(page, 'Ask').click();
@@ -165,9 +165,9 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await ui(page.getByRole('heading', { name: REPORT_TOPICS, exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
-  await test.step('The original project Insights URL opens the same run in the hub\'s Reports', async () => {
+  await test.step('The original project Insights URL opens the same run in the hub\'s Insights tab', async () => {
     // A bookmark from before the hub: the hub is now Insights' only home
-    // (ObserveToHub.jsx), so it opens Reports with the report and run it named.
+    // (ObserveToHub.jsx), so it opens that tab with the report and run it named.
     const query = new URLSearchParams({ tab: 'insights', report: seed.configId, run: seed.runId });
     // journey: a bookmark from before the hub is opened as the user would paste it
     await page.goto(`/dashboard/observe/${seed.projectId}/insights?${query}`, { waitUntil: 'domcontentloaded' });
@@ -175,7 +175,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       && url.searchParams.get('report') === seed.configId && url.searchParams.get('run') === seed.runId
       && !url.searchParams.has('tab'));
     await ui(page.getByRole('link', { name: `Open report ${REPORT}`, exact: true })).toHaveAttribute('aria-current', 'page');
-    await ui(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'true');
+    await ui(hubTab(page, 'Insights')).toHaveAttribute('aria-pressed', 'true');
     await ui(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(seed.projectName);
   }, { timeout: UI_READY });
 });

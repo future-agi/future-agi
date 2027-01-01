@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 export const usePdfPreviewStore = create((set, get) => ({
   openPdfPreviewDrawer: null,
 
-  setOpenPreviewPdfDrawer: ({ url, type, name, isPublic = true }) => {
+  setOpenPreviewPdfDrawer: ({ url, type, name, isPublic = false }) => {
     const prev = get().openPdfPreviewDrawer;
     if (prev?.url?.startsWith("blob:") && prev.url !== url) {
       URL.revokeObjectURL(prev.url);

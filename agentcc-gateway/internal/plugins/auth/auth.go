@@ -61,9 +61,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if apiKey == nil && p.keyStore != nil {
 		if bkID, bkOrg, ok := authpkg.BatchKeyPrincipal(ctx); ok {
 			batchPrincipal = true
-			if k := p.keyStore.Get(bkID); k != nil && k.IsActive() && p.keyStore.Identity(k).OrgID == bkOrg {
-				apiKey = p.keyStore.Snapshot(k)
-			}
+			apiKey = p.keyStore.SnapshotActiveForOrg(bkID, bkOrg)
 		} else if sk := authpkg.ScheduledKey(ctx); sk != nil {
 			scheduledPrincipal = true
 			// The job's secret may be the key's current one or, during a
@@ -150,6 +148,11 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		))
 	}
 
+	// The key has authenticated. Write its identity before its policy
+	// checks below, so a request one of them refuses (a model the key may
+	// not use, say) is still recorded against the key and its org.
+	writeKeyIdentity(rc, apiKey, secretSlot)
+
 	// Check model access: the model named and, when a routing override sent
 	// the request to another model, that model too (OME-1005), so an alias
 	// never widens the key's allowed_models.
@@ -206,28 +209,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		rc.Metadata["auth_denied_tools"] = strings.Join(apiKey.DeniedTools, ",")
 	}
 
-	// Copy the key's metadata labels to the request context, then write the
-	// key's identity and authority after them.
-	slog.Debug("auth plugin: key metadata",
-		"key_id", apiKey.ID,
-		"key_name", apiKey.Name,
-		"metadata_len", len(apiKey.Metadata),
-	)
-	// The locked snapshot keeps the labels, authority and ACLs from the
-	// same update; delegated principals are immutable.
 	metadata := apiKey.Metadata
-	for k, v := range metadata {
-		// A reserved name is never a label: "type" would replace key_type, so
-		// "byok" or "internal" would skip a managed key's credit check and
-		// "internal" its request log; id, name and owner would read as the
-		// key's identity. Authority entries are written below.
-		if authpkg.IsReservedMetadataKey(k) {
-			continue
-		}
-		rc.Metadata["key_"+k] = v
-	}
-	writeKeyAuthority(rc, apiKey, metadata)
-	writeSecretSlot(rc, secretSlot)
 
 	// Bind the authenticated principal onto the request's inspection state so
 	// key-scoped guardrail policies see a verified org/key identity rather than
@@ -251,6 +233,34 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// writeKeyIdentity copies an authenticated key's metadata labels to the
+// request context, writes the key's identity and authority after them and
+// the secret slot that authenticated, then marks the request
+// KeyAuthenticated.
+func writeKeyIdentity(rc *models.RequestContext, apiKey *authpkg.APIKey, secretSlot string) {
+	slog.Debug("auth plugin: key metadata",
+		"key_id", apiKey.ID,
+		"key_name", apiKey.Name,
+		"metadata_len", len(apiKey.Metadata),
+	)
+	// The locked snapshot keeps the labels, authority and ACLs from the
+	// same update; delegated principals are immutable.
+	metadata := apiKey.Metadata
+	for k, v := range metadata {
+		// A reserved name is never a label: "type" would replace key_type, so
+		// "byok" or "internal" would skip a managed key's credit check and
+		// "internal" its request log; id, name and owner would read as the
+		// key's identity. Authority entries are written below.
+		if authpkg.IsReservedMetadataKey(k) {
+			continue
+		}
+		rc.Metadata["key_"+k] = v
+	}
+	writeKeyAuthority(rc, apiKey, metadata)
+	writeSecretSlot(rc, secretSlot)
+	rc.Flags.KeyAuthenticated = true
 }
 
 // authorityMetadataKeys are the reserved key metadata entries the gateway

@@ -17,7 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/server"
 )
 
-type triggerWiringControl struct{}
+type triggerWiringControl struct{ server.ConnectorWebhookSetup }
 
 func (*triggerWiringControl) Resolve(context.Context, ct.Scope, string, string, string) (ct.Binding, error) {
 	return ct.Binding{}, errors.New("fixture unavailable")
@@ -27,6 +27,9 @@ func (*triggerWiringControl) ResolveEndpoint(context.Context, string) (ct.Endpoi
 }
 func (*triggerWiringControl) SigningKey(context.Context, ct.Binding) ([]byte, error) {
 	return nil, errors.New("fixture unavailable")
+}
+func (*triggerWiringControl) ConnectedApps(context.Context, *http.Request, string) ([]ct.ConnectedApp, error) {
+	return []ct.ConnectedApp{{ConnectorID: "connection"}}, nil
 }
 func (*triggerWiringControl) Organizations(context.Context) ([]string, error) { return nil, nil }
 func (*triggerWiringControl) AdminScope(context.Context, *http.Request, string, string, string) (ct.Scope, error) {

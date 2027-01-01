@@ -20,6 +20,9 @@ from tracer.utils.vapi_recording import (
     _URL_TYPE_TO_ARTIFACT,
 )
 
+# 1767261600000 ms since epoch.
+_CALL_LOG_ISO = "2026-01-01T10:00:00+00:00"
+
 
 class TestBuildArtifactUrl:
     def test_builds_expected_url(self):
@@ -185,7 +188,7 @@ class TestDownloadArtifactAsync:
     async def test_returns_bytes_on_200(self):
         response = _FakeHttpResponse(200, content=b"mp3-bytes")
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             out = await VapiRecordingService.download_artifact_async(
@@ -198,7 +201,7 @@ class TestDownloadArtifactAsync:
     async def test_raises_auth_error(self, status):
         response = _FakeHttpResponse(status)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(VapiAuthError):
@@ -210,7 +213,7 @@ class TestDownloadArtifactAsync:
     async def test_raises_not_ready_on_404(self):
         response = _FakeHttpResponse(404)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(VapiArtifactNotReadyError):
@@ -222,7 +225,7 @@ class TestDownloadArtifactAsync:
     async def test_raises_rate_limit_on_429(self):
         response = _FakeHttpResponse(429)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(VapiRateLimitError):
@@ -257,7 +260,7 @@ class TestDownloadArtifactAsync:
         response.aiter_bytes = oversized_chunks
         monkeypatch.setattr("tracer.utils.vapi_recording.MAX_AUDIO_FILE_SIZE", 4)
         with patch(
-            "tracer.utils.vapi_recording.httpx.AsyncClient",
+            "tracer.utils.vapi_recording.pinned_async_client",
             return_value=_FakeAsyncClient(response),
         ):
             with pytest.raises(ValueError, match="maximum size"):
@@ -270,7 +273,7 @@ class TestDownloadArtifactSync:
     def test_returns_bytes_on_200(self):
         response = _FakeHttpResponse(200, content=b"mp3-bytes")
         with patch(
-            "tracer.utils.vapi_recording.httpx.Client",
+            "tracer.utils.vapi_recording.pinned_client",
             return_value=_FakeSyncClient(response),
         ):
             out = VapiRecordingService.download_artifact_sync(
@@ -290,7 +293,7 @@ class TestDownloadArtifactSync:
     def test_raises_typed_error(self, status, exc_type):
         response = _FakeHttpResponse(status)
         with patch(
-            "tracer.utils.vapi_recording.httpx.Client",
+            "tracer.utils.vapi_recording.pinned_client",
             return_value=_FakeSyncClient(response),
         ):
             with pytest.raises(exc_type):
@@ -305,7 +308,7 @@ class TestDownloadArtifactSync:
         response.iter_bytes = lambda chunk_size=None: iter([b"1234", b"5"])
         monkeypatch.setattr("tracer.utils.vapi_recording.MAX_AUDIO_FILE_SIZE", 4)
         with patch(
-            "tracer.utils.vapi_recording.httpx.Client",
+            "tracer.utils.vapi_recording.pinned_client",
             return_value=_FakeSyncClient(response),
         ):
             with pytest.raises(ValueError, match="maximum size"):
@@ -343,6 +346,13 @@ class TestParseCallLogContent:
         content = self._gzip(["", json.dumps({"severity": "info"}), ""])
         entries = VapiRecordingService.parse_call_log_content(content)
         assert len(entries) == 1
+
+    def test_pino_time_ms_gives_call_time(self):
+        content = self._gzip(
+            [json.dumps({"level": 30, "time": 1767261600000, "body": "x"})]
+        )
+        entries = VapiRecordingService.parse_call_log_content(content)
+        assert [e["logged_at"] for e in entries] == [_CALL_LOG_ISO]
 
 
 class TestFetchCallLogsContentTiers:
@@ -759,6 +769,25 @@ class TestNormaliseCallLogEntry:
     def test_handles_raw_line_wrapper(self):
         out = VapiRecordingService._normalise_call_log_entry({"raw_line": "not-json"})
         assert isinstance(out, dict)
+
+    @pytest.mark.parametrize(
+        "payload, expected",
+        [
+            # Vapi pino lines: `time` is epoch milliseconds.
+            ({"time": 1767261600000, "level": 30, "body": "x"}, _CALL_LOG_ISO),
+            ({"timestamp": 1767261600000000000}, _CALL_LOG_ISO),
+            # `timestamp` is one day later: `time` must win.
+            ({"time": 1767261600000, "timestamp": 1767348000000000000}, _CALL_LOG_ISO),
+            ({"ts": "2026-01-01T10:00:00Z"}, _CALL_LOG_ISO),
+            ({"ts": "2026-01-01T10:00:00"}, _CALL_LOG_ISO),
+            ({"time": True, "ts": "2026-01-01T10:00:00Z"}, _CALL_LOG_ISO),
+            ({"body": "x"}, None),
+            ({"ts": "not-a-date"}, None),
+        ],
+    )
+    def test_logged_at_from_vapi_time_fields(self, payload, expected):
+        out = VapiRecordingService._normalise_call_log_entry(payload)
+        assert out["logged_at"] == expected
 
 
 class TestApiKeyFromAgentDefinition:

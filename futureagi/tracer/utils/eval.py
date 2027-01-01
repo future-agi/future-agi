@@ -22,15 +22,22 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
+from evaluations.engine.billing import (
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
+)
+from evaluations.usage_step import (
+    UsageStep,
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
 )
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
@@ -54,6 +61,7 @@ from tfc.utils.evaluation_denials import (
     DENIAL_CODE_KEY,
     EvaluationDenied,
     api_call_refusal_status,
+    record_usage_limit_denial,
 )
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.eval_task import EvalTask
@@ -368,36 +376,6 @@ def _report_eval_failure(error):
         logger.warning("evaluation_input_invalid", error_type=type(error).__name__)
         return
     _log_failure_class("evaluation_run_failed", error)
-
-
-def _deferred_input_error(error):
-    """The retryable error that ends a run whose inputs could not be read yet,
-    or None when the run records its error as before.
-
-    A trajectory refusal that can clear (``TrajectoryHydrationUnavailable``
-    whose ``retryable`` is True: replica lag, a failed items read or schema
-    probe, the read kill switch), raised while the eval-task engine builds
-    one entry's inputs, becomes ``EvalTelemetryReadError``. ``run_entry``
-    re-raises that error, so the run-entry activity's bounded retry policy
-    runs the entry again instead of recording an ERRORED result that is
-    never re-run. A refusal that cannot clear, content that is gone
-    (``TrajectoryContentUnavailable``), any other error, and every run
-    outside the engine (nothing retries it there) keep the ERRORED result.
-    """
-    from tracer.services.clickhouse.v2.eval_loader import EvalTelemetryReadError
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-    )
-    from tracer.services.eval_tasks.entries import in_engine_write_mode
-
-    if not isinstance(error, TrajectoryHydrationUnavailable) or not error.retryable:
-        return None
-    if not in_engine_write_mode():
-        return None
-    logger.warning("eval_input_not_readable_yet", code=error.code)
-    return EvalTelemetryReadError(
-        f"Evaluation input could not be read yet ({error.code}); the entry is retried."
-    )
 
 
 def _with_fit_warnings(run_warnings, result):
@@ -784,29 +762,11 @@ def build_span_io_digest(
     characters, so a value that long reports its length as a lower bound.
     ``read_note``: set when the read itself was capped ("truncated: N of M
     spans ..."); carried as ``read_note`` and shown to the judge.
-
-    A side whose full content could not be read (a compacted span whose
-    trajectory items are gone or not yet visible) is shown as the fixed
-    ``CONTENT_UNAVAILABLE_TEXT`` marker, never as its stored preview.
     """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_TEXT,
-        unavailable_sides,
-    )
-
     candidates = []
     for span in spans or ():
-        missing = unavailable_sides(span)
-        raw_input = (
-            CONTENT_UNAVAILABLE_TEXT
-            if "input" in missing
-            else _span_io_text(getattr(span, "input", None))
-        )
-        raw_output = (
-            CONTENT_UNAVAILABLE_TEXT
-            if "output" in missing
-            else _span_io_text(getattr(span, "output", None))
-        )
+        raw_input = _span_io_text(getattr(span, "input", None))
+        raw_output = _span_io_text(getattr(span, "output", None))
         is_error = str(getattr(span, "status", "") or "").upper() == "ERROR"
         if not (raw_input or raw_output or is_error):
             continue
@@ -1027,10 +987,7 @@ def build_trace_context(
     ``anchor_span_id`` is set by the span handler to pin the originating
     span — null for trace-level evals. Aggregate query failures fall back
     to empty values rather than raising; the eval continues without the
-    optional context fields. A span read that trajectory content refused
-    (``TrajectoryHydrationUnavailable``, ``TrajectoryContentUnavailable``)
-    is raised instead: an empty context would describe a trace with no
-    spans, and the evaluator would judge it.
+    optional context fields.
 
     ``digest`` adds ``span_io`` (see build_span_io_digest) and reads the
     spans through the capped, lean ``list_by_trace_bounded``
@@ -1045,14 +1002,8 @@ def build_trace_context(
     ``span_io`` would tell the judge that no span recorded anything. The
     caller then omits the context (the judge is told it is missing) and the
     run cache does not keep the failure. A read that succeeds with no spans
-    still returns the payload. A trajectory refusal is raised with or
-    without ``digest``, never turned into None.
+    still returns the payload.
     """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
-
     _read_failed = False
     _read_error: str | None = None
     _read_note: str | None = None
@@ -1161,8 +1112,6 @@ def build_trace_context(
             if _span_evidence_failed:
                 _span_evidence_available = False
 
-    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-        raise
     except Exception as e:  # noqa: BLE001 - CH read; digest path returns None
         _agg, _spans, _ch_spans = {}, [], []
         _read_failed = True
@@ -1375,10 +1324,7 @@ def build_session_context(
     Same shape the playground produces (model_hub/views/separate_evals.py),
     so the agent gets a consistent payload regardless of which surface
     triggered the eval. Returns None on lookup/aggregation failure rather
-    than raising — the eval continues without the optional context. A span
-    read that trajectory content refused (``TrajectoryHydrationUnavailable``,
-    ``TrajectoryContentUnavailable``) is raised instead: an evaluator that
-    asked for the session context never runs without it.
+    than raising — the eval continues without the optional context.
 
     ``capped`` (default: same as ``digest``) reads the session's spans
     through the capped, lean ``list_by_session_bounded``
@@ -1394,10 +1340,6 @@ def build_session_context(
         capped = digest
     if session is None:
         return None
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
 
     try:
         from tracer.models.trace import Trace
@@ -1713,8 +1655,6 @@ def build_session_context(
                 read_note=_read_note,
             )
         return payload
-    except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
-        raise
     except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
         logger.warning(
             "build_session_context_failed",
@@ -1956,9 +1896,124 @@ def _span_session_vehicle(observation_span, trace_id, project_id):
     )
 
 
+_PROMPT_CALL_ROOT = re.compile(r"\{\{\s*call(?:\.[A-Za-z_]\w*)*\s*\}\}")
+# The providers' names for the agent's side of a call. Any other speaker (the
+# caller, a tool) keeps the name the provider gave it.
+_CALL_AGENT_ROLES = frozenset({"agent", "assistant", "bot"})
+
+
+def _reads_call_context(eval_template, binding_config) -> bool:
+    """Whether the evaluator's judge reads the call a span records: an agent
+    evaluator with call context on, or one whose prompt names ``{{call}}``."""
+    from common.utils.data_injection import effective_data_injection, is_enabled
+    from evaluations.constants import AGENT_EVALUATOR_TYPE_ID
+    from simulate.services.harness_call_context import takes_call_context
+
+    template_config = getattr(eval_template, "config", None)
+    template_config = template_config if isinstance(template_config, dict) else {}
+    if template_config.get("eval_type_id") != AGENT_EVALUATOR_TYPE_ID:
+        return False
+    names_the_call = any(
+        isinstance(text, str) and _PROMPT_CALL_ROOT.search(text)
+        for text in (
+            template_config.get("rule_prompt"),
+            getattr(eval_template, "criteria", None),
+        )
+    )
+    on = names_the_call or is_enabled(
+        effective_data_injection(template_config, binding_config), "call_context"
+    )
+    return on and takes_call_context(eval_template, binding_config)
+
+
+def _call_turns(call_log: dict, span_attrs: dict) -> list[dict]:
+    """What was said in a call, in order: ``{"speaker", "content"}``.
+
+    From the provider's log as the call detail shows it, else the transcript
+    the collector stored beside the span, else the flattened
+    ``conversation.transcript.<n>.message.*`` attributes.
+    """
+    entries = call_log.get("transcript")
+    if not entries:
+        entries = span_attrs.get("fi.conversation.transcript")
+        if isinstance(entries, str):
+            try:
+                entries = json.loads(entries)
+            except json.JSONDecodeError:
+                entries = None
+    if not isinstance(entries, list) or not entries:
+        numbers = sorted(
+            int(match.group(1))
+            for key in span_attrs
+            if (
+                match := re.fullmatch(
+                    r"conversation\.transcript\.(\d+)\.message\.content", str(key)
+                )
+            )
+        )
+        entries = [
+            {
+                part: span_attrs.get(f"conversation.transcript.{n}.message.{part}")
+                for part in ("role", "content")
+            }
+            for n in numbers
+        ]
+    turns = []
+    for entry in entries:
+        content = entry.get("content") if isinstance(entry, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            continue
+        role = str(entry.get("role") or "")
+        speaker = "agent" if role.lower() in _CALL_AGENT_ROLES else role
+        turns.append({"speaker": speaker or "unknown", "content": content})
+    return turns
+
+
+def build_call_context(span) -> dict | None:
+    """The ``call_context`` a voice call's conversation span gives the judge:
+    what was said and how the call went, or None when the span records no
+    conversation. Phone numbers, recordings and provider settings stay out.
+    """
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    if getattr(span, "observation_type", None) != ObservationType.CONVERSATION:
+        return None
+    span_attrs = get_span_attributes(span)
+    raw_log = span_raw_log(span_attrs, span_id=str(span.id))
+    call_log = _voice_call_log(span, raw_log, span_attrs)
+    turns = _call_turns(call_log, span_attrs)
+    if not turns:
+        return None
+    kept = {
+        key: call_log.get(key)
+        for key in (
+            "status",
+            "call_type",
+            "started_at",
+            "duration_seconds",
+            "call_summary",
+            "ended_reason",
+        )
+    }
+    return {
+        "id": str(span.id),
+        "trace_id": str(getattr(span, "trace_id", "") or ""),
+        "project_id": str(getattr(span, "project_id", "") or ""),
+        **{key: value for key, value in kept.items() if value not in (None, "")},
+        "message_count": len(turns),
+        "transcript": turns,
+    }
+
+
 def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
     """Data Injection context kwargs for a span-level eval."""
     contexts: dict = {}
+    if _reads_call_context(eval_template, binding_config):
+        # A span with no conversation skips the kwarg, so the judge is told the
+        # call is missing instead of reading an empty one.
+        call_context = build_call_context(observation_span)
+        if call_context is not None:
+            contexts["call_context"] = call_context
     if not task_context_digest_enabled():
         _di = _binding_context_flags(binding_config, eval_template)
         if _di["span_context"]:
@@ -2509,14 +2564,9 @@ def _eval_config_output(custom_eval_config, eval_template=None):
 
 def _is_code_eval_template(template) -> bool:
     """Return True when ``template`` is a custom/system code evaluator."""
-    if template is None:
-        return False
-    if getattr(template, "eval_type", None) == "code":
-        return True
-    cfg = getattr(template, "config", None)
-    if isinstance(cfg, dict):
-        return str(cfg.get("eval_type_id") or "").strip() == "CustomCodeEval"
-    return False
+    from sdk.utils.helpers import template_runs_code
+
+    return template_runs_code(template)
 
 
 def _tracer_eval_api_call_type(
@@ -2560,6 +2610,7 @@ def _enforce_tracer_routed_usage_limit(
             api_call_log_row.status = APICallStatusChoices.ERROR.value
             if hasattr(api_call_log_row, "save"):
                 api_call_log_row.save(update_fields=["status"])
+        record_usage_limit_denial(organization.id, usage_check)
         try:
             from ee.usage.exceptions import UsageLimitExceeded
         except ImportError:
@@ -2595,7 +2646,9 @@ def _run_eval_with_task_cost(run_eval, request, *, custom_eval_config):
         result = run_eval(request)
     record_eval_cost(
         billable_eval_cost(
-            getattr(result, "cost", None), getattr(result, "evaluator", None)
+            getattr(result, "cost", None),
+            getattr(result, "evaluator", None),
+            org_id=getattr(request, "organization_id", None),
         ),
         custom_eval_config_id=config_id,
         owner=owner,
@@ -2615,13 +2668,15 @@ def _emit_eval_billing(
     api_call_log_row,
     feedback_id=None,
     model=None,
+    target_id=None,
 ):
     """Emit a UsageEvent for the new billing pipeline after a successful eval.
 
     Centralizes the dual-write block used by span/trace/session eval paths.
     Silently no-ops when ee billing modules are unavailable or on any error.
     ``model`` is the model the run resolved (a pinned version's, when it has
-    one); without it the config's model is used.
+    one); without it the config's model is used. ``target_id`` is the span, trace or
+    session that was evaluated.
     """
     if model is None:
         model = getattr(custom_eval_config, "model", None)
@@ -2645,22 +2700,35 @@ def _emit_eval_billing(
             return {}
 
     try:
+        event_id = activity_event_id(
+            scheduled_activity(),
+            "tracer_eval",
+            target_type,
+            target_id,
+            getattr(custom_eval_config, "id", None),
+            feedback_id or "",
+        )
+        # Each try of the activity logs a row of its own, so the row identifies
+        # the run only where no activity does.
         if _emit_jev_usage(
             getattr(result, "evaluator", None),
             org_id=org_id,
-            run_id=(
+            run_id=event_id
+            or (
                 str(api_call_log_row.log_id) if api_call_log_row else str(uuid.uuid4())
             ),
+            workspace_id=ws_id,
         ):
             return
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
-        _llm_cost = known_total_cost(
+        _own_key = paid_with_own_key(getattr(result, "evaluator", None))
+        _llm_cost, _cost_unknown = eval_llm_cost(
             _cost_dict,
+            getattr(result, "evaluator", None),
             source="tracer" if not feedback_id else "feedback",
             model=model or "",
         )
-        _cost_unknown = cost_is_unknown(_cost_dict)
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
@@ -2704,6 +2772,8 @@ def _emit_eval_billing(
         _props["raw_cost_usd"] = str(_actual_cost)
         if _cost_unknown:
             _props["pricing_source"] = "unknown"
+        if _own_key:
+            _props.update(OWN_KEY_EVENT_PROPERTIES)
 
         emit(
             UsageEvent(
@@ -2716,10 +2786,33 @@ def _emit_eval_billing(
                 ),
                 amount=credits,
                 properties=_props,
+                **usage_event_id_kwargs(event_id),
             )
         )
     except Exception:
         pass  # Metering failure must not break eval
+
+
+def _composite_usage_step(
+    target_type: str, target_id, custom_eval_config, feedback_id=None
+) -> UsageStep | None:
+    """The step a composite on a span, trace or session evaluates. Its children
+    key their usage events to it, so a retry of the activity bills a child that
+    had already finished once. None outside an activity: nothing runs that again.
+    """
+    scheduled = scheduled_activity()
+    if scheduled is None:
+        return None
+    return {
+        "evaluated": (target_type, target_id),
+        "run": scheduled,
+        "evaluator": (
+            "tracer_composite",
+            custom_eval_config.id,
+            custom_eval_config.eval_template_id,
+            feedback_id or "",
+        ),
+    }
 
 
 def _log_failure_class(event: str, error: BaseException) -> None:
@@ -2786,6 +2879,20 @@ def _failure_reason(error: BaseException, event: str) -> str:
 def _composite_failure_reason(error: BaseException) -> str:
     """The fixed reason a failed composite run records."""
     return _failure_reason(error, "composite_evaluation_failed")
+
+
+def _record_incomplete_composite(logger_kwargs: dict[str, Any], reason: str) -> None:
+    """Make a composite's result an error, because a child of it failed. The
+    children's own results stay in its metadata."""
+    message = f"Composite eval failed: {reason}"
+    logger_kwargs["output_metadata"]["error"] = reason
+    logger_kwargs["results_explanation"]["failure"] = True
+    logger_kwargs.update(
+        output_str="ERROR",
+        error=True,
+        error_message=message,
+        eval_explanation=message,
+    )
 
 
 class CrossOrganizationSpanTraceError(ValueError):
@@ -2915,7 +3022,10 @@ def _execute_composite_on_span(
     identically regardless of composite vs single.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     try:
         # CH 25.3 read when EVAL_SPAN_READ_SOURCE=clickhouse. Hybrid loader
@@ -2976,6 +3086,12 @@ def _execute_composite_on_span(
             model=custom_eval_config.model,
             source="tracer_composite",
             agent_context_evidence=task_context_digest_enabled(),
+            usage_step=_composite_usage_step(
+                EvalTargetType.SPAN.value,
+                observation_span_id,
+                custom_eval_config,
+                feedback_id,
+            ),
         )
 
         value = (
@@ -3010,6 +3126,10 @@ def _execute_composite_on_span(
             "eval_type_id": None,
             "log_id": None,
         }
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            _record_incomplete_composite(logger_kwargs, incomplete)
+            value = "ERROR"
     except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
@@ -3059,7 +3179,10 @@ def _execute_composite_on_trace(
     EvalLogger row.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = custom_eval_config.eval_template
     org = trace.project.organization
@@ -3108,6 +3231,12 @@ def _execute_composite_on_trace(
             },
             source="tracer_composite",
             agent_context_evidence=task_context_digest_enabled(),
+            usage_step=_composite_usage_step(
+                EvalTargetType.TRACE.value,
+                trace.id,
+                custom_eval_config,
+                feedback_id,
+            ),
         )
 
         value = (
@@ -3143,6 +3272,10 @@ def _execute_composite_on_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            _record_incomplete_composite(logger_kwargs, incomplete)
+            value = "ERROR"
     except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
@@ -3190,7 +3323,10 @@ def _execute_composite_on_session(
     evals' tools (e.g. explore_trace) see the right org scope.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = custom_eval_config.eval_template
     org = trace_session.project.organization
@@ -3241,6 +3377,12 @@ def _execute_composite_on_session(
             session_context={"session_id": str(trace_session.id)},
             source="tracer_composite",
             agent_context_evidence=task_context_digest_enabled(),
+            usage_step=_composite_usage_step(
+                EvalTargetType.SESSION.value,
+                trace_session.id,
+                custom_eval_config,
+                feedback_id,
+            ),
         )
 
         value = (
@@ -3278,6 +3420,10 @@ def _execute_composite_on_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": None,
         }
+        incomplete = incomplete_composite_reason(parent, outcome)
+        if incomplete is not None:
+            _record_incomplete_composite(logger_kwargs, incomplete)
+            value = "ERROR"
     except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
         reason = _composite_failure_reason(e)
         logger_kwargs = {
@@ -3500,21 +3646,18 @@ def _execute_evaluation(
                 api_call_log_row=api_call_log_row,
             )
 
-    _inputs_built = False
     try:
         # --- Build context for data_injection support ---
         # See span_eval_contexts; AGENT_EVAL_CONTEXT_DIGEST_TASKS decides
         # between the original contexts and the digest-carrying ones.
-        # Inside the try: a context that cannot be read (span content that
-        # trajectory hydration refused) ends this run through the handler
-        # below, which also closes the API call log row. The run is retried
-        # when the eval-task engine runs it and the refusal can clear
-        # (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
+        # The context the running version reads, which a pinned run takes from
+        # its own version's settings and prompt.
         _eval_inputs.update(
-            span_eval_contexts(observation_span, eval_model, custom_eval_config.config)
+            span_eval_contexts(
+                observation_span, run_template, custom_eval_config.config
+            )
         )
-        _inputs_built = True
 
         # --- Run eval via unified engine ---
         result = _run_eval_with_task_cost(
@@ -3565,6 +3708,7 @@ def _execute_evaluation(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=observation_span_id,
         )
 
         # Parse metadata
@@ -3608,17 +3752,13 @@ def _execute_evaluation(
             "log_id": api_call_log_row.log_id if api_call_log_row else None,
         }
 
-    except Exception as e:
-        deferred = None if _inputs_built else _deferred_input_error(e)
-        if deferred is None:
-            _report_eval_failure(e)
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
+        _report_eval_failure(e)
         sandbox_cause = code_sandbox_cause(e)
         error_message = (
             sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
         )
         record_eval_call_error(api_call_log_row, e, error_message)
-        if deferred is not None:
-            raise deferred from e
         logger_kwargs = {
             "trace": observation_span.trace,
             "observation_span": observation_span,
@@ -4293,6 +4433,7 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         )
         # Tags with an unset type or value are skipped; one of them used to
         # raise here and stop the remaining evals for the span.
+        ran_config_ids = set()
         for eval_tag in span_tags:
             custom_eval_config_id = eval_tag.get("custom_eval_config_id")
             config_uuid = _parse_eval_config_uuid(custom_eval_config_id)
@@ -4305,6 +4446,11 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
                 continue
 
             if eval_tag["value"].lower() == observation_span.observation_type:
+                # A version keeps every copy of a tag it was sent. Another run
+                # of the same evaluation adds no result, so one is enough.
+                if config_uuid in ran_config_ids:
+                    continue
+                ran_config_ids.add(config_uuid)
                 try:
                     evaluate_observation_span(
                         observation_span.id,
@@ -5224,8 +5370,8 @@ def _resolve_trace_path(trace: Trace, path: str):
 # wrapper is unchanged).
 # Reusable per-request caps for eval playground / session mapping reads so
 # wide sessions cannot trigger unbounded ClickHouse/PG trace and span fan-out.
-SESSION_MAPPING_MAX_TRACES: int = 200
-SESSION_MAPPING_MAX_SPANS: int = 2000
+SESSION_MAPPING_MAX_TRACES: int = 1000
+SESSION_MAPPING_MAX_SPANS: int = 20000
 
 
 class SessionMappingLimitExceeded(ValueError):
@@ -5237,7 +5383,7 @@ class SessionMappingLimitExceeded(ValueError):
         self.observed = observed
         super().__init__(
             f"Session mapping exceeds the maximum of {limit} {resource} per request "
-            f"(found {observed})."
+            f"(found {observed}). An evaluation task can still run on this session."
         )
 
 
@@ -5938,9 +6084,9 @@ def _execute_evaluation_for_trace(
         trace_tool_call_input,
     )
 
-    if is_tool_call_loop_eval(eval_template):
+    if is_tool_call_loop_eval(run_template):
         run_params = trace_tool_call_input(
-            trace, eval_template, custom_eval_config.config
+            trace, run_template, custom_eval_config.config
         )
 
     # Apply the shared empty-input rules — see _execute_evaluation for
@@ -6046,23 +6192,16 @@ def _execute_evaluation_for_trace(
     except Exception as _ctx_err:
         logger.warning("Failed to set workspace context for trace eval: %s", _ctx_err)
 
-    _inputs_built = False
     try:
         # --- Build context for data_injection support (trace-scoped) ---
         # Mirrors the span-level _execute_evaluation block; see
         # trace_eval_contexts.
-        # Inside the try: a context that cannot be read (span content that
-        # trajectory hydration refused) ends this run through the handler
-        # below, which also closes the API call log row. The run is retried
-        # when the eval-task engine runs it and the refusal can clear
-        # (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
         _eval_inputs.update(
             trace_eval_contexts(
-                trace, anchor_span, eval_template, custom_eval_config.config
+                trace, anchor_span, run_template, custom_eval_config.config
             )
         )
-        _inputs_built = True
 
         result = _run_eval_with_task_cost(
             run_eval,
@@ -6109,6 +6248,7 @@ def _execute_evaluation_for_trace(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace.id,
         )
 
         metadata = result.metadata
@@ -6149,17 +6289,13 @@ def _execute_evaluation_for_trace(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": eval_type_id,
         }
-    except Exception as e:
-        deferred = None if _inputs_built else _deferred_input_error(e)
-        if deferred is None:
-            _report_eval_failure(e)
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
+        _report_eval_failure(e)
         sandbox_cause = code_sandbox_cause(e)
         error_message = (
             sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
         )
         record_eval_call_error(api_call_log_row, e, error_message)
-        if deferred is not None:
-            raise deferred from e
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
@@ -6344,23 +6480,16 @@ def _execute_evaluation_for_session(
     except Exception as _ctx_err:
         logger.warning("Failed to set workspace context for session eval: %s", _ctx_err)
 
-    _inputs_built = False
     try:
         # --- Build context for data_injection support (session-scoped) ---
         # Mirrors the span-level _execute_evaluation block; see
         # session_eval_contexts.
-        # Inside the try: a context that cannot be read (span content that
-        # trajectory hydration refused) ends this run through the handler
-        # below, which also closes the API call log row. The run is retried
-        # when the eval-task engine runs it and the refusal can clear
-        # (``_deferred_input_error``); otherwise it records an error.
         _eval_inputs = dict(gt_params)
         _eval_inputs.update(
             session_eval_contexts(
-                trace_session, eval_template, custom_eval_config.config
+                trace_session, run_template, custom_eval_config.config
             )
         )
-        _inputs_built = True
 
         result = _run_eval_with_task_cost(
             run_eval,
@@ -6407,6 +6536,7 @@ def _execute_evaluation_for_session(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace_session.id,
         )
 
         metadata = result.metadata
@@ -6452,17 +6582,13 @@ def _execute_evaluation_for_session(
             "custom_eval_config": custom_eval_config,
             "eval_type_id": eval_type_id,
         }
-    except Exception as e:
-        deferred = None if _inputs_built else _deferred_input_error(e)
-        if deferred is None:
-            _report_eval_failure(e)
+    except Exception as e:  # noqa: BLE001 - recorded as a failed eval, text kept out
+        _report_eval_failure(e)
         sandbox_cause = code_sandbox_cause(e)
         error_message = (
             sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
         )
         record_eval_call_error(api_call_log_row, e, error_message)
-        if deferred is not None:
-            raise deferred from e
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,

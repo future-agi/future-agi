@@ -25,6 +25,7 @@ import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import {
   isAgentInfrastructurePath,
   isGatewayPath,
+  isOmegaShellPath,
   rememberHostPath,
 } from "src/sections/omega/shell/products";
 
@@ -43,11 +44,13 @@ import { isPrototypeMode } from "src/utils/prototype";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import NoWorkspaceAccessBanner from "src/components/no-workspace-access/NoWorkspaceAccessBanner";
 import HostUpdateNotice from "src/components/host-update-status/HostUpdateNotice";
+import PaymentNotice from "src/components/payment-notice/PaymentNotice";
 import OmegaMobileBar from "src/sections/omega/shell/OmegaMobileBar";
 import { ShowComponent } from "../../components/show";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
 import LegacyParamScrub from "src/sections/common/ux/oneview/LegacyParamScrub";
 import OneViewStyles from "src/sections/common/ux/oneview/OneViewStyles";
+import AddDataSheetHost from "src/sections/common/AddData/AddDataSheetHost";
 import RerunWithChangesHost, {
   routeIdsOf,
 } from "src/sections/common/RunSources/RerunWithChangesHost";
@@ -143,8 +146,7 @@ export default function DashboardLayout({ children }) {
 
   const { enabled: omegaEnabled } = useOmegaConsole();
   const relaxWidth =
-    relaxesMinWidth(pathname) ||
-    (omegaEnabled && isAgentInfrastructurePath(pathname));
+    relaxesMinWidth(pathname) || (omegaEnabled && isOmegaShellPath(pathname));
   const narrow = relaxWidth && !lgUp;
   const onHub = /^\/dashboard\/hub(\/|$)/.test(pathname);
   // Override the rendered layout on gateway pages; horizontal nav has no gateway destinations.
@@ -210,7 +212,11 @@ export default function DashboardLayout({ children }) {
         tabIndex={-1}
         sx={{ height: 0, flexShrink: 0, outline: "none" }}
       />
+      {/* Notices scroll with the page: above this region, whose height is the
+          window's, they would push its end out of reach. */}
+      <TwoFactorBanner />
       <HostUpdateNotice />
+      <PaymentNotice />
       {children}
     </Main>
   );
@@ -251,7 +257,6 @@ export default function DashboardLayout({ children }) {
             }
           />
         )}
-        <TwoFactorBanner />
         <NoWorkspaceAccessBanner />
         {!isPrototypeMode() && <CreateWorkspaceModal />}
         <ShowComponent condition={isSOSMode}>
@@ -360,6 +365,7 @@ export default function DashboardLayout({ children }) {
           </>
         )}
         <RerunHostMount />
+        <AddDataSheetHost />
       </GatewayNavigationFocus>
     </LocalizationProvider>
   );

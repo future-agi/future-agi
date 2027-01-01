@@ -10,13 +10,19 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { usePlansAndAddons } from "src/hooks/use-plans-and-addons";
 
+import { rangeError, rangeText } from "../amountRange";
 import { useStartCheckout } from "./api";
-import { formatAmount } from "./format";
 import { checkoutUrls } from "./links";
 
 // Quick amounts; the Amount field below is the custom amount.
 const PRESET_AMOUNTS = [25, 50, 100, 250];
+
+// The server names its own field, or a code, for an amount it does not take.
+const isAmountRefusal = (err, message) =>
+  (err?.code ?? err?.response?.data?.code) === "topup_amount_out_of_range" ||
+  /^amount_usd\b|outside the allowed range/i.test(message);
 
 // Buy AI Gateway credit through the existing checkout endpoint
 // (managed-credits/checkout/), then continue on the payment page.
@@ -25,19 +31,25 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
   const [amount, setAmount] = useState(String(minTopup ?? ""));
   const [error, setError] = useState("");
   const checkout = useStartCheckout();
+  // The credit summary names only the minimum; the price list has the maximum.
+  const { data: catalog } = usePlansAndAddons(open, { errorHandled: true });
+  const range = {
+    min: minTopup,
+    max: catalog?.pricing_v2?.credits?.custom_max_usd,
+  };
 
   const submit = (event) => {
     event.preventDefault();
-    const value = Number(amount);
-    if (!Number.isFinite(value) || value < Number(minTopup)) {
-      setError(`The minimum top-up is ${formatAmount(minTopup)}.`);
+    const problem = rangeError(amount, range, "A top-up must be");
+    if (problem) {
+      setError(problem);
       return;
     }
     setError("");
     checkout.mutate(
       {
         // A number, as the checkout contract publishes it (BILLING-CONTRACT-1).
-        amount_usd: Math.round(value * 100) / 100,
+        amount_usd: Math.round(Number(amount) * 100) / 100,
         ...checkoutUrls(window.location.origin),
       },
       {
@@ -47,7 +59,7 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
           else setError("The payment page could not be opened. Try again.");
         },
         onError: (err) => {
-          const status = err?.response?.status ?? err?.status;
+          const status = err?.statusCode ?? err?.response?.status ?? err?.status;
           const serverMessage =
             typeof err?.result === "string"
               ? err.result
@@ -56,6 +68,14 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
                 (typeof err?.response?.data?.result === "string"
                   ? err.response.data.result
                   : err?.response?.data?.result?.message || "");
+          if (isAmountRefusal(err, serverMessage)) {
+            setError(
+              range.max
+                ? `This amount can't be charged. ${rangeText(range)}`
+                : "This amount can't be charged. Try another amount.",
+            );
+            return;
+          }
           const fallback =
             status && status >= 500
               ? "Credit purchase is not available right now. Nothing was charged."
@@ -78,8 +98,9 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
       <DialogTitle id={titleId}>Add credits</DialogTitle>
       <DialogContent>
         <Typography typography="s1" color="text.secondary" sx={{ mb: 2 }}>
-          Future AGI credits pay for credit-eligible catalog models through the
-          AI Gateway. Select Continue to payment to request a checkout page.
+          Credits pay for Future AGI models through the AI Gateway, and for
+          platform usage above your monthly commitment when the month closes.
+          Select Continue to payment to request a checkout page.
         </Typography>
         <Stack
           direction="row"
@@ -120,9 +141,9 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
           placeholder="Custom amount"
           value={amount}
           onChange={(event) => setAmount(event.target.value)}
-          inputProps={{ min: minTopup, step: "0.01" }}
+          inputProps={{ min: range.min, max: range.max, step: "0.01" }}
           error={!!error}
-          helperText={error || `At least ${formatAmount(minTopup)}.`}
+          helperText={error || rangeText(range)}
         />
       </DialogContent>
       <DialogActions>

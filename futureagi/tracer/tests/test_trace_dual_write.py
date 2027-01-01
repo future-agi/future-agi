@@ -23,6 +23,7 @@ from tracer.services.clickhouse.v2 import (
     curated_writer,
     trace_writer,
 )
+from tracer.services.clickhouse.v2.saved_tags_writer import SavedTagsError
 from tracer.tests.test_span_dual_write import _create_single, _otel_span
 from tracer.views import trace as trace_views
 
@@ -102,8 +103,13 @@ def test_a_tags_edit_reaches_clickhouse_as_names(
 
 @pytest.mark.django_db
 def test_a_public_tag_call_mirrors_the_traces_it_changed(
-    observe_project, trace_ch, django_capture_on_commit_callbacks, monkeypatch
+    observe_project,
+    trace_ch,
+    django_capture_on_commit_callbacks,
+    settings,
+    monkeypatch,
 ):
+    settings.FI_SAVED_TAGS_ENABLED = False
     monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
     changed = Trace.objects.create(project=observe_project, tags=UI_TAGS)
     same = Trace.objects.create(project=observe_project, tags=["billing"])
@@ -118,6 +124,49 @@ def test_a_public_tag_call_mirrors_the_traces_it_changed(
     ((row,),) = _trace_inserts(trace_ch)
     assert row["id"] == str(changed.id)
     assert _tags(row) == ["vip", "billing"]
+
+
+@pytest.mark.django_db
+def test_a_public_tag_call_that_was_rolled_back_mirrors_nothing(
+    observe_project,
+    trace_ch,
+    django_capture_on_commit_callbacks,
+    settings,
+    monkeypatch,
+):
+    settings.FI_SAVED_TAGS_ENABLED = True
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    monkeypatch.setattr(trace_tags, "_saved_trace_tags", lambda project_id, ids: {})
+    refuse = mock.Mock(side_effect=SavedTagsError("saved tags could not be written"))
+    monkeypatch.setattr(trace_tags, "write_saved_tags_batch", refuse)
+    trace = Trace.objects.create(project=observe_project, tags=["beta"])
+    with django_capture_on_commit_callbacks(execute=True):
+        result = trace_tags.tag_traces(
+            observe_project, [str(trace.id)], add=["billing"], remove=[]
+        )
+    refuse.assert_called_once()
+    assert (result.updated, result.failed) == ([], [str(trace.id)])
+    assert _trace_inserts(trace_ch) == []
+
+
+@pytest.mark.django_db
+def test_automation_add_trace_tags_mirrors_postgres_trace_as_names(
+    observe_project, trace_ch, django_capture_on_commit_callbacks
+):
+    from model_hub.services import automation_actions
+
+    changed = Trace.objects.create(project=observe_project, tags=UI_TAGS)
+    same = Trace.objects.create(project=observe_project, tags=["billing"])
+    with django_capture_on_commit_callbacks(execute=True):
+        automation_actions.add_trace_tags(observe_project, str(changed.id), ["billing"])
+        automation_actions.add_trace_tags(observe_project, str(same.id), ["billing"])
+
+    changed.refresh_from_db()
+    assert changed.tags == [*UI_TAGS, "billing"]
+    ((row,),) = _trace_inserts(trace_ch)
+    assert row["id"] == str(changed.id)
+    assert row["project_id"] == str(observe_project.id)
+    assert _tags(row) == ["vip", "beta", "billing"]
 
 
 # ── REST create and edit ────────────────────────────────────────────────────

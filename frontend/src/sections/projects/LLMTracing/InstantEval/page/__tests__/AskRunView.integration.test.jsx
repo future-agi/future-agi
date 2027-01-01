@@ -203,7 +203,17 @@ describe("the live rows table with real paging and handoff", () => {
             ),
       );
     });
-    renderRun(runOf());
+    renderRun(
+      runOf({
+        summary: {
+          ...runOf().summary,
+          window: {
+            from: "2026-10-01T00:00:00Z",
+            to: "2026-11-01T00:00:00Z",
+          },
+        },
+      }),
+    );
     const table = screen.getByRole("region", { name: "Sessions asked about" });
     await waitFor(() =>
       expect(within(table).getAllByRole("row")).toHaveLength(ROWS_PAGE + 1),
@@ -236,7 +246,7 @@ describe("the live rows table with real paging and handoff", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("where")).toHaveTextContent(
-        "/dashboard/observe/project-1/insights",
+        "/dashboard/insights/project-1/reports",
       ),
     );
     const url = new URL(
@@ -248,6 +258,10 @@ describe("the live rows table with real paging and handoff", () => {
       "s50",
       "s51",
       "s52",
+    ]);
+    expect(handoff.sourceWindow?.map((t) => new Date(t).getTime())).toEqual([
+      new Date("2026-10-01T00:00:00Z").getTime(),
+      new Date("2026-11-01T00:00:00Z").getTime(),
     ]);
     expect(
       http.get.mock.calls.filter(([, { params }]) => params.compact),
@@ -1096,6 +1110,36 @@ describe("Track as topic on a run in the hub", () => {
     await expectTip(
       item,
       "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where AI falls short.",
+    );
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  // The origin names its answer for the question it was handed over with, the
+  // first: one asked beside it is tracked by its own words.
+  it("tracks the answer the question shown has as its bad one, not the origin's", async () => {
+    const wrong = {
+      ...QUESTION,
+      configId: "q2",
+      question: "Did the agent hallucinate?",
+    };
+    const run = done({ questions: [QUESTION, wrong] });
+    run.summary = {
+      ...run.summary,
+      counts: { [CONFIG]: { Yes: 50, No: 3 }, q2: { Yes: 50, No: 3 } },
+      scope: {
+        filters: [],
+        ids: null,
+        origin: { kind: "topic", check: "resolution", problem: "No" },
+      },
+    };
+    renderRun(run, { initialQuestion: "q2" }, { hub: true });
+    fireEvent.click(trackButton());
+    const item = await screen.findByRole("menuitem", {
+      name: "Track as topic",
+    });
+    await expectTip(
+      item,
+      "Adds the “Yes” sessions (the problem answer) as “Yes: Did the agent hallucinate” in Where AI falls short.",
     );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });

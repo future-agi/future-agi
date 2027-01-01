@@ -31,16 +31,17 @@ function LocationProbe() {
   return <output data-testid="path">{useLocation().pathname}</output>;
 }
 
-const renderFab = ({ route = "/dashboard/develop", allowed, failCapabilities = false }) => {
+const renderFab = ({
+  route = "/dashboard/develop",
+  allowed,
+  failCapabilities = false,
+}) => {
   axios.get.mockImplementation(async (url) => {
     if (url.includes("/capabilities/")) {
       if (failCapabilities) throw new Error("capabilities unavailable");
       return {
         data: {
-          features:
-            allowed === undefined
-              ? {}
-              : { falcon_ai: { allowed } },
+          features: allowed === undefined ? {} : { falcon_ai: { allowed } },
         },
       };
     }
@@ -79,7 +80,7 @@ describe("FalconAIFab entitlement gating", () => {
     cleanup();
   });
 
-  it("renders nothing and ignores Cmd/Ctrl+K when falcon_ai entitlement is missing", async () => {
+  it("renders nothing and ignores Cmd/Ctrl+I when falcon_ai entitlement is missing", async () => {
     const { container, getByTestId } = renderFab({ allowed: false });
 
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
@@ -87,7 +88,7 @@ describe("FalconAIFab entitlement gating", () => {
     expect(document.querySelector(".MuiFab-root")).toBeNull();
 
     const ev = new KeyboardEvent("keydown", {
-      key: "k",
+      key: "i",
       ctrlKey: true,
       bubbles: true,
       cancelable: true,
@@ -106,13 +107,13 @@ describe("FalconAIFab entitlement gating", () => {
     expect(document.querySelector(".MuiFab-root")).toBeNull();
   });
 
-  it("renders the floating launcher and activates Cmd/Ctrl+K when falcon_ai is allowed", async () => {
+  it("renders the floating launcher and activates Cmd/Ctrl+I when falcon_ai is allowed", async () => {
     renderFab({ allowed: true });
 
     await waitFor(() =>
       expect(document.querySelector(".MuiFab-root")).not.toBeNull(),
     );
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    fireEvent.keyDown(window, { key: "i", metaKey: true });
     expect(useFalconStore.getState().isSidebarOpen).toBe(true);
   });
 });

@@ -28,6 +28,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
@@ -39,6 +40,9 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "src/sections/settings/integrations/utils";
 import {
   useIntegrationConnections,
@@ -433,13 +437,6 @@ function AlertRuleForm({ rule, draft, onClose }) {
       if (!effectiveConnectionId)
         return showFieldError("connection", "Connect Slack and choose a workspace.");
       if (!channelId) return showFieldError("channel", "Choose a Slack channel.");
-      if (channelsQuery.isLoading || channelsQuery.isError)
-        return showFieldError(
-          "channel",
-          "Could not verify the Slack channel. Try loading channels again.",
-        );
-      if (!channels.some((channel) => String(channel.id) === String(channelId)))
-        return showFieldError("channel", "Choose an available Slack channel.");
     }
     const resolvedEmails = emailEnabled ? commitEmailInput(emailInput) : [];
     if (emailEnabled) {
@@ -1541,6 +1538,7 @@ function SectionTitle({ step, title, subtitle }) {
 
 export default function ErrorFeedAlerts() {
   const navigate = useNavigate();
+  const canEdit = useCanTriageErrorFeed();
   const [returningDraft] = useState(readReturningDraft);
   useEffect(() => {
     if (!new URLSearchParams(window.location.search).has("resume_alert"))
@@ -1571,7 +1569,9 @@ export default function ErrorFeedAlerts() {
   const save = useSaveErrorFeedAlert();
   const remove = useDeleteErrorFeedAlert();
   const test = useTestErrorFeedAlert();
-  const ruleDrawerOpen = createOpen || Boolean(editing);
+  // `?create=1` or a returning draft asks for the form; a Viewer stays on the
+  // rules, where Create alert is off and says why.
+  const ruleDrawerOpen = canEdit && (createOpen || Boolean(editing));
   const ruleDrawerCovered = useDrawerCovered(ruleDrawerOpen);
 
   return (
@@ -1616,14 +1616,21 @@ export default function ErrorFeedAlerts() {
             Notify Slack or email when an issue matches your rule.
           </Typography>
         </Box>
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<Iconify icon="solar:add-linear" width={18} />}
-          onClick={() => setCreateOpen(true)}
-        >
-          Create alert
-        </Button>
+        {/* A disabled button fires no pointer events, so the reason a Viewer
+            can't create an alert sits on a wrapper. */}
+        <Tooltip title={canEdit ? "" : VIEWER_CANT_CREATE_ALERTS} arrow>
+          <span>
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<Iconify icon="solar:add-linear" width={18} />}
+              onClick={() => setCreateOpen(true)}
+              disabled={!canEdit}
+            >
+              Create alert
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
       <Box
         sx={{
@@ -1645,16 +1652,24 @@ export default function ErrorFeedAlerts() {
             <EmptyState
               icon="solar:bell-linear"
               title="No Error Feed alerts yet"
-              description="Create a rule to send matching issue notifications to Slack or email."
+              description={
+                canEdit
+                  ? "Create a rule to send matching issue notifications to Slack or email."
+                  : "Alert rules for this workspace will show here."
+              }
               action={
                 <Button
                   variant="contained"
                   color="primary"
                   size="small"
                   onClick={() => setCreateOpen(true)}
+                  disabled={!canEdit}
                 >
                   Create alert
                 </Button>
+              }
+              actionDisabledReason={
+                canEdit ? undefined : VIEWER_CANT_CREATE_ALERTS
               }
               sx={{ pt: 6, pb: 6 }}
             />
@@ -1755,7 +1770,8 @@ export default function ErrorFeedAlerts() {
                       </TableCell>
                       <TableCell>
                         <Typography typography="s1">
-                          {rule.project_scope ||
+                          {rule.project_name ||
+                            rule.project_scope ||
                             (rule.project_id
                               ? "Selected project"
                               : "All projects")}
@@ -1806,15 +1822,17 @@ export default function ErrorFeedAlerts() {
                           <Switch
                             size="small"
                             checked={rule.enabled !== false}
+                            disabled={!canEdit}
                             inputProps={{
                               "aria-label": `Toggle ${rule.name || "alert"}`,
                             }}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              if (!canEdit) return;
                               save.mutate({
                                 id: rule.id,
                                 enabled: e.target.checked,
-                              })
-                            }
+                              });
+                            }}
                           />
                           <StatusBadge
                             status={
@@ -1825,6 +1843,10 @@ export default function ErrorFeedAlerts() {
                         </Stack>
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        <Tooltip
+                          title={canEdit ? "" : viewerCant("change alerts")}
+                          describeChild
+                        >
                         <Stack
                           direction="row"
                           alignItems="center"
@@ -1834,6 +1856,7 @@ export default function ErrorFeedAlerts() {
                           <LoadingButton
                             size="small"
                             variant="outlined"
+                            disabled={!canEdit}
                             loading={
                               test.isPending &&
                               String(test.variables) === String(rule.id)
@@ -1851,6 +1874,7 @@ export default function ErrorFeedAlerts() {
                           <IconButton
                             size="small"
                             aria-label={`Edit ${rule.name || "alert"}`}
+                            disabled={!canEdit}
                             onClick={() => setEditing(rule)}
                           >
                             <SvgColor
@@ -1861,6 +1885,7 @@ export default function ErrorFeedAlerts() {
                           <IconButton
                             size="small"
                             aria-label={`Delete ${rule.name || "alert"}`}
+                            disabled={!canEdit}
                             onClick={() => {
                               if (
                                 window.confirm(
@@ -1876,6 +1901,7 @@ export default function ErrorFeedAlerts() {
                             />
                           </IconButton>
                         </Stack>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                     );
@@ -1968,7 +1994,7 @@ export default function ErrorFeedAlerts() {
           sx: { width: 560, maxWidth: "100vw", overflow: "hidden" },
         }}
       >
-        {(createOpen || editing) && (
+        {ruleDrawerOpen && (
           <AlertRuleForm
             rule={editing}
             draft={editing ? null : returningDraft}

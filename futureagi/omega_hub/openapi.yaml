@@ -901,7 +901,7 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/submissions/{submissionId}/withdraw:
     post:
-      summary: Withdraw (received, checking or in_review)
+      summary: Withdraw an upload that is not approved, rejected or replaced
       tags:
         - publishing
       security:
@@ -916,6 +916,16 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seenStatus:
+                  type: string
+                  description: The state the person saw; 409 when checks failed or changes were asked for since then
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/entries/{publisher}/{name}/like:
@@ -1159,17 +1169,16 @@ paths:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/submissions/{submissionId}/files/{path}:
     get:
-      summary: A submission file as plain text
+      summary: A whole submission file (text/plain, or image bytes with CSP default-src 'none')
       tags: *id003
       security:
         - bearerJwt: []
       responses:
         "200":
-          description: OK
+          description: File
           content:
-            application/json:
-              schema:
-                type: object
+            text/plain: {}
+            image/png: {}
         default:
           $ref: "#/components/responses/Error"
       parameters:
@@ -1229,8 +1238,9 @@ paths:
         default:
           $ref: "#/components/responses/Error"
       description:
-        409 OMEGA_HUB_RULES_CHANGED when rulesVersion or the checklist keys are not current. The approver can never
-        be the submitter.
+        409 OMEGA_HUB_RULES_CHANGED when rulesVersion or the checklist keys are not current. 409
+        OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over. The approver
+        can never be the submitter.
       parameters:
         - $ref: "#/components/parameters/submissionId"
       requestBody:
@@ -1241,7 +1251,7 @@ paths:
               $ref: "#/components/schemas/Decision"
   /omega-hub/v1/review/submissions/{submissionId}/recheck:
     post:
-      summary: Queue a new check job (in_review or check_error)
+      summary: Queue a new check job (in_review or check_error); 503 while no checker is running
       tags: *id003
       security:
         - bearerJwt: []
@@ -1254,6 +1264,8 @@ paths:
                 type: object
         default:
           $ref: "#/components/responses/Error"
+      description:
+        409 OMEGA_HUB_REVIEW_LOCKED while another maintainer holds the review, until somebody takes it over.
       parameters:
         - $ref: "#/components/parameters/submissionId"
   /omega-hub/v1/review/reports:
@@ -1282,7 +1294,7 @@ paths:
               - dismissed
   /omega-hub/v1/review/reports/{reportId}/resolve:
     post:
-      summary: Resolve a report
+      summary: Resolve a report (ask_publisher keeps it open and records when the publisher was asked)
       tags: *id003
       security:
         - bearerJwt: []
@@ -1293,6 +1305,19 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  id:
+                    type: string
+                  status:
+                    type: string
+                  resolution:
+                    type: string
+                  entryStatus:
+                    type: string
+                    description: What the entry is now (listed, unlisted or removed)
+                  publisherDeleted:
+                    type: boolean
+                    description: Whether the account of the entry's publisher was deleted
         default:
           $ref: "#/components/responses/Error"
       parameters:
@@ -1392,6 +1417,14 @@ paths:
               properties:
                 note:
                   type: string
+                removedAt:
+                  type: string
+                  description: The time in the tombstone the maintainer read; 409 when the entry has changed since
+                blockedVersions:
+                  type: array
+                  description: The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others
+                  items:
+                    type: string
               required:
                 - note
   /omega-hub/v1/review/entries/{publisher}/{name}/unrank:
@@ -1613,7 +1646,7 @@ paths:
             format: uuid
   /omega-hub/v1/review/appeals:
     post:
-      summary: Record an emailed appeal's outcome (not by the original decider)
+      summary: Record an emailed appeal's outcome (not by the original decider); the answer says what a granted one still needs
       tags: *id003
       security:
         - bearerJwt: []
@@ -1682,6 +1715,36 @@ paths:
                   type: string
               required:
                 - reason
+  /omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank:
+    post:
+      summary: Undo a yank
+      tags: *id003
+      security:
+        - bearerJwt: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+      parameters:
+        - $ref: "#/components/parameters/publisher"
+        - $ref: "#/components/parameters/name"
+        - $ref: "#/components/parameters/version"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+              required:
+                - note
   /omega-hub/v1/review/picks:
     get:
       summary: Picks
@@ -1770,6 +1833,19 @@ paths:
           schema:
             enum:
               - requested
+        - name: q
+          in: query
+          required: false
+          description: Only publishers whose handle or name holds every one of these words, in any order; accents and capitals do not matter
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: At most this many publishers, by handle; all of them without it
+          schema:
+            type: integer
+            minimum: 1
   /omega-hub/v1/review/publishers/{handle}/verify:
     post:
       summary: Verify a publisher
@@ -1880,6 +1956,14 @@ paths:
               properties:
                 note:
                   type: string
+                restoreEntries:
+                  type: boolean
+                  description: Bring back the entries that this suspension removed, as they were
+                shownEntries:
+                  type: array
+                  items:
+                    type: string
+                  description: The removedBySuspension of the page that was decided on. Refused with 409 when it has changed
               required:
                 - note
   /omega-hub/v1/review/audit:
@@ -1911,6 +1995,13 @@ paths:
         - name: action
           in: query
           required: false
+          description: An action or a part of one, such as review.approved or removed
+          schema:
+            type: string
+        - name: about
+          in: query
+          required: false
+          description: An entry (publisher/name), a version (publisher/name@1.0.0), a publisher, a person's email or an id
           schema:
             type: string
         - $ref: "#/components/parameters/page"
@@ -2019,6 +2110,13 @@ paths:
                   type: string
                 remixOf:
                   type: string
+                fileHashes:
+                  type: array
+                  items:
+                    type: string
+                  description:
+                    The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one
+                    of them. It is empty for a new version of an entry, which is not compared.
   /omega-hub/internal/checker/jobs/{jobId}/heartbeat:
     post:
       summary: Extend the 15-minute lease
@@ -2198,6 +2296,14 @@ components:
                     type:
                       - string
                       - "null"
+                  blockedVersions:
+                    type: array
+                    description: For a maintainer, the versions that a restore leaves off the Hub because their files are blocked
+                    items:
+                      type: string
+                  allBlocked:
+                    type: boolean
+                    description: For a maintainer, whether no version is left to restore
   schemas:
     Error:
       type: object
@@ -2216,6 +2322,9 @@ components:
             - code
             - message
             - fix
+        field:
+          description: The field of the request that was refused, when it is one.
+          type: string
       required:
         - error
     Disclosure:
@@ -2387,6 +2496,30 @@ components:
           type: string
         bundleBytes:
           type: integer
+        start:
+          type:
+            - object
+            - "null"
+          description: How the downloaded files start with plain Node; null when the version names no command
+          properties:
+            node:
+              type: string
+              description: The oldest Node that works
+            checkout:
+              type: boolean
+              description: Whether the files need a checkout of Omega; then there is no command
+            packages:
+              type: array
+              description: What to give to npm install first
+              items:
+                type: string
+            chromium:
+              type: boolean
+              description: Whether Playwright has to fetch its Chromium first
+            run:
+              type:
+                - string
+                - "null"
         capabilities:
           type: object
           properties:
@@ -2494,6 +2627,13 @@ components:
                 - "null"
             verificationRequested:
               type: boolean
+            verificationDeclinedAt:
+              description: >-
+                When the last request for the badge was declined; null after a new request or
+                another decision. Only in the answer of /me.
+              type:
+                - string
+                - "null"
             suspended:
               type: boolean
     Submission:
@@ -2644,6 +2784,7 @@ components:
           type: boolean
         codeHashes:
           type: object
+          description: Empty here; the context call answers it.
         bundleUrl:
           type: string
         contextUrl:

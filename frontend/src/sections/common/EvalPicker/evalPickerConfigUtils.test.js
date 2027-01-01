@@ -5,6 +5,7 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   extractCodeEvaluateParams,
   mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
@@ -12,6 +13,36 @@ import {
   hostContextDefaults,
   sendableContextOptions,
 } from "./evalPickerConfigUtils";
+
+describe("defaultExperimentEvalName", () => {
+  it("gives the name the experiment wizard saves, with no timestamp", () => {
+    expect(defaultExperimentEvalName("task_completion")).toBe(
+      "Task completion",
+    );
+    expect(defaultExperimentEvalName("toxicity")).toBe("Toxicity");
+    expect(defaultExperimentEvalName("pii-check-2")).toBe("pii-check-2");
+  });
+
+  it("adds a version only when that exact name is in use", () => {
+    expect(defaultExperimentEvalName("toxicity", ["toxicity", "Tone"])).toBe(
+      "Toxicity",
+    );
+    expect(defaultExperimentEvalName("toxicity", ["Toxicity"])).toBe(
+      "Toxicity_v2",
+    );
+    expect(
+      defaultExperimentEvalName("toxicity", ["Toxicity", "Toxicity_v2"]),
+    ).toBe("Toxicity_v3");
+  });
+
+  it("keeps within the 50 characters the server accepts", () => {
+    const first = defaultExperimentEvalName("a".repeat(60));
+    expect(first).toHaveLength(50);
+    const second = defaultExperimentEvalName("a".repeat(60), [first]);
+    expect(second).toHaveLength(50);
+    expect(second.endsWith("_v2")).toBe(true);
+  });
+});
 
 describe("contextOptionsForRowType", () => {
   it("maps each known row type to its default data_injection flags", () => {
@@ -448,6 +479,28 @@ describe("splitCodeEvaluateParams", () => {
       },
       acceptsExtra: true,
     });
+  });
+
+  it("reads the value of an escaped default, not its source text", () => {
+    const params = String.raw`sep="\n", tab='\t', pattern="\\d+", quote="\"", dash="\u2013\x2d"`;
+    const values = {
+      sep: "\n",
+      tab: "\t",
+      pattern: "\\d+",
+      quote: '"',
+      dash: "\u2013-",
+    };
+    for (const [code, language] of [
+      [`def evaluate(output, ${params}):\n    return 1`, "python"],
+      [`function evaluate({ output, ${params} }) { return 1; }`, "javascript"],
+    ]) {
+      const { functionParamsSchema } = splitCodeEvaluateParams(code, language);
+      expect(
+        Object.fromEntries(
+          Object.entries(functionParamsSchema).map(([k, v]) => [k, v.default]),
+        ),
+      ).toEqual(values);
+    }
   });
 
   it("reports unparsed code", () => {

@@ -18,6 +18,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "actor" } }),
 }));
@@ -46,6 +52,25 @@ vi.mock("./CreateKeyDialog", () => ({
   ),
 }));
 vi.mock("./EditKeyDialog", () => ({ default: () => null }));
+vi.mock("./KeyDetailDrawer", () => ({
+  default: ({ onRotateSecret }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onRotateSecret({
+          id: "key-1",
+          status: "active",
+          organization: fixture.organizationId,
+        })
+      }
+    >
+      Trigger secret rotation
+    </button>
+  ),
+}));
+vi.mock("./RotateSecretDialog", () => ({
+  default: () => <div data-testid="rotate-secret-dialog" />,
+}));
 vi.mock("./OneTimeKeyReveal", () => ({
   default: ({ reveal }) => {
     fixture.revealSeen = reveal;
@@ -59,6 +84,7 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 vi.mock("./hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: [], isLoading: false, isError: false }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: null, isLoading: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
@@ -138,5 +164,28 @@ describe("KeyManagementSection one-time reveal scope", () => {
       );
     });
     expect(screen.queryByTestId("one-time-reveal")).toBeNull();
+  });
+
+  it("closes a secret rotation, and the secret it shows, with its organization or session", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderPage(<KeyManagementSection />);
+    const rotate = () =>
+      user.click(
+        screen.getByRole("button", { name: "Trigger secret rotation" }),
+      );
+
+    await rotate();
+    expect(screen.getByTestId("rotate-secret-dialog")).toBeTruthy();
+    fixture.organizationId = "org-b";
+    rerender(<KeyManagementSection />);
+    expect(screen.queryByTestId("rotate-secret-dialog")).toBeNull();
+
+    await rotate();
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: "accessToken", newValue: null }),
+      );
+    });
+    expect(screen.queryByTestId("rotate-secret-dialog")).toBeNull();
   });
 });

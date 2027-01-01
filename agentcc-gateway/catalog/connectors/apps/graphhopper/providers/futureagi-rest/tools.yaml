@@ -1,0 +1,22 @@
+schema: connector-gen/rest-overlay/v1
+server: https://graphhopper.com
+serverSource: https://api.apis.guru/v2/specs/graphhopper.com/1.0.0/openapi.json
+tools:
+- name: geocode_location
+  title: Geocode location
+  description: Convert an address or place query into geographic coordinates.
+  operation:
+    method: GET
+    path: /api/1/geocode
+  annotations:
+    readOnlyHint: true
+    destructiveHint: false
+    idempotentHint: true
+    openWorldHint: true
+  posture: auto
+  params:
+    describe:
+      q: Address or place query.
+      limit: Max results.
+    required:
+    - q

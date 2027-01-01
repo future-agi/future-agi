@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "microsoft-planner"
-version: "1.0.1"
+version: "1.0.2"
 name: "Microsoft Planner"
 description: "Manage Microsoft 365 Planner plans, buckets, and tasks via the Microsoft Graph REST API v1.0."
 vendor:
@@ -19,8 +19,7 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview"

@@ -1,15 +1,11 @@
-# Square's remote MCP server (beta) with OAuth from its own authorization
-# server, which registers clients dynamically. The remote server reaches
-# production resources only; Square's Sandbox needs its local server. The
-# protected-resource metadata for /mcp names no scope, so the request carries
-# none. The metadata at the host root lists Square API permissions; which of
-# them a connection is granted is to be checked with a test account before
-# this provider leaves tier listed. EE reads a pre-registered client from its
-# environment and cannot register one, so it gets none.
-schema: "connector-manifest/v1#provider"
+# Square's hosted MCP server advertises DCR, but live probe on 2026-12-29
+# returned HTTP 400: Invalid redirect URI ... - domain not in allowlist.
+# Square documents a DCR redirect-URI allowlist form at
+# https://forms.gle/tFJLDX4skizJMp9X8 (linked from developer.squareup.com/docs/mcp).
+schema: connector-manifest/v1#provider
 app: square
 id: mcp
-version: 1.0.0
+version: 1.1.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -21,7 +17,9 @@ transport:
   era: auto
 hosted: true
 trusted: false
-accountModes: [agent, user]
+accountModes:
+- agent
+- user
 auth:
   kind: oauth2
   oauth2:
@@ -37,37 +35,57 @@ auth:
       tokenBody: form
       tokenField: token
       clientAuth: body
-    registration: [dcr]
-tools: { source: upstream_mcp, defaultPosture: ask }
-pricing: { model: vendor_plan }
-quality: { tier: listed, owner: connectors }
-lifecycle: { status: active }
+    registration:
+    - dcr
+    - preregistered
+  clientApproval:
+    required: true
+    program: Square MCP DCR redirect-URI domain allowlist
+    url: https://forms.gle/tFJLDX4skizJMp9X8
+    source: https://developer.squareup.com/docs/mcp
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
 sources:
-  - fact: transport.url
-    url: https://developer.squareup.com/docs/mcp
-    fetchedAt: 2026-11-11
-  - fact: transport.url
-    url: https://mcp.squareup.com/.well-known/oauth-protected-resource/mcp
-    fetchedAt: 2026-11-11
-  - fact: auth.kind
-    url: https://developer.squareup.com/docs/mcp
-    fetchedAt: 2026-11-11
-  - fact: auth.oauth2.authorizeUrl
-    url: https://mcp.squareup.com/.well-known/oauth-authorization-server
-    fetchedAt: 2026-11-11
-  - fact: auth.oauth2.tokenUrl
-    url: https://mcp.squareup.com/.well-known/oauth-authorization-server
-    fetchedAt: 2026-11-11
-  - fact: auth.oauth2.scopes
-    url: https://mcp.squareup.com/.well-known/oauth-protected-resource/mcp
-    fetchedAt: 2026-11-11
-  - fact: auth.oauth2.pkce
-    url: https://mcp.squareup.com/.well-known/oauth-authorization-server
-    fetchedAt: 2026-11-11
-  - fact: auth.oauth2.revocation.url
-    url: https://mcp.squareup.com/.well-known/oauth-authorization-server
-    fetchedAt: 2026-11-11
-  - fact: auth.oauth2.registration
-    url: https://mcp.squareup.com/.well-known/oauth-authorization-server
-    fetchedAt: 2026-11-11
-x-omega: { ee: exclude }
+- fact: transport.url
+  url: https://developer.squareup.com/docs/mcp
+  fetchedAt: 2026-11-11
+- fact: transport.url
+  url: https://mcp.squareup.com/.well-known/oauth-protected-resource/mcp
+  fetchedAt: 2026-11-11
+- fact: auth.kind
+  url: https://developer.squareup.com/docs/mcp
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.authorizeUrl
+  url: https://mcp.squareup.com/.well-known/oauth-authorization-server
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.tokenUrl
+  url: https://mcp.squareup.com/.well-known/oauth-authorization-server
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.scopes
+  url: https://mcp.squareup.com/.well-known/oauth-protected-resource/mcp
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.pkce
+  url: https://mcp.squareup.com/.well-known/oauth-authorization-server
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.revocation.url
+  url: https://mcp.squareup.com/.well-known/oauth-authorization-server
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.registration
+  url: https://mcp.squareup.com/.well-known/oauth-authorization-server
+  fetchedAt: 2026-11-11
+- fact: auth.oauth2.registration
+  url: https://developer.squareup.com/docs/oauth-api/overview
+  fetchedAt: '2026-12-29'
+- fact: auth.clientApproval
+  url: https://developer.squareup.com/docs/mcp
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude

@@ -547,6 +547,62 @@ def test_authored_scenarios_match(run, organization, workspace):
     _assert_parity(execution, [])
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"alk_visual_artifacts": {}, "goal": "Metadata goal"}],
+    ids=["plain", "visual"],
+)
+def test_shown_scenario_names_match(run, organization, workspace, metadata):
+    execution, script = run
+    environment = _harness_job(organization, workspace)
+    _harness_job(
+        organization,
+        workspace,
+        environment=environment,
+        run_test=execution.run_test,
+        test_execution=execution,
+    )
+    shared, machine_named = (
+        Scenarios.objects.create(
+            name=name,
+            source="test",
+            scenario_type=scenario_type,
+            organization=organization,
+            workspace=workspace,
+        )
+        for name, scenario_type in (
+            ("Starter environment", Scenarios.ScenarioTypes.DATASET),
+            ("case-1", Scenarios.ScenarioTypes.SCRIPT),
+        )
+    )
+    for key, name in (("refund", "Refund a damaged item"), ("unnamed", "")):
+        HostedHarnessScenario.no_workspace_objects.create(
+            job=environment, scenario_key=key, name=name
+        )
+    expected = {}
+    for scenario, key, shown in (
+        (shared, "refund", "Refund a damaged item"),
+        (shared, "unnamed", "unnamed"),
+        (shared, "unknown", "Starter environment"),
+        (script, "refund", "Scan scenario"),
+        (machine_named, "refund", "Refund a damaged item"),
+    ):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            call_metadata={"harness_scenario_key": key, **metadata},
+        )
+        expected[str(call.id)] = shown
+
+    rows = scan_call_values(execution, [])
+
+    assert {row["id"]: row["result_shown_scenario"] for row in rows} == expected
+    assert {row["id"]: row["result_goal"] for row in rows} == expected
+    _assert_parity(execution, [])
+
+
 @pytest.mark.parametrize("rank", ["linked", "own_job", "environment"])
 def test_newest_authored_scenario_wins_within_a_rank(rank):
     # The schema allows one row per rank for a call, so the rows are built here;

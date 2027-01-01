@@ -14,6 +14,7 @@ import {
 } from "./liveModel";
 
 const loadDashboard = () => import("./LiveDashboard");
+const QUIET = { upgradeRefusalHandled: true };
 
 // The address's own choices that change what the landing reads. With any
 // of them the page reads for itself; the landing is the common case.
@@ -24,6 +25,8 @@ const OWN_CHOICES = [
   "measure",
   "compare",
   "days",
+  "start",
+  "end",
   "map",
 ];
 
@@ -61,7 +64,7 @@ export function landingReads({ projectId, config, lens, withWhy, now }) {
   });
   const reads = [
     ["measures", { project_id: projectId, lens: chosen.id }],
-    ["overview", { ...scope, with_why: withWhy ? 1 : 0 }],
+    ["overview", { ...scope, with_why: Boolean(withWhy) }],
     ["changes", scope],
   ];
   if (chosen.id === "feel")
@@ -92,7 +95,7 @@ export function useEarlyOverviewRead(projectId, landing, params) {
     client
       .fetchQuery({
         queryKey: topicsKeys.config(projectId),
-        queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal),
+        queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal, QUIET),
         meta: { errorHandled: true },
       })
       .then((config) => {

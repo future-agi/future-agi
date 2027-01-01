@@ -110,6 +110,7 @@ class MCPOwnConnectionStartSerializer(serializers.Serializer):
         choices=[
             "org_oauth_app",
             "platform_oauth_app",
+            "registers_by_itself",
             "org_oauth_app_required",
             "oauth_client_unreadable",
             "client_not_confirmed",
@@ -121,7 +122,9 @@ class MCPOwnConnectionStartSerializer(serializers.Serializer):
             "cleanup_pending",
             "microsoft_coming_soon",
         ],
-        help_text="Why the state is what it is. microsoft_coming_soon: the app "
+        help_text="Why the state is what it is. registers_by_itself: an Owner or "
+        "Admin set the app up, and its vendor registers Future AGI as a client. "
+        "microsoft_coming_soon: the app "
         "is listed but cannot be connected in this release; it reads Not "
         "available in this release.",
     )

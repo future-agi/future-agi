@@ -25,6 +25,8 @@ from unittest import mock
 
 import pytest
 
+from tracer.services.clickhouse.v2.adapter import _is_overflow_key
+
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "voice_baseline"
@@ -165,13 +167,15 @@ class _SequentialUuid:
 # ---------------------------------------------------------------------------
 # The ClickHouse row the collector writes for the exported dict.
 #
-# Not today's Python code: a transcription of the collector's rules, because
-# the baseline runs in-process without a collector. Its input is the OTLP span
+# Mostly a transcription of the collector's rules, because the baseline runs
+# in-process without a collector; only the overflow-key rule is shared code
+# (``_is_overflow_key`` from ``tracer.services.clickhouse.v2.adapter``, kept in
+# lockstep with the Go ``hasOverflowPrefix``). Its input is the OTLP span
 # today's export hands the gRPC exporter (built by
 # ``simulate.services.sim_collector_emit.export_sim_spans``, which runs
 # ``_otlp_attributes`` and sets the status, parent and resource), then
-# ``fi-collector/pkg/adapter/adapter.go`` ``Split`` (:55-108) with its
-# prefixes (:32-40, :133-140), ``DeriveHotKeys``
+# ``fi-collector/pkg/adapter/adapter.go`` ``Split`` (its type split),
+# ``DeriveHotKeys``
 # (:212-271) with its ``providerKeys`` (:289-295) and ``firstString``
 # (:317-324), then ``fi-collector/exporter/clickhouse25exporter/converter.go``
 # ``spanToRow`` (:271-414), ``resolveObservationType`` (:110-134) with its
@@ -183,24 +187,6 @@ class _SequentialUuid:
 # and the Go overflow of integers beyond 2**53 and non-finite doubles is left
 # out because no exported attribute reaches it.
 # ---------------------------------------------------------------------------
-
-_OVERFLOW_PREFIXES = (
-    "llm.prompt",
-    "llm.completion",
-    "llm.messages",
-    "input.value",
-    "output.value",
-    "retrieval.documents",
-    "embedding.embeddings",
-    "raw_log",
-)
-
-
-def _is_overflow_key(key: str) -> bool:
-    if key == "raw_log" or key.startswith("raw_log."):
-        return True
-    return any(key.startswith(p) for p in _OVERFLOW_PREFIXES if p != "raw_log")
-
 
 _SPAN_KIND_KEYS = (
     "fi.span.kind",
@@ -606,6 +592,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         "attrs_bool": dict(row["attrs_bool"]),
         # The span metadata, as JSON text, read for the simulation call link.
         "metadata": row["metadata_json"],
+        # The voice list projects trace tags as JSON text, even when no tags
+        # were ingested for this baseline call.
+        "trace_tags": "[]",
         # One flag per row from the resource paths (never the values): 0 here,
         # as the recorded call's resource carries no simulation mark or link key.
         "has_resource_mark": 0,
@@ -753,20 +742,11 @@ def baseline():
         detail = _run_detail(
             patch, copy.deepcopy(row), start_us=readable.start_time // 1000
         )
-        # The recording is the dev (pre-040) list row: pin that read state, so
-        # the content replay never depends on a schema probe (an unknown
-        # state is refused with a 503, not read as dev).
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryReadState,
-            pinned_read_state,
+        list_row = _run_list_row(
+            patch,
+            copy.deepcopy(row),
+            service_name=readable.resource.attributes["service.name"],
         )
-
-        with pinned_read_state(TrajectoryReadState.NOT_READY):
-            list_row = _run_list_row(
-                patch,
-                copy.deepcopy(row),
-                service_name=readable.resource.attributes["service.name"],
-            )
     assert opened == [], f"database connections attempted: {opened}"
     return SimpleNamespace(
         call=call, top_span=top_span, row=row, detail=detail, list_row=list_row

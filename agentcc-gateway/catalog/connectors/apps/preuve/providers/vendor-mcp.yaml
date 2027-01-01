@@ -1,0 +1,92 @@
+schema: connector-manifest/v1#provider
+app: preuve
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.preuve.ai/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Preuve account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://preuve.ai/mcp
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://mcp.preuve.ai/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Preuve-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "report.completed"
+      description: "An API-started client report completed and its export is ready."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Preuve-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/delivery_id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+    - event: "report.failed"
+      description: "An API-started client report failed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Preuve-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/delivery_id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.preuve.ai/webhooks", fetchedAt: 2026-12-31 }

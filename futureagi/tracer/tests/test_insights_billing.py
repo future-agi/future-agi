@@ -11,9 +11,11 @@ pytest.importorskip("ee.agenthub.insights")
 
 from ee.agenthub.insights import billing, llm, pipeline  # noqa: E402
 from ee.usage.schemas.events import CheckResult  # noqa: E402
-from tracer.models.insights import InsightRun  # noqa: E402
+from tracer.models.insights import InsightRun, InsightUnit  # noqa: E402
 from tracer.tests.test_insights_api import (  # noqa: E402, F401
     RUNS,
+    _history_config,
+    _history_run,
     insight_enabled,
     new_run_body,
 )
@@ -97,7 +99,7 @@ def emitted(monkeypatch):
 def refuse(monkeypatch):
     """Billing refuses whatever is checked, with ``left`` credits left."""
 
-    def set_refusal(error_code="FREE_TIER_LIMIT", left=0.0):
+    def set_refusal(error_code="FREE_TIER_LIMIT", left=0.0, limit=100):
         checked = []
 
         def check_usage(org_id, event_type, amount=1):
@@ -107,7 +109,7 @@ def refuse(monkeypatch):
                 error_code=error_code,
                 reason="refused",
                 current_usage=100 - left,
-                limit=100,
+                limit=limit,
             )
 
         monkeypatch.setattr("ee.usage.services.metering.check_usage", check_usage)
@@ -325,10 +327,18 @@ class TestCharging:
 
 class TestCreditCap:
     @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("code", "limit", "words"),
+        [
+            ("FREE_TIER_LIMIT", 100, "you have none left this month"),
+            # The Developer plan includes no monthly AI credits: its limit is 0.
+            ("DEVELOPER_CREDITS_EXHAUSTED", 0, "your credits are used up"),
+        ],
+    )
     def test_a_report_over_the_cap_is_refused_before_it_starts(
-        self, auth_client, observe_project, started, refuse
+        self, auth_client, observe_project, started, refuse, code, limit, words
     ):
-        checked = refuse(left=0.0)
+        checked = refuse(error_code=code, left=0.0, limit=limit)
         response = auth_client.post(
             RUNS, new_run_body(observe_project, n=30, sample_size=10), format="json"
         )
@@ -336,10 +346,10 @@ class TestCreditCap:
         body = response.json()
         assert body["code"] == "insights_credits"
         detail = body["result"]
-        assert detail["error_code"] == "FREE_TIER_LIMIT"
+        assert detail["error_code"] == code
         assert detail["credits_estimate"] == billing.credits(billing.run_cost(10))
         assert detail["credits_left"] == 0.0
-        assert "you have none left this month" in detail["message"]
+        assert words in detail["message"]
         assert checked == [("insights_report", billing.credits(billing.run_cost(10)))]
         assert not InsightRun.objects.exists()
         assert started == []
@@ -361,6 +371,39 @@ class TestCreditCap:
             f"A sample of up to {detail['sample_size']:,} sessions fits."
             in detail["message"]
         )
+
+    @pytest.mark.django_db
+    def test_a_report_is_sized_by_how_long_the_projects_conversations_are(
+        self, auth_client, observe_project, started, refuse
+    ):
+        """Its last completed reports say how much text a unit has. The check
+        counts them at that, and offers a sample that fits at that."""
+        left = billing.credits(billing.run_cost(200)) + 1e-3
+        checked = refuse(left=left)
+        config = _history_config(observe_project, "Last week")
+        for run_status, texts in (
+            ("completed", [("done", 20_000), ("done", 24_000), ("skipped", 0)]),
+            # Neither what was not read nor a report that never finished counts.
+            ("failed", [("done", 90)]),
+        ):
+            run = _history_run(config, status=run_status)
+            run.save()
+            InsightUnit.objects.bulk_create(
+                InsightUnit(run=run, unit_id=f"s{n}", status=state, content="x" * chars)
+                for n, (state, chars) in enumerate(texts)
+            )
+        response = auth_client.post(
+            RUNS, new_run_body(observe_project, n=900, sample_size=800), format="json"
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        detail = response.json()["result"]
+        needed = billing.credits(billing.run_cost(800, unit_chars=22_000))
+        assert needed > billing.credits(billing.run_cost(800))
+        assert detail["credits_estimate"] == needed
+        assert checked == [("insights_report", needed)]
+        fits = detail["sample_size"]
+        assert fits < 200
+        assert billing.credits(billing.run_cost(fits, unit_chars=22_000)) <= left
 
     @pytest.mark.django_db
     def test_a_report_that_would_cross_a_pause_budget_is_refused_before_it_starts(
@@ -385,10 +428,12 @@ class TestCreditCap:
         assert detail["credits_estimate"] == needed
         assert detail["credits_left"] == pytest.approx(needed / 2)
         assert detail["message"] == (
-            f"This report needs about {views._credit_count(needed)}; your budget "
+            f"This report needs {views._credit_words(needed)}; your budget "
             f"limit allows {views._credit_amount(needed / 2)} more this month. "
             "Raise or remove it in billing to run this."
         )
+        assert "$" in detail["message"]
+        assert "credit" not in detail["message"].split(";")[0]
         assert not InsightRun.objects.exists()
         assert started == []
 
@@ -472,7 +517,10 @@ def test_a_question_is_checked_then_charged_and_added_to_the_run(
     refuse(left=0.0)
     refused = auth_client.post(ask, {"question": "and?"}, format="json")
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.json()["result"]["message"].startswith("This question needs about")
+    msg = refused.json()["result"]["message"]
+    assert msg.startswith("This question needs ")
+    assert "$" in msg
+    assert "credit" not in msg.split(";")[0]
 
 
 @pytest.mark.django_db
@@ -549,11 +597,54 @@ def test_the_estimate_carries_the_credit_fields(monkeypatch, refuse):
     assert out["credit_limited"] is True
     assert out["credits_left"] == 0.0
     assert out["credit_max_sample"] is None
-    assert "This report needs about" in out["credit_message"]
+    assert out["credit_message"].startswith("This report needs ")
+    assert "$" in out["credit_message"]
+
+
+def test_preview_cost_uses_the_requested_sample_size(monkeypatch):
+    calls = []
+
+    def preview_cost(models, *, units):
+        calls.append((models, units))
+        return 1.25
+
+    monkeypatch.setattr(billing, "preview_cost", preview_cost)
+    sizing = {"models": {"fast": "turing_flash"}}
+
+    assert views._step_cost(billing, "preview", 500, sizing) == 1.25
+    assert calls == [({"fast": "turing_flash"}, 500)]
 
 
 class Org:
     id = "org-1"
+
+
+@pytest.mark.parametrize("step", ["run", "preview", "ask"])
+def test_only_a_reports_price_measures_the_last_reports_texts(
+    monkeypatch, refuse, step
+):
+    """No other step is priced by how long the texts are."""
+    refuse(left=0.0)
+    measured = []
+    monkeypatch.setattr(
+        views, "_typical_unit_chars", lambda *a, **k: measured.append(k) or 24_000
+    )
+    engine = {"kind": "builtin"}
+    out = views._credit_estimate(
+        Org(), 300, "sessions", "project", step=step, engine=engine
+    )
+    assert measured == ([{"text": True}] if step == "run" else [])
+    assert out["credits_estimate"] > 0
+    views._credits_refused(
+        views.GeneralMethods(),
+        Org(),
+        step,
+        sample_size=300,
+        unit="sessions",
+        project="project",
+        engine=engine,
+    )
+    assert len(measured) == (2 if step == "run" else 0)
 
 
 @pytest.mark.django_db
@@ -631,7 +722,9 @@ def test_a_reached_pause_budget_refuses_every_step_and_its_estimate(
     detail = refused.data["result"]
     assert detail["error_code"] == "BUDGET_LIMIT"
     assert detail["credits_left"] == 0.0
-    assert detail["message"].startswith(f"{views._STEPS[step]} needs about")
+    assert detail["message"].startswith(f"{views._STEPS[step]} needs ")
+    assert "$" in detail["message"]
+    assert "credit" not in detail["message"].split(";")[0]
     assert detail["message"].endswith(
         "your budget limit allows no more this month. "
         "Raise or remove it in billing to run this."
@@ -670,6 +763,32 @@ def test_off_cloud_a_report_over_any_cap_starts(
     assert response.status_code == 200, response.content
     assert len(started) == 1
     assert checked == []
+
+
+def test_refusal_display_uses_usd_on_observe_and_preserves_dollar_credits_on_calls():
+    assert views._usd_amount(-1) == "$0.00"
+    assert views._usd_amount(0) == "$0.00"
+    assert views._usd_amount(0.5) == "<$0.01"
+    assert views._usd_amount(0.9999999) == "<$0.01"
+    assert views._usd_amount(1.2) == "$0.01"
+    assert views._usd_amount(1.4999999) == "$0.01"
+    assert views._usd_amount(1.4999999999999998) == "$0.01"
+    assert views._usd_amount(1.5) == "$0.02"
+    assert views._usd_amount(255.5) == "$2.56"
+    assert views._usd_amount(2**52 + 1) == "$45,035,996,273,704.97"
+    assert views._usd_amount(130.0) == "$1.30"
+    assert views._usd_amount(6000.0) == "$60.00"
+    assert views._usd_amount(float("nan")) == "–"
+    assert views._usd_amount(float("inf")) == "–"
+    assert views._usd_amount(float("-inf")) == "–"
+    assert views._usd_amount(1e308) == f"$1{',000' * 102}.00"
+    assert views._credit_words(0.5) == "under $0.01"
+    assert views._credit_words(130.0) == "about $1.30"
+    assert views._credit_amount(0.5) == "under $0.01"
+    assert views._credit_amount(20.0) == "$0.20"
+    # Simulate run reports (`unit="calls"`) keep $1-credit wording.
+    assert views._credit_words(130.0, "calls") == "about 1.3 credits"
+    assert views._credit_amount(20.0, "calls") == "0.2"
 
 
 def _agent_replies(monkeypatch, agent, status_code, content):

@@ -17,6 +17,7 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import { useSearchParams } from "react-router-dom";
@@ -55,7 +56,10 @@ import CostTotal from "../components/CostTotal";
 import {
   cleanCost,
   formatCost,
+  formatCount,
   formatCostUpperBound,
+  formatDateTime,
+  roundAverageCost,
 } from "../utils/formatters";
 import { overviewCost, val } from "../utils/analyticsHelpers";
 import useCardLayout from "../components/useCardLayout";
@@ -65,12 +69,20 @@ import BudgetEnforcementCard from "./BudgetEnforcementCard";
 import {
   PERIOD_LABEL,
   PERIOD_RESET,
+  budgetNextReset,
   budgetRows,
   budgetsEnabled,
   orgBudgetPeriod,
-  orgSpendPeriods,
   savedAtMs,
+  spendPeriods,
+  tagBudgetWaits,
+  waitingTagWords,
+  modelLimitsIdle,
 } from "./budgetLevels";
+import {
+  formatAbsoluteReset,
+  formatResetCountdown,
+} from "../utils/resetWindow";
 import { useBudgetSpend } from "./hooks/useBudgetSpend";
 import SetBudgetDialog from "./SetBudgetDialog";
 import BudgetCapDeepLink from "./BudgetCapDeepLink";
@@ -119,6 +131,43 @@ const isOverLimit = (row) =>
   row?.group === "org" &&
   Boolean(overLimitText(row.spend, row.limit));
 
+// A tag budget from before the gateway counted every request with its tag. Only
+// who can save it reads how to change that.
+function waitingTagText(row) {
+  if (!row?.waitsForSave) return null;
+  if (modelLimitsIdle(row.entry)) {
+    const idle =
+      "Its model limits do not apply yet, because it has no limit of its own.";
+    return row.canEdit ? `${idle} Let them apply in Org config.` : idle;
+  }
+  const { holdsNow, hold, held } = waitingTagWords(row.name, row.action);
+  return row.canEdit
+    ? `${holdsNow}. Let it ${hold} all in Org config.`
+    : `${holdsNow}, and not ${held} yet.`;
+}
+
+// The average is as well known as the total it comes from: unknown when no
+// request had a price, a floor when some had none, marked when estimated.
+function AverageCost({ overview }) {
+  const { value, requests, ...pricing } = overviewCost(overview);
+  const count = Number(requests);
+  const priced = count - (Number(pricing.unpriced) || 0);
+  if (value == null || !(priced > 0)) {
+    return <CostTotal value={null} requests={requests} {...pricing} />;
+  }
+  return (
+    <CostTotal
+      value={roundAverageCost(Number(value) / priced)}
+      requests={requests}
+      of="average"
+      {...pricing}
+    />
+  );
+}
+AverageCost.propTypes = { overview: PropTypes.object.isRequired };
+
+const HIDDEN_SPEND = "Only an Owner or Admin sees the spend";
+
 const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 
 // A level that is not in force gets a taller row, so its warning wraps and
@@ -128,11 +177,18 @@ const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 const AMOUNTS_LINE = 16;
 // The "$X over" line under the bar (s3 at 1.3 line height plus the gap).
 const OVER_LIMIT_LINE = 20;
+// What a waiting tag budget does (waitingTagText): up to five lines.
+const WAITING_LINES = 76;
 const BASE_ROW = ROW_HEIGHT.twoLine;
+// The "Save it again" advice of a level that was never enforced wraps once more.
+const SAVE_AGAIN_LINES = 32;
 const rowHeightOf = (row) =>
-  (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
+  (row?.overriddenBy || row?.keyNotFound ? BASE_ROW + 20 : BASE_ROW) +
+  (row?.saveAgain ? SAVE_AGAIN_LINES : 0) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
-  (pastLimitText(row) ? 48 : 0) +
+  (row?.inFlightHoldUsd > 0 ? OVER_LIMIT_LINE : 0) +
+  (row?.waitsForSave ? WAITING_LINES : 0) +
+  (pastLimitText(row) && !row.waitsForSave ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
 
 // The organization's budget period (the period a Set budget save counts
@@ -145,12 +201,35 @@ function orgPeriodText(period) {
     : `Organization period: ${label}.`;
 }
 
+// How long until a period starts again, with the viewer's own local time on
+// hover. Nothing for a total, which never resets.
+function ResetCountdown({ period, resetsAt = null }) {
+  const next = resetsAt || budgetNextReset(period);
+  const countdown = formatResetCountdown(next);
+  if (!countdown) return null;
+  return (
+    <Tooltip title={formatAbsoluteReset(next)}>
+      <Box component="span" data-testid="budget-reset-countdown">
+        {countdown}
+      </Box>
+    </Tooltip>
+  );
+}
+ResetCountdown.propTypes = {
+  period: PropTypes.string,
+  resetsAt: PropTypes.string,
+};
+
 // What the gateway does at a level's limit (agentcc-gateway plugins/budget):
 // block with a 429, log a warning, or past the limit allow only the set
 // number of requests a minute, counted on each gateway replica.
 function actionChip(row) {
-  if (row.action === "block") return { tone: "error", label: "Blocks" };
-  if (row.action === "throttle") return { tone: "warning", label: "Throttles" };
+  if (row.waitsForSave && modelLimitsIdle(row.entry))
+    return { tone: "neutral", label: "Does not apply yet" };
+  const part = row.waitsForSave && waitingTagWords(row.name, row.action).chip;
+  if (row.action === "block") return { tone: "error", label: part || "Blocks" };
+  if (row.action === "throttle")
+    return { tone: "warning", label: part || "Throttles" };
   return { tone: "neutral", label: "Warns" };
 }
 
@@ -160,9 +239,14 @@ function throttleText(row) {
 }
 
 // Of the Organization and Hard Limit budgets, the gateway enforces the one
-// saved last (budgetLevels.orgEntryInForce); the other says so.
+// saved last (budgetLevels.orgEntryInForce); the other says so. A key budget
+// whose key was deleted or renamed holds nothing either.
 function notInForceText(row) {
+  if (row.keyNotFound) return "Not in force: no key has this name or ID.";
   if (!row.overriddenBy) return null;
+  if (row.saveAgain) {
+    return `Not in force: the ${row.overriddenBy} budget is enforced instead. Save it again to enforce this one.`;
+  }
   return row.laterSave
     ? `Not in force: the later ${row.overriddenBy} save is enforced instead.`
     : `Not in force: the ${row.overriddenBy} budget is enforced instead.`;
@@ -179,9 +263,10 @@ Cell.propTypes = { children: PropTypes.node };
 function BudgetCell({ data }) {
   const notInForce = notInForceText(data);
   return (
-    <Box
+    <Stack
+      justifyContent="center"
       data-testid={`budget-row-${data.id}`}
-      sx={{ lineHeight: 1.2, py: 0.75, minWidth: 0 }}
+      sx={{ lineHeight: 1.2, height: 1, minWidth: 0 }}
     >
       <Typography typography="s1" noWrap>
         {data.label}
@@ -203,19 +288,29 @@ function BudgetCell({ data }) {
           </Typography>
         )
       )}
-    </Box>
+    </Stack>
   );
 }
 BudgetCell.propTypes = { data: PropTypes.object };
+
+const AlertAtCell = ({ value }) => (
+  <Cell>{value == null ? "—" : `${value}%`}</Cell>
+);
+AlertAtCell.propTypes = { value: PropTypes.number };
 
 // The level's period and when it starts again (UTC).
 function PeriodCell({ data }) {
   const reset = PERIOD_RESET[data.period];
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
-      <Typography typography="s2" noWrap>
-        {PERIOD_LABEL[data.period] || data.period}
-      </Typography>
+      <Stack direction="row" alignItems="baseline" gap={0.75}>
+        <Typography typography="s2" noWrap>
+          {PERIOD_LABEL[data.period] || data.period}
+        </Typography>
+        <Typography typography="s3" color="text.secondary" noWrap>
+          <ResetCountdown period={data.period} resetsAt={data.resetsAt} />
+        </Typography>
+      </Stack>
       {reset && (
         <Typography typography="s3" color="text.secondary" noWrap title={reset}>
           {reset}
@@ -292,18 +387,31 @@ AmountsPair.propTypes = {
 };
 
 // An organization-level row: the org's spend for the level's period from
-// the request logs (GET /agentcc/spend-summary/) against its limit. A team,
-// user, key or tag level is counted by the gateway only.
+// the request logs (GET /agentcc/spend-summary/) against its limit. A tag's
+// spend is the gateway's own count. A team, user or key level is counted by
+// the gateway only, and so is a tag whose spend is not known.
 function UsedCell({ data, context }) {
   const limitText =
     data.limit > 0 ? formatCostUpperBound(data.limit) : "No limit";
-  if (data.group !== "org") {
+  const waiting = waitingTagText(data);
+  if (
+    data.spendHidden ||
+    (data.group !== "org" && typeof data.spend !== "number")
+  ) {
+    // A gateway without a shared store counts from its own start on.
+    const counted = data.countsSince
+      ? `Counted by the gateway since ${formatDateTime(data.countsSince)}, when it started`
+      : "Counted by the gateway";
+    const who = data.spendHidden ? HIDDEN_SPEND : counted;
     return (
       <Cell>
-        <Typography typography="s2" color="text.secondary">
-          {data.limit > 0
-            ? `Counted by the gateway · limit ${limitText}`
-            : "Counted by the gateway · No limit"}
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          sx={{ whiteSpace: "normal" }}
+        >
+          {data.limit > 0 ? `${who} · limit ${limitText}` : `${who} · No limit`}
+          {waiting && ` · ${waiting}`}
         </Typography>
       </Cell>
     );
@@ -339,7 +447,7 @@ function UsedCell({ data, context }) {
       <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
         <LinearProgress
           variant="determinate"
-          value={Math.min(used, 100)}
+          value={Math.max(0, Math.min(used, 100))}
           // Neutral until the spend nears the limit: colour means status.
           color={used >= 90 ? "error" : used >= 70 ? "warning" : "inherit"}
           sx={{
@@ -362,6 +470,11 @@ function UsedCell({ data, context }) {
           </Typography>
         )}
       </Stack>
+      {data.inFlightHoldUsd > 0 && (
+        <Typography typography="s3" color="text.secondary" noWrap>
+          {`+$${data.inFlightHoldUsd.toFixed(4)} held in flight`}
+        </Typography>
+      )}
       {overText && (
         <Typography
           typography="s3"
@@ -371,13 +484,13 @@ function UsedCell({ data, context }) {
           {overText}
         </Typography>
       )}
-      {pastLimit && (
+      {(pastLimit || waiting) && (
         <Typography
           typography="s3"
           color="text.secondary"
           sx={{ whiteSpace: "normal", lineHeight: 1.3 }}
         >
-          {pastLimit}
+          {pastLimit || waiting}
         </Typography>
       )}
     </Stack>
@@ -389,7 +502,7 @@ function ActionCell({ data }) {
   const chip = actionChip(data);
   return (
     <Stack justifyContent="center" gap={0.25} sx={{ height: 1, minWidth: 0 }}>
-      <Box>
+      <Box sx={{ overflow: "hidden" }} title={chip.label}>
         <GatewayStatusChip tone={chip.tone} label={chip.label} />
       </Box>
       {data.action === "throttle" && (
@@ -508,6 +621,9 @@ function BudgetCardMeta({ data }) {
       <Typography typography="s3" color="text.secondary">
         {`${PERIOD_LABEL[data.period] || data.period}${reset ? ` · ${reset}` : ""}`}
       </Typography>
+      <Typography typography="s3" color="text.secondary">
+        <ResetCountdown period={data.period} resetsAt={data.resetsAt} />
+      </Typography>
       <UsedCell data={data} />
       {data.action === "throttle" && (
         <Typography typography="s3" color="text.secondary">
@@ -560,7 +676,7 @@ const COLUMNS = [
     headerName: "Alert at",
     minWidth: 80,
     flex: 0.4,
-    valueFormatter: ({ value }) => (value == null ? "—" : `${value}%`),
+    cellRenderer: AlertAtCell,
   },
   {
     field: "savedAtMs",
@@ -628,11 +744,20 @@ export default function BudgetRBACSection() {
   const [removedLevels, setRemovedLevels] = useState(() => new Set());
 
   const storedBudgets = config?.budgets;
+  const effectiveOrgBudget = config?.effective_org_budget;
+  const waitingTags = config?.waiting_tag_budgets;
+  const keyMatches = config?.budget_key_matches;
   const rows = useMemo(
-    () => budgetRows(storedBudgets).filter((r) => !removedLevels.has(r.level)),
-    [storedBudgets, removedLevels],
+    () =>
+      budgetRows(storedBudgets, { effectiveOrgBudget }).filter(
+        (r) => !removedLevels.has(r.level),
+      ),
+    [storedBudgets, effectiveOrgBudget, removedLevels],
   );
-  const periods = useMemo(() => orgSpendPeriods(rows), [rows]);
+  const periods = useMemo(
+    () => spendPeriods(rows, { withTags: canEdit }),
+    [rows, canEdit],
+  );
   const spend = useBudgetSpend(periods);
 
   // The last 30 days of the org's requests (start only: the overview read
@@ -641,7 +766,20 @@ export default function BudgetRBACSection() {
     () => new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
     [],
   );
-  const { data: month } = useAnalyticsOverview({ start: monthAgo });
+  const {
+    data: month,
+    isLoading: monthLoading,
+    isError: monthFailed,
+    isFetching: monthFetching,
+    refetch: refetchMonth,
+  } = useAnalyticsOverview(
+    { start: monthAgo },
+    { meta: { errorHandled: true } },
+  );
+  const monthFigure = (read) => {
+    if (month) return read(month);
+    return monthLoading ? <Skeleton width={64} /> : "—";
+  };
 
   // The rows whose spent / limit pair wrapped to two lines, as the cells
   // measure them; state only changes when a row's answer does.
@@ -660,24 +798,66 @@ export default function BudgetRBACSection() {
   const gridRows = useMemo(
     () =>
       rows.map((row) => {
-        const spent =
-          row.group === "org"
-            ? spend.data?.[row.period]?.total_spend
-            : undefined;
+        const read = spend.data?.[row.period];
+        const spentBy = {
+          org: canEdit ? read?.total_spend : read?.organization_spend,
+          tags: read?.tag_spend?.[row.name],
+        };
+        const spent = spentBy[row.group];
+        const keyMatch = row.group === "keys" ? keyMatches?.[row.name] : null;
         return {
           ...row,
+          label:
+            keyMatch?.matched && keyMatch.key_name
+              ? `Key ${keyMatch.key_name}`
+              : row.label,
           spend: typeof spent === "number" ? spent : null,
-          spendLoading: row.group === "org" && spend.isLoading && !spent,
-          spendFailed: row.group === "org" && spend.isError,
+          // Only from a server that reports the gateway's live figures.
+          resetsAt: read?.resets_at || null,
+          inFlightHoldUsd:
+            row.group === "org" ? Number(read?.in_flight_hold_usd) || 0 : 0,
+          // A member's answer without the organization's spend: never a zero.
+          spendHidden:
+            row.group === "org" &&
+            !canEdit &&
+            Boolean(read) &&
+            typeof spent !== "number",
+          countsSince:
+            row.group === "tags" ? read?.tag_spend_since?.[row.name] : null,
+          waitsForSave:
+            row.group === "tags" &&
+            tagBudgetWaits(row.name, row.entry, waitingTags),
+          keyNotFound: keyMatch?.matched === false,
+          // The flags cover every period; a period that answered is neither.
+          spendLoading: row.group === "org" && spend.isLoading && !read,
+          spendFailed: row.group === "org" && spend.isError && !read,
+          canEdit,
           amountsWrapped: wrappedRows.has(row.id),
           savedAtMs: savedAtMs(row.entry),
           budgetsOn,
         };
       }),
-    [rows, spend.data, spend.isLoading, spend.isError, budgetsOn, wrappedRows],
+    [
+      rows,
+      spend.data,
+      spend.isLoading,
+      spend.isError,
+      budgetsOn,
+      canEdit,
+      wrappedRows,
+      waitingTags,
+      keyMatches,
+    ],
   );
-  const hasOrgLevel = rows.some((row) => row.group === "org");
+  const spendHidden = gridRows.some((row) => row.spendHidden);
+  const showsOrgSpend = gridRows.some(
+    (row) => row.group === "org" && !row.spendHidden,
+  );
+  const showsTagSpend = gridRows.some(
+    (row) => row.group === "tags" && row.spend !== null,
+  );
   const hasOtherLevel = rows.some((row) => row.group !== "org");
+  const hasBlockingLevel = rows.some((row) => row.action === "block");
   const orgPeriod = orgBudgetPeriod(storedBudgets);
 
   // Optimistic: the row goes at once and comes back if the remove fails.
@@ -699,9 +879,7 @@ export default function BudgetRBACSection() {
               { allowPermissionDenied: true },
             ),
           );
-          enqueueSnackbar("Failed to remove the budget", {
-            variant: "error",
-          });
+          // useRemoveBudget toasts the failure with the server's reason.
         },
         // The write hook awaits its config refresh before settling. Never
         // keep a level excluded after that mutation: it may be created again.
@@ -841,7 +1019,7 @@ export default function BudgetRBACSection() {
               </Box>
             </Box>
             <Box component="span" sx={{ display: "block" }}>
-              {orgPeriodText(orgPeriod)}
+              {orgPeriodText(orgPeriod)} <ResetCountdown period={orgPeriod} />
             </Box>
           </>
         }
@@ -902,8 +1080,12 @@ export default function BudgetRBACSection() {
             rowHeight={BASE_ROW}
             getRowHeight={(params) => rowHeightOf(params.data)}
             // A row keeps its node when its data changes (stable ids), so the
-            // heights are asked for again when the spend arrives.
-            onRowDataUpdated={(event) => event.api.resetRowHeights()}
+            // heights are asked for again when the spend arrives, and the
+            // Budget column is redrawn when its in-force notice changes.
+            onRowDataUpdated={(event) => {
+              event.api.resetRowHeights();
+              event.api?.refreshCells?.({ force: true, columns: ["label"] });
+            }}
             scrollCue
             context={{
               canEdit,
@@ -928,22 +1110,46 @@ export default function BudgetRBACSection() {
           />
         )}
 
-        {(hasOrgLevel || hasOtherLevel) && (
+        {(showsOrgSpend || hasOtherLevel || hasBlockingLevel) && (
           <Stack spacing={0.75} sx={{ mt: 1.5 }}>
-            {hasOrgLevel && (
+            {showsOrgSpend && (
               <Typography typography="s2" color="text.secondary">
-                Organization spend for each budget&apos;s period, from the
-                request logs.
+                {canEdit
+                  ? "Organization spend for each budget's period, from the request logs and the gateway's live budget counter."
+                  : "Organization spend for each budget's period, including the gateway's live budget counter and from the request logs that are still kept."}
                 <InfoHint
                   label="About budget spend"
-                  title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period."
+                  title="The gateway checks each limit against its own count of this spend, which can be lower than the bar after a gateway restart or a change of the budget's period, or higher when a blocking budget counts calls to models without a price conservatively (at the highest prior call, or the full budget limit if none has been priced yet)."
                 />
               </Typography>
             )}
             {hasOtherLevel && (
               <Typography typography="s2" color="text.secondary">
-                Team, user, key and tag spend is counted by the gateway; this
-                page shows organization spend only.
+                {showsTagSpend
+                  ? "Tag spend is the gateway's own count. Team, user and key spend is counted there too and is not shown here."
+                  : "Team, user, key and tag spend is counted by the gateway and is not shown here."}
+              </Typography>
+            )}
+            {hasBlockingLevel && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="budgets-unpriced-note"
+              >
+                Blocking budgets count calls to models without a price
+                conservatively (at the highest prior call, or the full budget
+                limit if no priced call has been recorded yet).{" "}
+                <Link
+                  color="text.link"
+                  component={RouterLink}
+                  href={budgetEditorHref}
+                  underline="hover"
+                >
+                  {canEdit
+                    ? "Set custom model prices in Org config"
+                    : "View custom model prices in Org config"}
+                </Link>
+                {canEdit ? " to count them at actual cost." : "."}
               </Typography>
             )}
           </Stack>
@@ -956,7 +1162,9 @@ export default function BudgetRBACSection() {
         title={<span id="budgets-month-title">Last 30 days</span>}
         description={
           <>
-            Every request in your organization, from the request logs.
+            {spendHidden
+              ? `${HIDDEN_SPEND} of the whole organization. These are the requests that your workspace reads.`
+              : "Every request in your organization, from the request logs."}{" "}
             Per-request costs are in{" "}
             <Link
               color="text.link"
@@ -970,40 +1178,49 @@ export default function BudgetRBACSection() {
           </>
         }
       >
-        <MetricStrip
-          wrap
-          items={[
-            {
-              key: "spent",
-              label: "Spent",
-              value: month ? <CostTotal {...overviewCost(month)} /> : "—",
-            },
-            {
-              key: "requests",
-              label: "Requests",
-              value: month
-                ? Number(val(month.total_requests) ?? 0).toLocaleString()
-                : "—",
-            },
-            {
-              key: "avg",
-              label: "Avg cost/request",
-              value: (() => {
-                if (!month) return "—";
-                const reqs = Number(val(month.total_requests) ?? 0);
-                const spent = Number(val(month.total_cost) ?? 0);
-                if (
-                  !Number.isFinite(reqs) ||
-                  reqs <= 0 ||
-                  !Number.isFinite(spent)
-                ) {
-                  return "—";
-                }
-                return formatCost(spent / reqs);
-              })(),
-            },
-          ]}
-        />
+        {monthFailed && !month ? (
+          <Alert
+            severity="error"
+            action={
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={monthFetching}
+                onClick={() => refetchMonth()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            The last 30 days could not be loaded.
+          </Alert>
+        ) : (
+          <MetricStrip
+            wrap
+            items={[
+              {
+                key: "spent",
+                label: "Spent",
+                value: monthFigure((read) => (
+                  <CostTotal {...overviewCost(read)} />
+                )),
+              },
+              {
+                key: "requests",
+                label: "Requests",
+                value: monthFigure((read) =>
+                  formatCount(val(read.total_requests) ?? 0),
+                ),
+              },
+              {
+                key: "avg",
+                label: "Avg cost/request",
+                value: monthFigure((read) => <AverageCost overview={read} />),
+              },
+            ]}
+          />
+        )}
       </Section>
     </>,
   );

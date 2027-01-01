@@ -37,14 +37,23 @@ import {
 } from "./evalPickerValue";
 import EvalFilterPanel from "src/sections/evals/components/EvalFilterPanel";
 import { EVAL_TAGS } from "src/sections/evals/constant";
+import {
+  hasCategory,
+  toggleCategory,
+  withTagFilter,
+} from "src/sections/evals/components/tagUtils";
 import PropTypes from "prop-types";
 import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import { useEvalPickerData } from "./hooks/useEvalPickerData";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
 import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
-import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
+import {
+  OWN_PAGE_EVAL_TYPES,
+  typedEvalLabel,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalPickerSummary from "src/sections/common/EvalTypes/TypedEvalPickerSummary";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 
 function getInitials(name) {
   if (!name) return "?";
@@ -694,6 +703,21 @@ const EvalPickerList = ({ onSelectEval }) => {
     formatEvalName,
   } = useEvalPickerContext();
   const useScopedEvals = source === "dataset" || source === "experiment";
+  // No host of this picker can run a decision tree or a remote scorer: the runs
+  // of datasets, experiments, tasks and simulations have no evaluator for it,
+  // so an added one would fail on every row. It runs from its own page.
+  const listFilters = useMemo(
+    () => ({
+      ...lockedFilters,
+      eval_type_not: [
+        ...new Set([
+          ...(lockedFilters?.eval_type_not ?? []),
+          ...OWN_PAGE_EVAL_TYPES,
+        ]),
+      ],
+    }),
+    [lockedFilters],
+  );
   const {
     items,
     total,
@@ -716,7 +740,7 @@ const EvalPickerList = ({ onSelectEval }) => {
   } = useEvalPickerData({
     sourceId: useScopedEvals ? sourceId : null,
     enabled: true,
-    lockedFilters,
+    lockedFilters: listFilters,
   });
 
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
@@ -877,42 +901,20 @@ const EvalPickerList = ({ onSelectEval }) => {
           alignItems: "center",
         }}
       >
-        {EVAL_TAGS.map((tag) => {
-          const activeTagValues = filters?.tags || [];
-          const tagValues = tag.match || [tag.value];
-          const isActive = tagValues.some((v) => activeTagValues.includes(v));
+        {EVAL_TAGS.map((category) => {
+          const isActive = hasCategory(filters?.tags, category);
           return (
             <Chip
-              key={tag.value}
-              icon={<Iconify icon={tag.icon} width={13} />}
-              label={tag.label}
+              key={category.value}
+              icon={<Iconify icon={category.icon} width={13} />}
+              label={category.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
               color={isActive ? "primary" : "default"}
               onClick={() => {
-                if (isActive) {
-                  const toRemove = new Set(tagValues);
-                  setFilters((prev) => {
-                    const safe = prev || {};
-                    const remaining = (safe.tags || []).filter(
-                      (v) => !toRemove.has(v),
-                    );
-                    if (!remaining.length) {
-                      const next = { ...safe };
-                      delete next.tags;
-                      return Object.keys(next).length ? next : null;
-                    }
-                    return { ...safe, tags: remaining };
-                  });
-                } else {
-                  setFilters((prev) => {
-                    const safe = prev || {};
-                    return {
-                      ...safe,
-                      tags: [...(safe.tags || []), ...tagValues],
-                    };
-                  });
-                }
+                setFilters((prev) =>
+                  withTagFilter(prev, toggleCategory(prev?.tags, category)),
+                );
                 setPage(0);
                 setExpandedEvalId(null);
               }}
@@ -926,12 +928,7 @@ const EvalPickerList = ({ onSelectEval }) => {
             size="small"
             variant="outlined"
             onDelete={() => {
-              setFilters((prev) => {
-                const safe = prev || {};
-                const next = { ...safe };
-                delete next.tags;
-                return Object.keys(next).length ? next : null;
-              });
+              setFilters((prev) => withTagFilter(prev, []));
               setPage(0);
               setExpandedEvalId(null);
             }}
@@ -1012,6 +1009,19 @@ const EvalPickerList = ({ onSelectEval }) => {
                   {items.length > 0
                     ? "Every matching evaluation on this page is already added."
                     : "No evaluations found"}
+                  {/* Someone who looks for their own tree learns why. */}
+                  {items.length === 0 &&
+                  searchQuery.trim() &&
+                  isSurfaceShown("evals.dag") ? (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", mt: 0.5 }}
+                    >
+                      Decision trees can&apos;t be added here. Open the tree in
+                      Evals to run it on a dataset.
+                    </Typography>
+                  ) : null}
                 </TableCell>
               </TableRow>
             ) : (
@@ -1228,7 +1238,7 @@ const EvalPickerList = ({ onSelectEval }) => {
         open={Boolean(filterAnchorEl)}
         onClose={() => setFilterAnchorEl(null)}
         currentFilters={filters}
-        lockedFilters={lockedFilters}
+        lockedFilters={listFilters}
         supportsOrCombinator={supportsOrCombinator}
         orDisabledReason={orDisabledReason}
         filterCombinator={filterCombinator}

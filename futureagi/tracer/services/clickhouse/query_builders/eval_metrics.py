@@ -13,7 +13,8 @@ Strategy:
 Supports three eval output types:
 - **float (SCORE):** ``avg(output_float) * 100`` per time bucket.
 - **bool (PASS_FAIL):** ``avgIf(if(output_bool = 1, 100, 0), output_bool IS NOT NULL)``
-  per time bucket (pass rate as a percentage); traffic still counts every row.
+  per time bucket (rate of the selected verdict, default pass, as a
+  percentage); traffic still counts every row.
 - **str_list (CHOICES):** For each choice, counts how often the choice
   appears in ``output_str_list``, expressed as a percentage of completed evals;
   traffic still counts every row.
@@ -67,6 +68,17 @@ def normalize_eval_output_type(value: Any) -> str:
     return aliases.get(token, SCORE)
 
 
+def selected_pass_fail_value(value: Any) -> bool:
+    """The Pass/Fail verdict a graph selection asks for; no selection is pass."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() not in {"false", "failed", "fail", "no", "0"}
+    return True
+
+
 class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
     """Build time-series eval metric queries against the configured raw logger.
 
@@ -92,6 +104,8 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
         choices: List of choice strings (required when ``eval_output_type``
             is ``"CHOICES"``).
         use_preaggregated: Accepted for compatibility; raw builders ignore it.
+        pass_fail_value: For ``"PASS_FAIL"``, the verdict whose rate is
+            plotted (``True`` pass rate, ``False`` fail rate).
     """
 
     _EVAL_LOGGER_SOURCE = staticmethod(eval_logger_source)
@@ -109,9 +123,11 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
         choices: list[str] | None = None,
         use_preaggregated: bool = False,
         filters: list[dict] | None = None,
+        pass_fail_value: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, **kwargs)
+        self.pass_fail_value = bool(pass_fail_value)
 
         # Resolve eval name to UUID if needed
         from tracer.utils.eval_helpers import resolve_eval_config_id
@@ -254,7 +270,7 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
     # ------------------------------------------------------------------
 
     def _build_pass_fail_query(self) -> tuple[str, dict[str, Any]]:
-        """Build query for PASS_FAIL eval type: pass rate as percentage."""
+        """Build query for PASS_FAIL eval type: selected-verdict rate as percentage."""
         return self._build_pass_fail_raw()
 
     def _build_pass_fail_raw(self) -> tuple[str, dict[str, Any]]:
@@ -265,11 +281,12 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
             "raw_eval_logger", include_cdc_tombstone_guard=True
         )
         completed = eval_completed_predicate(raw_table)
+        verdict = 1 if self.pass_fail_value else 0
         query = f"""
         SELECT
             {bucket_fn}(created_at) AS time_bucket,
             ifNotFinite(
-                avgIf(if(output_bool = 1, 100.0, 0.0),
+                avgIf(if(output_bool = {verdict}, 100.0, 0.0),
                       output_bool IS NOT NULL AND {completed}),
                 NULL
             )
@@ -311,16 +328,22 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
             "raw_eval_logger", include_cdc_tombstone_guard=True
         )
         completed = eval_completed_predicate(raw_table)
-        choice_cols: list[str] = []
         choice_array_expr = "JSONExtract(output_str_list, 'Array(String)')"
+        choice_params: list[str] = []
         for i, choice in enumerate(self.choices):
             param_name = f"choice_{i}"
             self.params[param_name] = choice
+            choice_params.append(f"%({param_name})s")
+        answered = (
+            f"{completed} AND (notEmpty({choice_array_expr}) "
+            f"OR output_str IN ({', '.join(choice_params)}))"
+        )
+        choice_cols: list[str] = [f"countIf({answered}) AS answered_count"]
+        for i, param in enumerate(choice_params):
             choice_cols.append(
-                f"countIf({completed} AND "
-                f"(has({choice_array_expr}, %({param_name})s) "
-                f"OR output_str = %({param_name})s)) * 100.0 "
-                f"/ greatest(countIf({completed}), 1) AS `choice_{i}`"
+                f"countIf({answered} AND (has({choice_array_expr}, {param}) "
+                f"OR output_str = {param})) * 100.0 "
+                f"/ nullIf(answered_count, 0) AS `choice_{i}`"
             )
 
         choice_select = ",\n            ".join(choice_cols)
@@ -430,6 +453,7 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
                     end_date=self.end_date,
                     value_keys=["value"],
                 )
+                self._restore_pass_fail_gaps([], ["time_bucket", "value"], data_points)
             else:
                 # Extract (time_bucket, choice_value) tuples
                 def _get_val(row, key, idx):
@@ -448,6 +472,9 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
                     start_date=self.start_date,
                     end_date=self.end_date,
                     value_keys=["value"],
+                )
+                self._restore_pass_fail_gaps(
+                    choice_rows, ["time_bucket", "value"], data_points
                 )
 
             results.append(
@@ -531,10 +558,11 @@ class EvalMetricsQueryBuilder(EvalMetricsRawQueryBuilder):
         # A bucket with no verdict is a gap (NULL), not 0%, to match the raw
         # reader. The rollup still counts errored rows that carry a verdict;
         # splitting those out needs a rollup schema change and backfill.
+        numerator = "bool_pass" if self.pass_fail_value else "bool_fail"
         query = f"""
         SELECT
             {bucket_fn}(hour) AS time_bucket,
-            (sum(bool_pass) * 100.0)
+            (sum({numerator}) * 100.0)
                 / nullIf(sum(bool_pass) + sum(bool_fail), 0) AS value
         FROM {self.AGG_TABLE}
         WHERE project_id = %(project_id)s

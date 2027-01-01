@@ -1,0 +1,164 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.agentmail.to/openapi.json",
+    "sha256": "81b41d8d3828b0bb13295bafb790d89004403b5de4e53d20a567a2f7e2a4281b"
+  },
+  "tools": [
+    {
+      "name": "list_inboxes",
+      "title": "List AgentMail inboxes",
+      "description": "List agent email inboxes in your AgentMail workspace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/inboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.agentmail.to",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum number of inboxes to return."
+          },
+          "page_token": {
+            "type": "string",
+            "description": "Pagination cursor token."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbox",
+      "title": "Get AgentMail inbox",
+      "description": "Retrieve metadata for a specific AgentMail inbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/inboxes/{inbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.agentmail.to",
+        "additionalProperties": false,
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Inbox identifier or email address."
+          }
+        },
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_messages",
+      "title": "List AgentMail messages",
+      "description": "List messages in an AgentMail inbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/inboxes/{inbox_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.agentmail.to",
+        "additionalProperties": false,
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Inbox identifier or email address."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum number of messages to return."
+          },
+          "page_token": {
+            "type": "string",
+            "description": "Pagination cursor token."
+          }
+        },
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_threads",
+      "title": "List AgentMail threads",
+      "description": "List email threads in an AgentMail inbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/inboxes/{inbox_id}/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.agentmail.to",
+        "additionalProperties": false,
+        "properties": {
+          "inbox_id": {
+            "type": "string",
+            "description": "Inbox identifier or email address."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum number of threads to return."
+          },
+          "page_token": {
+            "type": "string",
+            "description": "Pagination cursor token."
+          }
+        },
+        "required": [
+          "inbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

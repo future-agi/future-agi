@@ -14,7 +14,13 @@ import {
 import useDialogGeneration from "./useDialogGeneration";
 import useShareLink from "./useShareLink";
 import { describeLinkError } from "./shareLinkHelpers";
-import { resetCreateGuard } from "./createGuard";
+import {
+  createGuardKey,
+  getUncertainCreate,
+  markCreatePending,
+  markCreateSettled,
+  resetCreateGuard,
+} from "./createGuard";
 
 const mocks = vi.hoisted(() => ({
   useGetSharedLinks: vi.fn(),
@@ -184,4 +190,51 @@ it("describes a 409 on create as an existing link to recheck", async () => {
     expect(view.result.current.notice?.message).toMatch(/already has/i),
   );
   expect(view.result.current.notice.action).toBe("Recheck");
+});
+
+it("clears createGuard on HTTP 403 create error without hanging or re-triggering auto-create", async () => {
+  const forbidden = Object.assign(new Error("forbidden"), { statusCode: 403 });
+  mocks.useCreateSharedLink.mockImplementation(function useGuardedCreate() {
+    return useMutation({
+      mutationFn: createWrite,
+      onMutate: (variables) => {
+        markCreatePending(
+          createGuardKey(
+            variables.resource_type,
+            variables.resource_id,
+            variables.project_id,
+          ),
+        );
+      },
+      onSettled: (_data, _error, variables) => {
+        // Simulate unguarded settle to prove useShareLink also clears createGuard on isError.
+        markCreateSettled(
+          createGuardKey(
+            variables.resource_type,
+            variables.resource_id,
+            variables.project_id,
+          ),
+          false,
+        );
+      },
+    });
+  });
+
+  const resourceId = "trace-guard-403";
+  createWrite.mockImplementationOnce(() => Promise.reject(forbidden));
+  const view = mount(resourceId);
+
+  await waitFor(() => expect(createWrite).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(view.result.current.permissionDenied).toBe(true));
+  expect(view.result.current.generating).toBe(false);
+  expect(view.result.current.loading).toBe(false);
+  expect(view.result.current.notice).toMatchObject({
+    message:
+      "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
+    action: null,
+  });
+  expect(getUncertainCreate(createGuardKey("trace", resourceId))).toBeNull();
+  // Auto-create must not re-fire once the guard clears.
+  await act(async () => {});
+  expect(createWrite).toHaveBeenCalledTimes(1);
 });

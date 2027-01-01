@@ -584,6 +584,45 @@ def test_system_definitions_have_unique_ids_and_current_native_adapters():
     )
 
 
+def _walk_system_metrics(query):
+    reader = PropertyCatalogReader(catalog_database="unused")
+    pages = _read_all(reader, SCOPE, query=query, page_size=20)
+    return [metric for page in pages for metric in page.metrics]
+
+
+def test_dashboard_source_scope_serves_only_dashboard_query_sources():
+    from tracer.serializers.dashboard import DASHBOARD_METRIC_SOURCES
+
+    base = {"category": "system_metric", "role": "metric"}
+    with patch(
+        "tracer.services.clickhouse.v2.property_catalog.connection.PropertyCatalogReadExecutor",
+        side_effect=AssertionError("static native definitions cannot open CH"),
+    ):
+        unscoped = _walk_system_metrics(base)
+        scoped = _walk_system_metrics({**base, "sources": DASHBOARD_METRIC_SOURCES})
+    assert "system_attribute:sessions:duration" in {m["property_id"] for m in unscoped}
+    assert {"sessions", "users", "spans", "voice_calls"} <= {
+        m["source"] for m in unscoped
+    }
+    assert scoped and all(m["source"] in DASHBOARD_METRIC_SOURCES for m in scoped)
+    assert [m for m in unscoped if m["source"] in DASHBOARD_METRIC_SOURCES] == scoped
+
+
+def test_dashboard_source_scope_is_cursor_bound_and_keeps_old_digests():
+    assert "sources" not in normalize_property_catalog_query({**QUERY, "sources": ()})
+    normalized = normalize_property_catalog_query(
+        {**QUERY, "sources": ("traces", "all", "traces")}
+    )
+    assert normalized["sources"] == ("all", "traces")
+    scoped = {**QUERY, "sources": ("traces",)}
+    token = encode_property_catalog_cursor(
+        scope=SCOPE, query=scoped, page_size=1, order=ORDER
+    )
+    with pytest.raises(PropertyCatalogCursorError) as error:
+        decode_property_catalog_cursor(token, scope=SCOPE, query=QUERY, page_size=1)
+    assert error.value.code == "cursor_mismatch"
+
+
 @pytest.fixture
 def current_tenant(transactional_db):
     from accounts.models import Organization, User
@@ -716,6 +755,34 @@ def test_native_section_counts_match_full_search_and_exclude_other_tenants(
         ]
         == 0
     )
+
+
+def test_dashboard_source_scope_drops_families_and_keeps_counts_exact(
+    current_tenant,
+):
+    from tracer.serializers.dashboard import DASHBOARD_METRIC_SOURCES
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
+        CurrentDefinitionSource,
+    )
+
+    t = current_tenant
+    source = CurrentDefinitionSource(ReadDeadline.start(10000))
+    query = {"role": "metric", "per_eval_config": True}
+    scoped = {**query, "sources": DASHBOARD_METRIC_SOURCES}
+    unscoped_primaries = {
+        prefix[2] for prefix, *_ in source._matching_families(t.scope, query)
+    }
+    scoped_primaries = {
+        prefix[2] for prefix, *_ in source._matching_families(t.scope, scoped)
+    }
+    assert {"sessions", "spans", "prompts"} <= unscoped_primaries
+    assert scoped_primaries and scoped_primaries <= set(DASHBOARD_METRIC_SOURCES)
+    counts = source.category_counts(scope=t.scope, query=scoped)
+    rows = source.read_page(scope=t.scope, query=scoped, after=None, limit=1000)
+    assert all(row.primary_source in DASHBOARD_METRIC_SOURCES for row in rows)
+    for category, count in counts.items():
+        assert count == sum(row.category == category for row in rows)
 
 
 def test_native_read_statement_timeout_restores_connection(current_tenant):
@@ -2916,10 +2983,33 @@ class _SourceDriver:
                 ("sv_last", "DateTime64(6, 'UTC')"),
             ]
             return [(self.value, self.project, self.trace, _AT)], columns
+        setting_values = (
+            *("throw" for _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS),
+            0,
+            "{}",
+            0,
+            0,
+            "",
+        )
+        setting_columns = [
+            (name, "String")
+            for name, _ in (
+                *simulation_recordings.PROBE_OVERFLOW_SETTINGS,
+                *simulation_recordings.PROBE_ROW_SETTINGS,
+            )
+        ]
         if "AS ev_rows" in query:
-            return [(self.project, self.trace, 1)], [*keys, ("ev_rows", "UInt64")]
-        columns = [*keys, ("evidence_rows", "UInt64"), ("evidence", "Array(String)")]
-        return [(self.project, self.trace, 0, [])], columns
+            return (
+                [(self.project, self.trace, 1, *setting_values)],
+                [*keys, ("ev_rows", "UInt64"), *setting_columns],
+            )
+        columns = [
+            *keys,
+            ("evidence_rows", "UInt64"),
+            ("evidence", "Array(String)"),
+            *setting_columns,
+        ]
+        return [(self.project, self.trace, 0, [], *setting_values)], columns
 
 
 def _settings_named(clause):

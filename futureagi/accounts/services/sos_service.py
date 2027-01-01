@@ -41,7 +41,12 @@ logger = structlog.get_logger(__name__)
 
 
 SOS_PRIVILEGED_TARGET_ERROR = (
-    "Support sessions cannot be started for staff or superuser accounts."
+    "Support sessions cannot be started for staff, superuser, rollout operator, "
+    "or Hub maintainer accounts."
+)
+SOS_RESTRICTED_PERMISSIONS = (
+    "omega_rollout.operate_rollout",
+    "omega_hub.hub_maintainer",
 )
 
 # How long an SOS link can be redeemed after it was issued.
@@ -57,7 +62,7 @@ _CODE_MAX_LENGTH = 128
 
 
 class SosTargetForbidden(ValueError):
-    """Raised when a support session targets a staff or superuser account."""
+    """Raised when a support session targets a privileged account."""
 
 
 class SosSession(TypedDict):
@@ -68,6 +73,14 @@ class SosLink(TypedDict):
     target_user_id: str
     operator_id: str
     source: str
+
+
+def _target_is_privileged(target: User) -> bool:
+    return (
+        target.is_staff
+        or target.is_superuser
+        or any(target.has_perm(permission) for permission in SOS_RESTRICTED_PERMISSIONS)
+    )
 
 
 def start_sos_session(
@@ -81,7 +94,7 @@ def start_sos_session(
 
     Returns: {'access': encrypted_token}. There is no refresh token.
     """
-    if target.is_staff or target.is_superuser:
+    if _target_is_privileged(target):
         raise SosTargetForbidden(SOS_PRIVILEGED_TARGET_ERROR)
 
     access = issue_sos_access_token(target)
@@ -131,7 +144,7 @@ def build_sos_handoff_url(
     except (User.DoesNotExist, ValidationError, ValueError):
         return None, "Active user not found."
 
-    if target.is_staff or target.is_superuser:
+    if _target_is_privileged(target):
         return None, SOS_PRIVILEGED_TARGET_ERROR
 
     if not settings.APP_BASE_URL:

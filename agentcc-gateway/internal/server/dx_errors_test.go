@@ -161,14 +161,14 @@ func TestDXOtherLetterCaseMovesToTheCallersFallbacks(t *testing.T) {
 	}
 }
 
-// A Future AGI model while the org's Future AGI credits are off says so and
-// who turns them on (the account team: the console has no control for it),
+// A credit-eligible model while the org's Future AGI credits are off says so
+// and who turns them on (the account team: the console has no control for it),
 // by its catalogue id and by its bare name.
 func TestDXFutureAGIModelWithCreditsOff(t *testing.T) {
 	g := newManagedTestGateway(t, &tenant.OrgConfig{})
 	for _, model := range []string{"anthropic/claude-sonnet-5.5", "claude-sonnet-5.5"} {
 		w := g.chat(t, chatBody(model), nil)
-		expectDXAnswer(t, w, http.StatusForbidden, `{"error":{"message":"model \"`+model+`\" is a Future AGI model, and Future AGI credits are off for your organization. To turn them on, contact your Future AGI account team, or add your own provider key on the Gateway Providers page.","type":"permission_error","param":null,"code":"future_agi_credits_off"}}`)
+		expectDXAnswer(t, w, http.StatusForbidden, `{"error":{"message":"model \"`+model+`\" requires Future AGI credits or your own provider key, and Future AGI credits are off for your organization. To turn them on, contact your Future AGI account team, or add your own provider key on the Gateway Providers page.","type":"permission_error","param":null,"code":"future_agi_credits_off"}}`)
 	}
 	if n := g.managed.calls(); n != 0 {
 		t.Fatalf("managed upstream called %d times with credits off", n)
@@ -319,7 +319,13 @@ func TestDXUnknownEndpointHintsAtBaseURL(t *testing.T) {
 		`{"error":{"message":"Unknown endpoint: /v1/v1/messages. The path has /v1 twice: the Anthropic SDK adds /v1 itself, so set its base_url to the gateway URL without /v1.","type":"not_found","param":null,"code":"not_found"}}`)
 	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1/v1/chat/completions", chatBody("gpt-4o"), auth), http.StatusNotFound,
 		`{"error":{"message":"Unknown endpoint: /v1/v1/chat/completions. The path has /v1 twice: did you mean /v1/chat/completions? Set your SDK's base_url so it ends in /v1 only once.","type":"not_found","param":null,"code":"not_found"}}`)
+	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1beta/groq/openai/gpt-oss-20b:free:generateContent", "{}", auth), http.StatusNotFound,
+		`{"error":{"message":"Unknown endpoint: /v1beta/groq/openai/gpt-oss-20b:free:generateContent. Did you mean /v1beta/models/groq/openai/gpt-oss-20b:free:generateContent? Give your Gemini SDK the model name with models/ in front: models/groq/openai/gpt-oss-20b:free.","type":"not_found","param":null,"code":"not_found"}}`)
 	// A path no route is near keeps the plain answer.
+	for _, path := range []string{"/v1beta/groq/llama:unknownAction", "/v1beta/tunedModels/mine:generateContent", "/v1beta/files"} {
+		expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, path, "{}", auth), http.StatusNotFound,
+			`{"error":{"message":"Unknown endpoint: `+path+`.","type":"not_found","param":null,"code":"not_found"}}`)
+	}
 	expectDXAnswer(t, dxRequest(g.srv, http.MethodPost, "/v1/nothing-here", "{}", auth), http.StatusNotFound,
 		`{"error":{"message":"Unknown endpoint: /v1/nothing-here.","type":"not_found","param":null,"code":"not_found"}}`)
 }

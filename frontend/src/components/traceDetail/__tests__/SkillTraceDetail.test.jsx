@@ -56,7 +56,11 @@ const FAILED = loadSpan(
 );
 
 beforeEach(() => setSkillTracesOverride(true));
-afterEach(() => setSkillTracesOverride(null));
+afterEach(() => {
+  setSkillTracesOverride(null);
+  // The strip remembers its open state per viewer; each test starts closed.
+  localStorage.clear();
+});
 
 describe("span helpers", () => {
   it("reads a skill.load identity", () => {
@@ -206,6 +210,31 @@ describe("trace skills detail", () => {
     fireEvent.click(screen.getByText("billing · load failed · integrity check"));
     expect(onSelectSpan).toHaveBeenCalledWith("span-failed");
     expect(forbiddenRuntimeWords(container.textContent)).toEqual([]);
+  });
+
+  it("labels repeat loads by one agent as one logical load", () => {
+    const onSelectSpan = vi.fn();
+    const repeated = {
+      ...DETAIL_BODY.skills[0],
+      loads: 1,
+      span_ids: ["span-first", "span-second"],
+    };
+    render(
+      <TraceSkillsStrip
+        query={query(mapTraceSkillsDetail({ skills: [repeated] }))}
+        onSelectSpan={onSelectSpan}
+      />,
+    );
+    fireEvent.click(screen.getByText("Skills: refund-policy v3"));
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    const label = screen.getByText("1 logical load");
+    expect(label).toHaveAttribute(
+      "title",
+      "Repeat loads of this version by the same agent and request are grouped into one logical load.",
+    );
+    fireEvent.click(label);
+    expect(onSelectSpan).toHaveBeenCalledTimes(1);
+    expect(onSelectSpan).toHaveBeenCalledWith("span-first");
   });
 
   it("shows no chip for a trace with no loads", () => {

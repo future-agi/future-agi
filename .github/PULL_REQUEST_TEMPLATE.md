@@ -48,7 +48,10 @@ AI use:
      E2E: updated <ID>        an existing flow changed in this PR
      E2E: covered-by <ID>     an existing, unchanged flow already proves this change
      E2E: exempt (<reason>)   docs | tooling | tests-only | not-in-stack | backend-internal |
-                              gateway-internal | cosmetic | refactor | test-support | harness-gap <what> -->
+                              gateway-internal | cosmetic | refactor | test-support | harness-gap <what>
+     Note: edits to stateful harness service modules (hosted_harness*.py, harness_releases.py,
+     harness_build_retry.py, harness_build_questions.py, harness_cancel.py, harness_provider.py,
+     harness_failure_attribution.py) cannot use `exempt` and must name a `SIM-E2E-<nnn>` flow. -->
 
 E2E:
 

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: portlume
+version: 1.0.0
+name: PortLume
+description: Interview guides for 101 tech companies from 1,933 first-hand candidate reports.
+vendor:
+  name: PortLume
+  domains:
+  - portlumeai.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://portlumeai.com/claude-connector
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://portlumeai.com/claude-connector
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

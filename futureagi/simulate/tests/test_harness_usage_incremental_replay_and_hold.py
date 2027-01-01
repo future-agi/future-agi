@@ -278,6 +278,8 @@ def test_pending_eval_hold_usd_uses_db_distinct_count_without_loading_body_call(
                     CallStatus=SimpleNamespace(FAILED="failed", CANCELLED="cancelled")
                 ),
                 "settings": SimpleNamespace(AGENT_FIX_WORST_CASE_USD_PER_EVAL="0.02"),
+                "_job_org_id": lambda _job: "org-1",
+                "_org_uses_v2_pricing": lambda _org_id: True,
             },
         )
         job = SimpleNamespace(id="job-1", run_test_id="rt-1")
@@ -384,6 +386,7 @@ def test_emit_harness_usage_only_marks_emitted_records_after_successful_emit() -
                 "Decimal": Decimal,
                 "HostedHarnessAttempt": Any,
                 "is_oss": lambda: False,
+                "_org_uses_v2_pricing": lambda _org_id: True,
                 "_expected_harness_call_action": lambda _job: "text_call",
                 "_billable_records_with_receipts": lambda *_a, **_kw: items,
                 "usage_event_id": lambda _aid, rid: f"evt-{rid}",

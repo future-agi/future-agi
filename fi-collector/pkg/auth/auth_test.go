@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
@@ -138,7 +139,9 @@ func TestCacheOnlyStoresValidKeys(t *testing.T) {
 	}
 }
 
-func TestCacheWarmStatus(t *testing.T) {
+func TestCacheWarmStatus(t *testing.T) { synctest.Test(t, testCacheWarmStatus) }
+
+func testCacheWarmStatus(t *testing.T) {
 	c := newCache(1*time.Millisecond, 1*time.Hour)
 
 	ck := CacheKey("key", "secret")
@@ -157,7 +160,9 @@ func TestCacheWarmStatus(t *testing.T) {
 	}
 }
 
-func TestCacheExpiryPastWarmTTL(t *testing.T) {
+func TestCacheExpiryPastWarmTTL(t *testing.T) { synctest.Test(t, testCacheExpiryPastWarmTTL) }
+
+func testCacheExpiryPastWarmTTL(t *testing.T) {
 	c := newCache(1*time.Millisecond, 2*time.Millisecond)
 
 	ck := CacheKey("expire-key", "expire-secret")
@@ -1067,7 +1072,7 @@ func TestBufferedUsageDoesNotWaitForRedis(t *testing.T) {
 		t.Fatal("worker never attempted XADD")
 	}
 	for i := 0; i < usageQueueSize+1; i++ {
-		u.EmitIngestionDedup("org", 1, 1, 100, 90, 1, 10, 1, 0, true, "")
+		u.EmitIngestion("org", 1, 1, 100, "")
 	}
 	if n := u.worker.dropped.Load(); n != 1 {
 		t.Fatalf("dropped %d events, want just the overflowing event", n)
@@ -1359,6 +1364,41 @@ func TestWatchRevocationsNilRdb(t *testing.T) {
 	a.WatchRevocations(ctx) // returns immediately — no rdb
 }
 
+func publishRevocationAndWait(t *testing.T, a *Authenticator, rdb *redis.Client, ck string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.WatchRevocations(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("WatchRevocations did not exit on cleanup")
+		}
+	})
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if counts, err := rdb.PubSubNumSub(ctx, revocationChannel).Result(); err == nil && counts[revocationChannel] >= 1 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("revocation subscription did not register before publish")
+		}
+	}
+	if err := rdb.Publish(ctx, revocationChannel, ck).Err(); err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		_, status := a.cache.get(ck)
+		if status == "miss" {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("cache entry was not evicted after revocation publish: status=%q", status)
+		}
+	}
+}
+
 func TestWatchRevocationsEvictsOnPublish(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -1378,26 +1418,7 @@ func TestWatchRevocationsEvictsOnPublish(t *testing.T) {
 		t.Fatal("expected fresh cache entry before revocation")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Start watcher first, then wait for the subscription to register before publishing.
-	go a.WatchRevocations(ctx)
-	time.Sleep(100 * time.Millisecond)
-
-	if err := rdb.Publish(ctx, revocationChannel, ck).Err(); err != nil {
-		t.Fatalf("publish failed: %v", err)
-	}
-
-	// Poll for eviction.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, status := a.cache.get(ck); status == "miss" {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("cache entry was not evicted after revocation publish")
+	publishRevocationAndWait(t, a, rdb, ck)
 }
 
 func TestWatchRevocationsExitsOnContextCancel(t *testing.T) {
@@ -1445,23 +1466,8 @@ func TestWatchRevocationsIgnoresUnrelatedKeys(t *testing.T) {
 	a.cache.putPositive(ck, &ResolveResult{OrgID: "org-a", Projects: map[string]string{}})
 	a.cache.putPositive(otherCK, &ResolveResult{OrgID: "org-b", Projects: map[string]string{}})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go a.WatchRevocations(ctx)
-	time.Sleep(100 * time.Millisecond)
-
-	// Revoke only key-a.
-	if err := rdb.Publish(ctx, revocationChannel, ck).Err(); err != nil {
-		t.Fatalf("publish failed: %v", err)
-	}
-
-	time.Sleep(100 * time.Millisecond)
-
-	// key-a should be evicted.
-	if _, status := a.cache.get(ck); status != "miss" {
-		t.Error("key-a should have been evicted")
-	}
+	// Revoke only key-a and wait for eviction.
+	publishRevocationAndWait(t, a, rdb, ck)
 	// key-b must remain.
 	if _, status := a.cache.get(otherCK); status != "fresh" {
 		t.Error("key-b should still be fresh")

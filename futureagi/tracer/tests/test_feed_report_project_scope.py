@@ -82,6 +82,7 @@ def no_clickhouse():
         patch.object(feed, "_resolve_member_traces", side_effect=_members_without_ch),
         patch.object(feed, "_get_root_spans_batch", return_value={}),
         patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_ch_trace_preview", return_value=None),
         patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
@@ -91,6 +92,7 @@ def no_clickhouse():
         patch.object(feed, "_fetch_success_trace_pass_reel", return_value=[]),
         patch.object(feed, "_cluster_highlight_terms", return_value=[]),
         patch.object(feed, "_fetch_events_over_time_with_passing", return_value=[]),
+        patch.object(feed, "_users_by_day", return_value={}),
         patch.object(feed, "_users_affected_in_window", return_value=0),
         patch.object(feed, "_project_scope_total", return_value=10),
         # The recording gate's probe of the issue's traces: no span of them

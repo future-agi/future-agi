@@ -8,6 +8,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import InputLabel from "@mui/material/InputLabel";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
@@ -20,26 +21,33 @@ import { alpha, useTheme } from "@mui/material/styles";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { InfoHint } from "../../components/frame";
+import { denyRulesHref } from "../../settings/settingsLinks";
 import { isPlaceholderGatewayUrl } from "../../mcp/connect/clientInstalls";
 import {
   buildMcpEndpointUrl,
   buildUniversalClientSnippet,
   omegaOAuthEndpoints,
   resolveEffectiveMcpEndpoint,
+  snippetFile,
   validOmegaClientId,
 } from "./universalMcpExposure";
 
 const CLIENT_TABS = [
   { id: "claude-code", label: "Claude Code" },
+  { id: "claude", label: "Claude" },
   { id: "cursor", label: "Cursor" },
   { id: "windsurf", label: "Windsurf" },
   { id: "vscode", label: "VS Code" },
   { id: "codex", label: "Codex" },
+  { id: "chatgpt", label: "ChatGPT" },
   { id: "omega-cli", label: "Omega CLI" },
-  { id: "sdk", label: "Python / TS SDK" },
+  { id: "sdk", label: "Python SDK" },
+  { id: "sdk-ts", label: "TypeScript SDK" },
 ];
 
 export default function UniversalMcpModal({
@@ -124,6 +132,15 @@ export default function UniversalMcpModal({
       ? resolvedEndpoint?.effectiveTools ?? null
       : null
     : legacyExposedTools;
+
+  const toolCountKnown = hasExposureProps
+    ? exposedTools !== null
+    : !hasUnknownInventoryTools;
+  const exposureDotColor = !toolCountKnown
+    ? "text.disabled"
+    : exposedTools === 0
+      ? "warning.main"
+      : "success.main";
 
   const exposureSummary = useMemo(() => {
     if (!hasExposureProps) {
@@ -347,10 +364,7 @@ export default function UniversalMcpModal({
                   width: 7,
                   height: 7,
                   borderRadius: "50%",
-                  bgcolor:
-                    hasGatewayConfig && exposedTools === 0
-                      ? "warning.main"
-                      : "success.main",
+                  bgcolor: exposureDotColor,
                   flexShrink: 0,
                 }}
               />
@@ -545,12 +559,44 @@ export default function UniversalMcpModal({
                 This /mcp endpoint currently exposes 0 tools for this key.
               </Typography>
               <Typography typography="s3" color="text.secondary" sx={{ mb: 1 }}>
-                Pick a named /mcp/v/&lt;slug&gt; endpoint below or create a
-                virtual server.
-                <InfoHint
-                  label="Why /mcp shows 0 tools"
-                  title="Catalog connectors are not served on the default /mcp compatibility view unless the key is bound to a virtual server or an organization default virtual server is set."
-                />
+                {resolvedEndpoint?.deniedByDefault ? (
+                  <>
+                    MCP access is set to Deny by default.{" "}
+                    {virtualServersEnabled && (
+                      <>
+                        To give this key tools, add it in{" "}
+                        <Link
+                          component={RouterLink}
+                          href={`${paths.dashboard.gateway.mcp}?tab=virtual`}
+                          color="text.link"
+                          underline="hover"
+                        >
+                          Virtual servers
+                        </Link>
+                        .{" "}
+                      </>
+                    )}
+                    You can change the default in{" "}
+                    <Link
+                      component={RouterLink}
+                      href={denyRulesHref({ rule: "access.default" })}
+                      color="text.link"
+                      underline="hover"
+                    >
+                      Gateway settings &gt; Deny rules
+                    </Link>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Pick a named /mcp/v/&lt;slug&gt; endpoint below or create a
+                    virtual server.
+                    <InfoHint
+                      label="Why /mcp shows 0 tools"
+                      title="Tools reach the default /mcp endpoint when the key is bound to a virtual server or an organization default virtual server is set. A named endpoint keeps key access explicit."
+                    />
+                  </>
+                )}
               </Typography>
               <Box
                 sx={{
@@ -789,6 +835,19 @@ export default function UniversalMcpModal({
                 inputProps={{ "data-testid": "universal-mcp-omega-client-id" }}
               />
             </Box>
+          )}
+          {snippetFile(clientTab) && (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="universal-mcp-snippet-file"
+              sx={{ px: 1.75, pt: 1.25 }}
+            >
+              Save in{" "}
+              <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+                {snippetFile(clientTab)}
+              </Box>
+            </Typography>
           )}
           <Box
             component="pre"

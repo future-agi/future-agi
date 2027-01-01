@@ -46,10 +46,28 @@ export async function readEvalTaskLogs(requestLogs, upstreamSignal) {
     typeof result.status !== "string" ||
     result.status.length === 0 ||
     typeof result.row_type !== "string" ||
-    result.row_type.length === 0
+    result.row_type.length === 0 ||
+    // Absent from an older backend during rollout; wrong when present.
+    (result.counts_sampled !== undefined &&
+      typeof result.counts_sampled !== "boolean") ||
+    (result.counts_row_limit !== undefined &&
+      !isCount(result.counts_row_limit))
   ) {
     throw invalidTaskLogResponse();
   }
 
   return result;
 }
+
+const isCountsSampled = (result) =>
+  result?.counts_sampled === true && result?.counts_row_limit != null;
+
+/** "Newest N runs" when the counts cover only the newest entries, else "". */
+export const countsWindowLabel = (result) =>
+  isCountsSampled(result)
+    ? `Newest ${result.counts_row_limit.toLocaleString()} runs`
+    : "";
+
+/** Marks a windowed count as a lower bound of the whole history. */
+export const windowedCount = (result, value) =>
+  isCountsSampled(result) ? `${value}+` : value;

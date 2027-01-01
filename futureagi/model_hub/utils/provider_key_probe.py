@@ -18,18 +18,26 @@ Security invariants:
 from __future__ import annotations
 
 import os
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 import requests
 import structlog
 from django.conf import settings
+
+from tfc.utils.ssrf_guard import run_before_deadline
 
 logger = structlog.get_logger(__name__)
 
 _PROBE_TIMEOUT_SECONDS = 10
 _FALSY_ENV_VALUES = frozenset({"0", "false", "no", "off"})
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
+_FORBIDDEN_IS_NO_VERDICT = frozenset({"huggingface"})
 
 KEY_REJECTED_MESSAGE = (
     "The provider rejected this API key. "
@@ -75,7 +83,40 @@ _PROVIDER_PROBES: dict[str, tuple[str, str]] = {
     "cerebras": ("https://api.cerebras.ai/v1/models", "bearer"),
     "deepinfra": ("https://api.deepinfra.com/v1/openai/models", "bearer"),
     "deepgram": ("https://api.deepgram.com/v1/projects", "deepgram"),
+    "huggingface": ("https://huggingface.co/api/whoami-v2", "huggingface"),
+    "perplexity": ("https://api.perplexity.ai/orchestrator/v1/models", "perplexity"),
+    "vercel": ("https://ai-gateway.vercel.sh/v1/credits", "vercel"),
+    "vercel-ai-gateway": ("https://ai-gateway.vercel.sh/v1/credits", "vercel"),
 }
+
+
+_MAX_KEY_CHECKS = 8
+_KEY_CHECKS = ThreadPoolExecutor(
+    max_workers=_MAX_KEY_CHECKS, thread_name_prefix="provider-key-check"
+)
+_KEY_CHECK_SLOTS = threading.BoundedSemaphore(_MAX_KEY_CHECKS)
+
+
+def answer_within(
+    seconds: float, get: Callable[..., requests.Response], url: str, **kwargs: Any
+) -> requests.Response:
+    """Run one provider probe with a hard wall-clock deadline."""
+    try:
+        response = cast(
+            requests.Response,
+            run_before_deadline(
+                partial(get, url, **kwargs),
+                (),
+                time.monotonic() + seconds,
+                pool=_KEY_CHECKS,
+                slots=_KEY_CHECK_SLOTS,
+            ),
+        )
+        return response
+    except TimeoutError:
+        raise requests.exceptions.Timeout(
+            f"no answer about the key within {seconds} seconds"
+        ) from None
 
 
 class ProviderKeyValidationError(ValueError):
@@ -95,26 +136,40 @@ def _has_invalid_key_chars(api_key: Any) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
 
 
-def _google_key_rejected(response: Any) -> bool:
-    """Detect Google Generative Language API's 400 API_KEY_INVALID payload."""
+_GOOGLE_KEY_REJECTED_REASON = "API_KEY_INVALID"
+_XAI_KEY_REJECTED = "incorrect api key provided"
+_KEY_REJECTED_WORDS = ("invalid api key", "api key not valid", "api_key_invalid")
+
+
+def key_rejected_as_bad_request(response: Any) -> bool:
+    """Whether a 400 gives the key itself as the reason, as Google and xAI do.
+
+    Google names the reason in ``error.details`` or in ``error.message``, xAI in
+    the text of ``error`` or in ``error.message``. The body is neither logged nor
+    returned.
+    """
     if getattr(response, "status_code", None) != HTTPStatus.BAD_REQUEST:
         return False
     try:
         body = response.json()
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        # A malformed or deeply nested body is not a key rejection, and callers
+        # ask from an error handler, so this must not raise.
         return False
-    if not isinstance(body, dict):
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    if isinstance(details, list) and any(
+        isinstance(item, dict) and item.get("reason") == _GOOGLE_KEY_REJECTED_REASON
+        for item in details
+    ):
+        return True
+    text = error.get("message") if isinstance(error, dict) else error
+    if not isinstance(text, str):
         return False
-    err = body.get("error")
-    if not isinstance(err, dict):
-        return False
-    details = err.get("details")
-    if isinstance(details, list):
-        for item in details:
-            if isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID":
-                return True
-    msg = str(err.get("message") or "").lower()
-    return "api key not valid" in msg or "api_key_invalid" in msg
+    text = text.lower()
+    return text.startswith(_XAI_KEY_REJECTED) or any(
+        words in text for words in _KEY_REJECTED_WORDS
+    )
 
 
 def should_validate_provider_keys_on_save() -> bool:
@@ -178,9 +233,13 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
         headers["x-goog-api-key"] = secret
     elif auth_mode == "deepgram":
         headers["Authorization"] = f"Token {secret}"
+    elif auth_mode in ("huggingface", "perplexity", "vercel"):
+        headers["Authorization"] = f"Bearer {secret}"
 
     try:
-        response = requests.get(
+        response = answer_within(
+            _PROBE_TIMEOUT_SECONDS,
+            requests.get,
             url,
             headers=headers or None,
             params=params,
@@ -200,12 +259,13 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
     status_code = getattr(response, "status_code", 0)
     if 200 <= status_code < 300:
         return KEY_VERIFICATION_VERIFIED
-    if auth_mode == "deepgram" and status_code == HTTPStatus.FORBIDDEN:
+    if (
+        auth_mode in ("deepgram", "perplexity", "vercel")
+        and status_code == HTTPStatus.FORBIDDEN
+    ):
         # Deepgram returns 403 when the key is valid but lacks project:read scope.
         return KEY_VERIFICATION_VERIFIED
-    if status_code == HTTPStatus.UNAUTHORIZED or (
-        auth_mode == "google" and _google_key_rejected(response)
-    ):
+    if status_code == HTTPStatus.UNAUTHORIZED or key_rejected_as_bad_request(response):
         logger.info(
             "provider_key_probe_rejected",
             provider=canonical,
@@ -215,11 +275,13 @@ def validate_provider_api_key(provider: str | None, api_key: str | None) -> str:
             KEY_REJECTED_MESSAGE, code="provider_authentication_failed"
         )
     if status_code == HTTPStatus.FORBIDDEN:
-        logger.info(
-            "provider_key_probe_forbidden",
-            provider=canonical,
-            status_code=status_code,
-        )
+        if canonical in _FORBIDDEN_IS_NO_VERDICT:
+            logger.info(
+                "provider_key_probe_forbidden",
+                provider=canonical,
+                status_code=status_code,
+            )
+            return KEY_VERIFICATION_NOT_VERIFIED
         raise ProviderKeyValidationError(
             KEY_FORBIDDEN_MESSAGE, code="provider_authentication_failed"
         )

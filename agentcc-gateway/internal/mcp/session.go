@@ -385,7 +385,7 @@ func NewRedisSessionManager(client *redisstate.Client, prefix string, ttl time.D
 	if ttl <= 0 {
 		ttl = 30 * time.Minute
 	}
-	return &SessionManager{
+	sm := &SessionManager{
 		ttl:    ttl,
 		mem:    newMemorySessionStore(),
 		events: newMemoryEventLog(),
@@ -393,6 +393,9 @@ func NewRedisSessionManager(client *redisstate.Client, prefix string, ttl time.D
 		stopCh: make(chan struct{}),
 		redis:  newRedisSessionBackend(client, prefix, ttl),
 	}
+	// Redis expires its records by itself, but not this process's copies.
+	go sm.reaper()
+	return sm
 }
 
 // Shared reports whether sessions are persisted in Redis rather than local memory.

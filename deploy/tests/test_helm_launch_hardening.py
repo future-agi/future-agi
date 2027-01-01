@@ -74,8 +74,71 @@ def _container_env(deploy: dict[str, Any]) -> dict[str, str | None]:
     }
 
 
+def _gateway_limits(docs: list[dict[str, Any]]) -> tuple[Any, Any, Any]:
+    """Requests at once, the most of one organization, and calls to OpenAI at once."""
+    config = yaml.safe_load(
+        _by_kind_and_suffix(docs, "ConfigMap", "-agentcc-gateway")["data"][
+            "config.yaml"
+        ]
+    )
+    server = config["server"]
+    openai = (config.get("providers") or {}).get("openai") or {}
+    return (
+        server.get("max_in_flight"),
+        server.get("max_in_flight_per_org"),
+        openai.get("max_concurrent"),
+    )
+
+
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
+    def test_in_worker_code_evals_without_the_sandbox_are_refused(self) -> None:
+        # Up to v1.68 these values ran code evals; they would now all fail.
+        fallback = (
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set",
+            "codeExecutor.localFallback=true",
+        )
+        url = "extraEnv.CODE_EXECUTOR_URL=http://sandbox.example:8060"
+        for name, values in {
+            "sandbox off": ("--set", "codeExecutor.enabled=false"),
+            "empty address": ("--set-string", "config.extraEnv.CODE_EXECUTOR_URL="),
+            "blank address": ("--set-string", "config.extraEnv.CODE_EXECUTOR_URL= "),
+            "backend only": ("--set-string", f"backend.{url}"),
+            "workers only": ("--set-string", f"worker.{url}"),
+        }.items():
+            with self.subTest(name):
+                with self.assertRaises(subprocess.CalledProcessError) as refused:
+                    _render(*fallback, *values)
+                self.assertIn(
+                    "codeExecutor.localFallback=true no longer runs code evals in the worker pods",
+                    refused.exception.stderr,
+                )
+
+        # The chart's sandbox, or one of the operator's own that the backend
+        # and the workers are pointed at.
+        for name, values in {
+            "sandbox on": ("--set", "codeExecutor.enabled=true"),
+            "own, shared": ("--set-string", f"config.{url}"),
+            "own, per component": (
+                "--set-string",
+                f"backend.{url}",
+                "--set-string",
+                f"worker.{url}",
+            ),
+            "own, per queue": (
+                "--set-string",
+                f"backend.{url}",
+                "--set",
+                "worker.queues[0].name=tasks_s",
+                "--set-string",
+                f"worker.queues[0].{url}",
+            ),
+        }.items():
+            with self.subTest(name):
+                _render(*fallback, *values)
+
     def test_code_executor_network_isolated_by_default(self) -> None:
         docs = _render(
             "-f",
@@ -306,9 +369,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         self.assertGreaterEqual(gw_hpa["spec"]["minReplicas"], 3)
         gw_cm = _by_kind_and_suffix(docs, "ConfigMap", "-agentcc-gateway")
         gw_cfg = yaml.safe_load(gw_cm["data"]["config.yaml"])
-        self.assertEqual(gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(_gateway_limits(docs), (1536, 1024, 1536))
         self.assertEqual(gw_cfg["provider_defaults"]["queue_timeout"], "5s")
-        self.assertEqual(gw_cfg["providers"]["openai"]["max_concurrent"], 1024)
         self.assertIs(gw_cfg["rate_limiting"]["enabled"], True)
         self.assertEqual(gw_cfg["rate_limiting"]["global_rpm"], 600)
         self.assertEqual(gw_cfg["rate_limiting"]["fair_share_rpm"], 10000)
@@ -316,6 +378,43 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
+
+    def test_gateway_keeps_places_for_other_organizations(self) -> None:
+        """Without limits of its own an install gets a share for each organization.
+        One that sets a limit keeps its places and gets no share."""
+        config = "agentccGateway.config"
+        env = "agentccGateway.extraEnv"
+        cases: dict[tuple[str, ...], tuple[Any, Any, Any]] = {
+            (): (1536, 1024, 1536),
+            (f"{config}.server.max_in_flight=2000",): (2000, None, 1024),
+            (f"{config}.server.max_in_flight=0",): (0, None, 1024),
+            (f"{config}.server.max_in_flight=null",): (None, None, 1024),
+            (f"{config}.server.max_in_flight_per_org=300",): (1024, 300, 1024),
+            (
+                f"{config}.server.max_in_flight=2000",
+                f"{config}.server.max_in_flight_per_org=300",
+            ): (2000, 300, 1024),
+            (f"{env}.AGENTCC_MAX_IN_FLIGHT=3000",): (1024, None, 1024),
+            (f"{env}.AGENTCC_MAX_IN_FLIGHT_PER_ORG=300",): (1024, None, 1024),
+            ("agentccGateway.extraEnvFrom[0].secretRef.name=own",): (1024, None, 1024),
+            (f"{config}.providers.openai.max_concurrent=50",): (1536, 1024, 50),
+            (f"{config}.providers.openai=null",): (1536, 1024, None),
+            (f"{config}.providers=null",): (1536, 1024, None),
+        }
+        checksums = {}
+        for own, want in cases.items():
+            with self.subTest(own=own):
+                values = [arg for value in own for arg in ("--set", value)]
+                docs = _render("-f", str(CHART / "examples" / "external.yaml"), *values)
+                self.assertEqual(_gateway_limits(docs), want)
+                deploy = _by_kind_and_suffix(docs, "Deployment", "-agentcc-gateway")
+                checksums[own] = deploy["spec"]["template"]["metadata"]["annotations"][
+                    "checksum/config"
+                ]
+        # The gateway restarts when a limit moves it to other numbers.
+        self.assertNotEqual(
+            checksums[()], checksums[(f"{env}.AGENTCC_MAX_IN_FLIGHT=3000",)]
+        )
 
     def test_medium_and_default_gateway_rate_limit_and_queue_timeout_defaults(
         self,
@@ -338,7 +437,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         medium_gw_cm = _by_kind_and_suffix(medium_docs, "ConfigMap", "-agentcc-gateway")
         medium_gw_cfg = yaml.safe_load(medium_gw_cm["data"]["config.yaml"])
-        self.assertEqual(medium_gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(_gateway_limits(medium_docs), (1536, 1024, 1536))
         self.assertEqual(medium_gw_cfg["provider_defaults"]["queue_timeout"], "5s")
         self.assertIs(medium_gw_cfg["rate_limiting"]["enabled"], True)
         self.assertEqual(medium_gw_cfg["rate_limiting"]["global_rpm"], 300)
@@ -389,11 +488,70 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         self.assertIn("codeExecutor.enabled=true", disabled_branch)
         self.assertNotIn("built-in function evals such as is_json", enabled_branch)
 
-    def test_bundled_postgres_sets_idle_in_transaction_session_timeout(self) -> None:
+    JOBS = ("-bootstrap", "-post-upgrade", "-harness-backfill")
+
+    def _job_env(self, docs: list[dict[str, Any]], variable: str) -> list[str | None]:
+        return [
+            _container_env(_by_kind_and_suffix(docs, "Job", job)).get(variable)
+            for job in self.JOBS
+        ]
+
+    def test_bundled_postgres_idle_limit_is_set_by_the_bootstrap_job(self) -> None:
         docs = _render("-f", str(CHART / "examples" / "bundled.yaml"))
         pg_sts = _by_kind_and_suffix(docs, "StatefulSet", "-postgres")
-        pg_args = pg_sts["spec"]["template"]["spec"]["containers"][0]["args"]
-        self.assertIn("idle_in_transaction_session_timeout=60s", pg_args)
+        # v1.68.0's arguments: another default restarts every bundled database
+        # on upgrade.
+        self.assertEqual(
+            pg_sts["spec"]["template"]["spec"]["containers"][0]["args"],
+            ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"],
+        )
+        self.assertEqual(
+            self._job_env(docs, "FI_BUNDLED_POSTGRES_IDLE_LIMIT"),
+            ["database", None, None],
+        )
+        self.assertEqual(
+            self._job_env(docs, "PGOPTIONS"),
+            ["-c idle_in_transaction_session_timeout=1080s"] * 3,
+        )
+
+    def test_bundled_postgres_parameters_win_over_the_default_idle_limit(self) -> None:
+        for name in (
+            "idle_in_transaction_session_timeout",
+            "Idle-In-Transaction-Session-Timeout",
+        ):
+            with self.subTest(name):
+                docs = _render(
+                    "-f",
+                    str(CHART / "examples" / "bundled.yaml"),
+                    "--set-string",
+                    f"postgres.bundled.parameters.{name}=5min",
+                )
+                pg_sts = _by_kind_and_suffix(docs, "StatefulSet", "-postgres")
+                self.assertIn(
+                    f"{name}=5min",
+                    pg_sts["spec"]["template"]["spec"]["containers"][0]["args"],
+                )
+                self.assertEqual(
+                    self._job_env(docs, "FI_BUNDLED_POSTGRES_IDLE_LIMIT"),
+                    ["server", None, None],
+                )
+                self.assertEqual(self._job_env(docs, "PGOPTIONS"), [None] * 3)
+
+    def test_external_postgres_never_gets_an_idle_limit(self) -> None:
+        docs = _render("-f", str(CHART / "examples" / "external.yaml"))
+        for variable in ("FI_BUNDLED_POSTGRES_IDLE_LIMIT", "PGOPTIONS"):
+            self.assertEqual(self._job_env(docs, variable), [None] * 3)
+
+    def test_the_jobs_keep_your_own_pgoptions(self) -> None:
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set-string",
+            "config.extraEnv.PGOPTIONS=-c statement_timeout=0",
+        )
+        self.assertEqual(
+            self._job_env(docs, "PGOPTIONS"), ["-c statement_timeout=0"] * 3
+        )
 
     def test_dedicated_logs_webhook_off_by_default_and_isolated_when_enabled(
         self,
@@ -534,6 +692,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             {
                 "collector-span-rows-lost",
                 "collector-usage-events-dropped",
+                "collector-usage-events-kept",
                 "gateway-5xx-error-rate",
                 "redis-memory-saturation",
             },
@@ -546,6 +705,13 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             "fi_collector_usage_events_dropped_total",
             slo_rules["collector-usage-events-dropped"]["data"][0]["model"]["expr"],
         )
+        # While Redis is away usage waits, and nothing is dropped or failed yet.
+        kept_rule = slo_rules["collector-usage-events-kept"]
+        self.assertIn(
+            "fi_collector_usage_events_kept",
+            kept_rule["data"][0]["model"]["expr"],
+        )
+        self.assertEqual(kept_rule["for"], "2m")
         self.assertIn(
             "agentcc_requests_total",
             slo_rules["gateway-5xx-error-rate"]["data"][0]["model"]["expr"],

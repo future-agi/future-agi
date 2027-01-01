@@ -16,7 +16,10 @@ import {
   comparisonKeyOf,
 } from "src/sections/experiment-detail/matrix/comparableRuns";
 import { resolveComparePlan } from "src/sections/experiment-detail/results/comparePlan";
-import { promptLinkOf } from "src/sections/common/RunSettings/targetLinks";
+import {
+  promptLinkOf,
+  withRecordedTarget,
+} from "src/sections/common/RunSettings/targetLinks";
 import {
   movementPill,
   serializePills,
@@ -25,7 +28,9 @@ import {
 export const MAX_COMPARE_RUNS = 8;
 export const STRIP_RUNS = 20;
 
-// EL#34: every option says what it groups by, in one line.
+// EL#34: every option says what it groups by, in one line. Only what the
+// server sends for a run: its list has no target, creator, version number or
+// tags, so those choices would put every run into one unnamed group.
 export const GROUP_OPTIONS = [
   {
     value: "experiment",
@@ -33,36 +38,12 @@ export const GROUP_OPTIONS = [
     help: "Runs launched together, with the best run on the group row",
   },
   { value: "none", label: "None", help: "One flat list of runs" },
-  { value: "model", label: "Model", help: "The model each run called" },
-  {
-    value: "prompt_version",
-    label: "Prompt or agent version",
-    help: "Which prompt or agent version ran",
-  },
-  {
-    value: "target_type",
-    label: "Run type",
-    help: "Prompt, agent or HTTP endpoint",
-  },
-  {
-    value: "temperature",
-    label: "Temperature",
-    help: "The sampling temperature (prompt runs)",
-  },
   { value: "status", label: "Status", help: "Running, waiting, completed…" },
-  { value: "created_by", label: "Created by", help: "Who launched the run" },
-  {
-    value: "dataset_version",
-    label: "Dataset version",
-    help: "The dataset version each run used",
-  },
   {
     value: "iteration",
     label: "Iteration",
     help: "A run and the reruns that came from it",
   },
-  // W5 C-H1: the experiment's tags (a run with several sits under its first).
-  { value: "tag", label: "Tag", help: "The tags on each run's experiment" },
 ];
 export const GROUP_VALUES = GROUP_OPTIONS.map((o) => o.value);
 export const normalizeGroup = (g) =>
@@ -116,8 +97,9 @@ const hostOf = (url) => {
  * `CI · main@a1f3c9e`, `POST api.acme.ai/v1/support/reply`.
  */
 export function runConfigLine(run) {
-  const t = run?.target ?? {};
-  switch (run?.target_type) {
+  const r = withRecordedTarget(run);
+  const t = r?.target ?? {};
+  switch (r?.target_type) {
     case "prompt": {
       const temp = t.model_params?.temperature;
       return [
@@ -135,11 +117,11 @@ export function runConfigLine(run) {
       return ref ? `CI · ${ref}` : "External run";
     }
     case "http": {
-      const url = t.url ?? run?.http?.url;
+      const url = t.url ?? r?.http?.url;
       return url ? `${t.method ?? "POST"} ${hostOf(url)}` : "HTTP endpoint";
     }
     default:
-      return run?.name ?? "";
+      return r?.name ?? "";
   }
 }
 
@@ -161,22 +143,26 @@ export function distinctConfigLine(run, siblings) {
 
 /** `gpt-4o-mini`, or the agent / external / HTTP stand-in. */
 export function modelOf(run) {
-  const t = run?.target ?? {};
+  const r = withRecordedTarget(run);
+  const t = r?.target ?? {};
   if (t.model) return t.model;
-  if (run?.target_type === "agent") return `${t.graph_name ?? "Agent"} (agent)`;
-  if (run?.target_type === "external") return "External (CI)";
-  if (run?.target_type === "http") return "HTTP endpoint";
+  if (r?.config?.model?.id) return r.config.model.id;
+  if (r?.config?.model?.name) return r.config.model.name;
+  if (r?.target_type === "agent") return `${t.graph_name ?? "Agent"} (agent)`;
+  if (r?.target_type === "external") return "External (CI)";
+  if (r?.target_type === "http") return "HTTP endpoint";
   return "Unknown";
 }
 
 /** `Support Reply V5`, `Support Agent v3`, `External (CI)`. */
 export function targetVersionOf(run) {
-  const t = run?.target ?? {};
-  if (run?.target_type === "prompt")
+  const r = withRecordedTarget(run);
+  const t = r?.target ?? {};
+  if (r?.target_type === "prompt")
     return [t.prompt_name, t.prompt_version_name].filter(Boolean).join(" ");
-  if (run?.target_type === "agent")
+  if (r?.target_type === "agent")
     return [t.graph_name, t.version_name].filter(Boolean).join(" ");
-  return modelOf(run);
+  return modelOf(r);
 }
 
 /** Group key + label of a run for the `Group by` choice. */
@@ -471,9 +457,11 @@ export function mostActiveRun(runs) {
 /** `Prompt ×2 · Agent ×1` for a group of runs. */
 export function targetMix(runs) {
   const counts = new Map();
-  (runs ?? []).forEach((r) =>
-    counts.set(r.target_type, (counts.get(r.target_type) ?? 0) + 1),
-  );
+  (runs ?? []).forEach((r) => {
+    // The server's list of runs does not name the type: say nothing then.
+    if (r.target_type)
+      counts.set(r.target_type, (counts.get(r.target_type) ?? 0) + 1);
+  });
   return [...counts.entries()]
     .map(
       ([t, n]) => `${TARGET_LABEL[t] ?? t}${runs.length > 1 ? ` ×${n}` : ""}`,

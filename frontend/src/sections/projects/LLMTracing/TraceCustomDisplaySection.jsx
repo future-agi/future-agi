@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -18,11 +18,26 @@ import {
   validateDisplayTemplate,
 } from "./traceDisplayTemplate";
 
+const parseFieldsText = (text) =>
+  text
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
 export const DisplayTemplateEditor = ({ value, onChange, sampleTrace }) => {
   const draft = value || DEFAULT_DISPLAY_TEMPLATE;
   const enabled = Boolean(draft.enabled);
   const mode = draft.mode || "template";
-  const fieldsText = Array.isArray(draft.fields) ? draft.fields.join(", ") : "";
+  const savedFieldsText = Array.isArray(draft.fields)
+    ? draft.fields.join(", ")
+    : "";
+  // Show the text as typed while it still names the same fields: drawing the
+  // cleaned list instead removes a comma typed at the end.
+  const [typedFieldsText, setTypedFieldsText] = useState(savedFieldsText);
+  const fieldsText =
+    parseFieldsText(typedFieldsText).join(", ") === savedFieldsText
+      ? typedFieldsText
+      : savedFieldsText;
 
   const validation = useMemo(
     () => (enabled ? validateDisplayTemplate(draft) : { valid: true, error: null }),
@@ -119,14 +134,10 @@ export const DisplayTemplateEditor = ({ value, onChange, sampleTrace }) => {
               size="small"
               fullWidth
               value={fieldsText}
-              onChange={(e) =>
-                patch({
-                  fields: e.target.value
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
+              onChange={(e) => {
+                setTypedFieldsText(e.target.value);
+                patch({ fields: parseFieldsText(e.target.value) });
+              }}
               placeholder="name, status, model, input, output"
               error={!validation.valid}
               helperText={

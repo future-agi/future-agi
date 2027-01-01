@@ -1,0 +1,94 @@
+# Code executor image CI: builds the image from this checkout (nothing pushed, no
+# registry login) on the base that its Dockerfile pins, and runs the tests that need it:
+# starts under the files of this release and of those up to v1.68, what a run may do and
+# see, what it can no longer reach, and evals under the options of the Helm chart with
+# the enforcing profile. The runner restricts user namespaces, so the profiles that lift
+# this for a named container are loaded first. With the enforcing profile, as an install
+# loads it, the job also qualifies the runner, a new Ubuntu host, with the container that
+# docker-compose.yml describes (deploy/seccomp/README.md).
+name: Code executor image CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [dev, main, "release/*"]
+    paths:
+      - "futureagi/code-executor/**"
+      - "deploy/apparmor/**"
+      - "deploy/seccomp/**"
+      - "deploy/tests/test_code_executor_hardened_image.py"
+      - "deploy/tests/test_code_executor_image_live.py"
+      - "docker-compose.yml"
+      - ".github/workflows/code-executor-image-ci.yml"
+  push:
+    branches: [dev, main, "release/*"]
+    paths:
+      - "futureagi/code-executor/**"
+      - "deploy/apparmor/**"
+      - "deploy/seccomp/**"
+      - "deploy/tests/test_code_executor_hardened_image.py"
+      - "deploy/tests/test_code_executor_image_live.py"
+      - "docker-compose.yml"
+      - ".github/workflows/code-executor-image-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-executor-image-ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build the code executor image
+        run: docker build --progress=plain -t futureagi/code-executor:ci futureagi/code-executor
+      - name: Load the profiles that allow user namespaces
+        run: sudo apparmor_parser -r deploy/apparmor/fa-code-executor-relaxed deploy/apparmor/fa-code-executor
+      - name: Tests in the real image
+        env:
+          CODE_EXECUTOR_TEST_IMAGE: futureagi/code-executor:ci
+          CODE_EXECUTOR_TEST_APPARMOR: fa-code-executor-relaxed
+        run: python -m unittest -v deploy.tests.test_code_executor_image_live
+      - name: Load the enforcing profile
+        run: sudo apparmor_parser -r deploy/apparmor/fa-code-executor
+      - name: Qualify this host with the Compose service
+        env:
+          CODE_EXECUTOR_VERSION: ci
+          COMPOSE_PROJECT_NAME: qualify
+        run: |
+          set -euo pipefail
+          CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$CODE_EXECUTOR_API_TOKEN"
+          export CODE_EXECUTOR_API_TOKEN
+          docker compose up -d --no-deps --pull never code-executor
+          container="$(docker compose ps -q code-executor)"
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://$address:8060/health" \
+            || { docker compose logs code-executor; exit 1; }
+          # Root reads the kernel log, for the AppArmor refusals of each phase.
+          sudo --preserve-env=CODE_EXECUTOR_API_TOKEN deploy/seccomp/qualify-host.sh \
+            --container "$container" --api-url "http://$address:8060" --output qualify-report.json
+      - name: Keep the qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-executor-host-qualification
+          path: qualify-report.json
+          if-no-files-found: ignore
+      - name: Evals in the hardened image
+        env:
+          FA_EXECUTOR_HARDENED_IMAGE: futureagi/code-executor:ci
+          # Named, so a profile that is not loaded fails the test instead of skipping it.
+          FA_EXECUTOR_HARDENED_APPARMOR: fa-code-executor
+        run: python -m unittest -v deploy.tests.test_code_executor_hardened_image

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,6 +17,14 @@ const api = vi.hoisted(() => ({
   // The organization, workspace and user the library belongs to, whether that scope names a signed-in user yet, and
   // the agents for the Used by filter.
   scopeKey: "scope-a", scopeReady: true, agents: vi.fn(),
+}));
+// Whether the Omega Console is offered here; off unless a test turns it on.
+const omega = vi.hoisted(() => ({ enabled: false }));
+vi.mock("src/sections/omega/shell/useOmegaConsole", () => ({
+  useOmegaConsole: () => ({ enabled: omega.enabled }),
+}));
+vi.mock("src/sections/omega/shell/useOmegaProducts", () => ({
+  useOmegaProductStatus: () => "admitted",
 }));
 const AGENT_ID = "00000000-1111-2222-3333-444444444444";
 // One list for every render, as a loaded query keeps its data.
@@ -174,6 +182,7 @@ const bundle = (key, status = "new", warnings = 0, errors = 0) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  omega.enabled = false;
   // Filters saved from the chips row would come back in every later test.
   window.localStorage.clear();
   api.isViewer = false; api.canAdmin = true; api.restoreReady = false; api.canArchive = true;
@@ -415,11 +424,15 @@ describe("Skills library", () => {
     expect(screen.getByText(/719 fetches in 7 days/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Write from scratch" })).not.toBeInTheDocument();
     expect(searchBox()).toHaveValue("missing");
+    // The link's search text left the URL as soon as it filled the box.
+    expect(url().has("search")).toBe(false);
+    expect(url().get("page")).toBe("3");
     fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
     for (const key of ["search", "page", "tag", "label"]) expect(url().get(key)).toBeNull();
     expect(url().get("keep")).toBe("yes");
     expect(url().get("sort")).toBe("name");
     expect(searchBox()).toHaveValue("");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "", page: 1 });
     expect(chip("tag")).toBeNull();
   });
 
@@ -538,26 +551,36 @@ describe("Skills library", () => {
     expect(screen.queryByRole("link", { name: "support-policy" })).not.toBeInTheDocument();
   });
 
-  it("parses URL filters and writes the search after a pause, from page 1", async () => {
+  it("parses URL filters and sends the search after a pause, from page 1, without writing it to the URL", async () => {
     renderLibrary("?tag=support&label=staging&sort=name&order=asc&page=4&page_size=50&keep=yes");
     // Tag and label go to the list as lists, any of whose values matches.
     expect(api.list).toHaveBeenLastCalledWith({ search: "", tag: ["support"], label: ["staging"], sort: "name", order: "asc", page: 4, pageSize: 50 });
     fireEvent.change(searchBox(), { target: { value: "refund " } });
-    // Typing alone sends nothing.
+    // Typing alone sends nothing, and writes nothing to the URL.
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: "", page: 4 }));
+    expect(window.location.search).not.toContain("refund");
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith({ search: "refund", tag: ["support"], label: ["staging"], sort: "name", order: "asc", page: 1, pageSize: 50 }),
     { timeout: 2000 });
-    expect(url().get("search")).toBe("refund");
+    // The search went out in the request only: the URL keeps the filters and loses the page.
+    expect(url().has("search")).toBe(false);
+    expect(window.location.search).not.toContain("refund");
+    expect(url().has("page")).toBe(false);
+    expect(url().get("tag")).toBe("support");
     expect(url().get("keep")).toBe("yes");
     // The typed text is kept as typed.
     expect(searchBox()).toHaveValue("refund ");
   });
 
-  it("fills the box from a link", () => {
-    renderLibrary("?search=support-policy");
+  it("fills the box once from an old link and removes the text from the URL", () => {
+    renderLibrary("?search=support-policy&tag=support&page=2");
     expect(searchBox()).toHaveValue("support-policy");
-    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "support-policy" });
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "support-policy", tag: ["support"], page: 2 });
+    expect(url().has("search")).toBe(false);
+    expect(window.location.search).not.toContain("support-policy");
+    // The rest of the link stays as it was.
+    expect(url().get("tag")).toBe("support");
+    expect(url().get("page")).toBe("2");
   });
 
   it("filters by any tag from the Filter panel's Tag row, from page 1, and shows it as a chip", async () => {
@@ -718,9 +741,10 @@ describe("Skills library", () => {
     renderLibrary(`?search=policy&tag=support&frontmatter_key=license&frontmatter_value=mit&used_by_agent_id=${AGENT_ID}&sort=name`);
     fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
     for (const key of ["tag", "frontmatter_key", "frontmatter_value", "used_by_agent_id"]) expect(url().get(key)).toBeNull();
-    expect(url().get("search")).toBe("policy");
+    expect(url().has("search")).toBe(false);
     expect(url().get("sort")).toBe("name");
     expect(searchBox()).toHaveValue("policy");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "policy" });
     expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
     expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterKey");
     expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
@@ -845,6 +869,58 @@ describe("Skills library", () => {
     expect(api.list).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1 }),
     );
+  });
+
+  it("offers Run in Omega Console in the row menu only with its flag on", () => {
+    const openMenu = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "Actions for support-policy" }),
+      );
+    omega.enabled = true;
+    const { unmount } = renderLibrary();
+    openMenu();
+    expect(
+      screen.queryByRole("menuitem", { name: "Run in Omega Console" }),
+    ).toBeNull();
+    unmount();
+
+    vi.stubGlobal("__FUTURE_AGI_CONFIG__", { VITE_OMEGA_CONSOLE_SKILLS: "1" });
+    onTestFinished(() => vi.unstubAllGlobals());
+    renderLibrary();
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Run in Omega Console" }),
+    );
+    expect(window.location.pathname).toBe("/dashboard/console/chat");
+    expect(window.location.search).toBe(
+      "?platformSkill=skill-1&skillName=support-policy",
+    );
+  });
+
+  it("opens New skill at /dashboard/skills/new and returns to the library on Cancel", async () => {
+    renderWithRouter(libraryUi(), { route: "/dashboard/skills/new" });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("New skill")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(window.location.pathname).toBe("/dashboard/skills");
+  });
+
+  it("opens the editor of a skill created at /dashboard/skills/new", async () => {
+    renderWithRouter(libraryUi(), { route: "/dashboard/skills/new" });
+    fillCreate("refund-policy");
+    fireEvent.click(screen.getByRole("button", { name: "Create skill" }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/skills/created-1/edit"),
+    );
+  });
+
+  it("shows a viewer the library at /dashboard/skills/new", () => {
+    api.isViewer = true;
+    renderWithRouter(libraryUi(), { route: "/dashboard/skills/new" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("requires archive confirmation and keeps portal clicks from opening the row", async () => {
@@ -1262,7 +1338,23 @@ describe("Skills library", () => {
       expect(await screen.findByDisplayValue("handoff")).toBeInTheDocument();
     });
 
-    it("keeps the search box a name search while file search is on", async () => {
+    it("keeps the search box out of PostHog autocapture and replay with file search on or off", () => {
+      const view = renderLibrary();
+      expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
+      view.unmount();
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
+    });
+
+    it("keeps the no-results title, which repeats the name search, out of PostHog with file search off", () => {
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary("?search=missing");
+      const title = screen.getByText('No skills match "missing"');
+      expect(title.closest(".ph-no-capture")).not.toBeNull();
+    });
+
+    it("keeps the search box a name search while file search is on, never writing it to the URL", async () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       renderLibrary();
       fireEvent.change(searchBox(), { target: { value: "handoff" } });
@@ -1270,8 +1362,9 @@ describe("Skills library", () => {
       await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ search: "handoff" }), { timeout: 2000 });
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
       expect(fileChip()).toBeNull();
-      // The box never holds a file phrase, so PostHog may capture it like any other search.
-      expect(searchBox().closest(".ph-no-capture")).toBeNull();
+      expect(url().has("search")).toBe(false);
+      expect(window.location.search).not.toContain("handoff");
+      expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
     });
   });
 
@@ -1863,7 +1956,8 @@ describe("Skills library", () => {
       renderLibrary("?search=refund&keep=yes&page=3");
       await waitFor(() => expect(url().get("tag")).toBe("support"));
       expect(url().get("used_by_agent_id")).toBe(AGENT_ID);
-      expect(url().get("search")).toBe("refund");
+      expect(url().has("search")).toBe(false);
+      expect(searchBox()).toHaveValue("refund");
       expect(url().get("keep")).toBe("yes");
       // Like any filter change, from page 1.
       expect(url().get("page")).toBeNull();

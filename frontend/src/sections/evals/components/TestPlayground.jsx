@@ -78,6 +78,18 @@ const NO_REQUIRED_KEYS = [];
 const camelizeKey = (key = "") =>
   key.replace(/_([a-z])/g, (_, char) => char.toUpperCase());
 
+// A composite answers with success also when every child was refused or failed.
+const compositeWithoutResult = (result) => {
+  const composite = result?.compositeResult;
+  if (!composite?.total_children || composite.completed_children !== 0) {
+    return null;
+  }
+  return (
+    composite.children?.find((child) => child.reason)?.reason ||
+    "No evaluation of this composite completed."
+  );
+};
+
 const formatParamLabel = (key) => camelCaseToTitleCase(camelizeKey(key));
 
 // ── Custom JSON Input with AI bar ──
@@ -688,7 +700,7 @@ const TestPlayground = React.forwardRef(
       model = "turing_large",
       requiredKeys = NO_REQUIRED_KEYS,
       showVersions,
-      onTestResult,
+      onTestResult: reportTestResult,
       onColumnsLoaded,
       onVersionSelect,
       onSourceTabChange,
@@ -718,6 +730,13 @@ const TestPlayground = React.forwardRef(
     },
     ref,
   ) => {
+    const onTestResult = useCallback(
+      (success, testResult) => {
+        const refusal = success ? compositeWithoutResult(testResult) : null;
+        reportTestResult?.(success && !refusal, refusal || testResult);
+      },
+      [reportTestResult],
+    );
     const [searchParams, setSearchParams] = useSearchParams();
     const initialDatasetPreview = readDatasetPreviewParams(searchParams);
     const [activeMainTab, setActiveMainTab] = useState("test"); // "test" or "versions"
@@ -861,7 +880,7 @@ const TestPlayground = React.forwardRef(
             urlDatasetId || datasetTestRef.current?.selectedDatasetId || "";
           const activeDatasetName =
             urlDatasetName || datasetTestRef.current?.selectedDatasetName || "";
-          if (activeDatasetId) {
+          if (activeDatasetId && !compositeWithoutResult(nextResult)) {
             saveDatasetPreviewSnapshot(templateId, activeDatasetId, {
               datasetName: activeDatasetName,
               result: nextResult,
@@ -1740,6 +1759,7 @@ const TestPlayground = React.forwardRef(
                     key={`${urlDatasetId || "picker"}:${testSeedKey}`}
                     ref={datasetTestRef}
                     templateId={templateId}
+                    evalType={evalType}
                     initialDatasetId={urlDatasetId || undefined}
                     onDatasetSelect={handleDatasetSelect}
                     model={evalType === "code" ? "" : model}
@@ -1752,6 +1772,7 @@ const TestPlayground = React.forwardRef(
                     errorLocalizerEnabled={errorLocalizerEnabled}
                     onReadyChange={handleDatasetReady}
                     isComposite={isComposite}
+                    isSystemEval={isSystemEval}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
                     unsavedDefinition={unsavedDefinition}

@@ -1419,10 +1419,17 @@ def test_positive_has_annotation_candidate_seed_preserves_all_label_completeness
     assert match_params["lbl_2"] == label_b
 
 
-def test_known_empty_annotation_label_set_keeps_vacuous_exact_semantics() -> None:
+@pytest.mark.parametrize(
+    ("wants_annotation", "expected_residual"),
+    [(True, "0 = 1"), (False, "1 = 1")],
+)
+def test_known_empty_annotation_label_set_matches_unannotated_and_rejects_annotated(
+    wants_annotation: bool,
+    expected_residual: str,
+) -> None:
     builder = TraceListQueryBuilderV2(
         project_id=PROJECT_ID,
-        filters=[_time_filter(), _has_annotation_filter(True)],
+        filters=[_time_filter(), _has_annotation_filter(wants_annotation)],
         annotation_label_ids=[],
     )
 
@@ -1432,6 +1439,10 @@ def test_known_empty_annotation_label_set_keeps_vacuous_exact_semantics() -> Non
     assert builder.recommended_filter_initial_slice_width() is None
     assert builder.recommended_filter_max_slice_width() is None
     assert "model_hub_score" not in match_sql
+    assert re.search(
+        rf"\)\s+AS\s+latest_candidates\s+WHERE\s+{re.escape(expected_residual)}\b",
+        match_sql,
+    )
 
 
 def test_has_eval_candidate_seed_requires_authoritative_project_config_metadata() -> (
@@ -4076,13 +4087,49 @@ def test_known_empty_project_label_set_never_falls_back_to_score_existence() -> 
         annotation_label_ids=[],
         annotation_label_set_known=True,
     )
+    not_equals_true = ClickHouseFilterBuilder(
+        project_id=PROJECT_ID,
+        annotation_label_ids=[],
+        annotation_label_set_known=True,
+    )
+    not_equals_false = ClickHouseFilterBuilder(
+        project_id=PROJECT_ID,
+        annotation_label_ids=[],
+        annotation_label_set_known=True,
+    )
 
     positive_sql, _ = positive.translate([_has_annotation_filter(True)])
     negative_sql, _ = negative.translate([_has_annotation_filter(False)])
+    not_equals_true_sql, _ = not_equals_true.translate(
+        [
+            {
+                **_has_annotation_filter(True),
+                "filter_config": {
+                    **_has_annotation_filter(True)["filter_config"],
+                    "filter_op": "not_equals",
+                },
+            }
+        ]
+    )
+    not_equals_false_sql, _ = not_equals_false.translate(
+        [
+            {
+                **_has_annotation_filter(False),
+                "filter_config": {
+                    **_has_annotation_filter(False)["filter_config"],
+                    "filter_op": "not_equals",
+                },
+            }
+        ]
+    )
 
-    assert positive_sql == "1 = 1"
-    assert negative_sql == "0 = 1"
-    assert "model_hub_score" not in positive_sql + negative_sql
+    assert positive_sql == "0 = 1"
+    assert negative_sql == "1 = 1"
+    assert not_equals_true_sql == "1 = 1"
+    assert not_equals_false_sql == "0 = 1"
+    assert "model_hub_score" not in (
+        positive_sql + negative_sql + not_equals_true_sql + not_equals_false_sql
+    )
 
 
 def test_org_eval_residual_does_not_admit_same_trace_from_other_project() -> None:
@@ -5753,7 +5800,7 @@ def test_page_500_slow_candidate_admits_every_exact_enrichment_wave():
         ),
         mock.patch(
             "tracer.views.trace.update_span_column_config_based_on_annotations",
-            side_effect=lambda config, _labels: config,
+            side_effect=lambda config, _labels, **_kwargs: config,
         ),
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
@@ -10942,6 +10989,18 @@ def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
         raise OperationalError("recording lookup timed out")
 
     monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    content = _trace_list_content
+
+    def url_holding_content(query: str, params: Any = None, **kwargs: Any) -> Any:
+        result = content(query, params, **kwargs)
+        for row in result.data:
+            # A row strict mode leaves as it is needs no verdict and asks no
+            # lookup: this one holds a URL, so its trace is decided.
+            row["output"] = "heard https://recordings.example.test/a.wav"
+        return result
+
+    monkeypatch.setitem(globals(), "_trace_list_content", url_holding_content)
 
     response = _trace_list_page(surface)
 
@@ -16466,6 +16525,62 @@ def test_absent_identity_filter_can_use_the_full_query_budget() -> None:
     assert page.error_code is None
     assert page.query_count == 2
     assert [query for query, _ in executor.calls] == ["seed", "match_identity"]
+
+
+# A page that can be continued keeps a part of the time for its content, so its
+# traces are checked before that part begins.
+@pytest.mark.parametrize(
+    ("bounded_continuation", "checking_ms"), [(False, 250), (True, 190)]
+)
+def test_a_page_found_late_is_filled_in_what_is_left_of_the_request(
+    bounded_continuation, checking_ms
+) -> None:
+    """Its traces are found and checked, so the page is not thrown away for the
+    one small read of their content that is still missing."""
+    rows = [
+        {
+            "id": f"trace-{index}",
+            "root_span_id": f"root-{index}",
+            "start_time": END - timedelta(seconds=index + 1),
+        }
+        for index in range(3)
+    ]
+    builder = _IdentityHydrationFakeBuilder(
+        rows,
+        start=END - timedelta(minutes=5),
+        end=END,
+        recommended_batch_size=3,
+        recommended_seed_batch_size=3,
+    )
+    clock = _ManualMonotonic()
+    executor = _IdentityHydrationFakeExecutor(
+        builder,
+        clock=clock,
+        durations_ms={"seed": 500, "match_identity": checking_ms, "hydrate": 400},
+    )
+
+    with mock.patch("tracer.selectors.trace_filter_reads.monotonic", new=clock):
+        page = read_bounded_filter_page(
+            builder=builder,
+            analytics=executor,
+            filters=[_time_filter(start=builder.start, end=builder.end)],
+            key_field="id",
+            page_number=0,
+            page_size=2,
+            deadline_ms=1_000,
+            hydration_deadline_ms=30_000,
+            include_incomplete_rows=bounded_continuation,
+            bounded_continuation=bounded_continuation,
+            max_query_count=3,
+        )
+
+    assert page.complete is True
+    assert [row["id"] for row in page.rows] == ["trace-0", "trace-1"]
+    assert [query for query, _ in executor.calls] == [
+        "seed",
+        "match_identity",
+        "hydrate",
+    ]
 
 
 def test_late_first_identity_match_fails_closed_before_hydration() -> None:

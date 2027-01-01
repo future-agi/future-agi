@@ -1,7 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import { palette } from "src/theme/palette";
@@ -125,4 +125,22 @@ it("chooses a complete Auth option with the keyboard and does not truncate it", 
   expect(onChange).toHaveBeenCalledWith(
     expect.objectContaining({ auth: "api_key" }),
   );
+});
+
+// Cmd/Ctrl+K opens the command palette on every page, so the bar neither names
+// nor takes it. `/` is the app's key for a page's search field.
+it("names the / key on an empty search and leaves Cmd/Ctrl+K alone", () => {
+  const { container, unmount } = renderBar();
+  expect(container.querySelector("kbd")).toHaveTextContent(/^\/$/);
+  // True when nothing prevented the key's default.
+  expect(fireEvent.keyDown(document.body, { key: "k", ctrlKey: true })).toBe(
+    true,
+  );
+  expect(
+    screen.getByRole("textbox", { name: "Search apps" }),
+  ).not.toHaveFocus();
+  unmount();
+  expect(
+    renderBar(() => {}, { search: "slack" }).container.querySelector("kbd"),
+  ).toBeNull();
 });

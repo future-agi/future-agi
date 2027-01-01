@@ -19,7 +19,7 @@ from rest_framework.status import (
 from rest_framework.views import APIView
 
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry as RegistryEntry
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import IsOrgGatewayAdmin, RefusesSupportWritesMixin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.mcp_registry import (
     DEFAULT_TRANSPORT,
@@ -157,7 +157,7 @@ def _with_editable_entry(action):
     return wrapped
 
 
-class _RegistryView(APIView):
+class _RegistryView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     write_methods = frozenset({"POST", "PATCH", "DELETE"})
     gm = GeneralMethods()

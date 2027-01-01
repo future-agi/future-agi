@@ -27,6 +27,7 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
+from sockets.org_scope import organization_2fa_allowed
 from sockets.prompt_stream_consumer import (
     TEMPLATE_NOT_FOUND_MESSAGE,
     WS_CLOSE_CODE_NOT_FOUND,
@@ -44,6 +45,10 @@ def bypass_database_connection_management(monkeypatch):
     """The Workspace ORM calls are mocked; no real DB connection is needed."""
     monkeypatch.setattr(
         "sockets.workspace_access.database_sync_to_async", sync_to_async
+    )
+    monkeypatch.setattr(
+        "sockets.workspace_access.check_socket_org_2fa",
+        sync_to_async(organization_2fa_allowed),
     )
     monkeypatch.setattr(
         "sockets.prompt_stream_consumer.database_sync_to_async", sync_to_async

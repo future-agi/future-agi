@@ -13,11 +13,19 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import RequiredMark from "src/components/RequiredMark";
+import {
+  DUPLICATE_CHOICE,
+  ONE_SCORED_CHOICE,
+  TOO_FEW_CHOICES,
+  applyChoiceDrafts,
+  choiceError,
+  duplicateChoices,
+} from "../utils/choiceLabels";
 
 const OutputTypeConfig = ({
   outputType,
@@ -40,11 +48,30 @@ const OutputTypeConfig = ({
   hideChoices = false,
   isJevModel = false,
   modelLabel = "Jev",
+  // Told why the choices on screen cannot be saved ("" when they can),
+  // including names typed but not accepted, so the form can hold its Save.
+  onChoiceErrorChange,
+  // Told while a new choice name is being typed. The rename itself reaches
+  // onChoiceScoresChange when the field loses focus, but a form that enables
+  // Save on an unsaved change has to know before that click.
+  onChoiceDraftChange,
 }) => {
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
   const radioDisabled = disabled || categoryLocked;
-  const [duplicateErrors, setDuplicateErrors] = useState({});
+  // Names typed but not accepted, by the choice's saved label.
+  const [drafts, setDrafts] = useState({});
+  const duplicates = useMemo(
+    () => duplicateChoices(choiceScores, drafts),
+    [choiceScores, drafts],
+  );
+  const choicesError = disabled
+    ? ""
+    : choiceError(outputType, choiceScores, drafts);
+  useEffect(() => {
+    onChoiceErrorChange?.(choicesError);
+  }, [choicesError, onChoiceErrorChange]);
+  useEffect(() => () => onChoiceErrorChange?.(""), [onChoiceErrorChange]);
 
   // Direction of the score scale for the Scoring output type. Default: higher
   // score is better (1 = good/green, 0 = bad/red). For negative-meaning evals
@@ -66,7 +93,12 @@ const OutputTypeConfig = ({
     (defaultScore = 0.5) => {
       const existing = choiceScores || {};
       const existingLower = new Set(
-        Object.keys(existing).map((k) => k.toLowerCase()),
+        Object.keys(existing).flatMap((k) => [
+          k.toLowerCase(),
+          String(drafts[k] ?? k)
+            .trim()
+            .toLowerCase(),
+        ]),
       );
       let idx = Object.keys(existing).length + 1;
       while (existingLower.has(`choice ${idx}`)) {
@@ -75,60 +107,57 @@ const OutputTypeConfig = ({
       const key = `Choice ${idx}`;
       onChoiceScoresChange({ ...existing, [key]: defaultScore });
     },
+    [choiceScores, drafts, onChoiceScoresChange],
+  );
+
+  // Accept every typed name that is now free. Called when a name field loses
+  // focus and when a row goes, so a name that repeated another is taken as
+  // soon as the other row changes.
+  const acceptDrafts = useCallback(
+    (scores, typed) => {
+      const next = applyChoiceDrafts(scores, typed);
+      setDrafts(next.drafts);
+      if (
+        Object.keys(next.scores).join("\n") !==
+        Object.keys(choiceScores || {}).join("\n")
+      )
+        onChoiceScoresChange(next.scores);
+    },
     [choiceScores, onChoiceScoresChange],
   );
 
   const handleRemoveChoice = useCallback(
     (key) => {
-      const next = { ...choiceScores };
-      delete next[key];
-      setDuplicateErrors((prev) => {
-        if (!(key in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[key];
-        return copy;
-      });
-      onChoiceScoresChange(next);
+      const { [key]: _removed, ...rest } = choiceScores || {};
+      const { [key]: _typed, ...typed } = drafts;
+      acceptDrafts(rest, typed);
     },
-    [choiceScores, onChoiceScoresChange],
+    [choiceScores, drafts, acceptDrafts],
   );
 
-  // Rename a choice label (inline editing)
-  const handleRenameChoice = useCallback(
-    (oldKey, newKey, inputEl) => {
-      const trimmed = newKey.trim();
-      const existing = choiceScores || {};
-      const isDuplicate =
-        Boolean(trimmed) &&
-        Object.keys(existing).some(
-          (k) => k !== oldKey && k.toLowerCase() === trimmed.toLowerCase(),
-        );
-      if (!trimmed || isDuplicate) {
-        if (inputEl) {
-          inputEl.value = oldKey;
-        }
-        setDuplicateErrors((prev) => ({
-          ...prev,
-          [oldKey]: isDuplicate ? "Choice name already exists" : "",
-        }));
-        return;
-      }
-      setDuplicateErrors((prev) => {
-        if (!(oldKey in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[oldKey];
-        return copy;
-      });
-      if (trimmed === oldKey) return;
-      const entries = Object.entries(existing);
-      const updated = {};
-      for (const [k, v] of entries) {
-        updated[k === oldKey ? trimmed : k] = v;
-      }
-      onChoiceScoresChange(updated);
+  // One choice's name field: keep defaultValue={label} so the DOM value
+  // attribute stays anchored to the committed label until blur (matching
+  // existing E2E locators), while `drafts` tracks typed text live so repeated
+  // names stay on screen with an error and hold Save.
+  const nameField = (label) => ({
+    defaultValue: drafts[label] ?? label,
+    onChange: (e) => {
+      const typed = e.target.value;
+      setDrafts((prev) => ({ ...prev, [label]: typed }));
+      // A blank name, or the same one with spaces, renames nothing on blur.
+      const name = typed.trim();
+      if (name && name !== label) onChoiceDraftChange?.();
     },
-    [choiceScores, onChoiceScoresChange],
-  );
+    onBlur: (e) => {
+      if (drafts[label] === undefined) return;
+      if (!drafts[label].trim()) {
+        e.target.value = label;
+      }
+      acceptDrafts(choiceScores, drafts);
+    },
+    error: duplicates.has(label),
+    helperText: duplicates.has(label) ? DUPLICATE_CHOICE : undefined,
+  });
 
   const handleScoreChange = useCallback(
     (key, value) => {
@@ -197,16 +226,16 @@ const OutputTypeConfig = ({
               onChange={(e) => {
                 const val = e.target.value;
                 onOutputTypeChange(val);
-                // Auto-add a default row if switching to scoring/deterministic
-                // with no choices. Jev scores use ordered levels, and Jev
-                // rejects choice scores on a rubric, so skip the row there.
-                if (
-                  !hideChoices &&
-                  (val === "deterministic" ||
-                    (val === "percentage" && !isJevModel)) &&
-                  Object.keys(choiceScores || {}).length === 0
-                ) {
+                const hasChoices = Object.keys(choiceScores || {}).length > 0;
+                if (val === "deterministic" && !hideChoices && !hasChoices) {
                   onChoiceScoresChange({ "Choice 1": 0.5 });
+                }
+                // Scoring starts with no choices. Any choice map makes the
+                // judge pick one of its labels instead of returning a number,
+                // so only choices added in Scoring itself are kept.
+                if (val === "percentage" && hasChoices) {
+                  setDrafts({});
+                  onChoiceScoresChange({});
                 }
               }}
               sx={{
@@ -247,8 +276,10 @@ const OutputTypeConfig = ({
                 color="text.secondary"
                 sx={{ mb: 1, display: "block" }}
               >
-                Create a list of predefined categories. Each choice maps to a
-                score between 0 and 1. All choices and scores must be unique.
+                Leave this empty to get a score from 0 to 1. To have the
+                evaluator pick a category instead, add at least two choices.
+                Each choice maps to a score between 0 and 1. All choices and
+                scores must be unique.
               </Typography>
 
               {/* Score direction — flips the colour scale for negative metrics */}
@@ -271,9 +302,9 @@ const OutputTypeConfig = ({
                 sx={{ alignItems: "flex-start", mb: 1.5, mx: 0 }}
               />
 
-              {Object.entries(choiceScores || {}).map(([label, score]) => (
+              {Object.entries(choiceScores || {}).map(([label, score], row) => (
                 <Box
-                  key={label}
+                  key={row}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -284,9 +315,9 @@ const OutputTypeConfig = ({
                   }}
                 >
                   <TextField
+                    key={label}
                     size="small"
-                    defaultValue={label}
-                    onBlur={(e) => handleRenameChoice(label, e.target.value)}
+                    {...nameField(label)}
                     disabled={disabled}
                     placeholder="Choice name"
                     sx={{
@@ -345,6 +376,16 @@ const OutputTypeConfig = ({
               >
                 Add Choice
               </Button>
+              {choicesError === ONE_SCORED_CHOICE && (
+                <Typography
+                  variant="caption"
+                  color="error.main"
+                  role="alert"
+                  sx={{ display: "block" }}
+                >
+                  {choicesError}
+                </Typography>
+              )}
             </Box>
           )}
         </>
@@ -401,7 +442,7 @@ const OutputTypeConfig = ({
           </Typography>
 
           {/* Choice rows — label + pass/fail/neutral selector */}
-          {Object.entries(choiceScores || {}).map(([label, category]) => {
+          {Object.entries(choiceScores || {}).map(([label, category], row) => {
             const catValue =
               typeof category === "number"
                 ? category >= 0.7
@@ -412,7 +453,7 @@ const OutputTypeConfig = ({
                 : category || "neutral";
             return (
               <Box
-                key={label}
+                key={row}
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -423,24 +464,11 @@ const OutputTypeConfig = ({
                 }}
               >
                 <TextField
+                  key={label}
                   size="small"
-                  defaultValue={label}
-                  onChange={() => {
-                    if (duplicateErrors[label]) {
-                      setDuplicateErrors((prev) => {
-                        const copy = { ...prev };
-                        delete copy[label];
-                        return copy;
-                      });
-                    }
-                  }}
-                  onBlur={(e) =>
-                    handleRenameChoice(label, e.target.value, e.target)
-                  }
+                  {...nameField(label)}
                   disabled={disabled}
                   placeholder="Choice name"
-                  error={Boolean(duplicateErrors[label])}
-                  helperText={duplicateErrors[label] || undefined}
                   sx={{
                     flex: 1,
                     "& .MuiInputBase-root": { fontSize: "11px", height: 30 },
@@ -553,6 +581,11 @@ const OutputTypeConfig = ({
             >
               Add Choice
             </Button>
+            {choicesError === TOO_FEW_CHOICES && (
+              <Typography variant="caption" color="error.main" role="alert">
+                {choicesError}
+              </Typography>
+            )}
 
             {/* Multi-choice checkbox */}
             <FormControlLabel
@@ -598,6 +631,8 @@ OutputTypeConfig.propTypes = {
   categoryLocked: PropTypes.bool,
   isJevModel: PropTypes.bool,
   modelLabel: PropTypes.string,
+  onChoiceErrorChange: PropTypes.func,
+  onChoiceDraftChange: PropTypes.func,
 };
 
 export default OutputTypeConfig;

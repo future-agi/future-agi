@@ -1,7 +1,8 @@
 import { matchPath } from "react-router";
 
-// Some links carry a one-time code: in the path (verification, invitation and
-// shared links) or as a query parameter (sign-in landings and callbacks).
+// Some links carry a one-time code: in the path (verification, invitation,
+// shared and outside review links) or as a query parameter (sign-in landings
+// and callbacks).
 // Analytics report such URLs by their route pattern and without those
 // parameters. The router and the address bar are not changed. PostHog events
 // use the page patterns and the secret parameters below to replace those codes
@@ -14,6 +15,7 @@ export const TOKEN_PAGE_PATTERNS = [
   "/auth/jwt/verify/:uuid/:token",
   "/shared/runs/:token",
   "/shared/:token",
+  "/review/:token",
 ];
 
 // Query parameters that hold sign-in codes or values tied to one sign-in or
@@ -131,6 +133,12 @@ export const PAGE_PARAMS = Object.freeze([
     // the session itself in ?access=&refresh=.
     matches: (segments) => isPath(segments, "sos"),
     params: ["access", "refresh", "code"],
+  },
+  {
+    id: "signin-unlock",
+    // The emailed sign-in unlock link opens with a one-time ?token=.
+    matches: (segments) => isPath(segments, "auth", "jwt", "unlock-account"),
+    params: ["token"],
   },
   {
     id: "mcp-authorization",

@@ -3,6 +3,7 @@
 Upstream OAuth, client OAuth and K2 apps default on only when self-hosted;
 other missing/invalid settings fail closed. The catalogue switch is the
 exception where servers are shown or hidden: there it is on unless turned off.
+The Call log, its export and the client setup text are on unless turned off too.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from tfc.utils.api_errors import build_error_envelope
 UPSTREAM_OAUTH = "AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED"
 CLIENT_OAUTH = "AGENTCC_MCP_CLIENT_OAUTH_ENABLED"
 K2_APPS = "AGENTCC_MCP_K2_APPS_ENABLED"
+APP_REGISTRATION = "AGENTCC_MCP_APP_REGISTRATION_ENABLED"
 APPROVALS = "AGENTCC_MCP_APPROVALS_ENABLED"
 CLIENT_INSTALLS = "AGENTCC_MCP_CLIENT_INSTALLS_ENABLED"
 TOOL_CALL_EXPLORER = "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"
@@ -27,8 +29,13 @@ TOOL_CALL_DOWNLOAD = "AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED"
 CATALOG = "AGENTCC_MCP_CATALOG_ENABLED"
 CREDENTIAL_VAULT = "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED"
 VIRTUAL_SERVERS = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
+DCR_ONE_CLICK = "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED"
+QUICK_CONNECT = "AGENTCC_MCP_QUICK_CONNECT_ENABLED"
 
 _DEFAULT_ON_SELF_HOSTED = frozenset({UPSTREAM_OAUTH, CLIENT_OAUTH, K2_APPS})
+# Off on Cloud and self-hosted until that way's security review is signed. Then
+# this line turns it on.
+_APP_REGISTRATION_DEFAULT = False
 _FALSY = frozenset({"0", "false", "no", "off"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 K2_GROUPS = frozenset({"google", "microsoft", "arcade"})
@@ -101,12 +108,51 @@ def upstream_oauth_enabled() -> bool:
     return feature_enabled(UPSTREAM_OAUTH)
 
 
+def app_registration_enabled() -> bool:
+    """Whether an admin can set up a catalogue app whose vendor gets to know
+    Future AGI by itself (as a client it registers, or by our client metadata
+    document), and people can sign in to one set up that way. An app with the
+    organization's own OAuth app does not need it."""
+    return enabled(UPSTREAM_OAUTH) and feature_enabled(
+        APP_REGISTRATION, default=_APP_REGISTRATION_DEFAULT
+    )
+
+
 def client_oauth_enabled() -> bool:
     return feature_enabled(CLIENT_OAUTH)
 
 
 def k2_apps_enabled() -> bool:
     return feature_enabled(K2_APPS)
+
+
+def tool_call_explorer_enabled() -> bool:
+    """Whether the Call log's page and API are on: on unless switched off."""
+    return tool_calls_enabled()
+
+
+def tool_call_download_enabled() -> bool:
+    """Whether the Call log can be exported as a file."""
+    return tool_call_downloads_enabled()
+
+
+def dcr_one_click_enabled() -> bool:
+    """Whether 1-click DCR/CIMD catalog sign-in is enabled.
+
+    Requires upstream OAuth. An explicit ``AGENTCC_MCP_DCR_ONE_CLICK_ENABLED``
+    override wins; otherwise follows ``app_registration_enabled()``.
+    """
+    if not enabled(UPSTREAM_OAUTH):
+        return False
+    explicit = _parse_bool(_read_raw(DCR_ONE_CLICK))
+    if explicit is not None:
+        return explicit
+    return app_registration_enabled()
+
+
+def quick_connect_enabled() -> bool:
+    """Whether the 1-click quick-connect endpoint is enabled (on unless off)."""
+    return feature_enabled(QUICK_CONNECT, default=True)
 
 
 def oauth_feature_flags() -> dict[str, bool]:
@@ -118,32 +164,67 @@ def oauth_feature_flags() -> dict[str, bool]:
     }
 
 
+def one_click_readiness() -> dict[str, bool]:
+    """Return effective readiness flags for 1-click OAuth, DCR, K2, and quick-connect."""
+    return {
+        "upstream_oauth": enabled(UPSTREAM_OAUTH),
+        "client_oauth": enabled(CLIENT_OAUTH),
+        "k2_apps": enabled(K2_APPS),
+        "app_registration": app_registration_enabled(),
+        "dcr_one_click": dcr_one_click_enabled(),
+        "quick_connect": quick_connect_enabled(),
+    }
+
+
 def enabled(name: str) -> bool:
     """Return whether deployment feature gate ``name`` is enabled."""
     if name in _DEFAULT_ON_SELF_HOSTED:
         value = os.environ.get(name)
         if value is None:
-            return not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+            # Any sign of a hosted deployment keeps it off, as feature_enabled reads it.
+            return not (
+                is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+                or is_hosted_deployment()
+            )
         return value.strip().lower() in {"true", "1", "yes", "on"}
     return getattr(settings, name, False) is True
 
 
+def tool_calls_enabled() -> bool:
+    """Whether the tool-call log is on: what its API and the MCP status check."""
+    return bool(
+        getattr(settings, "AGENTCC_MCP_TOOL_CALLS_ENABLED", True)
+    ) and feature_enabled(TOOL_CALL_EXPLORER, default=True)
+
+
+def tool_call_downloads_enabled() -> bool:
+    """Whether the tool-call log can be downloaded."""
+    return (
+        tool_calls_enabled()
+        and bool(getattr(settings, "AGENTCC_MCP_TOOL_CALL_DOWNLOADS_ENABLED", True))
+        and feature_enabled(TOOL_CALL_DOWNLOAD, default=True)
+    )
+
+
 def capabilities() -> dict[str, bool]:
-    """Return deployment-level MCP capability flags."""
+    """Every MCP switch the console waits for, each read where the server
+    itself checks it, so the console offers what a request would be given."""
+    from agentcc.mcp_release_gates import disabled
+
     return {
-        "catalog": enabled(CATALOG),
-        "credential_vault": enabled(CREDENTIAL_VAULT),
-        "virtual_servers": enabled(VIRTUAL_SERVERS),
+        "catalog": disabled(CATALOG) is None,
+        "credential_vault": disabled(CREDENTIAL_VAULT) is None,
+        "virtual_servers": disabled(VIRTUAL_SERVERS) is None,
         "upstream_oauth": enabled(UPSTREAM_OAUTH),
         "connector_oauth_callback_v2": True,
-        "client_oauth": enabled(CLIENT_OAUTH),
+        "client_oauth": client_oauth_enabled(),
         "k2_apps": enabled(K2_APPS),
-        "client_installs": enabled(CLIENT_INSTALLS),
-        "tool_call_explorer": enabled(TOOL_CALL_EXPLORER),
-        "tool_call_download": enabled(TOOL_CALL_EXPLORER)
-        and enabled(TOOL_CALL_DOWNLOAD),
+        # Setup text for a client, made in the browser: it needs no service.
+        "client_installs": feature_enabled(CLIENT_INSTALLS, default=True),
+        "tool_call_explorer": tool_call_explorer_enabled(),
+        "tool_call_download": tool_call_download_enabled(),
         "siem_export": export_enabled(),
-        "approvals": True,
+        "approvals": feature_enabled(APPROVALS, default=True),
     }
 
 

@@ -629,21 +629,18 @@ def dataset_task_progress(
     }
 
 
-def _default_row_scorer(
-    *,
-    task: Any,
-    dataset: Any,
-    row_id: str,
-    inputs: dict[str, Any],
-    raw_row: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Record a queued/dispatched evaluation payload for a dataset row."""
-    return {
-        "status": "scored",
-        "row_id": row_id,
-        "dataset_id": str(getattr(dataset, "id", "")),
-        "mapped_keys": sorted(inputs.keys()),
-    }
+def ensure_dataset_task(task: Any) -> DatasetSourceConfig:
+    """Refuse tasks that dataset scoring must not touch."""
+    from tracer.models.eval_task import RunType
+
+    config = extract_dataset_source(task)
+    if config is None:
+        raise DatasetSourceError("Evaluation task does not have a dataset source.")
+    if getattr(task, "run_type", None) == RunType.CONTINUOUS:
+        raise DatasetSourceError(
+            "A continuous Observe eval task cannot be run on a dataset."
+        )
+    return config
 
 
 def _default_persist_task(task: Any) -> None:
@@ -674,9 +671,7 @@ def score_dataset_for_task(
     - Retries previously failed rows and promotes them to scored on recovery.
     - Persists updated progress inside ``task.filters["dataset_progress"]`` (0 migrations).
     """
-    config = extract_dataset_source(task)
-    if config is None:
-        raise DatasetSourceError("Evaluation task does not have a dataset source.")
+    config = ensure_dataset_task(task)
 
     dataset = resolve_tenant_scoped_dataset(
         config.dataset_id,
@@ -694,6 +689,16 @@ def score_dataset_for_task(
         row_loader=row_loader,
     )
 
+    if scorer is None:
+        # TODO: wire the task's eval configs into a row scorer.
+        return {
+            **dataset_task_progress(task, rows=rows),
+            "newly_scored_rows": 0,
+            "newly_failed_rows": 0,
+            "skipped_existing_rows": 0,
+            "dispatched_rows": 0,
+        }
+
     filters = _filters_of(task)
     ledger = _read_ledger(filters)
     scored_set = set(ledger["scored_row_ids"])
@@ -705,7 +710,7 @@ def score_dataset_for_task(
         scored_set -= target_ids
         failed_set -= target_ids
 
-    active_scorer = scorer if scorer is not None else _default_row_scorer
+    active_scorer = scorer
     newly_scored = 0
     newly_failed = 0
     skipped_existing = 0
@@ -779,3 +784,38 @@ def score_dataset_for_task(
         "skipped_existing_rows": skipped_existing,
         "dispatched_rows": newly_scored + newly_failed,
     }
+
+
+def resolve_dataset_task_project(request: Any, project_id: str | None = None) -> Any:
+    """Resolve the workspace-scoped host Project for a dataset-backed eval task."""
+    from tfc.utils.tenant_scope import caller_organization
+    from tracer.utils.workspace_scope import request_project_queryset
+
+    organization = caller_organization(request)
+    if organization is None:
+        return None
+    qs = request_project_queryset(request, organization=organization)
+    if project_id:
+        return qs.filter(id=project_id).first()
+    return qs.order_by("created_at").first()
+
+
+def unique_eval_config_name(project: Any, name: Any) -> Any:
+    """Return a non-colliding CustomEvalConfig name within ``project``."""
+    if not isinstance(name, str) or not name.strip():
+        return name
+
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    base = name[:240]
+    taken = set(
+        CustomEvalConfig.no_workspace_objects.filter(
+            project=project, deleted=False
+        ).values_list("name", flat=True)
+    )
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base} ({suffix})" in taken:
+        suffix += 1
+    return f"{base} ({suffix})"

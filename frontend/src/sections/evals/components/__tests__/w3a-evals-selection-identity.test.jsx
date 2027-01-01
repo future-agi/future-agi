@@ -86,7 +86,7 @@ const A = {
   name: "Evaluation A",
   owner: "user",
   eval_type: "llm",
-  tags: ["SAFETY"],
+  tags: ["SAFETY_MODERATION"],
 };
 const B = {
   ...A,
@@ -149,7 +149,7 @@ beforeEach(() => {
   seed({ page: 1 }, [B]);
   seed({ sortBy: "name", sortOrder: "asc" }, [B, A, SYSTEM]);
   seed({ filters: { eval_type: ["llm"] } }, [B, A, SYSTEM]);
-  seed({ filters: { tags: ["SAFETY"] } }, [B, A, SYSTEM]);
+  seed({ filters: { tags: ["SAFETY_MODERATION"] } }, [B, A, SYSTEM]);
   seed({ search: "Evaluation" }, [B, A, SYSTEM]);
   seed({ pageSize: 50 }, [B, A, SYSTEM]);
   h.post.mockImplementation(async (url, body) => {
@@ -249,7 +249,9 @@ describe("evaluation selection identity", () => {
           target: { value: "50" },
         });
       } else {
-        fireEvent.click(screen.getByRole("button", { name: "Safety" }));
+        fireEvent.click(
+          screen.getByRole("button", { name: "Safety & Moderation" }),
+        );
       }
       await waitFor(() => expect(screen.getByLabelText(B.name)).toBeInTheDocument());
       expect(h.post).not.toHaveBeenCalled();

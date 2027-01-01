@@ -254,6 +254,20 @@ describe("OpenAPI runtime contract", () => {
     );
   });
 
+  it("sends a trace tag edit of more than 50 tags, which the server checks against the stored tags", () => {
+    const tags = Array.from({ length: 60 }, (_, n) => ({
+      name: `t${n}`,
+      color: "#7857FC",
+    }));
+    expect(
+      validateContractedRequestConfig({
+        url: "/tracer/trace/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/tags/",
+        method: "patch",
+        data: { tags },
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
   it("accepts an actor record of any fields on add and edit", () => {
     const base =
       "/simulate/api/harness-environments/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/actors/";
@@ -521,6 +535,23 @@ describe("OpenAPI runtime contract", () => {
         params: { status: "active", legacyStatus: "active" },
       }).ok,
     ).toBe(false);
+  });
+
+  it("checks the privacy mode of a project update", () => {
+    const update = (pii_redaction_mode) =>
+      validateContractedRequestConfig({
+        url: "/tracer/project/update_project_name/",
+        method: "post",
+        data: {
+          project_id: "11111111-1111-4111-8111-111111111111",
+          name: "Checkout",
+          pii_redaction_enabled: true,
+          pii_redaction_mode,
+          pii_custom_rules: [{ name: "id", regex: "ID-1", replacement: "ID" }],
+        },
+      });
+    expect(update("mask_pii")).toMatchObject({ ok: true });
+    expect(update("anything").ok).toBe(false);
   });
 
   it("does not infer an empty query contract when backend has not declared one", () => {

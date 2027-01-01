@@ -11,13 +11,22 @@ from rest_framework import status
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from common.utils.page_limits import API_MAX_PAGE_SIZE
+from common.utils import page_limits
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.views.project_version import _parse_zero_based_pagination
+
+SMALL_CAP = 40
+
+
+@pytest.fixture
+def small_cap(monkeypatch):
+    """A cap small enough to seed more rows than it."""
+    monkeypatch.setattr(page_limits, "API_MAX_PAGE_SIZE", SMALL_CAP)
+    return SMALL_CAP
 
 
 def _seed_project_versions(
@@ -111,18 +120,22 @@ def _seed_other_org_version(user) -> ProjectVersion:
     [
         (None, None, (0, 30)),
         ("0", "15", (0, 15)),
-        ("2", "50", (2, 50)),
+        ("2", "40", (2, 40)),
         ("0", "0", (0, 30)),
         ("0", "-10", (0, 30)),
         ("0", "abc", (0, 30)),
-        ("0", str(API_MAX_PAGE_SIZE + 500), (0, API_MAX_PAGE_SIZE)),
+        ("0", "540", (0, SMALL_CAP)),
         ("-3", "25", (0, 25)),
         ("abc", "25", (0, 25)),
-        (1, 500, (1, API_MAX_PAGE_SIZE)),
+        (1, 500, (1, SMALL_CAP)),
     ],
 )
-def test_parse_zero_based_pagination(raw_page, raw_size, expected):
+def test_parse_zero_based_pagination(small_cap, raw_page, raw_size, expected):
     assert _parse_zero_based_pagination(raw_page, raw_size) == expected
+
+
+def test_parse_zero_based_pagination_serves_large_pages_by_default():
+    assert _parse_zero_based_pagination("0", "1000") == (0, 1_000)
 
 
 @pytest.mark.django_db
@@ -130,20 +143,20 @@ class TestProjectVersionPaginationClamping:
     """Verify page_size clamping on get_project_version_ids, get_export_data, and list_runs."""
 
     def test_get_project_version_ids_clamps_oversized_page_size(
-        self, auth_client, organization, workspace, user
+        self, auth_client, organization, workspace, user, small_cap
     ):
-        _seed_project_versions(organization, workspace, API_MAX_PAGE_SIZE + 5)
+        _seed_project_versions(organization, workspace, small_cap + 5)
         other_version = _seed_other_org_version(user)
 
         response = auth_client.get(
             "/tracer/project-version/get_project_version_ids/",
-            {"page_number": 0, "page_size": API_MAX_PAGE_SIZE + 1000},
+            {"page_number": 0, "page_size": small_cap + 1000},
         )
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
-        assert result["count"] == API_MAX_PAGE_SIZE + 5
-        assert len(result["project_version_ids"]) == API_MAX_PAGE_SIZE
+        assert result["count"] == small_cap + 5
+        assert len(result["project_version_ids"]) == small_cap
         assert result["next"] is True
         returned_ids = {row["id"] for row in result["project_version_ids"]}
         assert str(other_version.id) not in returned_ids
@@ -174,15 +187,36 @@ class TestProjectVersionPaginationClamping:
         assert result["count"] == 35
         assert len(result["project_version_ids"]) == expected_len
 
+    def test_large_pages_return_every_run(self, auth_client, organization, workspace):
+        project, _ = _seed_project_versions(
+            organization, workspace, 205, with_spans=True
+        )
+
+        listed = auth_client.get(
+            "/tracer/project-version/list_runs/",
+            {"project_id": str(project.id), "page_number": 0, "page_size": 500},
+        )
+        exported = auth_client.post(
+            "/tracer/project-version/get_export_data/?page_number=0&page_size=1000",
+            {"project_id": str(project.id)},
+            format="json",
+        )
+
+        assert listed.status_code == status.HTTP_200_OK
+        assert len(listed.json()["result"]["table"]) == 205
+        assert exported.status_code == status.HTTP_200_OK
+        body = b"".join(exported.streaming_content).decode("utf-8")
+        assert len(list(csv.DictReader(io.StringIO(body)))) == 205
+
     def test_list_runs_clamps_page_size_above_api_max(
-        self, auth_client, organization, workspace, user
+        self, auth_client, organization, workspace, user, small_cap
     ):
         project, _ = _seed_project_versions(
-            organization, workspace, API_MAX_PAGE_SIZE + 3, with_spans=True
+            organization, workspace, small_cap + 3, with_spans=True
         )
         other_version = _seed_other_org_version(user)
 
-        # Serializer accepts up to 500; view must clamp to API_MAX_PAGE_SIZE (200).
+        # The serializer accepts up to 500; the view clamps to API_MAX_PAGE_SIZE.
         response = auth_client.get(
             "/tracer/project-version/list_runs/",
             {
@@ -194,8 +228,8 @@ class TestProjectVersionPaginationClamping:
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
-        assert result["metadata"]["total_rows"] == API_MAX_PAGE_SIZE + 3
-        assert len(result["table"]) == API_MAX_PAGE_SIZE
+        assert result["metadata"]["total_rows"] == small_cap + 3
+        assert len(result["table"]) == small_cap
         returned_ids = {row["id"] for row in result["table"]}
         assert str(other_version.id) not in returned_ids
 
@@ -232,15 +266,15 @@ class TestProjectVersionPaginationClamping:
         assert len(rows) == expected_rows
 
     def test_get_export_data_clamps_oversized_page_size(
-        self, auth_client, organization, workspace, user
+        self, auth_client, organization, workspace, user, small_cap
     ):
         project, _ = _seed_project_versions(
-            organization, workspace, API_MAX_PAGE_SIZE + 3, with_spans=True
+            organization, workspace, small_cap + 3, with_spans=True
         )
         other_version = _seed_other_org_version(user)
 
         response = auth_client.post(
-            f"/tracer/project-version/get_export_data/?page_number=0&page_size={API_MAX_PAGE_SIZE + 500}",
+            f"/tracer/project-version/get_export_data/?page_number=0&page_size={small_cap + 500}",
             {"project_id": str(project.id)},
             format="json",
         )
@@ -248,5 +282,5 @@ class TestProjectVersionPaginationClamping:
         assert response.status_code == status.HTTP_200_OK
         body = b"".join(response.streaming_content).decode("utf-8")
         rows = list(csv.DictReader(io.StringIO(body)))
-        assert len(rows) == API_MAX_PAGE_SIZE
+        assert len(rows) == small_cap
         assert all(row.get("run_name") != other_version.name for row in rows)

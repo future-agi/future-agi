@@ -12,10 +12,15 @@ bound to that execution's organization/workspace, never an ambient lookup.
 
 import json
 import re
+from collections import Counter, defaultdict, deque
 from copy import deepcopy
 from time import monotonic
-from urllib.parse import quote
+from urllib.parse import quote, unquote_plus
 
+from agentcc.services.credential_headers import (
+    is_credential_header,
+    looks_like_credential,
+)
 from tfc.utils import outbound_destination
 
 VARIABLE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
@@ -25,6 +30,29 @@ PATH_PART = re.compile(
 MISSING = object()
 MAX_RENDERED_BODY_BYTES = 2 * 1024 * 1024
 MAX_RENDERED_URL_BYTES = 8192
+
+# Reads show this in place of a stored literal credential. An edit that sends it
+# back keeps the stored value; no other write accepts it.
+REDACTED_CREDENTIAL = "[redacted]"
+# Query parameter names that hold a credential and that looks_like_credential,
+# which reads header names, leaves out. Compared without case or separators.
+CREDENTIAL_QUERY_NAMES = frozenset(
+    {
+        "accesskey",
+        "appkey",
+        "authkey",
+        "jwt",
+        "key",
+        "oauth",
+        "pass",
+        "privatekey",
+        "pwd",
+        "sig",
+        "subscriptionkey",
+    }
+)
+# One name=value of a query. A ";" belongs to the value unless a name follows it.
+QUERY_PAIR = re.compile(r"([^&;=]+)=([^&;]*(?:;(?![^&;=]*=)[^&;]*)*)")
 
 # An A2A agent is saved as an HTTP source with http.protocol = "a2a". Each row
 # sends one JSON-RPC message/send (A2A spec 0.3: Message with kind "message",
@@ -432,6 +460,30 @@ def a2a_reply_text(payload):
     return "\n".join(texts), None
 
 
+#: Column types whose cells hold a JSON value as text, and what each must be.
+_MCP_CELL_TYPES = {
+    "integer": (int,),
+    "float": (int, float),
+    "boolean": (bool,),
+    "json": (dict, list),
+    "array": (list,),
+}
+
+
+def _typed_cell(value, data_type):
+    """A cell's value in its column's type: a tool's schema refuses "5" for 5."""
+    wanted = _MCP_CELL_TYPES.get(data_type)
+    if wanted is None or not isinstance(value, str):
+        return value
+    try:
+        parsed = json.loads(value.strip().lower() if data_type == "boolean" else value)
+    except ValueError:
+        return value
+    if isinstance(parsed, bool) and bool not in wanted:
+        return value
+    return parsed if isinstance(parsed, wanted) else value
+
+
 def build_mcp_tool_request(source, *, values, columns=(), row_id=None):
     """Build one bounded Streamable HTTP JSON-RPC tools/call request for a row."""
     endpoint = source["http"]
@@ -450,6 +502,7 @@ def build_mcp_tool_request(source, *, values, columns=(), row_id=None):
     missing, empty = [], []
     resolved_arguments = {}
     mapping = source.get("variable_mapping", {})
+    types = {str(column["id"]): column.get("data_type") for column in columns}
     for arg_name, spec in arg_specs.items():
         if not isinstance(spec, dict):
             raise ValueError("Invalid MCP argument specification.")
@@ -469,7 +522,9 @@ def build_mcp_tool_request(source, *, values, columns=(), row_id=None):
         if value is None or (isinstance(value, str) and (not value or value.isspace())):
             if arg_name not in empty:
                 empty.append(arg_name)
-        resolved_arguments[arg_name] = value
+        resolved_arguments[arg_name] = _typed_cell(
+            value, types.get(str(mapping.get(arg_name)))
+        )
 
     url = endpoint["url"].strip()
     if len(url.encode("utf-8")) > MAX_RENDERED_URL_BYTES:
@@ -529,6 +584,61 @@ def _parse_mcp_response(response):
             raise ValueError("No JSON-RPC message in event stream.")
         return last_rpc
     return response.json()
+
+
+#: Why an MCP tool run cannot ask for stand-in answers.
+MCP_CALLS_ARE_REAL = (
+    "Every row calls the tool on your server. Stubs and dry runs aren't available: "
+    "choose Real, or use a server that is safe to call."
+)
+MCP_PROTOCOL_VERSION = "2025-06-18"
+_MCP_SESSION_WANTED = re.compile(r"session|initiali[sz]", re.IGNORECASE)
+
+
+def mcp_exchange(send, *, headers, body):
+    """Send one MCP request; open a session first for a server that wants one.
+
+    ``send(headers=, body=)`` makes one bounded request. A server without sessions
+    answers at once. One with sessions refuses the request before it runs anything
+    (HTTP 400 or 404 naming the session): then initialize and send it once more.
+    """
+    response = send(headers=headers, body=body)
+    if response.status_code not in (400, 404) or not _MCP_SESSION_WANTED.search(
+        response.text or ""
+    ):
+        return response
+    opened = send(
+        headers=headers,
+        body=_json(
+            {
+                "jsonrpc": "2.0",
+                "id": "initialize",
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "futureagi", "version": "1"},
+                },
+            }
+        ),
+    )
+    if not 200 <= opened.status_code < 300:
+        return opened
+    try:
+        agreed = _parse_mcp_response(opened)["result"]["protocolVersion"]
+    except (ValueError, KeyError, TypeError):
+        return response
+    session = opened.headers.get("Mcp-Session-Id")
+    ready = {
+        **headers,
+        "MCP-Protocol-Version": str(agreed),
+        **({"Mcp-Session-Id": session} if session else {}),
+    }
+    send(
+        headers=ready,
+        body=_json({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )
+    return send(headers=ready, body=body)
 
 
 def mcp_tool_reply_text(payload):
@@ -631,15 +741,25 @@ def execute_http_row(source, *, values, columns=(), row_id=None, resolve_secret=
                 value = header["value"]
             headers[header["name"]] = value
         if error is None:
-            response = outbound_destination.request(
-                method=request["method"],
-                url=request["url"],
-                headers=headers,
-                # The transport's private JSON pipe accepts text and encodes UTF-8.
-                data=request["body"]
-                if request["method"] not in ("GET", "HEAD")
-                else None,
-                timeout=source["http"].get("timeout_seconds", 30),
+            limit = source["http"].get("timeout_seconds", 30)
+
+            def send(*, headers, body):
+                return outbound_destination.request(
+                    method=request["method"],
+                    url=request["url"],
+                    headers=headers,
+                    # The transport's private JSON pipe accepts text and encodes UTF-8.
+                    data=body if request["method"] not in ("GET", "HEAD") else None,
+                    # One limit for the row, also when a session is opened first.
+                    timeout=max(1, limit - (monotonic() - started))
+                    if mcp_tool
+                    else limit,
+                )
+
+            response = (
+                mcp_exchange(send, headers=headers, body=request["body"])
+                if mcp_tool
+                else send(headers=headers, body=request["body"])
             )
             status_code = response.status_code
             if not 200 <= status_code < 300:
@@ -747,6 +867,113 @@ def redact_secrets(value, secrets, *, redact_json_scalars=False):
     return value
 
 
+def is_credential_query_name(name):
+    """Whether a query parameter, named as the URL spells it, holds a credential."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", unquote_plus(name))
+    words = re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-")
+    compact = words.replace("-", "")
+    return compact in CREDENTIAL_QUERY_NAMES or looks_like_credential(words)
+
+
+def _map_credentials(config, replace):
+    """Copy a source config, passing each literal credential through ``replace``.
+
+    A literal credential is the value of a credential-named query parameter or
+    header, or the text constant mapped to a variable of such a parameter.
+    Secret references and ``{{variable}}`` templates are names and stay as they
+    are, as does every other byte of the URL. ``replace(slot, value)`` returns
+    the value to keep.
+    """
+    copied = deepcopy(config)
+    http = copied.get("http") or {}
+    variables: set[str] = set()
+
+    def replace_pair(match):
+        name, value = match.groups()
+        if not is_credential_query_name(name):
+            return match.group(0)
+        variables.update(VARIABLE.findall(value))
+        if not VARIABLE.sub("", value):
+            return match.group(0)
+        return f"{name}=" + replace(("query", name), value)
+
+    if http.get("url"):
+        address, mark, query = http["url"].partition("?")
+        http["url"] = address + mark + QUERY_PAIR.sub(replace_pair, query)
+    for header in http.get("headers") or []:
+        if header.get("value") and is_credential_header(header["name"]):
+            slot = ("header", header["name"].lower())
+            header["value"] = replace(slot, header["value"])
+    mapping = copied.get("variable_mapping") or {}
+    for name in variables.intersection(mapping):
+        binding = mapping[name]
+        if (
+            isinstance(binding, dict)
+            and binding.get("kind") == "constant"
+            and binding.get("value")
+        ):
+            binding["value"] = replace(("variable", name), binding["value"])
+    return copied
+
+
+def _credential_values(config):
+    found: list[tuple[tuple[str, str], str]] = []
+
+    def collect(slot, value):
+        found.append((slot, value))
+        return value
+
+    _map_credentials(config, collect)
+    return found
+
+
+def redact_credentials(config):
+    """Copy a source config with its literal credentials hidden."""
+    return _map_credentials(config, lambda slot, value: REDACTED_CREDENTIAL)
+
+
+def holds_literal_credential(config):
+    """Whether a config spells out a credential instead of referencing a secret."""
+    return any(value != REDACTED_CREDENTIAL for _, value in _credential_values(config))
+
+
+def _refuse_redacted_credentials(config):
+    if any(value == REDACTED_CREDENTIAL for _, value in _credential_values(config)):
+        raise ValueError(
+            "A hidden credential is kept only when its own source is edited at the "
+            "same URL. Send it in a header that uses a workspace secret."
+        )
+
+
+def _restore_credentials(data, stored):
+    """Keep the stored credentials an edit sends back as reads show them.
+
+    Only while the URL is the one shown: a stored credential never follows an
+    edit to another address. Credentials that share a slot pair up in order,
+    and only while the edit sends as many as are stored.
+    """
+    shown = redact_credentials(stored).get("http") or {}
+    if data["http"].get("url") == shown.get("url"):
+        data = deepcopy(data)
+        if "url" in shown:
+            data["http"]["url"] = stored["http"]["url"]
+        saved: defaultdict[tuple[str, str], deque[str]] = defaultdict(deque)
+        for slot, value in _credential_values(stored):
+            saved[slot].append(value)
+        sent = Counter(slot for slot, _ in _credential_values(data))
+        paired = {slot for slot, values in saved.items() if len(values) == sent[slot]}
+
+        def restore(slot, value):
+            if slot not in paired:
+                return value
+            kept = saved[slot].popleft()
+            return kept if value == REDACTED_CREDENTIAL else value
+
+        data = _map_credentials(data, restore)
+    _refuse_redacted_credentials(data)
+    return data
+
+
 def persist_http_source(experiment, entry, *, order=0):
     """Persist an HTTP variant in the existing EDT JSON, never an EPC/EAC.
 
@@ -790,6 +1017,7 @@ def _persist_validated_http_source(experiment, data, *, order=0):
 
     from model_hub.models.experiments import ExperimentDatasetTable
 
+    _refuse_redacted_credentials(data)
     stored = {
         key: deepcopy(data[key])
         for key in ("target_type", "http", "variable_mapping")
@@ -810,13 +1038,15 @@ def _persist_validated_http_source(experiment, data, *, order=0):
 
 
 def public_http_source(source):
+    """What reads return. The stored config, which runs send, is left as it is."""
     config = source.legacy_prompt_config or {}
+    public = redact_credentials(_http_public_config(config))
     return {
         "id": str(source.pk),
         "name": source.name,
         "target_type": "http",
-        "http": deepcopy(config["http"]),
-        "variable_mapping": deepcopy(config.get("variable_mapping", {})),
+        "http": public["http"],
+        "variable_mapping": public.get("variable_mapping", {}),
         "order": config.get("order", 0),
     }
 
@@ -1116,7 +1346,7 @@ def create_http_output_column(experiment, source):
     return column
 
 
-def bind_http_submission(experiment, admission_id, *, retry=False):
+def bind_http_submission(experiment, admission_id, *, retry=False, actor=None):
     """Called under the submit transaction, including explicit whole-run retries."""
     from model_hub.models.experiments import ExperimentDatasetTable
     from model_hub.services.experiment_submit import state_of
@@ -1176,6 +1406,7 @@ def bind_http_submission(experiment, admission_id, *, retry=False):
                 admission_id,
                 state_of(experiment),
                 generation=generation,
+                actor=actor,
             )
 
 
@@ -1453,7 +1684,12 @@ def _http_row(experiment_id, source_id, row_id, admission_id):
     if len(columns) != len(mapping) or set(values) - set(mapping):
         raise ValueError("HTTP input columns no longer match the snapshot identity.")
     descriptions = [
-        {"id": reverse[str(item.pk)], "name": item.name} for item in columns
+        {
+            "id": reverse[str(item.pk)],
+            "name": item.name,
+            "data_type": item.data_type,
+        }
+        for item in columns
     ]
     return experiment, context, source, column, link, values, descriptions
 
@@ -1898,7 +2134,11 @@ def update_http_sources(experiment, entries):
                 "Edit requires a unique existing HTTP source ID in this experiment."
             )
         seen.add(source_id)
-        prepared.append((sources[source_id], data))
+        source = sources[source_id]
+        data = _restore_credentials(
+            data, _http_public_config(source.legacy_prompt_config)
+        )
+        prepared.append((source, data))
     for source, data in prepared:
         config = deepcopy(source.legacy_prompt_config)
         public = _http_public_config(data)
@@ -2272,7 +2512,9 @@ def _select_http_append_rows(experiment, selection):
     return rows
 
 
-def stage_http_mutation(experiment, data, workspace, execution_key, *, operation):
+def stage_http_mutation(
+    experiment, data, workspace, execution_key, *, operation, actor=None
+):
     """Caller holds source -> experiment locks. Admission commits before dispatch."""
     from model_hub.models.experiments import ExperimentDatasetTable
     from model_hub.services.experiment_submit import (
@@ -2375,7 +2617,9 @@ def stage_http_mutation(experiment, data, workspace, execution_key, *, operation
         http_only=True,
         max_concurrent_rows=min(data.get("max_concurrent_rows", 10), 32),
     )
-    bind_http_submission(experiment, state["admission_id"], retry=operation == "retry")
+    bind_http_submission(
+        experiment, state["admission_id"], retry=operation == "retry", actor=actor
+    )
     return state
 
 

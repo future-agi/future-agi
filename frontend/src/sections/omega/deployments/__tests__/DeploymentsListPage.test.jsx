@@ -67,6 +67,8 @@ describe("Deployments list", () => {
       expect(link).toHaveAttribute("href", `/dashboard/deployments/${ID}`);
       expect(link.tabIndex).toBe(-1);
       expect(card.tabIndex).toBe(0);
+      // A name too long for the card goes on in a second line.
+      expect(link).not.toHaveStyle({ whiteSpace: "nowrap" });
       expect(within(card).getByTestId("deployment-status")).toHaveStyle({
         flexShrink: "0",
       });
@@ -251,6 +253,71 @@ describe("Deployments list", () => {
     expect(
       screen.queryByRole("button", { name: "New deployment" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says when the rows are old because the list cannot be read again", async () => {
+    const api = fakeApi();
+    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
+    expect(await screen.findByTestId("deployment-row")).toBeInTheDocument();
+    expect(screen.queryByTestId("deployments-stale")).toBeNull();
+    const rows = await api.list.mock.results[0].value;
+    await failRefetch(
+      queryClient,
+      deploymentKeys.list(workspace.currentWorkspaceId),
+      api.list,
+      refetchErrors[1],
+    );
+    const stale = await screen.findByTestId("deployments-stale");
+    expect(stale).toHaveTextContent(
+      /^Could not refresh the deployments\. This is the list as it was at .*\d.*\./,
+    );
+    // The rows stay, and one press reads them again. The button keeps the
+    // keyboard's place meanwhile, and a second press asks for nothing more.
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
+    const asked = api.list.mock.calls.length;
+    let answer;
+    api.list.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(rows);
+        }),
+    );
+    const again = within(stale).getByRole("button");
+    await userEvent.click(again);
+    await userEvent.click(again);
+    expect(api.list).toHaveBeenCalledTimes(asked + 1);
+    expect(again).toHaveFocus();
+    answer();
+    await waitFor(() =>
+      expect(screen.queryByTestId("deployments-stale")).toBeNull(),
+    );
+  });
+
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open list", async () => {
+    const api = fakeApi();
+    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
+    expect(await screen.findByTestId("deployment-row")).toBeInTheDocument();
+    await failRefetch(
+      queryClient,
+      deploymentKeys.list(workspace.currentWorkspaceId),
+      api.list,
+      new OmegaError({
+        state: "unavailable",
+        status: null,
+        code: "network_error",
+        signInExpired: true,
+      }),
+    );
+    const banner = await screen.findByTestId("deployments-stale");
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).queryByRole("button", { name: "Try again" }),
+    ).toBeNull();
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
   });
 
   it.each(refetchErrors)(
@@ -546,14 +613,17 @@ describe("Deployments list", () => {
     );
   });
 
-  it("supports ?state=empty and ?state=error preview query states", async () => {
-    const api = fakeApi();
-    renderDeployments(<DeploymentsListPage />, {
-      api,
-      route: "/dashboard/deployments?state=empty",
-    });
-    expect(await screen.findByTestId("deployments-empty")).toBeInTheDocument();
-  });
+  it.each(["loading", "error", "empty"])(
+    "shows the real list whatever ?state=%s in the address says",
+    async (state) => {
+      renderDeployments(<DeploymentsListPage />, {
+        api: fakeApi(),
+        route: `/dashboard/deployments?state=${state}`,
+      });
+      expect(await screen.findByTestId("deployment-row")).toBeInTheDocument();
+      expect(screen.queryByTestId("deployments-empty")).toBeNull();
+    },
+  );
 });
 
 // Each answer goes through the real client (fetch, the shared Omega client,

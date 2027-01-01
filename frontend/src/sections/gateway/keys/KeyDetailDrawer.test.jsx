@@ -38,6 +38,7 @@ const { keyState, analyticsState, overviewCalls, usageCalls } = vi.hoisted(
 );
 
 vi.mock("./hooks/useApiKeys", () => ({
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => {
     keyState.ids.push(id);
     return { ...keyState, isError: Boolean(keyState.error) };
@@ -74,8 +75,12 @@ vi.mock("../analytics/hooks/useAnalyticsUsage", () => ({
   },
 }));
 
+const chart = vi.hoisted(() => ({ props: null }));
 vi.mock("react-apexcharts", () => ({
-  default: () => <div data-testid="usage-chart" />,
+  default: (props) => {
+    chart.props = props;
+    return <div data-testid="usage-chart" />;
+  },
 }));
 
 const renderDrawer = () =>
@@ -442,5 +447,55 @@ describe("KeyDetailDrawer actions", () => {
     }
     expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
     expect(screen.getByRole("link", { name: /View logs/i })).toBeEnabled();
+  });
+});
+
+describe("KeyDetailDrawer allowed IP addresses", () => {
+  const show = (fields) => {
+    keyState.data = {
+      id: "key-uuid",
+      name: "Limited key",
+      status: "active",
+      gatewayKeyId: "limited-gateway-key",
+      ...fields,
+    };
+    renderDrawer();
+    return screen
+      .queryByRole("heading", { name: "Allowed IP addresses" })
+      ?.closest("section");
+  };
+
+  it("lists the addresses the gateway applies, not the metadata's old copy", () => {
+    const section = show({
+      allowedIps: ["203.0.113.0/24", "2001:db8::1"],
+      metadata: { allowed_ips: "10.0.0.0/8" },
+    });
+    expect(within(section).getByText("203.0.113.0/24")).toBeVisible();
+    expect(within(section).getByText("2001:db8::1")).toBeVisible();
+    expect(screen.queryByText("10.0.0.0/8")).toBeNull();
+  });
+
+  it("says a key without a limit works from any address", () => {
+    const section = show({ allowedIps: [] });
+    expect(within(section).getByText("Any address")).toBeVisible();
+  });
+
+  it("does not claim any address when the reply left the limit out", () => {
+    expect(show({ allowedIps: null })).toBeUndefined();
+    expect(screen.queryByText("Any address")).toBeNull();
+  });
+});
+
+describe("KeyDetailDrawer request history", () => {
+  it("draws a key's only bucket as a dot", () => {
+    keyState.data = { id: "key-uuid", gatewayKeyId: "gk-1", status: "active" };
+    analyticsState.overview = { total_requests: { value: 3 } };
+    analyticsState.usage = {
+      series: [{ bucket: "2026-12-30T08:00:00Z", request_count: 3 }],
+    };
+    renderDrawer();
+    expect(chart.props.options.markers.discrete).toEqual([
+      expect.objectContaining({ seriesIndex: 0, dataPointIndex: 0 }),
+    ]);
   });
 });

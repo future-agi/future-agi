@@ -12,7 +12,7 @@ from django.db import DatabaseError
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.utils.property_registry import normalize_custom_attribute_source
 
-from .codec import like_contains_pattern
+from .codec import like_contains_pattern, validate_text
 from .cursor import (
     PROPERTY_CATALOG_CURSOR_SALT,
     _validate_order,
@@ -31,6 +31,7 @@ from .source_adapters import (
     definition_metric,
     definition_order,
     resolve_span_attribute_type,
+    source_allowed,
     source_matches,
 )
 
@@ -204,6 +205,7 @@ class PropertyCatalogReader:
             and query.get("category") in {"", "custom_attribute"}
             and query.get("property_kind") in {"", "custom_attribute"}
             and source_matches(query.get("source", ""), "traces", ())
+            and source_allowed(query.get("sources", ()), "traces")
         )
 
     def _category_counts(self, scope, query):
@@ -351,6 +353,12 @@ ORDER BY key_folded, attribute_key LIMIT %(limit)s
             )
         if len(normalized["search"].encode()) > PROPERTY_CATALOG_MAX_SEARCH_BYTES:
             raise ValueError("search exceeds the property catalog limit")
+        validate_text(
+            normalized["search"],
+            field="search",
+            max_bytes=PROPERTY_CATALOG_MAX_SEARCH_BYTES,
+            allow_empty=True,
+        )
         if normalized.get("role", "") not in {"", "metric", "dimension"}:
             raise ValueError("invalid property role")
         return normalized

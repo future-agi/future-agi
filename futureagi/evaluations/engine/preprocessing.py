@@ -24,7 +24,6 @@ from agentic_eval.core.embeddings.serving_client import (
 )
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
-from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -55,12 +54,14 @@ def _fetch_url_bytes(url):
     stripped = url.strip()
     if not stripped or not stripped.lower().startswith(("http://", "https://")):
         return None
+    from agentic_eval.core.utils.functions import media_refuse_address
+
     try:
         response = safe_fetch(
             stripped,
             method="GET",
             headers={"User-Agent": _BROWSER_UA},
-            refuse_address=storage_endpoint_address,
+            refuse_address=media_refuse_address(stripped),
         )
         if response.status_code != 200:
             logger.warning(
@@ -274,11 +275,16 @@ def preprocess_inputs(eval_name, inputs):
 @register_preprocessor("embedding_similarity")
 @register_preprocessor("semantic_list_contains")
 def _preprocess_serving_embeddings(inputs):
-    """Evals whose sandbox code calls model serving directly.
+    """Evals whose code calls model serving directly.
 
-    Fails fast when serving is not running, instead of letting the sandbox
-    time out on it and report a 0 score, and hands the sandbox the configured
-    ``MODEL_SERVING_URL`` in place of its built-in ``http://serving:8080``.
+    Fails fast when serving is not running, instead of letting the eval time
+    out on it, and hands the code the configured ``MODEL_SERVING_URL`` in place
+    of its built-in ``http://serving:8080``.
+
+    Where serving is does not matter here: ``CustomCodeEval`` scores the two
+    built-in evals in the backend, and refuses a user's own code that calls
+    serving on an address the sandbox may not connect to. A user's eval of the
+    same name that never calls serving runs as usual.
     """
     require_serving()
     inputs["_model_serving_url"] = serving_base_url()

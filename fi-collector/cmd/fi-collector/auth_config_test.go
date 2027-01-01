@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -18,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 func clearCollectorEnv(t *testing.T) {
@@ -30,6 +33,8 @@ func clearCollectorEnv(t *testing.T) {
 			t.Setenv(key, "")
 		}
 	}
+	t.Setenv("CLOUD_DEPLOYMENT", "")
+	_ = os.Unsetenv("CLOUD_DEPLOYMENT")
 	t.Setenv("PGPASSFILE", filepath.Join(t.TempDir(), "absent.pgpass"))
 	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent.pg_service.conf"))
 }
@@ -321,5 +326,127 @@ func TestAuthEnvInvalidFieldsFailEvenWithLegacyURI(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCloudDeploymentEnvAndYAMLPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"false", false},
+		{"self-hosted", false},
+		{"US", true},
+		{" eu ", true},
+		{"dev", true},
+	} {
+		clearCollectorEnv(t)
+		t.Setenv("CLOUD_DEPLOYMENT", tc.value)
+		cfg := rootConfig{}
+		if err := applyEnvOverrides(slog.Default(), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Auth.CloudDeploymentOn() != tc.want {
+			t.Errorf("CLOUD_DEPLOYMENT=%q: CloudDeploymentOn() = %v, want %v", tc.value, cfg.Auth.CloudDeploymentOn(), tc.want)
+		}
+	}
+
+	// Unset CLOUD_DEPLOYMENT preserves YAML cloud_deployment.
+	clearCollectorEnv(t)
+	cfg := rootConfig{Auth: auth.Config{CloudDeployment: "US"}}
+	if err := applyEnvOverrides(slog.Default(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Auth.CloudDeploymentOn() || cfg.Auth.CloudDeployment != "US" {
+		t.Fatalf("unset CLOUD_DEPLOYMENT must preserve YAML cloud_deployment, got %q", cfg.Auth.CloudDeployment)
+	}
+
+	// Explicit empty CLOUD_DEPLOYMENT overrides YAML back to self-hosted.
+	t.Setenv("CLOUD_DEPLOYMENT", "")
+	if err := applyEnvOverrides(slog.Default(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.CloudDeploymentOn() {
+		t.Fatalf("explicit empty CLOUD_DEPLOYMENT must override YAML, got %q", cfg.Auth.CloudDeployment)
+	}
+}
+
+func TestBuildMeteringGatesFreeTierCapsOnCloudDeployment(t *testing.T) {
+	if m := buildMetering(auth.Config{CloudDeployment: "US"}, nil, nil, slog.Default()); m != nil {
+		t.Fatalf("nil Redis must return nil Metering, got %+v", m)
+	}
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name           string
+		cloudEnv       string
+		setCloudEnv    bool
+		wantHardCaps   bool
+		wantAllowed    bool
+		wantOffLogLine bool
+	}{
+		{name: "self_hosted_unset", setCloudEnv: false, wantHardCaps: false, wantAllowed: true, wantOffLogLine: true},
+		{name: "self_hosted_false", cloudEnv: "false", setCloudEnv: true, wantHardCaps: false, wantAllowed: true, wantOffLogLine: true},
+		{name: "cloud_us", cloudEnv: "US", setCloudEnv: true, wantHardCaps: true, wantAllowed: false, wantOffLogLine: false},
+		{name: "cloud_eu", cloudEnv: "eu", setCloudEnv: true, wantHardCaps: true, wantAllowed: false, wantOffLogLine: false},
+		{name: "cloud_dev", cloudEnv: " DEV ", setCloudEnv: true, wantHardCaps: true, wantAllowed: false, wantOffLogLine: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearCollectorEnv(t)
+			t.Setenv("USAGE_EVENTS_ENABLED", "true")
+			if tc.setCloudEnv {
+				t.Setenv("CLOUD_DEPLOYMENT", tc.cloudEnv)
+			}
+			cfg := rootConfig{}
+			if err := applyEnvOverrides(slog.Default(), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.Auth.UsageEventsOn() {
+				t.Fatal("USAGE_EVENTS_ENABLED=true must keep usage events on")
+			}
+
+			mr.FlushAll()
+			orgID := "org-" + tc.name
+			now := time.Now().UTC()
+			// No plan:{org} key simulates a self-hosted org with no subscription row
+			// (getCachedPlan defaults to "free").
+			_ = mr.Set(auth.ObserveIngestKey(orgID, now), "1000000000")
+			_ = mr.Set(auth.MonthlyUsageKey(orgID, "storage", now), "53687091200")
+
+			var logs bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logs, nil))
+			m := buildMetering(cfg.Auth, rdb, nil, log)
+			if m == nil {
+				t.Fatal("expected non-nil Metering with Redis configured")
+			}
+			if m.EnforceHardCaps() != tc.wantHardCaps {
+				t.Fatalf("EnforceHardCaps() = %v, want %v", m.EnforceHardCaps(), tc.wantHardCaps)
+			}
+			sawOffLog := strings.Contains(logs.String(), "cloud free-tier hard caps off")
+			if sawOffLog != tc.wantOffLogLine {
+				t.Fatalf("off log present = %v, want %v (logs=%s)", sawOffLog, tc.wantOffLogLine, logs.String())
+			}
+
+			bytesRes, held := m.ReserveIngestBytes(ctx, orgID, 1024)
+			if bytesRes.Allowed != tc.wantAllowed || held != nil {
+				t.Fatalf("ReserveIngestBytes(1GB used): got res=%+v held=%v, want allowed=%v held=nil", bytesRes, held, tc.wantAllowed)
+			}
+			if !tc.wantAllowed && bytesRes.ErrorCode != "FREE_TIER_LIMIT" {
+				t.Fatalf("Cloud ReserveIngestBytes error code = %q, want FREE_TIER_LIMIT", bytesRes.ErrorCode)
+			}
+
+			ingestRes := m.CheckIngest(ctx, orgID, 1)
+			if ingestRes.Allowed != tc.wantAllowed {
+				t.Fatalf("CheckIngest(50GiB used): got %+v, want allowed=%v", ingestRes, tc.wantAllowed)
+			}
+			if !tc.wantAllowed && ingestRes.ErrorCode != "FREE_TIER_LIMIT" {
+				t.Fatalf("Cloud CheckIngest error code = %q, want FREE_TIER_LIMIT", ingestRes.ErrorCode)
+			}
+		})
 	}
 }

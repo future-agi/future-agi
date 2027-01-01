@@ -30,4 +30,20 @@ describe("duplicate alert dialog on a phone", () => {
     expect(cssPx(rules.base["min-width"], 1440)).toBe(560);
     expect(cssPx(rules.base["max-width"], 1440)).toBe(560);
   });
+
+  it("has one close button", () => {
+    render(
+      <DuplicateAlert
+        open
+        onClose={() => {}}
+        onAction={() => {}}
+        isLoading={false}
+      />,
+    );
+    expect(
+      screen
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") || b.textContent),
+    ).toEqual(["Close", "Cancel", "Duplicate"]);
+  });
 });

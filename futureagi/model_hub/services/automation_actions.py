@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import random
 import time
 import uuid
 from datetime import timedelta
@@ -21,8 +22,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from model_hub.models.annotation_queues import AutomationRuleReceipt
-from tfc.utils.ssrf_guard import SsrfBlocked
-from tfc.utils.webhook_delivery import post_webhook
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
+from tfc.utils.webhook_delivery import WebhookRejected, post_webhook
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +45,13 @@ _IO_LIMIT = 4096
 _sleep = time.sleep
 # Stop starting new deliveries after this long; the rest wait for the next run.
 RUN_BUDGET_SECONDS = 300
+# The same for "Run now", whose answer a page is waiting for.
+RUN_NOW_BUDGET_SECONDS = 15
+# After this many items in a row that the receiver did not answer, the rest
+# wait for the next run too.
+MAX_UNANSWERED_ITEMS = 3
+# A proxy's words for a receiver that is down. Any other status is an answer.
+_RECEIVER_DOWN_STATUSES = frozenset({502, 503, 504})
 # The hourly cap counts attempted items (success or failure) in minute buckets.
 ATTEMPT_WINDOW_SECONDS = 3600
 _ATTEMPT_BUCKET_SECONDS = 60
@@ -137,20 +145,31 @@ def load_source_summaries(rule, project, ids, include_io):
     Traces summarize their root span. Inputs/outputs are read only when
     ``include_io`` (already privacy-gated by the caller).
     """
+    from model_hub.utils.annotation_queue_helpers import _CH_TRACE_ID_BATCH
     from tracer.services.clickhouse.v2 import get_reader
 
-    ids = [str(value) for value in ids]
+    ids = list(dict.fromkeys(str(value) for value in ids))
     if not ids:
         return {}
     scope = {"project_id": str(project.pk), "org_id": str(project.organization_id)}
+    out: dict[str, dict[str, Any]] = {}
     with get_reader() as reader:
-        if rule.source_type == "trace":
-            spans = reader.roots_by_trace_ids(ids, **scope)
-            key = "trace_id"
-        else:
-            spans = reader.list_by_ids(ids, include_heavy=False, **scope)
-            key = "id"
-    out = {}
+        # The hourly cap allows 10,000 items; that many ids inlined into one
+        # statement exceed ClickHouse's max_query_size.
+        for start in range(0, len(ids), _CH_TRACE_ID_BATCH):
+            chunk = ids[start : start + _CH_TRACE_ID_BATCH]
+            if rule.source_type == "trace":
+                spans = reader.roots_by_trace_ids(chunk, **scope)
+                key = "trace_id"
+            else:
+                spans = reader.list_by_ids(chunk, include_heavy=False, **scope)
+                key = "id"
+            _add_source_summaries(out, spans, key, set(chunk), include_io)
+    return out
+
+
+def _add_source_summaries(out, spans, key, ids, include_io):
+    """Add the first span of each id in ``ids`` to ``out`` as its summary."""
     for span in spans:
         get = (
             span.get
@@ -173,7 +192,6 @@ def load_source_summaries(rule, project, ids, include_io):
             summary["input"] = _text(_scrubbed_io("input", get("input")))
             summary["output"] = _text(_scrubbed_io("output", get("output")))
         out[source_id] = summary
-    return out
 
 
 def _delivery_id(rule, source_id):
@@ -202,14 +220,21 @@ def build_payload(rule, project, source_id, summary, include_io):
     return payload
 
 
-def deliver(rule, payload, secret):
+class ReceiverUnanswered(Exception):
+    """The receiver did not answer an item: its host is not found, no connection,
+    a timeout, or a proxy in front of it says that it is down."""
+
+
+def deliver(rule, payload, secret, *, attempts=WEBHOOK_ATTEMPTS):
     """POST once per attempt with bounded retries; True when accepted.
 
     A refused destination (SSRF guard) is final and never retried. A timeout
     may have reached the receiver; X-FutureAGI-Delivery lets it deduplicate.
+    Raises ReceiverUnanswered when the last attempt got no answer.
     """
     body = _body(payload)
-    for attempt in range(WEBHOOK_ATTEMPTS):
+    answered = True
+    for attempt in range(attempts):
         timestamp = int(time.time())
         headers = {
             "Content-Type": "application/json",
@@ -225,8 +250,12 @@ def deliver(rule, payload, secret):
                 json=payload,
                 headers=headers,
                 timeout=WEBHOOK_TIMEOUT_SECONDS,
+                deadline=time.monotonic() + WEBHOOK_TIMEOUT_SECONDS,
             )
             return True
+        except HostNotResolved:
+            logger.warning("automation_webhook_host_not_found", rule_id=str(rule.pk))
+            raise ReceiverUnanswered from None
         except SsrfBlocked:
             # Never the URL or exception text: either may carry credentials.
             logger.warning("automation_webhook_refused", rule_id=str(rule.pk))
@@ -238,8 +267,14 @@ def deliver(rule, payload, secret):
                 attempt=attempt + 1,
                 error_type=type(exc).__name__,
             )
-            if attempt + 1 < WEBHOOK_ATTEMPTS:
+            answered = (
+                isinstance(exc, WebhookRejected)
+                and exc.status not in _RECEIVER_DOWN_STATUSES
+            )
+            if attempt + 1 < attempts:
                 _sleep(WEBHOOK_BACKOFF_SECONDS[attempt])
+    if not answered:
+        raise ReceiverUnanswered
     return False
 
 
@@ -324,21 +359,44 @@ def merge_tags(existing, tags):
 
 
 def add_trace_tags(project, trace_id, tags):
-    """Add tags through the trace tag write path used by the trace API.
+    """Add tags where the trace API keeps them and where Observe shows them.
 
-    A PostgreSQL trace saves its JSON tags; a collector-only trace reads its
-    current CH tag list and writes the merged list via update_collector_trace_tags.
+    A PostgreSQL trace saves its JSON tags first. Observe reads ClickHouse: the
+    trace's saved-tags row when it has one, else its ``traces`` row. The tags are
+    added to the one it shows. A ``traces`` row that is not added to itself is
+    mirrored from the committed PostgreSQL trace, once and only when its tags
+    changed. A failed read or write raises, so the trace gets no receipt and the
+    next run adds what is still missing; only the mirror is best effort.
     """
     from tracer.models.trace import Trace
     from tracer.services import trace_tags
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.saved_tags_writer import (
+        ENTITY_TRACE,
+        write_saved_tags,
+    )
+    from tracer.services.clickhouse.v2.trace_writer import mirror_traces_to_clickhouse
 
     trace = (
         Trace.no_workspace_objects.filter(project=project, id=trace_id).first()
         if _is_uuid(trace_id)
         else None
     )
-    if trace is not None:
+    analytics = V2AnalyticsQueryService()
+
+    def shown_tags():
+        """The saved tags, else those of the ``traces`` row; None for no row."""
+        saved = _saved_trace_tags(analytics, project, trace_id)
+        if saved is not None:
+            return saved, None
+        return None, trace_tags.read_collector_trace_tags(
+            analytics, trace_id=str(trace_id), project_id=str(project.pk)
+        )
+
+    changed = False
+    if trace is None:
+        saved, current = shown_tags()
+    else:
         # Re-read under a row lock so a concurrent tag edit is merged, not lost.
         with transaction.atomic():
             trace = (
@@ -350,21 +408,75 @@ def add_trace_tags(project, trace_id, tags):
                 # Deleted since the first read: never fall through to the
                 # collector copy of a trace the user just removed.
                 raise trace_tags.TraceTagsNotFound
+            # Before the save: a failed read leaves the trace as it was, so the
+            # next run still sees a change to mirror.
+            saved, current = shown_tags()
             merged = merge_tags(trace.tags, tags)
             if merged != list(trace.tags or []):
                 trace.tags = merged
                 trace.save(update_fields=["tags", "updated_at"])
+                changed = True
+    if changed and current is None:
+        # The ``traces`` row is missing, or saved tags are shown over it: the
+        # usual mirror writes the whole trace. It never raises and does nothing
+        # while the mirror is switched off.
+        assert trace is not None
+        mirror_traces_to_clickhouse([trace.pk])
+    if saved is not None:
+        merged = merge_tags(saved, tags)
+        if merged != saved:
+            write_saved_tags(
+                project_id=project.pk,
+                entity_type=ENTITY_TRACE,
+                entity_id=trace_id,
+                tags=merged,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+            )
         return
-    current = trace_tags.read_collector_trace_tags(
-        V2AnalyticsQueryService(), trace_id=str(trace_id), project_id=str(project.pk)
-    )
     if current is None:
-        raise trace_tags.TraceTagsNotFound
+        if trace is None:
+            raise trace_tags.TraceTagsNotFound
+        return
     merged = merge_tags(current, tags)
     if merged != current:
         trace_tags.update_collector_trace_tags(
             trace_id=str(trace_id), project_ids=[str(project.pk)], tags=merged
         )
+
+
+def _saved_trace_tags(analytics, project, trace_id):
+    """The trace's saved tags; None when Observe shows its ingested tags instead.
+
+    Only a missing table reads as "no saved tags". Any other failed read raises:
+    the tags could otherwise go to the ingested list while Observe shows the
+    saved one.
+    """
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+    from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
+    from tracer.services.clickhouse.v2.saved_tags_overlay import (
+        build_saved_tags_query,
+        saved_tags_from_rows,
+    )
+    from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
+
+    if not saved_tags_enabled():
+        return None
+    query, params = build_saved_tags_query(
+        project_id=project.pk, entity_type=ENTITY_TRACE, entity_ids=[trace_id]
+    )
+    result = read_saved_tags_tolerant(
+        lambda: analytics.execute_ch_query(
+            query, params, timeout_ms=5000, settings={"max_threads": 1}
+        ),
+        default=None,
+    )
+    if result is None:
+        return None
+    saved = saved_tags_from_rows(
+        (row["entity_id"], row["latest_tags"]) for row in result.data
+    )
+    return saved.get(str(trace_id))
 
 
 def _is_uuid(value):
@@ -375,17 +487,18 @@ def _is_uuid(value):
     return True
 
 
-def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
+def evaluate_action_rule(
+    rule, user, *, dry_run=False, cap=10000, budget_seconds=RUN_BUDGET_SECONDS
+):
     """Run a webhook or add_tags rule; the caller holds the rule row lock."""
     from model_hub.services import bulk_selection
     from model_hub.services.automation_destinations import (
         AutomationScopeError,
         resolve_project_scope,
-        sample_rule_ids,
+        rule_sampling_rate,
         select_unreceipted,
     )
     from model_hub.utils.annotation_queue_helpers import (
-        AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         _automation_rule_filter_error_message,
         _automation_scope_refusal,
         _update_rule_stats,
@@ -404,20 +517,13 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
     empty = {"matched": 0, "added": 0, "duplicates": 0}
     if not rule.enabled:
         return empty
-    if rule.sampling_rate == 0:
+    if rule_sampling_rate(rule) <= 0:
         if not dry_run:
             _update_rule_stats(rule, 0)
         return {**empty, "sampled": 0}
     try:
-        result = select_unreceipted(rule, project, workspace, user, cap)
-        if result.total_matching > len(result.ids):
-            return {
-                **empty,
-                "matched": result.total_matching,
-                "truncated": True,
-                "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
-            }
-        selected = sample_rule_ids(rule, result.ids)
+        batch = select_unreceipted(rule, project, workspace, user, cap)
+        selected = batch.ids
     except (
         bulk_selection.BulkSelectionReadIncomplete,
         bulk_selection.BulkSelectionAmbiguousIdentity,
@@ -431,34 +537,45 @@ def evaluate_action_rule(rule, user, *, dry_run=False, cap=10000):
         )
         return {**empty, "error": _automation_rule_filter_error_message(exc)}
     if dry_run:
-        return {**empty, "matched": result.total_matching, "sampled": len(selected)}
+        out = {**empty, "matched": batch.matched, "sampled": len(selected)}
+        if batch.truncated:
+            out["truncated"] = True
+        return out
 
     deferred = 0
+    # A new order for each run, so items that the receiver never answers don't
+    # keep the same other items waiting.
+    random.shuffle(selected)
     if rule.destination == "webhook":
         allowed = max(0, rate_limit(rule) - _used_capacity(rule))
         deferred = max(0, len(selected) - allowed)
         selected = selected[:allowed]
-    succeeded, failed, unstarted = _run_action(rule, project, selected)
+    succeeded, failed, unstarted = _run_action(rule, project, selected, budget_seconds)
     deferred += unstarted
     selected = selected[: len(selected) - unstarted]
     _update_rule_stats(rule, len(succeeded))
     out = {
-        "matched": result.total_matching,
+        "matched": batch.matched,
         "sampled": len(selected) + deferred,
         "added": len(succeeded),
         "duplicates": 0,
         "failed": failed,
+        "outcome": "partial" if failed or deferred or batch.truncated else "complete",
     }
+    if batch.truncated:
+        out["truncated"] = True
     if deferred:
         out["deferred"] = deferred
     return out
 
 
-def _run_action(rule, project, selected):
+def _run_action(rule, project, selected, budget_seconds=RUN_BUDGET_SECONDS):
+    """What succeeded, how many items failed, and how many wait for a later run."""
     succeeded: list[Any] = []
     failed = 0
     if not selected:
         return succeeded, failed, 0
+    started = time.monotonic()
     if rule.destination == "webhook":
         try:
             secret = reveal_secret(rule)
@@ -473,9 +590,9 @@ def _run_action(rule, project, selected):
                 error_type=type(exc).__name__,
             )
             return succeeded, len(selected), 0
-        started = time.monotonic()
+        unanswered = 0
         for index, source_id in enumerate(selected):
-            if time.monotonic() - started > RUN_BUDGET_SECONDS:
+            if index and time.monotonic() - started > budget_seconds:
                 return succeeded, failed, len(selected) - index
             try:
                 # Count the item before any POST, so a failing receiver still
@@ -491,14 +608,31 @@ def _run_action(rule, project, selected):
             payload = build_payload(
                 rule, project, source_id, summaries.get(source_id), include_io
             )
-            if deliver(rule, payload, secret):
+            try:
+                # The first item without an answer was tried several times, so
+                # the ones right after it are tried once.
+                delivered = deliver(
+                    rule,
+                    payload,
+                    secret,
+                    attempts=1 if unanswered else WEBHOOK_ATTEMPTS,
+                )
+                unanswered = 0
+            except ReceiverUnanswered:
+                delivered = False
+                unanswered += 1
+            if delivered:
                 _receipt(rule, source_id, project)
                 succeeded.append(source_id)
             else:
                 failed += 1
+            if unanswered == MAX_UNANSWERED_ITEMS:
+                return succeeded, failed, len(selected) - index - 1
         return succeeded, failed, 0
     tags = list((rule.action_config or {}).get("tags") or [])
-    for trace_id in selected:
+    for index, trace_id in enumerate(selected):
+        if index and time.monotonic() - started > budget_seconds:
+            return succeeded, failed, len(selected) - index
         try:
             add_trace_tags(project, trace_id, tags)
         except Exception as exc:  # noqa: BLE001

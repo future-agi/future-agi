@@ -319,12 +319,12 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
         usage_rates={
             "sandbox_vcpu_hours": SimpleNamespace(
                 plan_usd={},
-                usd=Decimal("0.048"),
+                usd=Decimal("0.030"),
                 tiers=(),
             ),
             "sandbox_ram_gib_hours": SimpleNamespace(
                 plan_usd={},
-                usd=Decimal("0.015"),
+                usd=Decimal("0.008"),
                 tiers=(),
             ),
         }
@@ -338,8 +338,8 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
 
     assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0")
-    assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.048")
-    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.015")
+    assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.030")
+    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.008")
 
     # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
     emitted = []
@@ -530,7 +530,10 @@ def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
 
-    fake_row = SimpleNamespace(id=uuid4(), organization_id=uuid4())
+    eval_ws_id = uuid4()
+    fake_row = SimpleNamespace(
+        id=uuid4(), organization_id=uuid4(), workspace_id=eval_ws_id
+    )
     entries._emit_eval_result_bytes(
         fake_row,
         {
@@ -543,11 +546,13 @@ def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
     assert len(emitted) == 1
     assert emitted[0].event_type == "eval_result_bytes"
     assert emitted[0].amount > 128
+    assert emitted[0].properties["workspace_id"] == str(eval_ws_id)
 
+    rec_ws_id = uuid4()
     fake_call = SimpleNamespace(
         id=uuid4(),
         test_execution=SimpleNamespace(
-            run_test=SimpleNamespace(organization_id=uuid4())
+            run_test=SimpleNamespace(organization_id=uuid4(), workspace_id=rec_ws_id)
         ),
     )
     alk_simulate_ingestion._emit_sim_recording_bytes(
@@ -559,6 +564,37 @@ def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
     assert len(emitted) == 2
     assert emitted[1].event_type == "sim_recording_bytes"
     assert emitted[1].amount == 262144
+    assert emitted[1].properties["workspace_id"] == str(rec_ws_id)
+
+
+def test_resolve_eval_workspace_id_prefers_direct_and_never_raises(monkeypatch):
+    from tracer.services.eval_tasks import entries
+
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+
+    class _ExplodingProjectRow:
+        id = uuid4()
+        organization_id = uuid4()
+
+        def __init__(self, workspace_id=None):
+            self.workspace_id = workspace_id
+            self.project_reads = 0
+
+        @property
+        def project(self):
+            self.project_reads += 1
+            raise RuntimeError("project relation unavailable")
+
+    direct_row = _ExplodingProjectRow(workspace_id="ws-direct")
+    assert entries._resolve_eval_workspace_id(direct_row, {}) == "ws-direct"
+    assert direct_row.project_reads == 0
+
+    broken_row = _ExplodingProjectRow(workspace_id=None)
+    entries._emit_eval_result_bytes(broken_row, {"result": "passed"})
+    assert broken_row.project_reads == 1
+    assert len(emitted) == 1
+    assert emitted[0].properties["workspace_id"] == ""
 
 
 def test_text_call_billed_in_tokens_by_the_chat_executor(monkeypatch):
@@ -573,8 +609,14 @@ def test_text_call_billed_in_tokens_by_the_chat_executor(monkeypatch):
         "advance_text_call_billed_watermark",
         lambda call_execution, total_tokens: (0, int(total_tokens)),
     )
+    ws_id = uuid4()
     ok = test_executor.emit_text_call_usage(
-        SimpleNamespace(id=uuid4()),
+        SimpleNamespace(
+            id=uuid4(),
+            test_execution=SimpleNamespace(
+                run_test=SimpleNamespace(workspace_id=ws_id)
+            ),
+        ),
         org_id=uuid4(),
         total_tokens=1850,
         turns=4,
@@ -585,6 +627,19 @@ def test_text_call_billed_in_tokens_by_the_chat_executor(monkeypatch):
     assert emitted[0].event_type == "text_call"
     assert emitted[0].amount == 1850
     assert emitted[0].properties["unit"] == "tokens"
+    assert emitted[0].properties["workspace_id"] == str(ws_id)
+
+    # A call without test_execution still emits rather than losing the charge.
+    ok_missing = test_executor.emit_text_call_usage(
+        SimpleNamespace(id=uuid4()),
+        org_id=uuid4(),
+        total_tokens=500,
+        turns=1,
+        outcome="completed",
+    )
+    assert ok_missing is True
+    assert len(emitted) == 2
+    assert emitted[1].properties["workspace_id"] == ""
 
 
 @pytest.mark.asyncio
@@ -690,7 +745,7 @@ def test_native_voice_v2_admission_hard_stops_zero_wallet_developer_org(monkeypa
         ),
     )
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
-    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.load_catalog = lambda _path=None: retired_cat
     pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
 
     admission_calls: list[tuple[str, float]] = []
@@ -806,6 +861,7 @@ async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
     monkeypatch.setattr(voice_large, "close_old_connections", lambda: None)
     monkeypatch.setattr(test_executor, "claim_voice_call_charge", lambda _c: True)
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(harness_usage, "org_uses_v2_first", lambda _org_id: True)
 
     retired_cat = SimpleNamespace(
         usage_rates={

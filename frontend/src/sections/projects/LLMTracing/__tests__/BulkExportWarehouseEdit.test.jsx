@@ -126,6 +126,12 @@ describe("editing a warehouse schedule", () => {
     patch.mockResolvedValueOnce({ data: {} });
     await openEdit(snowflake);
     type("Private key (PEM)", "-----BEGIN PRIVATE KEY-----");
+    for (const label of ["Private key (PEM)", "Key passphrase (if encrypted)"])
+      expect(
+        screen
+          .getByLabelText(label)
+          .closest("[data-sentry-block].ph-no-capture"),
+      ).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     expect(patch.mock.calls[0][1]).toEqual({

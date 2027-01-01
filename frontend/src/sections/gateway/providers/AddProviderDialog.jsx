@@ -2,7 +2,6 @@ import React, {
   useContext,
   useState,
   useEffect,
-  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -12,6 +11,7 @@ import PropTypes from "prop-types";
 import {
   DialogTitle,
   DialogContent,
+  DialogContentText,
   DialogActions,
   Button,
   TextField,
@@ -34,8 +34,10 @@ import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
+import SwitchComponent from "src/components/Switch/SwitchComponent";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import { groupHeadingSx } from "../components/groupHeadingSx";
 import {
   FIELD_LABEL_OFFSET,
   atFieldSx,
@@ -57,8 +59,10 @@ import {
   apiFormatDisplayName,
   getApiPathPrefix,
   isSystemOneFormat,
+  MAX_PROVIDER_TIMEOUT_SECONDS,
   normalizeApiFormat,
   parseTimeoutSeconds,
+  PROVIDER_FIELD_DEFAULTS,
   withApiPathPrefix,
 } from "./utils";
 import {
@@ -66,11 +70,14 @@ import {
   bedrockRegionFromConfig,
   PROVIDER_GROUPS,
   PROVIDER_PRESETS,
+  resolvePresetId,
 } from "./byok-presets";
+import { GATEWAY_CONFIG_QUERY_KEY } from "./hooks/gatewayConfigCache";
 import { serverModelIds, droppedModelCount } from "./modelIdSafety";
 import { GatewayContext } from "../context/GatewayContext";
 import { useManagedCatalog } from "../models/hooks/useManagedModels";
 import { PROVIDER_MODEL_DISCOVERY_ENABLED } from "./providerDiscovery";
+import useModelListRoom from "./useModelListRoom";
 import {
   DECISIONS_ONLY_HELP,
   DECISIONS_ONLY_TAG,
@@ -148,7 +155,11 @@ const AWS_REGIONS = [
 
 // A custom provider's name is its ID: model IDs are prefixed with it, keys
 // allow it by name, and saving under a name that exists replaces that provider.
-const customNameError = (value, existingNames, existingProviders = EMPTY_PROVIDERS) => {
+const customNameError = (
+  value,
+  existingNames,
+  existingProviders = EMPTY_PROVIDERS,
+) => {
   if (!value) return "Name is required";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)) {
     return "Use lowercase letters, digits, - and _, starting with a letter or digit";
@@ -214,9 +225,6 @@ const normalizeModels = (list) =>
 const filterModelIds = createFilterOptions();
 
 const VISIBLE_MODEL_CHIPS = 3;
-const MIN_MODEL_LIST_HEIGHT = 160;
-const TWO_MODEL_ROWS_HEIGHT = 72;
-const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -228,6 +236,21 @@ const asSentence = (text) => {
 const KEY_FETCH_FAILED =
   "Couldn't load any models with this key. Check that it is valid for this " +
   "provider, or add model IDs manually below.";
+
+// The code a model lookup is answered with when the provider itself refused
+// the key (its 401 or 403), as opposed to a lookup that could not be made.
+const PROVIDER_REFUSED_KEY_CODE = "provider_auth_rejected";
+
+// How long Save waits for the provider's answer about a key that replaces a
+// saved one. A lookup that takes longer says nothing about the key, and does
+// not hold the save.
+const KEY_ANSWER_WAIT_MS = 10000;
+
+const KEY_REFUSED =
+  "The provider refused this key. Check that it is complete and has the " +
+  "right permissions.";
+
+const KEY_REFUSED_SAVED_KEY_KEPT = `${KEY_REFUSED} The saved key stays in use until you save a new one.`;
 
 const SAVED_BASE_URL_MODEL_NOTE =
   "Model loading uses the saved Base URL. Save the URL change, then reopen this dialog to load models, or enter an API key to test the edited URL before saving.";
@@ -280,6 +303,9 @@ const FIELD_LABELS = {
   timeout: "Timeout",
   maxConcurrent: "Max concurrent",
 };
+
+const PASS_UNKNOWN_OPTIONS_HELP =
+  "For a proxy or a server of your own, such as LiteLLM. Each field of a picture, speech or transcription request is sent as it came, and the gateway tries no call again without one that is refused. When this is off, only OpenAI and Azure get such options, and only those that they document.";
 
 // Names the endpoint a model is served on. It rides with the ID so the warning
 // follows the model from the dropdown into the selected chip.
@@ -371,10 +397,14 @@ const AddProviderDialog = ({
   onClose,
   gatewayId,
   provider: editTarget,
-  initialPreset,
+  initialPreset: requestedPreset,
+  maxRequestTimeoutMs,
   existingNames = [],
   existingProviders = EMPTY_PROVIDERS,
 }) => {
+  const initialPreset = requestedPreset
+    ? resolvePresetId(requestedPreset)
+    : requestedPreset;
   // An Add opens on a provider that is not connected yet, never on one that
   // is (that would read as an edit). Every preset connected: Custom.
   const connectedForAdd = Array.from(
@@ -414,6 +444,10 @@ const AddProviderDialog = ({
     [editTarget, existingProviders, matchedExistingKey],
   );
   const isEditMode = Boolean(provider);
+  // Sent with every model lookup, also one with a typed key: the server knows
+  // a vendor's quirks by its name, and answers when it refuses the key.
+  const presetName = name && name !== "custom" ? name : undefined;
+  const lookupProviderName = isEditMode ? provider?.name : presetName;
   const connectedNames = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
@@ -424,12 +458,12 @@ const AddProviderDialog = ({
     !isEditMode &&
     !disabledExistingProvider &&
     name !== "custom" &&
-    connectedNames.some((entry) => String(entry).toLowerCase() === name.toLowerCase());
+    connectedNames.some(
+      (entry) => String(entry).toLowerCase() === name.toLowerCase(),
+    );
   const [modelInput, setModelInput] = useState("");
   const [pickedDuringInput, setPickedDuringInput] = useState(false);
   const [showAllModelChips, setShowAllModelChips] = useState(false);
-  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
-  const [modelListOpen, setModelListOpen] = useState(false);
   const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
@@ -452,6 +486,7 @@ const AddProviderDialog = ({
   const [models, setModels] = useState([]);
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  const [passUnknownOptions, setPassUnknownOptions] = useState(false);
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const [advancedFocus, setAdvancedFocus] = useState(null);
   const advancedInputRefs = useRef({});
@@ -483,6 +518,7 @@ const AddProviderDialog = ({
   const offeredModels = useRef(new Set());
   // The body scrolls, so a failed Save has to bring the summary back into view.
   const contentRef = useRef(null);
+  const modelList = useModelListRoom({ contentRef, fieldRef: modelFieldRef });
 
   const queryClient = useQueryClient();
   const updateProvider = useUpdateProvider();
@@ -504,6 +540,15 @@ const AddProviderDialog = ({
   const [hasFetched, setHasFetched] = useState(false);
   // Kept out of `errors` so a failed fetch does not raise the Save-time summary.
   const [keyFetchError, setKeyFetchError] = useState("");
+  // The connection whose typed key the provider refused, or null. Compared
+  // with the fields as they are now, so an edited key is never blamed.
+  const [refusedLookup, setRefusedLookup] = useState(null);
+  const [refusedKeyConfirmOpen, setRefusedKeyConfirmOpen] = useState(false);
+  // Save was pressed while the lookup with the typed key was still open.
+  const [saveWaitsForKey, setSaveWaitsForKey] = useState(false);
+  // The lookup with the typed key was answered with a reason instead of a list,
+  // not with a plain empty list.
+  const [keyRefused, setKeyRefused] = useState(false);
   // A debounced fetch is armed but has not fired yet.
   const [fetchScheduled, setFetchScheduled] = useState(false);
   const fetchSeqRef = useRef(0);
@@ -537,7 +582,9 @@ const AddProviderDialog = ({
       setCurrentOmittedCount(0);
       setFetchError("");
       setKeyFetchError("");
+      setKeyRefused(false);
       setHasFetched(false);
+      setRefusedLookup(null);
       // A by-name fetch uses the stored credential; no key here to blame.
       const blameKey = !usingSavedKey;
       fetchModels.mutate(
@@ -563,7 +610,12 @@ const AddProviderDialog = ({
                 ? result?.error || "Provider returned no models"
                 : "";
             setFetchError(emptyReason);
-            if (emptyReason && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
+            if (emptyReason && blameKey) {
+              setKeyFetchError(KEY_FETCH_FAILED);
+              setKeyRefused(authRejected || Boolean(result?.error));
+            }
+            if (authRejected && blameKey)
+              setRefusedLookup({ key, url, format, prefix });
             fetched.forEach((m) => offeredModels.current.add(m));
             setModelOptions(fetched);
             const hasVerdict =
@@ -583,6 +635,11 @@ const AddProviderDialog = ({
             // A request that failed reached no verdict on the key, so
             // `hasFetched` stays false and the API Key field is left alone.
             const message = err?.message || "Failed to fetch models";
+            // Unless the provider answered that it does not accept the key
+            // typed here: Save then asks before it replaces a working one.
+            if (blameKey && err?.code === PROVIDER_REFUSED_KEY_CODE) {
+              setRefusedLookup({ key, url, format, prefix });
+            }
             setFetchError(message);
             setModelOptions([]);
             setHasFetched(false);
@@ -664,6 +721,9 @@ const AddProviderDialog = ({
       setIsUpdatingKey(false);
       setIsKeyDeleted(false);
       setDeleteKeyConfirmOpen(false);
+      setRefusedLookup(null);
+      setRefusedKeyConfirmOpen(false);
+      setSaveWaitsForKey(false);
       // "typesafe" is the gateway's alias for System One; the select only
       // offers the canonical name. A decision preset's name only ever means
       // System One, so a credential pushed under it with another format (the
@@ -715,6 +775,9 @@ const AddProviderDialog = ({
           ? String(maxConcurrentRaw)
           : "",
       );
+      setPassUnknownOptions(
+        (c.pass_unknown_options ?? c.passUnknownOptions) === true,
+      );
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -765,6 +828,7 @@ const AddProviderDialog = ({
     models,
     timeoutVal,
     maxConcurrent,
+    passUnknownOptions,
     awsAccessKeyId,
     awsSecretAccessKey,
     awsRegion,
@@ -781,12 +845,21 @@ const AddProviderDialog = ({
     ) {
       updateProvider.reset?.();
     }
+    // What is saved is what stood there when Save was pressed.
+    if (
+      prevInputKeyRef.current !== null &&
+      prevInputKeyRef.current !== inputSignature
+    ) {
+      setSaveWaitsForKey(false);
+    }
     prevInputKeyRef.current = inputSignature;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputSignature]);
 
   const isAwsAuth = PROVIDER_PRESETS[name]?.authType === "aws";
   const isVertexAuth = PROVIDER_PRESETS[name]?.authType === "gcp";
+  // The other formats have no such request, or none with options.
+  const canPassUnknownOptions = apiFormat === "openai" || apiFormat === "azure";
   const isSystemOne = isSystemOneFormat(apiFormat);
   // Azure lists catalogue models, not the deployment names a call must use.
   const requiresDeploymentIds = apiFormat === "azure";
@@ -819,6 +892,15 @@ const AddProviderDialog = ({
     apiKeyTouched && !isEditMode && !keyIsOptional && !apiKey.trim()
       ? "Enter an API key to continue"
       : "";
+
+  const typedKeyRefused =
+    refusedLookup !== null &&
+    Boolean(apiKey.trim()) &&
+    refusedLookup.key === apiKey.trim() &&
+    comparableBaseUrl(refusedLookup.url) === comparableBaseUrl(baseUrl) &&
+    refusedLookup.format === apiFormat &&
+    String(refusedLookup.prefix ?? "").trim() ===
+      String(apiPathPrefix ?? "").trim();
 
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
@@ -887,7 +969,7 @@ const AddProviderDialog = ({
     const timer = setTimeout(() => {
       setFetchScheduled(false);
       doFetchModels({
-        providerName: isEditMode ? provider?.name : undefined,
+        providerName: lookupProviderName,
         url: baseUrl,
         key: apiKey.trim(),
         format: apiFormat,
@@ -981,10 +1063,14 @@ const AddProviderDialog = ({
     setSaveOmittedCount(0);
     setFetchError("");
     setKeyFetchError("");
+    setRefusedLookup(null);
+    setRefusedKeyConfirmOpen(false);
+    setSaveWaitsForKey(false);
     setFetchScheduled(false);
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setPassUnknownOptions(false);
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -1094,7 +1180,24 @@ const AddProviderDialog = ({
   // offers a model catalog. They are options to pick from, not a listing:
   // Select all, the counts and the typed-model checks still go by the
   // provider's own list.
-  const managedOffered = useContext(GatewayContext)?.managedOffered === true;
+  const gatewayContext = useContext(GatewayContext);
+  const managedOffered = gatewayContext?.managedOffered === true;
+  // The longest any request may run on this gateway, when it reports one.
+  const cachedConfig = gatewayId
+    ? queryClient.getQueryData([GATEWAY_CONFIG_QUERY_KEY, gatewayId])
+    : null;
+  const maxTimeoutMs = Number(
+    maxRequestTimeoutMs ??
+      cachedConfig?.gateway?.max_request_timeout_ms ??
+      gatewayContext?.gateway?.max_request_timeout_ms,
+  );
+  const maxTimeoutSeconds =
+    maxTimeoutMs > 0 ? Math.floor(maxTimeoutMs / 1000) : null;
+  const typedTimeout = parseTimeoutSeconds(timeoutVal);
+  const timeoutExceedsMax =
+    typedTimeout !== null &&
+    maxTimeoutSeconds !== null &&
+    typedTimeout > maxTimeoutSeconds;
   const catalogQuery = useManagedCatalog({ enabled: open && managedOffered });
   const knownModelIds = useMemo(
     () =>
@@ -1158,20 +1261,6 @@ const AddProviderDialog = ({
     setPickedDuringInput(false);
   };
 
-  useLayoutEffect(() => {
-    const content = contentRef.current;
-    const field = modelFieldRef.current;
-    if (!modelListOpen || !content || !field) return;
-    const spaceBelowField = () =>
-      content.getBoundingClientRect().bottom -
-      field.getBoundingClientRect().bottom -
-      MODEL_LIST_GAP;
-    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
-      field.scrollIntoView?.({ block: "start" });
-    }
-    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
-  }, [modelListOpen, models]);
-
   // Pending typed text that is not an exact (case-insensitive) match to any
   // listed option and was not left over from picking an option during this
   // search. Using exact match (not substring filtering) ensures unlisted IDs
@@ -1196,6 +1285,13 @@ const AddProviderDialog = ({
     models.some((m) => !offeredModels.current.has(m)) ||
     (PROVIDER_MODEL_DISCOVERY_ENABLED &&
       pendingUnlistedModels.some((m) => !offeredModels.current.has(m)));
+
+  // Replacing the key of a provider that already has models: an address that
+  // lists none (many self-hosted ones do not) says nothing about the new key,
+  // so its models stand. A lookup answered with a reason still holds Save until
+  // models are entered by hand; a refused key is asked about in handleSave.
+  const savedModelsStand =
+    isEditMode && savedLoadedCount > 0 && models.length > 0 && !keyRefused;
 
   const validate = (timeoutSeconds) => {
     const newErrors = {};
@@ -1296,7 +1392,8 @@ const AddProviderDialog = ({
         apiKey.trim() &&
         hasFetched &&
         modelOptions.length === 0 &&
-        !manualModels
+        !manualModels &&
+        !savedModelsStand
       ) {
         newErrors.apiKey = KEY_FETCH_FAILED;
       }
@@ -1304,6 +1401,13 @@ const AddProviderDialog = ({
 
     if (timeoutVal.trim() && timeoutSeconds === null) {
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
+    } else if (timeoutExceedsMax) {
+      newErrors.timeout = `Timeout cannot exceed this gateway's maximum request timeout (${maxTimeoutSeconds}s); got ${timeoutSeconds}s`;
+    } else if (
+      timeoutSeconds !== null &&
+      timeoutSeconds > MAX_PROVIDER_TIMEOUT_SECONDS
+    ) {
+      newErrors.timeout = `Timeout must be ${MAX_PROVIDER_TIMEOUT_SECONDS}s or less`;
     }
 
     const maxConcurrentTrimmed = String(maxConcurrent ?? "").trim();
@@ -1331,8 +1435,12 @@ const AddProviderDialog = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSave = () => {
+  const handleSave = ({
+    saveRefusedKey = false,
+    keyWasAwaited = false,
+  } = {}) => {
     if (
+      updateProvider.isPending ||
       disabledExistingProvider ||
       missingConnectedConfig ||
       savedModelsPending ||
@@ -1343,6 +1451,18 @@ const AddProviderDialog = ({
     if (!validate(timeoutSeconds)) {
       // scrollTo is missing in jsdom — never throw on a cosmetic scroll.
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
+      return;
+    }
+    // The answer about a key typed a moment ago is still on its way. A new
+    // provider has no working key to lose, so its save does not wait.
+    if (hasSavedApiKey && typedKeyLookupOpen && !keyWasAwaited) {
+      setSaveWaitsForKey(true);
+      return;
+    }
+    // A refused key can still be right (one limited to certain calls may not
+    // list models), so this asks instead of holding Save.
+    if (typedKeyRefused && !saveRefusedKey) {
+      setRefusedKeyConfirmOpen(true);
       return;
     }
 
@@ -1412,6 +1532,9 @@ const AddProviderDialog = ({
         config.max_concurrent = parsedMaxConcurrent;
       }
     }
+    // Left out is off: a save replaces the setting.
+    if (canPassUnknownOptions && passUnknownOptions)
+      config.pass_unknown_options = true;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1485,8 +1608,31 @@ const AddProviderDialog = ({
     !requiresDeploymentIds &&
     (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
 
-  // A typed key answered with an empty list; hand-entered models lift it.
-  const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
+  const typedKeyLookupOpen =
+    canRefreshModels &&
+    Boolean(apiKey.trim()) &&
+    (fetchScheduled || fetchModels.isPending);
+
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+  useEffect(() => {
+    if (!saveWaitsForKey) return undefined;
+    const save = () => {
+      setSaveWaitsForKey(false);
+      handleSaveRef.current({ keyWasAwaited: true });
+    };
+    if (!typedKeyLookupOpen) {
+      save();
+      return undefined;
+    }
+    const timer = setTimeout(save, KEY_ANSWER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [saveWaitsForKey, typedKeyLookupOpen]);
+
+  // A typed key answered with an empty list; hand-entered models lift it, and
+  // so do the provider's saved ones unless the key was refused.
+  const typedKeyUnverified =
+    !isSystemOne && !!keyFetchError && !manualModels && !savedModelsStand;
 
   // Every saved model is held back (none could be loaded), so an edit may
   // save without models: the request leaves the list out and the server keeps
@@ -1543,10 +1689,12 @@ const AddProviderDialog = ({
       apiPathPrefix !==
         (presetEndpoint.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX)) ||
     Boolean(timeoutVal.trim()) ||
-    Boolean(maxConcurrent);
+    Boolean(maxConcurrent) ||
+    (canPassUnknownOptions && passUnknownOptions);
   const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
-  // Never invent numeric gateway defaults or repeat a possibly credentialed URL
-  // in the summary. Draft overrides remain in state when the section is hidden.
+  // An empty Timeout or Max concurrent reads as the number that gets saved.
+  // Never repeat a possibly credentialed URL in the summary. Draft overrides
+  // remain in state when the section is hidden.
   const connectionSummary = [
     customConnection ? "Custom settings" : "Default settings",
     ...(optionalBaseUrl
@@ -1558,8 +1706,11 @@ const AddProviderDialog = ({
     ...(apiFormat === "openai"
       ? [`Path prefix: ${apiPathPrefix || "none"}`]
       : []),
-    `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : "gateway default"}`,
-    `Concurrency: ${maxConcurrent || "gateway default"}`,
+    `Timeout: ${timeoutVal.trim() ? (timeoutSeconds === null ? "needs correction" : `${timeoutSeconds}s`) : `${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}`,
+    `Concurrency: ${maxConcurrent || PROVIDER_FIELD_DEFAULTS.maxConcurrent}`,
+    ...(canPassUnknownOptions && passUnknownOptions
+      ? ["All picture and sound options"]
+      : []),
   ].join(" · ");
 
   const baseUrlField = (
@@ -1644,7 +1795,11 @@ const AddProviderDialog = ({
               : "Edit existing provider"
             : "Add provider"}
         </DialogTitle>
-        <DialogContent ref={contentRef} sx={{ pt: 2 }}>
+        <DialogContent
+          ref={contentRef}
+          onScroll={modelList.fitList}
+          sx={{ pt: 2 }}
+        >
           <Stack spacing={2.25} mt={0.5}>
             {errorList.length > 0 && !summaryDismissed && (
               <Alert severity="error" onClose={() => setSummaryDismissed(true)}>
@@ -1674,7 +1829,10 @@ const AddProviderDialog = ({
             )}
 
             {!editTarget && disabledExistingProvider && (
-              <Alert severity="warning" data-testid="disabled-provider-collision-alert">
+              <Alert
+                severity="warning"
+                data-testid="disabled-provider-collision-alert"
+              >
                 A turned-off provider named &ldquo;{name}&rdquo; already exists
                 with saved settings. Choose another provider or edit the
                 existing entry from the list instead of overwriting its key.
@@ -1717,31 +1875,24 @@ const AddProviderDialog = ({
                 {PROVIDER_GROUPS.flatMap((group) => [
                   <ListSubheader
                     key={`group-${group.label}`}
-                    sx={{
-                      typography: "s1",
-                      fontWeight: "fontWeightSemiBold",
-                      lineHeight: "28px",
-                      color: "text.primary",
-                      bgcolor: "background.muted",
-                      mx: "-4px",
-                      px: "12px",
-                    }}
+                    sx={groupHeadingSx}
                   >
                     {group.label}
                   </ListSubheader>,
                   ...group.ids.map((id) => (
                     <MenuItem key={id} value={id}>
                       {PROVIDER_PRESETS[id].label}
-                      {id !== "custom" && connectedNamesLower.has(id.toLowerCase()) && (
-                        <Typography
-                          component="span"
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ ml: 1 }}
-                        >
-                          Already connected
-                        </Typography>
-                      )}
+                      {id !== "custom" &&
+                        connectedNamesLower.has(id.toLowerCase()) && (
+                          <Typography
+                            component="span"
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ ml: 1 }}
+                          >
+                            Already connected
+                          </Typography>
+                        )}
                     </MenuItem>
                   )),
                 ])}
@@ -1995,12 +2146,20 @@ const AddProviderDialog = ({
                     }
                     onBlur={() => setApiKeyTouched(true)}
                     error={
-                      !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
+                      !!errors.apiKey ||
+                      !!apiKeyBlurError ||
+                      typedKeyUnverified ||
+                      typedKeyRefused
                     }
                     helperText={
                       errors.apiKey ||
                       apiKeyBlurError ||
                       keyFetchError ||
+                      (typedKeyRefused
+                        ? hasSavedApiKey
+                          ? KEY_REFUSED_SAVED_KEY_KEPT
+                          : KEY_REFUSED
+                        : undefined) ||
                       (isKeyDeleted && !apiKey.trim()
                         ? "Saved API key will be removed when you save changes."
                         : undefined) ||
@@ -2065,10 +2224,7 @@ const AddProviderDialog = ({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() =>
                         doFetchModels({
-                          providerName:
-                            isEditMode && !apiKey.trim()
-                              ? provider?.name
-                              : undefined,
+                          providerName: lookupProviderName,
                           url: baseUrl.trim(),
                           key: apiKey.trim() || undefined,
                           format: apiFormat,
@@ -2162,13 +2318,8 @@ const AddProviderDialog = ({
                       setShowAllModelChips(true);
                     }
                   }}
-                  onOpen={() => setModelListOpen(true)}
-                  onClose={() => setModelListOpen(false)}
-                  ListboxProps={{
-                    style: modelListMaxHeight
-                      ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
-                      : undefined,
-                  }}
+                  slotProps={modelList.slotProps}
+                  ListboxProps={modelList.listboxProps}
                   disableCloseOnSelect
                   size="small"
                   sx={{
@@ -2419,9 +2570,10 @@ const AddProviderDialog = ({
                 }
                 color="inherit"
                 sx={{
-                  px: 0,
+                  px: 1.25,
+                  mx: -1.25,
                   justifyContent: "space-between",
-                  width: "100%",
+                  width: (theme) => `calc(100% + ${theme.spacing(2.5)})`,
                   textAlign: "left",
                 }}
               >
@@ -2498,10 +2650,13 @@ const AddProviderDialog = ({
                         setTimeoutVal(e.target.value);
                         setErrors((prev) => ({ ...prev, timeout: undefined }));
                       }}
-                      placeholder="30s"
-                      error={!!errors.timeout}
+                      placeholder={`${PROVIDER_FIELD_DEFAULTS.timeoutSeconds}s`}
+                      error={Boolean(errors.timeout) || timeoutExceedsMax}
                       helperText={
-                        errors.timeout || "Seconds; accepts 30 or 30s"
+                        errors.timeout ||
+                        (timeoutExceedsMax &&
+                          `Exceeds this gateway's maximum request timeout (${maxTimeoutSeconds}s)`) ||
+                        `Seconds; accepts 90 or 90s. An answer that takes longer is stopped. The shortest limit wins: an answer that is not streamed also stops at its model's timeout in Gateway settings > Org config > Routing, 60 s when none is set there, and at this gateway's maximum${maxTimeoutSeconds === null ? "" : ` (${maxTimeoutSeconds} s)`}.`
                       }
                       sx={{ flex: 1 }}
                     />
@@ -2520,12 +2675,37 @@ const AddProviderDialog = ({
                           maxConcurrent: undefined,
                         }));
                       }}
-                      placeholder="10"
+                      placeholder={String(
+                        PROVIDER_FIELD_DEFAULTS.maxConcurrent,
+                      )}
                       error={!!errors.maxConcurrent}
                       helperText={errors.maxConcurrent}
                       sx={{ flex: 1 }}
                     />
                   </Stack>
+                  {canPassUnknownOptions && (
+                    <Box>
+                      <SwitchComponent
+                        label="Send all picture and sound options"
+                        labelPlacement="end"
+                        checked={passUnknownOptions}
+                        onChange={(e) =>
+                          setPassUnknownOptions(e.target.checked)
+                        }
+                        inputProps={{
+                          "aria-describedby": `${advancedId}-options`,
+                        }}
+                      />
+                      <Typography
+                        id={`${advancedId}-options`}
+                        typography="s3"
+                        color="text.secondary"
+                        sx={{ display: "block" }}
+                      >
+                        {PASS_UNKNOWN_OPTIONS_HELP}
+                      </Typography>
+                    </Box>
+                  )}
                 </Stack>
               </Box>
             </Box>
@@ -2539,6 +2719,7 @@ const AddProviderDialog = ({
               </Alert>
             )}
           </Stack>
+          <Box {...modelList.spacerProps} />
         </DialogContent>
         <DialogActions
           sx={{
@@ -2562,13 +2743,14 @@ const AddProviderDialog = ({
           <Button
             variant="contained"
             color="primary"
-            onClick={handleSave}
+            onClick={() => handleSave()}
             disabled={
               !name.trim() ||
               disabledExistingProvider ||
               missingConnectedConfig ||
               (isAwsAuth && !awsRegion) ||
               updateProvider.isPending ||
+              saveWaitsForKey ||
               saveBlockedByModelLookup ||
               savedModelsFailed ||
               typedKeyUnverified ||
@@ -2580,13 +2762,15 @@ const AddProviderDialog = ({
           >
             {saveBlockedByModelLookup
               ? "Loading models..."
-              : updateProvider.isPending
-                ? isEditMode
-                  ? "Saving..."
-                  : "Adding..."
-                : isEditMode
-                  ? "Save changes"
-                  : "Add provider"}
+              : saveWaitsForKey
+                ? "Checking the key..."
+                : updateProvider.isPending
+                  ? isEditMode
+                    ? "Saving..."
+                    : "Adding..."
+                  : isEditMode
+                    ? "Save changes"
+                    : "Add provider"}
           </Button>
         </DialogActions>
       </ClosableDialog>
@@ -2606,6 +2790,34 @@ const AddProviderDialog = ({
         confirmLabel="Delete key"
         confirmColor="error"
       />
+      <ConfirmDialog
+        open={refusedKeyConfirmOpen}
+        onClose={() => setRefusedKeyConfirmOpen(false)}
+        onConfirm={() => {
+          // Its button can still be pressed while the question closes.
+          if (!refusedKeyConfirmOpen) return;
+          setRefusedKeyConfirmOpen(false);
+          handleSave({ saveRefusedKey: true });
+        }}
+        title={
+          hasSavedApiKey
+            ? "Replace the saved key with a refused one?"
+            : "Save a key the provider refused?"
+        }
+        message={
+          hasSavedApiKey
+            ? "The provider refused the new key when its models were looked up. If the key is wrong, every request to this provider fails once you save, and the key saved now cannot be brought back."
+            : "The provider refused this key when its models were looked up. If the key is wrong, every request to this provider fails."
+        }
+        confirmLabel="Save this key anyway"
+        cancelLabel="Go back"
+        confirmColor="error"
+      >
+        <DialogContentText sx={{ mt: 1.5 }}>
+          Save it only if you know that it works, for example a key that is
+          limited to certain calls and may not list models.
+        </DialogContentText>
+      </ConfirmDialog>
     </>
   );
 };
@@ -2619,6 +2831,7 @@ AddProviderDialog.propTypes = {
     config: PropTypes.object,
   }),
   initialPreset: PropTypes.string,
+  maxRequestTimeoutMs: PropTypes.number,
   existingNames: PropTypes.arrayOf(PropTypes.string),
   existingProviders: PropTypes.objectOf(PropTypes.object),
 };

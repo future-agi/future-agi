@@ -16,15 +16,22 @@ from __future__ import annotations
 
 import copy
 import math
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from agentcc.guardrail_config_validation import (
+    can_redact,
     canonical_check_name,
     gateway_check_action,
 )
 
+if TYPE_CHECKING:
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+
 # Strongest first, as the gateway ranks outcomes: block > redact > warn > log.
 _ACTION_RANK = {"log": 0, "warn": 1, "redact": 2, "block": 3}
+# The actions that let the request through.
+_NON_BLOCKING_ACTIONS = ("log", "warn")
 _SENSITIVITY_RANK = {"low": 0, "medium": 1, "high": 2}
 _RANK_TO_SENSITIVITY = {0: "low", 1: "medium", 2: "high"}
 _REMEDIATION_MODES = frozenset({"block", "mask", "redact", "hash"})
@@ -323,6 +330,20 @@ def _merge_allowed_topics(
     return True, result, True
 
 
+def _looks_for_formats(cfg: dict[str, Any]) -> bool:
+    """Whether a pii-detection config looks for a type that international_formats is
+    about. A list that is empty or missing means every type, and anything else than a
+    list of texts none."""
+    entities = cfg.get("entities")
+    if entities is None or entities == []:
+        return True
+    return (
+        isinstance(entities, list)
+        and all(isinstance(item, str) for item in entities)
+        and ("phone" in entities or "iban" in entities)
+    )
+
+
 def _merge_remediation(
     configs: list[dict[str, Any]],
 ) -> tuple[bool, Any, bool]:
@@ -584,7 +605,14 @@ def merge_guardrail_configs(
         merged[field] = min(vals)
 
     if family == "pii-detection":
-        handled.update({"entities", "max_entities", "remediation"})
+        handled.update(
+            {"entities", "max_entities", "remediation", "international_formats"}
+        )
+        if any(
+            cfg.get("international_formats") is True and _looks_for_formats(cfg)
+            for cfg in configs
+        ):
+            merged["international_formats"] = True
         ok, val, present = _union_all_wins_empty(configs, "entities")
         if not ok:
             unmerged.append("entities")
@@ -1096,3 +1124,83 @@ def merge_policy_checks_within_policy(
     for _, item in passthrough:
         collapsed.append(item)
     return collapsed
+
+
+def enforce_policy_check_names(policies: Iterable[AgentccGuardrailPolicy]) -> set[str]:
+    """Canonical names of every check the enforce-mode ``policies`` hold.
+
+    A check turned off counts too: its enforce policy decides what it does.
+    """
+    names: set[str] = set()
+    for policy in policies:
+        if policy.mode == policy.MODE_MONITOR or not isinstance(policy.checks, list):
+            continue
+        for check in policy.checks:
+            name = check.get("name") if isinstance(check, dict) else None
+            if isinstance(name, str) and name:
+                names.add(canonical_check_name(name))
+    return names
+
+
+def _observing_check(check: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``check`` that only logs or warns when it matches.
+
+    On the checks that can rewrite a request, ``config.remediation`` rewrites
+    it whatever the action is, so the copy has none.
+    """
+    action = check.get("action")
+    observing = {
+        **check,
+        "action": action if action in _NON_BLOCKING_ACTIONS else "log",
+    }
+    config = check.get("config")
+    if can_redact(check.get("name")) and isinstance(config, dict):
+        observing["config"] = {
+            key: value for key, value in config.items() if key != "remediation"
+        }
+    return observing
+
+
+def global_policy_checks_to_merge(
+    policy: AgentccGuardrailPolicy, checks: list[Any], enforce_names: set[str]
+) -> list[Any]:
+    """The ``checks`` of a global ``policy`` that take part in the org-wide merge.
+
+    The gateway has no mode on an org-wide check and runs the action it is
+    sent, so each check of a monitor policy is returned as a copy that only
+    logs or warns and never rewrites the request. One that an enforce policy
+    also holds, under any of its names (``enforce_names``), is left out, so a
+    monitor policy never changes an enforced check, whatever the policies'
+    priorities. The checks of an enforce policy are returned as they are.
+    """
+    if policy.mode != policy.MODE_MONITOR:
+        return checks
+    result: list[Any] = []
+    for check in checks:
+        if not isinstance(check, dict):
+            result.append(check)
+            continue
+        name = check.get("name")
+        if isinstance(name, str) and canonical_check_name(name) in enforce_names:
+            continue
+        result.append(_observing_check(check))
+    return result
+
+
+def drop_replaced_aliases(merged: dict[str, Any], checks: Iterable[Any]) -> None:
+    """Remove from ``merged`` what a later policy's ``checks`` name differently.
+
+    ``merged`` holds the checks of the earlier policies by their stored names. A
+    catalog name and its aliases are one check on the gateway, which would merge
+    the fields of both policies if both names were sent. An entry stored under
+    the same name stays, for the caller to overwrite in its place.
+    """
+    names = {
+        check["name"]
+        for check in checks
+        if isinstance(check, dict) and isinstance(check.get("name"), str)
+    }
+    replaced = {canonical_check_name(name) for name in names}
+    for name in list(merged):
+        if name not in names and canonical_check_name(name) in replaced:
+            del merged[name]

@@ -27,7 +27,17 @@ import {
   causeTip,
   unfilteredTip,
 } from "src/sections/topics/why/whyEntry";
-import { deltaText, highlights, metric, shortDay } from "./exploreModel";
+import { FEW_ROWS } from "src/sections/topics/why/whyApi";
+import {
+  deltaText,
+  drawnDays,
+  greyTip,
+  highlights,
+  metric,
+  shortDay,
+  signedChange,
+} from "./exploreModel";
+import { UNTESTED_CHANGE, isTested } from "./measures";
 import { simulateTip } from "./topic/loop/loopModel";
 import OutcomeBar from "./OutcomeBars";
 import {
@@ -37,6 +47,8 @@ import {
   newTopicDays,
   opensSavedWhy,
   opensUnfilteredWhy,
+  readingsOf,
+  shownChange,
   shownChips,
   smoothPath,
   strongChange,
@@ -129,7 +141,8 @@ function changeTip(delta, previous, unit, comparison, shown) {
 }
 
 /**
- * The change since the comparison, as a toned chip. `compact` reads "↓ 31"
+ * The change since the comparison, as a toned chip: grey where nothing tested
+ * it (money, time, a score), and its tooltip says so. `compact` reads "↓ 31"
  * for a rate, and its tooltip says the direction, the points and the value
  * before. With `onWhy` the chip stays text but opens the explainer, its
  * tooltip ending with `whyTip` ("See why this changed: Prompt v2.4 ·
@@ -146,12 +159,13 @@ export function Delta({
   const { delta, previous } = reading;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
   const positive = measure.higher_is_better ? delta > 0 : delta < 0;
-  const tone =
-    measure.higher_is_better == null
-      ? "text.secondary"
-      : positive
-        ? "success.main"
-        : "error.main";
+  const tested = isTested(reading, measure.unit);
+  const grey = !tested || measure.higher_is_better == null;
+  const tone = grey
+    ? "text.secondary"
+    : positive
+      ? "success.main"
+      : "error.main";
   const full = deltaText(delta, measure.unit);
   // A compact rate drops its " pp": "↓ 31".
   const text = compact && full.endsWith(" pp") ? full.slice(0, -3) : full;
@@ -160,7 +174,9 @@ export function Delta({
   const changed = compact
     ? changeTip(delta, previous, measure.unit, comparison, text.slice(2))
     : `${comparison || "Previous report"} · ${metric(previous, measure.unit)}`;
-  const tip = onWhy && whyTip ? `${changed}. ${whyTip}` : changed;
+  const tip = [changed, !tested && UNTESTED_CHANGE, onWhy && whyTip]
+    .filter(Boolean)
+    .join(". ");
   const go = (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -200,7 +216,7 @@ export function Delta({
           color: tone,
           bgcolor: (t) =>
             alpha(
-              measure.higher_is_better == null
+              grey
                 ? t.palette.text.secondary
                 : positive
                   ? t.palette.success.main
@@ -223,6 +239,31 @@ Delta.propTypes = {
   onWhy: PropTypes.func,
   /** What it opens, said after the change in the tooltip. */
   whyTip: PropTypes.string,
+};
+
+/**
+ * A change too small to call out, or one the server can't tell from the usual
+ * ups and downs (`shownChange` false): grey, with a sign for the arrow the
+ * others have. One that nothing tested keeps its arrow.
+ */
+export function QuietChange({ reading, unit, variant = "s1" }) {
+  const text = deltaText(reading.delta, unit);
+  return (
+    <Typography
+      component="span"
+      variant={variant}
+      color="text.secondary"
+      title={greyTip(reading, unit)}
+    >
+      {isTested(reading, unit) ? signedChange(text) : text}
+    </Typography>
+  );
+}
+QuietChange.propTypes = {
+  /** The topic's measure: its `delta`, `significant` and `q`. */
+  reading: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  variant: PropTypes.string,
 };
 
 /**
@@ -269,18 +310,14 @@ TopicChip.propTypes = {
 
 // What the lead's chart draws: the selected measure a day when the server
 // sends it, else the topic's units a day over the server's 14 days.
-// Under filters a day with only a few units reads as a jump (0% on one
-// session); such days are left out of the line.
-const FEW_A_DAY = 5;
+// A rate read from only a few units a day reads as a jump (0% on one session):
+// such days are left out of the line, as the topic's own chart leaves them out,
+// and under filters those of any other measure too.
 function trendOf(topic, measure, units) {
-  const observations = topic.daily.filter(
-    (d) =>
-      Number.isFinite(d.value) &&
-      !(
-        topic.filtered &&
-        Number.isFinite(d.sessions) &&
-        d.sessions < FEW_A_DAY
-      ),
+  const read = topic.daily.filter((d) => Number.isFinite(d.value));
+  const strict = topic.filtered || (topic.live && measure.unit === "pct");
+  const observations = read.filter(
+    (d) => !(strict && readingsOf(d, d.sessions) < FEW_ROWS),
   );
   // A story that counts draws its units a day against its count goal, over
   // whole days only: today's part day would read as the problem vanishing.
@@ -298,6 +335,7 @@ function trendOf(topic, measure, units) {
       unit: measure.unit,
       label: measure.label,
       daily: true,
+      thin: observations.length < read.length,
     };
   return {
     points: topic.trend ?? topic.sparkline,
@@ -327,11 +365,14 @@ function axisTicks(lo, hi, unit) {
 // into a shaded test zone, with a dashed green line to the result in the
 // chart's own unit: the rate with the fix, or, for a story that counts, the
 // units a day that are left once the fix passes its share of them. Null
-// where the result has no such reading (a rate that is better lower).
+// where the result has no such reading (a rate that is better lower), and where
+// a few cases were tried: they say nothing of all the topic's.
 const FIX_DAYS = 4;
+const FIX_CASES = 30;
 const DAY_MS = 86400000;
 function fixReading(tried, unit, topic, measure) {
   if (!tried || !Number.isFinite(tried.with_fix)) return null;
+  if (!(tried.cases >= FIX_CASES)) return null;
   if (topic.countValue)
     return unit === "count" && Number.isFinite(topic.countValue.now)
       ? topic.countValue.now * (1 - tried.with_fix)
@@ -349,6 +390,7 @@ function Trend({ topic, measure, units, fix = null }) {
     unit,
     label,
     daily,
+    thin = false,
     goal: countGoal = null,
   } = trendOf(topic, measure, units);
   const live = Boolean(topic.live);
@@ -447,7 +489,9 @@ function Trend({ topic, measure, units, fix = null }) {
     : Number.isFinite(previous) &&
       hib != null &&
       (hib ? topic.measure.value < previous : topic.measure.value > previous) &&
-      (!live || strongChange(topic.measure, measure.unit));
+      (live
+        ? strongChange(topic.measure, measure.unit)
+        : isTested(topic.measure, measure.unit));
   const line = belowTarget ? theme.palette.error.main : color;
   const onset =
     (daily || Boolean(topic.countValue)) &&
@@ -483,14 +527,20 @@ function Trend({ topic, measure, units, fix = null }) {
     Math.abs(active.value - before.value) >= 0.005
       ? pointsChange(active.value - before.value)
       : null;
-  // The days the chart spans, first day to last, counting days with no
-  // reading.
-  const spanDays = Math.round(duration / 86400000) + 1;
+  // The days the chart draws, first to last: they stay the server's 14 at
+  // most, whatever period the number beside the title is of.
   const span =
     live &&
-    Number.isFinite(spanDays) &&
-    `${spanDays} ${spanDays === 1 ? "day" : "days"}`;
-  const heading = [!quiet && label, span].filter(Boolean).join(" · ");
+    Number.isFinite(duration) &&
+    `${quiet || daily ? "Daily, " : ""}${drawnDays(points[0].date, points[last].date)}`;
+  const heading = [
+    !quiet && label,
+    span,
+    thin &&
+      `days of fewer than ${FEW_ROWS} ${units.many} are too few for ${unit === "pct" ? "a rate" : "a number"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // The label sits above the goal line, or below it when the line ends just
   // above the goal, so the two never overlap.
   const goalY = goal == null ? 0 : y(goal);
@@ -982,8 +1032,9 @@ function dropTitle(name, value) {
 }
 
 // A drop's line, as the design's side card draws it: the measure a day
-// across the card in red, what it was before printed at its start and a
-// dot on the last day (the value now is the card's big number).
+// across the card in red (grey for one that nothing tested), what it was
+// before printed at its start and a dot on the last day (the value now is the
+// card's big number).
 const DROP_W = 100;
 const DROP_H = 32;
 function DropLine({ days, before, unit, label }) {
@@ -1000,7 +1051,9 @@ function DropLine({ days, before, unit, label }) {
   const x = (i) => (DROP_W * i) / Math.max(1, days.length - 1);
   const y = (value) => (DROP_H * (hi - value)) / (hi - lo);
   const [lastValue, lastIndex] = points.at(-1);
-  const red = theme.palette.error.main;
+  const color = isTested(null, unit)
+    ? theme.palette.error.main
+    : theme.palette.text.secondary;
   return (
     <Stack
       direction="row"
@@ -1027,7 +1080,7 @@ function DropLine({ days, before, unit, label }) {
           <path
             d={smoothPath(points.map(([value, i]) => [x(i), y(value)]))}
             fill="none"
-            stroke={red}
+            stroke={color}
             strokeWidth={2}
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
@@ -1042,7 +1095,7 @@ function DropLine({ days, before, unit, label }) {
             width: 6,
             height: 6,
             borderRadius: "50%",
-            bgcolor: "error.main",
+            bgcolor: color,
             transform: "translate(-50%, -50%)",
           }}
         />
@@ -1184,6 +1237,15 @@ const simulationLine = (tried) =>
 // A card whose fix can be tried: Simulate fix until a run has a result, then
 // the topic's fix plan.
 const FIX_ACTIONS = new Set(["simulate_fix", "fix_plan"]);
+// The cards the server's title gives a reason after the topic's name.
+const REASONED = new Set(["concentration", "peaks", "grew", "fewer"]);
+function reasonOf({ name, cardTitle }) {
+  const title = String(cardTitle ?? "");
+  if (!title.startsWith(name)) return title || null;
+  return capital(title.slice(name.length).replace(/^:?\s+/, "")) || null;
+}
+// What a peak's sessions share, where the grouping says it.
+const PEAK_SAYS = { short: "have this fault, ", feel: "feel this way, " };
 // How strong a live card's daily bars are drawn: the design's soft bars.
 const SOFT_BARS = 0.35;
 
@@ -1282,34 +1344,38 @@ function Side({
     Number.isFinite(topic.cardValue?.before)
       ? topic.cardValue
       : null;
+  // Why the card is here ("Worst on Concierge 3.1", "Down 42% this week"), on
+  // a line of its own: after the name it was cut off.
+  const reason = live && REASONED.has(kind) ? reasonOf(topic) : null;
   const group = concentrated
-    ? String(topic.cardTitle ?? "").split(": worst on ")[1] || "This group"
+    ? reason?.match(/^Worst (?:on|where) (.+)/)?.[1] ?? "This group"
     : null;
   // The cheaper route says what it proposes, as the design's card line does:
   // "Same answers for less: <topic> on a cheaper route (estimated N% lower
   // cost)", the estimate only where a cheaper model already serves it.
   const route = live && kind === "cost" && topic.cardTitle;
-  const title = drop
-    ? dropTitle(topic.name, drop)
-    : (concentrated || route) && topic.cardTitle
-      ? topic.cardTitle
-      : topic.name;
+  const title = drop ? dropTitle(topic.name, drop) : route || topic.name;
   // What the big number is, for its tooltip.
   const period = topic.periodDays === 7 ? "this week" : "in this period";
   let figureTip = live
     ? `${formatCount(topic.sessions)} ${units.many} ${period}`
     : null;
   if (peak) {
-    figure = [
-      metric(peak.now, "pct"),
-      `vs ${metric(peak.before, "pct")} across all`,
-    ];
-    chart = <PeakBars peak={peak} />;
     // What the big number counts: the share of that ask's units this
     // topic holds, against its share of all. The server's line names the
     // ask as the topic list does ("…of Fix CI runs…"); the title lowers it
     // only to read as a sentence ("…peaks on fix ci").
-    const ask = String(topic.cardTitle ?? "").split(" peaks on ")[1];
+    const ask = reason?.split("Peaks on ")[1];
+    figure = [
+      metric(peak.now, "pct"),
+      `${PEAK_SAYS[topic.lens] ?? ""}vs ${metric(peak.before, "pct")} across all`,
+    ];
+    chart = (
+      <PeakBars
+        peak={peak}
+        labels={[ask ? capital(ask) : "That ask", `All ${units.many}`]}
+      />
+    );
     figureTip =
       String(topic.tooltip ?? "").replace(/\.$/, "") ||
       `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
@@ -1337,14 +1403,18 @@ function Side({
     );
   } else if (fresh) {
     const { last, days: seen, partial } = newTopicDays(days);
-    figure = last
-      ? [
-          formatCount(last.value),
-          partial
-            ? `${units.many} so far today`
-            : `${units.many} on ${shortDay(last.date)}`,
-        ]
-      : [formatCount(topic.sessions), units.many];
+    if (topic.periodDays > 14)
+      // Over a longer period than its two weeks of bars, one day's count
+      // says little of it: the period's own does.
+      figure = [formatCount(topic.sessions), `${units.many} in this period`];
+    else if (last)
+      figure = [
+        formatCount(last.value),
+        partial
+          ? `${units.many} so far today`
+          : `${units.many} on ${shortDay(last.date)}`,
+      ];
+    else figure = [formatCount(topic.sessions), units.many];
     chart = seen.length > 1 && (
       <DayBars
         days={seen}
@@ -1363,7 +1433,13 @@ function Side({
     }
     chart = <OutcomeBar topic={topic} max={topic.sessions || 1} soft muted />;
   } else if (counted) {
-    figure = [formatCount(topic.sessions), units.many];
+    const was = reason && topic.cardValue?.before;
+    figure = [
+      formatCount(topic.sessions),
+      Number.isFinite(was)
+        ? `${units.many}, was ${formatCount(was)}`
+        : units.many,
+    ];
   }
   // The measure's own number: what it is, and what it was before.
   if (!figure && live)
@@ -1410,7 +1486,7 @@ function Side({
   // A live card shows a change only as big as a table row would show, and
   // none when the filters leave it no before.
   const change =
-    !topic.noBefore && (!live || strongChange(topic.measure, measure.unit));
+    !topic.noBefore && (!live || shownChange(topic.measure, measure.unit));
   // What Simulate found for this topic's fix, once a run has a result.
   const tried = live ? topic.simulation ?? null : null;
   // The card's one action: Simulate fix where the server says a fix can be
@@ -1475,6 +1551,16 @@ function Side({
             />
           ))}
         </Stack>
+        {reason && (
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            data-testid="card-reason"
+            sx={{ overflowWrap: "anywhere" }}
+          >
+            {reason}
+          </Typography>
+        )}
         {/* After a simulation the card says only its result. */}
         {tried ? (
           <SimulationResult tried={tried} />
@@ -1669,16 +1755,18 @@ function Loading({ onMore }) {
 }
 Loading.propTypes = { onMore: PropTypes.func.isRequired };
 
-// Topics in scope, none with a session: nothing is worth attention.
-function Empty({ onMore, units, filtered }) {
+// Topics in scope, none with a session: nothing is worth attention. With
+// sessions all in none of them (`elsewhere`), it says that.
+function Empty({ onMore, units, filtered, elsewhere }) {
+  let none = `No ${units.many} in this period`;
+  if (elsewhere) none = `None of the topics has ${units.many} in this period`;
+  else if (filtered) none = `No ${units.many} match these filters`;
   return (
     <Box component="section" aria-label="Worth your attention">
       <Heading onMore={onMore} />
       <Box sx={{ ...panel, px: 2, py: 3, textAlign: "center" }}>
         <Typography variant="s1" color="text.secondary">
-          {filtered
-            ? `No ${units.many} match these filters`
-            : `No ${units.many} in this period`}
+          {none}
         </Typography>
       </Box>
     </Box>
@@ -1688,6 +1776,7 @@ Empty.propTypes = {
   onMore: PropTypes.func.isRequired,
   units: PropTypes.object.isRequired,
   filtered: PropTypes.bool,
+  elsewhere: PropTypes.bool,
 };
 
 export default function TopicAttention({
@@ -1704,6 +1793,7 @@ export default function TopicAttention({
   busy,
   onMore,
   filtered,
+  elsewhere = false,
   onHover,
 }) {
   // Live Topics passes null while the server ranks its cards, so a guessed
@@ -1725,6 +1815,7 @@ export default function TopicAttention({
         onMore={onMore}
         units={units}
         filtered={topics.some((t) => t.filtered)}
+        elsewhere={elsewhere}
       />
     ) : null;
   const live = Boolean(lead.live);
@@ -1770,9 +1861,10 @@ export default function TopicAttention({
   const change =
     !perDay &&
     !lead.noBefore &&
-    (!live || strongChange(lead.measure, measure.unit));
+    (!live || shownChange(lead.measure, measure.unit));
   const declining =
     change &&
+    isTested(lead.measure, measure.unit) &&
     Number.isFinite(lead.measure.delta) &&
     measure.higher_is_better != null &&
     (measure.higher_is_better
@@ -1936,7 +2028,11 @@ export default function TopicAttention({
             {volume && <Box sx={caption}>{units.many}</Box>}
             {/* A live lead always names its measure beside its number. */}
             {!volume && !perDay && live && (
-              <Box sx={caption}>{measure.label.toLowerCase()}</Box>
+              <Box sx={caption}>
+                {[measure.label.toLowerCase(), lead.periodLabel]
+                  .filter(Boolean)
+                  .join(", ")}
+              </Box>
             )}
             {change && (
               <Delta
@@ -1975,7 +2071,7 @@ export default function TopicAttention({
                 {/* A hero that counts a day says what the rate is, so it
                     never reads as a count. */}
                 {perDay
-                  ? `${metric(tried.with_fix, "pct")} of its cases pass with the fix`
+                  ? `${metric(tried.with_fix, "pct")} of ${Number.isFinite(tried.cases) ? `the ${formatCount(tried.cases)} cases` : "the cases"} tried pass with the fix`
                   : `fix ${metric(tried.with_fix, "pct")}`}
               </Box>
             )}
@@ -2084,7 +2180,7 @@ export default function TopicAttention({
                   <Iconify icon="solar:document-text-linear" width={14} />
                 }
               >
-                Explain in Reports
+                Explain in Insights
               </Button>
             )}
             {lead.marker && onCompare && (
@@ -2158,6 +2254,8 @@ TopicAttention.propTypes = {
   onMore: PropTypes.func.isRequired,
   // The page's own filters are on; else each live row's server note says.
   filtered: PropTypes.bool,
+  // Some of the scope's sessions are in none of the topics.
+  elsewhere: PropTypes.bool,
   // (topic id | null): the card under the pointer, whose row the list marks.
   onHover: PropTypes.func,
 };

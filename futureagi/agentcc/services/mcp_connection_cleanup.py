@@ -1,16 +1,26 @@
 """Durable OAuth cleanup, separate from whether a new sign-in is allowed.
 
 Local revocation happens first. Gateway eviction is a hard reconnect barrier.
-Vendor outcomes are independent: confirmed, pending (retry Disconnect), or
-unconfirmed (terminal refusal/unsupported). A successful replacement sign-in
+Vendor outcomes are independent: confirmed, pending (Disconnect retries it, and
+so does the ``agentcc-mcp-vendor-revocations-retry`` schedule), or unconfirmed
+(terminal refusal/unsupported, or no answer after ``RETRY_TRIES`` days). The
+schedule, and only it, leaves an old grant alone while the vendor could end a
+working account with it (``_others_in_use``). A successful replacement sign-in
 retries an old pending grant once, then records unconfirmed if it still fails.
 Neither terminal outcome retains the old token pair. Receipts contain only
 fixed reason codes, never credentials or upstream response text.
 """
 
-from django.db import transaction
-from django.db.models import Q
+import time
+from datetime import timedelta
 
+import structlog
+from django.db import transaction
+from django.db.models import Exists, OuterRef, Q, Value
+from django.db.models.lookups import Exact
+from django.utils import timezone
+
+from agentcc import mcp_features
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt as Receipt
 from agentcc.models.mcp_credential import AgentccMCPCredential as Credential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
@@ -18,6 +28,18 @@ from agentcc.services.credential_manager import encrypt_token
 from agentcc.services.mcp_revocation import Revocation
 from agentcc.services.mcp_user_credential_lifecycle import lock_identity
 from agentcc.services.org_config_writer import lock_org
+
+logger = structlog.get_logger(__name__)
+
+# ``retry_pending``: how many accounts one run asks a vendor about, after how
+# many seconds it starts no other, how long an account waits after a try, and
+# how many tries of the schedule a silent vendor gets.
+RETRY = "retry"
+RETRY_ROW_LIMIT = 50
+RETRY_BUDGET_SECONDS = 60
+RETRY_AFTER = timedelta(hours=20)
+RETRY_TRIES = 14
+_now = time.monotonic
 
 UNFINISHED = (
     ~Q(status="revoked") | Q(oauth_revoke_pending=True) | Q(gateway_purge_pending=True)
@@ -72,6 +94,7 @@ def _vendor_cleanup(row, trigger, *, terminal=False):
         row.encrypted_refresh,
         row.encrypted_secret,
         org_only=row.oauth_org_only,
+        origin=row.origin,
     )
     # Keep the historical fake seam usable without declaring False confirmed.
     if not isinstance(result, Revocation):
@@ -126,6 +149,7 @@ def finish(org, rows, user_id, *, config_synced=True, end_user_id=None):
                         rows[0].server_id,
                         str(user_id) if user_id else None,
                         **({"end_user_id": end_user_id} if end_user_id else {}),
+                        disconnected=bool(user_id or end_user_id),
                     )
                 )
                 and config_synced
@@ -141,6 +165,104 @@ def finish(org, rows, user_id, *, config_synced=True, end_user_id=None):
                     "" if synced else "purge_failed",
                 )
         return True, synced, any(pending(row) for row in rows)
+
+
+def _tries():
+    """The vendor was asked; "recorded" is the obligation, not a try."""
+    return Receipt.objects.filter(step="vendor_revocation").exclude(reason="recorded")
+
+
+def _others_in_use():
+    """Two conditions on an old account: another one that the vendor may end with
+    it works, or is being signed in. Revoking one token may end all that a person
+    gave a client (RFC 7009 section 2.1), and with Google all that they gave any
+    client of the same project. So the issuer alone is compared, not the client,
+    and the old account waits for every other account of the same person or end
+    user, in any app and any organization. Who signed in a shared account is not
+    certain (another admin may have signed it in again, or it is one company
+    login), so within an organization a shared account, old or in use, counts as
+    everybody's but the end users': only an Owner or Admin signs it in."""
+
+    def old(scope):
+        return Q(Exact(OuterRef("scope"), Value(scope)))
+
+    def same(mode, person, issuer):
+        shared, personal = Q(**{mode: "shared"}), Q(**{mode: "user"})
+        return Q(**{issuer: OuterRef("oauth_issuer")}) & (
+            Q(**{person: OuterRef("created_by")})
+            | Q(end_user=OuterRef("end_user"))
+            | Q(organization=OuterRef("organization"))
+            & (shared & ~old("end_user") | personal & old("shared"))
+        )
+
+    return (
+        Exists(
+            Credential.objects.filter(
+                same("scope", "created_by", "oauth_issuer"),
+                kind="oauth",
+                status="active",
+            )
+        ),
+        Exists(
+            AgentccMCPConnectState.objects.filter(
+                same("mode", "user", "issuer"),
+                expires_at__gt=timezone.now(),
+            )
+        ),
+    )
+
+
+def _due():
+    lately = _tries().filter(
+        credential=OuterRef("pk"), created_at__gt=timezone.now() - RETRY_AFTER
+    )
+    works, under_way = _others_in_use()
+    return Credential.objects.filter(
+        ~Exists(lately),
+        ~works,
+        ~under_way,
+        status="revoked",
+        oauth_revoke_pending=True,
+    )
+
+
+def retry_pending() -> dict[str, int]:
+    """One run of the schedule: ask the vendors to revoke what is still pending.
+
+    Removing an app only records that, so its vendor is asked here first. Later
+    tries are a day apart, and the last one ends the obligation as a new sign-in
+    does (``supersede``). An account that the vendor could end with the old one
+    holds it back (``_others_in_use``). In random order, so that rows that fail
+    cannot hold up the others. Each row under its own lock alone; one that
+    Disconnect holds is left to it. The gateway is not asked: an eviction could
+    hit a later sign-in."""
+    result = dict.fromkeys(
+        ("asked", "confirmed", "unconfirmed", "pending", "failed"), 0
+    )
+    if not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
+        return result
+    deadline = _now() + RETRY_BUDGET_SECONDS
+    due = list(_due().order_by("?").values_list("pk", flat=True)[:RETRY_ROW_LIMIT])
+    for pk in due:
+        if _now() >= deadline:
+            break
+        try:
+            with transaction.atomic():
+                row = _due().select_for_update(skip_locked=True).filter(pk=pk).first()
+                if row is None:
+                    continue
+                result["asked"] += 1
+                tried = _tries().filter(credential=row, trigger=RETRY).count()
+                _vendor_cleanup(row, RETRY, terminal=tried + 1 >= RETRY_TRIES)
+            result[row.oauth_revoke_outcome] += 1
+        except Exception:
+            # Counted as a try, which the rollback took away: it waits its day too.
+            receipt(Credential(pk=pk), RETRY, "vendor_revocation", "pending", "failed")
+            result["failed"] += 1
+            logger.exception(
+                "mcp_vendor_revocation_retry_failed", credential_id=str(pk)
+            )
+    return result
 
 
 def disconnect_user(org, user, server_id):

@@ -43,10 +43,18 @@ def get_scan_config(project_id: str) -> ScanConfig | None:
     )
     if not config.enabled or config.scan_version != "v7.2":
         return None
+    from tracer.models.project import Project
+
+    org_id_val = (
+        Project.no_workspace_objects.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
     return ScanConfig(
         sampling_rate=config.sampling_rate,
         scan_version=config.scan_version,
         enabled=config.enabled,
+        org_id=str(org_id_val) if org_id_val else None,
     )
 
 
@@ -103,25 +111,6 @@ def filter_already_scanned(trace_ids: list[str]) -> list[str]:
 SWEEP_ABANDON_REASON = "scan-sweep: abandoned (exceeded max lag)"
 
 
-def content_refusal_is_terminal() -> bool:
-    """Whether a trace left unscanned for unreadable content may get a terminal row.
-
-    Not while the trajectory store is KILLED (the refusal lasts only as long
-    as the switch), nor when the read state cannot be resolved. The switch is
-    a process setting, so the state read here is the one the fetch ran under.
-    """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-        TrajectoryReadState,
-        trajectory_read_state,
-    )
-
-    try:
-        return trajectory_read_state() is not TrajectoryReadState.KILLED
-    except TrajectoryHydrationUnavailable:
-        return False
-
-
 def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> int:
     """Write a FAILED marker per trace so the anti-join treats it as terminal.
 
@@ -129,24 +118,8 @@ def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> in
     watermark lag bound (stuck scanner/CH, or a candidate root that resolves no
     span data) — giving it a durable record instead of silently losing it or
     letting it pin the cursor. Idempotent: skips ids that already have a result.
-
-    A sweep abandon (``SWEEP_ABANDON_REASON``) writes nothing while
-    ``content_refusal_is_terminal()`` is False. Under the kill switch, or when
-    the read state is unknown, the scan refuses every trace with a compacted
-    side and leaves it unscanned, so it ages past the lag bound. A FAILED row
-    written then would retire it for good once the switch is released. The
-    trace keeps no row and the sweep's watermark still moves to its lag floor.
-    Every other reason is written as before.
     """
     from tracer.models.trace_scan import TraceScanStatus
-
-    if reason == SWEEP_ABANDON_REASON and not content_refusal_is_terminal():
-        logger.warning(
-            "scan_sweep_abandon_deferred_content_unreadable",
-            project_id=project_id,
-            trace_count=len(trace_ids),
-        )
-        return 0
 
     fresh = filter_already_scanned([str(t) for t in trace_ids])
     if not fresh:
@@ -193,8 +166,6 @@ _TOKEN_KEYS = [
 def fetch_trace_data(
     trace_ids: list[str],
     project_id: str,
-    *,
-    refused: list[str] | None = None,
 ) -> list[TraceData]:
     """Fetch trace spans from DB and build nested span trees for the scanner.
 
@@ -202,11 +173,6 @@ def fetch_trace_data(
     stops a cross-project trace_id collision merging a foreign project's spans into
     the tree. ``include_heavy=False`` stubs the fat columns the scanner never reads
     (``_ch_span_to_span`` takes tool defs from ``attrs_string``).
-
-    A trace with a span whose full content could not be read is left out (a
-    preview is not the span's content). When ``refused`` is given, those trace
-    ids are appended to it, so a caller can tell them from traces that resolved
-    no spans at all.
     """
     # Was: ObservationSpan.objects.filter(trace_id=).order_by("start_time")
     #      .values("id", "name", "parent_span_id", "start_time", "end_time",
@@ -219,9 +185,6 @@ def fetch_trace_data(
     # populated before linking — order across parents/children doesn't
     # change the resulting tree).
     from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        content_unavailable_sides,
-    )
     from tracer.services.simulation_visibility import is_marked_span_attributes
 
     if not trace_ids:
@@ -258,19 +221,6 @@ def fetch_trace_data(
             )
             for span in ch_spans
         ):
-            continue
-
-        unavailable = [s.id for s in ch_spans if content_unavailable_sides(s)]
-        if unavailable:
-            # A preview is not the span's content: the trace is not scanned.
-            logger.warning(
-                "trace_scanner_trace_content_unavailable",
-                trace_id=str(trace_id),
-                project_id=str(project_id),
-                span_count=len(unavailable),
-            )
-            if refused is not None:
-                refused.append(str(trace_id))
             continue
 
         # Build flat map
@@ -399,12 +349,16 @@ def write_scan_results(
     results: list,  # List[ScanResult] from agentic_eval
     project_id: str,
     scan_version: str,
+    stored: list[str] | None = None,
 ) -> int:
     """
     Write scanner results to DB. Returns count of successfully written results.
 
     Creates TraceScanResult + TraceScanIssue per trace.
     Failed writes still create a FAILED TraceScanResult to prevent re-scanning.
+
+    ``stored`` receives the id of each trace whose result this call wrote. A
+    trace has one result, so no other call ever adds the same id.
     """
 
     from tracer.models.trace_scan import (
@@ -475,6 +429,8 @@ def write_scan_results(
                 )
 
             written += 1
+            if stored is not None:
+                stored.append(str(result.trace_id))
 
         except Exception as e:
             logger.error(

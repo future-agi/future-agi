@@ -10,6 +10,8 @@ from unittest.mock import patch
 import pytest
 import urllib3
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -20,6 +22,7 @@ from agentcc.services import connector_k2, mcp_safe_fetch
 from agentcc.services import connector_oauth_discovery as discovery
 from agentcc.services import connector_org_app_oauth as org_app_oauth
 from agentcc.services import connector_tool_listing as tool_listing
+from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, decrypt_token
 from agentcc.services.gateway_client import GatewayClientError
 from conftest import WorkspaceAwareAPIClient
@@ -161,7 +164,7 @@ def test_mcp_oauth_app_discovery_and_manual_configure_api():
         registration_endpoint="https://reg.cal.com/register",
         auth_methods=("client_secret_basic",),
     )
-    with patch.object(discovery, "discover", return_value=fake_found):
+    with patch.object(connect, "discover", return_value=fake_found):
         disc_resp = admin.post(disc_url, {}, format="json")
     assert disc_resp.status_code == 200
     disc_body = disc_resp.json()["result"]
@@ -294,7 +297,13 @@ def test_agentcc_check_catalog_refs_command_reports_counts_and_non_catalog_write
     cfg.save()
 
     out = StringIO()
-    call_command("agentcc_check_catalog_refs", "--counts-only", stdout=out)
+    with CaptureQueriesContext(connection) as queries:
+        call_command("agentcc_check_catalog_refs", "--counts-only", stdout=out)
+    # It also runs before the migrations that add these columns.
+    sql = "\n".join(query["sql"] for query in queries)
+    assert '"agentcc_org_config"."mcp"' in sql
+    for column in ("identity", "managed_models", "tools"):
+        assert f'"{column}"' not in sql
     text = out.getvalue()
     assert "orgs_scanned=" in text
     assert "servers_with_catalog_ref=" in text
@@ -331,14 +340,14 @@ def test_console_oauth_app_check_and_save_request_bodies():
     }
 
     # Console Check payload succeeds with 200
-    with patch.object(discovery, "discover", return_value=fake_found) as discover_mock:
+    with patch.object(connect, "discover", return_value=fake_found) as discover_mock:
         check_resp = admin_manual.post(disc_url, console_target, format="json")
     assert check_resp.status_code == 200
     assert check_resp.json()["result"]["registration_host"] == "reg.cal.com"
     discover_mock.assert_called_once_with(rendered_url)
 
     # Tampered discovery_url fails closed before any discovery call
-    with patch.object(discovery, "discover", return_value=fake_found) as tamper_mock:
+    with patch.object(connect, "discover", return_value=fake_found) as tamper_mock:
         tamper_resp = admin_manual.post(
             disc_url,
             {
@@ -390,9 +399,25 @@ def test_console_oauth_app_check_and_save_request_bodies():
     assert decrypt_token(saved_row.encrypted_secret) == manual_secret
 
     # Console DCR Save payload (with confirm_registration=True) succeeds on a fresh org
+    # where the operator lets apps register by themselves. That needs upstream OAuth,
+    # which is on by default only when self-hosted.
     _, _, _, admin_dcr = _make_org_and_client()
     with (
-        patch.object(discovery, "discover", return_value=fake_found),
+        patch.dict(
+            "os.environ",
+            {
+                "AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED": "true",
+                "AGENTCC_MCP_APP_REGISTRATION_ENABLED": "true",
+            },
+        ),
+        patch.object(connect, "discover", return_value=fake_found),
+        patch.object(
+            connect,
+            "_register",
+            return_value=connect._Registered(
+                connect.connect_clients.Client("registered-client", "dcr")
+            ),
+        ),
         patch("agentcc.services.config_push.push_org_config", return_value=True),
     ):
         unconfirmed = admin_dcr.post(
@@ -419,6 +444,7 @@ def test_console_oauth_app_check_and_save_request_bodies():
             },
             format="json",
         )
-    # Request body passes serializer + host check (not 400 Unknown field) and reaches the PR-G DCR gate
-    assert dcr_resp.status_code == 409
-    assert dcr_resp.json()["code"] == "dcr_not_yet_available"
+    assert dcr_resp.status_code == 201
+    assert dcr_resp.json()["result"]["configured"] is True
+    assert dcr_resp.json()["result"]["registration"] == "dcr"
+    assert dcr_resp.json()["result"]["has_secret"] is False

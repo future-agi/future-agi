@@ -157,11 +157,11 @@ def allows_keyless_system_one(provider_name, api_format, base_url):
         return False
     host = urlsplit(url).hostname.lower().rstrip(".")
     name = provider_name.lower()
-    if name.startswith(("typesafe", "perplexity", "openai")):
+    if name.startswith(("typesafe", "perplexity", "openai", "openrouter")):
         return False
     return not any(
         host == vendor or host.endswith("." + vendor)
-        for vendor in ("typesafe.ai", "perplexity.ai", "openai.com")
+        for vendor in ("typesafe.ai", "perplexity.ai", "openai.com", "openrouter.ai")
     )
 
 
@@ -227,9 +227,9 @@ def holds_saved_credentials(instance):
 
     A row whose credentials cannot be read counts as holding one, and so does
     one that holds a secret-named value in extra_config (saved before those
-    were refused there).
+    were refused there). The key hint kept there is not a secret.
     """
-    if secret_keys_in(instance.extra_config):
+    if secret_keys_in(strip_key_hint(instance.extra_config)):
         return True
     data = saved_credentials(instance)
     if data is None:
@@ -735,6 +735,23 @@ def stated_api_path_prefix(extra_config):
         if key in extra_config:
             return extra_config[key]
     return None
+
+
+def passes_unknown_options(extra_config):
+    """Whether the gateway passes every picture and sound option on for this row."""
+    if not isinstance(extra_config, Mapping):
+        return False
+    try:
+        settings = ProviderConfig.model_validate(
+            {
+                key: extra_config[key]
+                for key in ("pass_unknown_options", "passUnknownOptions")
+                if key in extra_config
+            }
+        )
+    except ContractValidationError:
+        return False
+    return bool(settings.pass_unknown_options)
 
 
 def normalized_api_path_prefix(prefix):
@@ -1247,3 +1264,8 @@ class ProviderConnectionTestResultSerializer(serializers.Serializer):
 class ProviderConnectionTestResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ProviderConnectionTestResultSerializer()
+
+
+class AgentccProviderCredentialListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccProviderCredentialSerializer(many=True)

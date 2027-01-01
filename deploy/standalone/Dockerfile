@@ -14,8 +14,12 @@
 # context is just this directory and nothing is compiled. bin/bootstrap.py
 # runs the backend's `manage.py bootstrap_install`, so BACKEND_IMAGE must
 # come from the same version as this directory: check out the tag you pass,
-# or use ./bin/install --from-source.
-#   docker build --build-arg BACKEND_IMAGE=futureagi/future-agi:vX.Y.Z \
+# or use ./bin/install --from-source. Pass the other three of that version too:
+# their defaults are v1.68 (below).
+#   docker build --build-arg BACKEND_IMAGE=futureagi/future-agi:vX.Y.Z-slim \
+#     --build-arg FRONTEND_IMAGE=futureagi/frontend:vX.Y.Z \
+#     --build-arg FI_COLLECTOR_IMAGE=futureagi/fi-collector:vX.Y.Z \
+#     --build-arg AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:vX.Y.Z \
 #     -t futureagi/standalone:vX.Y.Z deploy/standalone
 # A from-source install (./bin/install --from-source) and the release build
 # pass their own component tags instead. The backend they pass is the slim
@@ -35,9 +39,9 @@
 # bin/start then drops to it with no capabilities left. Code evals run in the dedicated `code-executor`
 # container. FI_STANDALONE_RUN_AS_ROOT=true keeps the legacy root mode
 # (docker-compose.dev.yml) for bind-mounted hot reload.
-# The component image defaults float on :latest, the newest release, which
-# only a checkout of that release's tag matches; a release pins all four to
-# the digests it just published (release-images.yml).
+# The component image defaults are :latest, which stays on v1.68, so a build of
+# this checkout must pass all four build arguments; a release pins them to the
+# digests it just published (release-images.yml).
 # ============================================================================
 ARG BACKEND_IMAGE=futureagi/future-agi:latest
 ARG FRONTEND_IMAGE=futureagi/frontend:latest
@@ -138,7 +142,7 @@ RUN apt-get update \
     && chown -R futureagi:futureagi /var/lib/nginx /var/log/nginx \
     && install -d -m 0710 -o futureagi -g objects /data \
     && install -d -m 0700 -o futureagi -g futureagi \
-        /data/temporal /data/collector /data/telemetry \
+        /data/temporal /data/collector /data/telemetry /data/gateway \
     && install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta /data/objects-versions
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
@@ -212,8 +216,10 @@ EXPOSE 3000 8000 4317 4318 8080 9005
 # and would exit on every start.
 # hadolint ignore=DL3002
 USER root
-# supervisord stops every program (the API drains its Temporal worker for up
-# to 50 s, stopwaitsecs) on SIGTERM; give `docker stop` -t 60 or more.
+# supervisord stops every program on SIGTERM, one after the other (stopwaitsecs:
+# the API drains its Temporal worker for up to 50 s, then the gateway ends its open
+# requests, for up to STANDALONE_GATEWAY_STOP_SECONDS); give `docker stop` -t 60 or
+# more, and 260 with that variable at 75, as docker-compose.yml does.
 STOPSIGNAL SIGTERM
 # The API plus the collector, gateway, UI and object storage it runs next to,
 # with proxies off (HTTP_PROXY from .env must not see loopback probes). The

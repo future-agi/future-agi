@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
+import { setRealBackendForTests } from "src/sections/develop/realBackendCaps";
 import V1PreviewLine from "../V1PreviewLine";
 
 vi.mock("src/utils/axios", () => ({ default: { post: vi.fn() } }));
@@ -96,14 +97,9 @@ describe("the blank-grid preview line", () => {
     expect(axios.post).not.toHaveBeenCalled();
   });
 
-  it("still asks the server to preview other kinds", async () => {
-    axios.post.mockResolvedValue({
-      data: {
-        result: {
-          v1: { name: "Suite", rows: 0, columns: 7, note: "Started blank" },
-        },
-      },
-    });
+  // The imports API takes no blank source (SourceSerializer.kind), so a request
+  // for a task suite could only be refused.
+  it("previews a task suite from the form too, and never asks the server", async () => {
     render(
       tree({
         name: "Suite",
@@ -114,7 +110,29 @@ describe("the blank-grid preview line", () => {
 
     expect(
       await screen.findByTestId("task-suite-v1-preview"),
-    ).toHaveTextContent('Creates "Suite" at v1');
-    expect(axios.post).toHaveBeenCalledTimes(1);
+    ).toHaveTextContent(
+      'Creates "Suite" · 0 rows · 7 columns · your first save is v1',
+    );
+    expect(screen.queryByText(/Preview unavailable/)).toBeNull();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing on the real backend, whose imports route has no blank kind", async () => {
+    setRealBackendForTests(true);
+    try {
+      render(
+        tree({
+          name: "Suite",
+          testId: "task-suite-v1-preview",
+          spec: { kind: "task_suite", number_of_columns: 9 },
+        }),
+      );
+      expect(screen.getByTestId("task-suite-v1-preview")).toHaveTextContent(
+        'Creates "Suite" · 0 rows · 9 columns · your first save is v1',
+      );
+      await waitFor(() => expect(axios.post).not.toHaveBeenCalled());
+    } finally {
+      setRealBackendForTests(null);
+    }
   });
 });

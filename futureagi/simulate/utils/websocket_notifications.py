@@ -12,6 +12,7 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import transaction
 
+from simulate.selectors.agent_environments import environment_agent_id
 from sockets.org_scope import (
     environment_updates_group,
     epoch_updates_environment_group,
@@ -53,6 +54,35 @@ class EnvironmentUpdateResource(StrEnum):
     RELEASE_FIT = "release_fit"
     RUN_ASK = "run_ask"
     DEBUG_ANALYSIS = "debug_analysis"
+
+
+_AGENT_SCOPED_RESOURCES = frozenset(
+    {
+        EnvironmentUpdateResource.HARNESS_JOB,
+        EnvironmentUpdateResource.SOURCE_REVIEW,
+        EnvironmentUpdateResource.VERSIONING,
+        EnvironmentUpdateResource.BENCHMARK_IMPORT,
+    }
+)
+
+
+def _names_an_agent(resource: str, environment_id: Any, job_id: Any) -> bool:
+    if environment_id is None or resource not in _AGENT_SCOPED_RESOURCES:
+        return False
+    return job_id is None or str(job_id) == str(environment_id)
+
+
+def _environment_agent_id(environment_id: Any) -> Any:
+    """The agent an environment tests, or ``None`` when it has none or cannot be read."""
+    try:
+        return environment_agent_id(environment_id)
+    except Exception:
+        logger.warning(
+            "environment_ws_agent_lookup_failed",
+            environment_id=str(environment_id),
+            exc_info=True,
+        )
+        return None
 
 
 def notify_simulation_update(
@@ -354,6 +384,10 @@ def notify_environment_update(
         if isinstance(resource, EnvironmentUpdateResource)
         else str(resource)
     )
+    if agent_definition_id is None and _names_an_agent(
+        resource_value, environment_id, job_id
+    ):
+        agent_definition_id = _environment_agent_id(environment_id)
     data: dict[str, Any] = {
         "resource": resource_value,
         "organization_id": str(organization_id),
@@ -449,6 +483,18 @@ def schedule_environment_update(
         stage=str(stage) if stage is not None else None,
     )
     transaction.on_commit(callback, robust=True)
+
+
+def import_update_scheduled(import_id: Any) -> bool:
+    """Whether this transaction already publishes an EVIDENCE_IMPORT update for the
+    import when it commits. One rolled back with its savepoint no longer counts."""
+    return any(
+        isinstance(callback, partial)
+        and callback.func is notify_environment_update
+        and callback.keywords["resource"] == EnvironmentUpdateResource.EVIDENCE_IMPORT
+        and callback.keywords["import_id"] == str(import_id)
+        for _savepoints, callback, _robust in transaction.get_connection().run_on_commit
+    )
 
 
 def schedule_test_execution_update(

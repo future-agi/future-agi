@@ -10,8 +10,10 @@ status route (agentcc/urls_billing.py, checkout/<str:session_id>/):
 Other routes keep their fields unchanged.
 """
 
+import importlib
 import logging
 import time
+from unittest.mock import patch
 
 import pytest
 import structlog
@@ -19,6 +21,7 @@ from django.http import HttpResponse
 from django.test import Client, override_settings
 from django.urls import path
 
+from tfc.logging.config import configure_structlog
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED
 
 pytestmark = pytest.mark.integration
@@ -44,17 +47,42 @@ urlpatterns = [
 
 
 def request_events(route, *, query=None, script_name=""):
-    with override_settings(
-        ROOT_URLCONF=__name__,
-        MIDDLEWARE=DEPLOYED,
-        DEBUG=False,
-        APPEND_SLASH=True,
-        ALLOWED_HOSTS=["testserver"],
-        SECURE_SSL_REDIRECT=False,
-    ):
-        client = Client(raise_request_exception=False)
-        with structlog.testing.capture_logs() as events:
-            response = client.get(route, query or {}, SCRIPT_NAME=script_name)
+    # A module logger cached by an earlier test in the same worker bypasses
+    # capture_logs, so the request middleware gets a fresh uncached logger here.
+    request_middleware = importlib.import_module("django_structlog.middlewares.request")
+    saved = structlog.get_config() if structlog.is_configured() else None
+    if saved is not None:
+        saved = {**saved, "processors": list(saved["processors"])}
+    structlog.configure(
+        wrapper_class=structlog.stdlib.BoundLogger,
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        cache_logger_on_first_use=False,
+    )
+    try:
+        with (
+            override_settings(
+                ROOT_URLCONF=__name__,
+                MIDDLEWARE=DEPLOYED,
+                DEBUG=False,
+                APPEND_SLASH=True,
+                ALLOWED_HOSTS=["testserver"],
+                SECURE_SSL_REDIRECT=False,
+            ),
+            patch.object(
+                request_middleware,
+                "logger",
+                structlog.get_logger(request_middleware.__name__),
+            ),
+        ):
+            client = Client(raise_request_exception=False)
+            with structlog.testing.capture_logs() as events:
+                response = client.get(route, query or {}, SCRIPT_NAME=script_name)
+    finally:
+        if saved is None:
+            structlog.reset_defaults()
+        else:
+            structlog.configure(**saved)
+        structlog.contextvars.clear_contextvars()
     return response, [event for event in events if event["event"] in REQUEST_EVENTS]
 
 
@@ -91,6 +119,42 @@ def test_unrelated_request_events_are_unchanged():
     response, events = request_events(route)
     assert response.status_code == 200
     assert [event["request"] for event in events] == ["GET " + route] * 2
+
+
+@pytest.mark.django_db
+def test_request_events_capture_survives_cached_middleware_logger():
+    """request_events still captures if an earlier test cached the module logger."""
+    request_middleware = importlib.import_module("django_structlog.middlewares.request")
+    saved = structlog.get_config() if structlog.is_configured() else None
+    if saved is not None:
+        saved = {**saved, "processors": list(saved["processors"])}
+    original_logger = request_middleware.logger
+    try:
+        configure_structlog(cache_logger_on_first_use=True)
+        request_middleware.logger = structlog.get_logger(request_middleware.__name__)
+        # First use caches the production processor chain on the module proxy;
+        # a later global reconfigure leaves that cached logger bypassing capture_logs.
+        request_middleware.logger.info("primed_cached_logger")
+        configure_structlog(cache_logger_on_first_use=False)
+        with structlog.testing.capture_logs() as bypassed:
+            request_middleware.logger.info("bypassed_event")
+        assert bypassed == []
+
+        response, events = request_events(CHECKOUT + "/")
+    finally:
+        request_middleware.logger = original_logger
+        if saved is None:
+            structlog.reset_defaults()
+        else:
+            structlog.configure(**saved)
+        structlog.contextvars.clear_contextvars()
+
+    assert response.status_code == 200
+    assert [event["event"] for event in events] == list(REQUEST_EVENTS[:2])
+    for event in events:
+        field = event["request"]
+        assert SUPPLIED not in field
+        assert "/agentcc/managed-credits/checkout/[redacted]" in field
 
 
 class Recorder(logging.Handler):

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"math"
 	"sync/atomic"
 	"testing"
@@ -40,7 +41,7 @@ func TestAccountPoolUsageWithoutACostIsPricedAtTheRequestStart(t *testing.T) {
 			rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{
 				PromptTokens: 1_000_000, CompletionTokens: 100_000, TotalTokens: 1_100_000,
 			}}
-			h.recordAccountPoolOutcome(rc, nil)
+			h.recordAccountPoolOutcome(context.Background(), rc, nil)
 			view, err := mgr.GetAccount(caller, reauthAttrAccount)
 			if err != nil {
 				t.Fatalf("GetAccount: %v", err)

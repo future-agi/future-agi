@@ -10,20 +10,24 @@ import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
-import { EMPTY, costTotal } from "../utils/formatters";
-import { isManagedMode, providerLabel } from "../utils/providerLabel";
-import { providerDisplayName } from "../providers/providerDisplayName";
+import {
+  EMPTY,
+  costTotal,
+  formatCount,
+  formatPercent,
+  roundAverageCost,
+} from "../utils/formatters";
+import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { logsLinkTitle, unstoredModelsNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 
 // Models side by side over the range: one dense, sortable grid (the user
 // shapes its columns; the shape is kept in this browser). The filter narrows
 // the rows in place.
 
-const num = (value) => (value == null ? EMPTY : Number(value).toLocaleString());
-const pct = (value) => (value == null ? EMPTY : `${Number(value).toFixed(1)}%`);
 const numeric = ({ value }) =>
   value == null || !Number.isFinite(Number(value)) ? null : Number(value);
 
@@ -59,6 +63,7 @@ export function boundPerRequestCost(value) {
 const rowCost = (value, row, of) =>
   costTotal(value, {
     unpriced: row?.unpriced_requests,
+    estimated: row?.estimated_cost_requests,
     requests: row?.request_count,
     cell: true,
     of,
@@ -69,11 +74,7 @@ const costOrUnknown = (value, row) =>
 // The provider a row shows: "Future AGI" for a managed row, from its billing
 // mode, never from the provider's name; non-managed rows show the brand name
 // for known provider IDs and the saved ID otherwise.
-const shownProvider = (row) => {
-  const raw = providerLabel(row?.provider, row?.billing_mode);
-  if (!raw || isManagedMode(row?.billing_mode)) return raw;
-  return providerDisplayName({ name: raw });
-};
+const shownProvider = (row) => providerLabel(row?.provider, row?.billing_mode);
 
 function Clipped({ value }) {
   return (
@@ -128,14 +129,14 @@ const columnsFor = (isPhone, cacheOff) =>
       minWidth: 144,
       flex: 0.7,
       sort: "desc",
-      valueFormatter: ({ value }) => num(value),
+      valueFormatter: ({ value }) => formatCount(value),
     },
     {
       field: "total_tokens",
       headerName: "Tokens",
       minWidth: 130,
       flex: 0.7,
-      valueFormatter: ({ value }) => num(value),
+      valueFormatter: ({ value }) => formatCount(value),
     },
     {
       field: "total_cost",
@@ -154,10 +155,10 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+        rowCost(roundAverageCost(data.avg_cost_per_request), data, "average")
           .text,
       tooltipValueGetter: ({ data }) =>
-        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+        rowCost(roundAverageCost(data.avg_cost_per_request), data, "average")
           .title,
     },
     {
@@ -184,7 +185,7 @@ const columnsFor = (isPhone, cacheOff) =>
           component="span"
           sx={{ color: Number(value) > 0 ? "error.main" : "text.secondary" }}
         >
-          {pct(value)}
+          {formatPercent(value)}
         </Box>
       ),
     },
@@ -198,7 +199,7 @@ const columnsFor = (isPhone, cacheOff) =>
         : undefined,
       minWidth: 152,
       flex: 0.7,
-      valueFormatter: ({ value }) => pct(value),
+      valueFormatter: ({ value }) => formatPercent(value),
     },
     {
       field: "tokens_per_second",
@@ -243,7 +244,11 @@ export default function ModelComparison({
       if (groupBy === "billing_mode")
         dimensions.billing_mode = row?.billing_mode;
       const link = buildLogsDrilldown({ start, end, gatewayId, dimensions });
-      if (!link.href) return null;
+      const count = Number(row?.request_count) || 0;
+      // An API that does not say how many are stored has only stored ones.
+      const stored = Number(row?.stored_requests ?? count);
+      // Logs has nothing to show for requests that left no log.
+      if (!link.href || (count > 0 && stored <= 0)) return null;
       const label = link.scoped ? "View requests" : "View range";
       return (
         <Link
@@ -252,7 +257,7 @@ export default function ModelComparison({
           aria-label={`${label} for ${row?.model || "Unknown"}`}
           title={
             link.scoped
-              ? "Open all requests contributing to this row in Logs"
+              ? logsLinkTitle(stored, count)
               : "This group cannot be filtered exactly. Open all requests in this time range."
           }
           underline="hover"
@@ -280,6 +285,7 @@ export default function ModelComparison({
   );
 
   const models = useMemo(() => data?.models ?? [], [data]);
+  const note = isPlaceholderData ? null : unstoredModelsNote(models);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return models;
@@ -310,7 +316,7 @@ export default function ModelComparison({
       />
       <Typography typography="s2" color="text.secondary">
         Provider shows the most common provider for each row; metrics include
-        all providers.
+        all providers.{note && ` ${note}`}
       </Typography>
       {/* Cache off is said once, under the page's Cache hit rate figure,
           and in the Cache hits column's tooltip. */}
@@ -328,8 +334,8 @@ export default function ModelComparison({
           renderTitle={(row) => row.model || "Unknown"}
           renderMeta={(row) => [
             shownProvider(row),
-            `Requests ${num(row.request_count)} · Cost ${rowCost(row.total_cost, row).text}`,
-            `Avg latency ${formatMs(row.avg_latency_ms)} · Error rate ${pct(row.error_rate)}`,
+            `Requests ${formatCount(row.request_count)} · Cost ${rowCost(row.total_cost, row).text}`,
+            `Avg latency ${formatMs(row.avg_latency_ms)} · Error rate ${formatPercent(row.error_rate)}`,
             requestsLink(row),
           ]}
         />

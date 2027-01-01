@@ -24,13 +24,18 @@ import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import PageHeader from "src/components/page-header";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { paths } from "src/routes/paths";
-import { useChangesSummary } from "src/sections/topics/why/whyEntry";
+import { LAST_DAYS } from "src/sections/topics/why/whatChanged";
+import { pillText, useChangesSummary } from "src/sections/topics/why/whyEntry";
 import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
-import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import InsightsReplayScope from "src/components/insights-replay-scope";
@@ -38,6 +43,7 @@ import {
   FalconIcon,
   useOpenFalconAI,
 } from "src/sections/falcon-ai/components/FalconAIFab";
+import { FALCON_KEY_CAP } from "src/sections/falcon-ai/shortcut";
 import HubAutoRefresh from "./HubAutoRefresh";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import HubFitCost from "./HubFitCost";
@@ -45,6 +51,7 @@ import HubTopicsHow from "./HubTopicsHow";
 import useHubShortcuts from "./useHubShortcuts";
 import { HUB_DATE_PILL_WIDTH, InsightsHubContext } from "./hubContext";
 import {
+  HUB_TAB_LABELS,
   HUB_TABS,
   hubPath,
   projectKindLabel,
@@ -60,24 +67,26 @@ import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 
 const TAB_META = {
   [HUB_TABS.TOPICS]: {
-    label: "Topics",
+    label: HUB_TAB_LABELS[HUB_TABS.TOPICS],
     icon: "solar:widget-4-linear",
     feature: CAPABILITY.INSIGHTS,
   },
   [HUB_TABS.ASK]: {
-    label: "Ask",
+    label: HUB_TAB_LABELS[HUB_TABS.ASK],
     icon: "solar:magic-stick-3-linear",
     feature: CAPABILITY.INSTANT_EVAL,
   },
   [HUB_TABS.REPORTS]: {
-    label: "Reports",
+    label: HUB_TAB_LABELS[HUB_TABS.REPORTS],
     icon: "solar:stars-minimalistic-linear",
     feature: CAPABILITY.INSIGHTS,
   },
 };
 
+// The hub and its third tab are both called Insights, so a text beside the
+// hub's title says "tab" where it means the tab.
 const HUB_INFO =
-  "Ask answers one question for every row. Reports find patterns in a sample.";
+  "The Ask tab answers one question for every row. The Insights tab finds patterns in a sample.";
 
 // Each tab's question is its tooltip on the tab row. With Topics on, the ⓘ
 // beside the title opens "How they fit together" instead of HUB_INFO: the
@@ -123,7 +132,7 @@ const HAND_OFFS = [
     label: () => "track as a topic",
   },
 ];
-const FIT_TIP = "How Topics, Ask and Reports fit together";
+const FIT_TIP = "How the Topics, Ask and Insights tabs fit together";
 // The popover is wider where it also shows how Topics counts.
 const FIT_WIDTH = 420;
 const FIT_WIDTH_WITH_HOW = 640;
@@ -446,13 +455,23 @@ HubFitColumns.propTypes = {
   noHandOffs: PropTypes.bool,
 };
 
-function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
+function HubFit({
+  projectId,
+  activeTab,
+  tabs,
+  denied,
+  insightsAllowed,
+  onPick,
+  buttonRef,
+}) {
   const popover = usePopover();
   const titleId = useId();
   const dialogId = useId();
   const open = Boolean(popover.open);
-  // On a project's Topics tab the popover also says how Topics counts.
-  const withHow = activeTab === HUB_TABS.TOPICS && Boolean(projectId);
+  // On a project's Topics tab the popover also says how Topics counts,
+  // only when the organization can read Insights / Topics endpoints.
+  const withHow =
+    activeTab === HUB_TABS.TOPICS && Boolean(projectId) && insightsAllowed;
   const pick = (tab) => {
     popover.onClose();
     onPick(tab);
@@ -536,7 +555,9 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
             denied={denied}
             onPick={pick}
           />
-          {projectId && <HubFitCost projectId={projectId} tabs={tabs} />}
+          {projectId && insightsAllowed && (
+            <HubFitCost projectId={projectId} tabs={tabs} />
+          )}
           {withHow && (
             <HubTopicsHow projectId={projectId} onClose={popover.onClose} />
           )}
@@ -551,6 +572,7 @@ HubFit.propTypes = {
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   denied: PropTypes.objectOf(PropTypes.bool).isRequired,
+  insightsAllowed: PropTypes.bool.isRequired,
   onPick: PropTypes.func.isRequired,
   buttonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };
@@ -672,12 +694,22 @@ function ProjectPicker({ projectId, activeTab, onChange }) {
         <TextField
           {...params}
           placeholder="Select project"
-          inputProps={{ ...params.inputProps, "aria-label": "Project" }}
+          inputProps={{
+            ...params.inputProps,
+            "aria-label": "Project",
+            title: value?.label,
+          }}
         />
       )}
       sx={{
-        width: { xs: "min(45vw, 200px)", sm: 200 },
+        // As wide as the name asks for, within bounds; its tooltip says a
+        // longer one in full.
+        width: {
+          xs: "min(45vw, 200px)",
+          sm: `clamp(200px, calc(${value?.label.length ?? 0}ch + 56px), 320px)`,
+        },
         "& .MuiInputBase-root": { minHeight: 30 },
+        "& .MuiInputBase-input": { textOverflow: "ellipsis" },
       }}
       slotProps={{
         paper: {
@@ -704,7 +736,7 @@ ProjectPicker.propTypes = {
 
 // The assistant's button in the tab row, on phones only: from sm up the
 // floating assistant button (FalconAIFab) shows instead, and it is hidden
-// below sm. Cmd+K opens the assistant everywhere.
+// below sm. Cmd/Ctrl+I opens the assistant everywhere.
 function AssistantButton() {
   const openAssistant = useOpenFalconAI();
   return (
@@ -712,7 +744,12 @@ function AssistantButton() {
       data-testid="hub-assistant-xs"
       sx={{ display: { xs: "inline-flex", sm: "none" }, flexShrink: 0 }}
     >
-      <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
+      <CustomTooltip
+        title={`Falcon AI (${FALCON_KEY_CAP})`}
+        show
+        placement="bottom"
+        arrow
+      >
         <IconButton
           aria-label="Ask Falcon AI"
           onClick={openAssistant}
@@ -753,7 +790,7 @@ const PILL_SX = {
 // its place from page to page.
 const DATE_PILL_SX = { ...PILL_SX, minWidth: HUB_DATE_PILL_WIDTH };
 
-// The changes list (/reports/why) reads this week against last; an
+// The changes list (/reports/why) reads the last two weeks; an
 // explanation below it (/reports/why/<id>) reads the change it explains.
 const WHY_LIST_PATH = /\/reports\/why\/?$/;
 
@@ -767,7 +804,7 @@ function InactiveScope({ tab, projectId }) {
     ? "Pick a project first"
     : explaining
       ? WHY_LIST_PATH.test(pathname)
-        ? "This week against last"
+        ? `The ${LAST_DAYS}`
         : "Set by the change being explained"
       : tab === HUB_TABS.ASK
         ? "Set in the question’s scope"
@@ -836,23 +873,25 @@ InertDatePill.propTypes = {
 };
 
 // Keep the change link separate from Reports so each is independently
-// focusable. "N new", as the design words it, counts the week's changes and
-// shows on every Insights screen of the project, What changed this week and
-// its explanations included, also once they have been opened (the design's
-// changesBadge). Its tooltip adds how many are new since this browser last
-// opened the list. It shows only with at least one change: nothing while
-// the count loads, cannot be read, or is zero. It reads the changes summary
-// the Topics pill and What changed this week read, so the count agrees.
+// focusable. It counts the changes a saved explanation names as what moved a
+// number, never one that moved nothing. "N new" are those since this browser
+// last opened What changed, every one when it never did; with none new it
+// reads "N changes", and stays on every Insights screen of the project (the
+// design's changesBadge). Its tooltip says how many there are, over which
+// days. It shows only with at least one: nothing while the count loads,
+// cannot be read, or is zero. It reads the changes summary the Topics pill
+// reads, and What changed's line says the same count beside every change
+// detected.
 function ChangeBadge({ projectId }) {
   const { summary } = useChangesSummary(projectId);
-  const count = summary?.changes;
-  if (!(count > 0)) return null;
-  const changes = `${count} ${count === 1 ? "change" : "changes"} this week`;
-  const fresh = summary.fresh;
+  const changes = pillText(summary);
+  if (!changes) return null;
+  const { changes: count, fresh } = summary;
+  const inDays = `${changes} moved a number in the ${LAST_DAYS}`;
   const tip =
     summary.seen && fresh > 0 && fresh < count
-      ? `${changes} · ${fresh} new since you last looked`
-      : changes;
+      ? `${inDays} · ${fresh} new since you last looked`
+      : inDays;
   return (
     <CustomTooltip show describeChild arrow title={tip} placement="bottom">
       <Box
@@ -882,7 +921,7 @@ function ChangeBadge({ projectId }) {
           },
         }}
       >
-        {`${count} new`}
+        {fresh > 0 ? `${fresh} new` : changes}
       </Box>
     </CustomTooltip>
   );
@@ -919,6 +958,12 @@ export default function HubFrame({
   const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const insightsCapability = useFeatureAllowed(CAPABILITY.INSIGHTS);
+  const insightsAllowed = Boolean(
+    insightsCapability.allowed &&
+      !insightsCapability.isLoading &&
+      !insightsDenied,
+  );
   const denied = {
     [CAPABILITY.INSTANT_EVAL]: instantEvalDenied,
     [CAPABILITY.INSIGHTS]: insightsDenied,
@@ -1043,7 +1088,10 @@ export default function HubFrame({
           sx={{
             display: "flex",
             flexDirection: "column",
-            height: "100vh",
+            // As tall as the page's area, which on a phone is the window less
+            // the bar above it; a notice above the hub scrolls away.
+            height: "100%",
+            flexShrink: 0,
             backgroundColor: "background.paper",
           }}
         >
@@ -1059,6 +1107,7 @@ export default function HubFrame({
                     activeTab={activeTab}
                     tabs={tabs}
                     denied={denied}
+                    insightsAllowed={insightsAllowed}
                     onPick={handleTab}
                     buttonRef={fitButtonRef}
                   />

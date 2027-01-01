@@ -174,6 +174,7 @@ def test_resume_is_recorded_on_the_run_and_shown_on_its_read(
         ),
         # A call that ran and was charged is finished, whoever broke it.
         ("errored", {"failure": _failure("simulator", "evidence_missing")}, 1),
+        ("errored", {"failure": _failure("artifact", "evidence_missing")}, 1),
         ("errored", {"failure": _failure("agent", "target_agent_failed")}, 1),
         ("passed", {}, 1),
     ],
@@ -182,6 +183,7 @@ def test_resume_is_recorded_on_the_run_and_shown_on_its_read(
         "platform-failure",
         "never-started",
         "simulator-failure",
+        "artifact-evidence-missing",
         "agent-failure",
         "passed",
     ],

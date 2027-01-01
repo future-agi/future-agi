@@ -3,6 +3,7 @@ import { Box, Typography, Skeleton, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import { format, isValid } from "date-fns";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
+import { RetryButton } from "src/components/error-state";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { EXECUTION_STATUS } from "../utils/workflowExecution";
 
@@ -31,6 +32,7 @@ const ExecutionsList = ({
   isFetchingNextPage,
   fetchNextPage,
   hasNextPage,
+  hasNextPageError,
 }) => {
   const theme = useTheme();
 
@@ -101,7 +103,29 @@ const ExecutionsList = ({
         );
       })}
 
-      {isFetchingNextPage && (
+      {hasNextPageError && (
+        <Box
+          role="alert"
+          sx={{
+            px: 2,
+            py: 1.5,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: 1,
+          }}
+        >
+          <Typography typography="s2" color="text.secondary">
+            Couldn&apos;t load more executions
+          </Typography>
+          <RetryButton
+            onClick={() => fetchNextPage()}
+            retrying={isFetchingNextPage}
+          />
+        </Box>
+      )}
+
+      {isFetchingNextPage && !hasNextPageError && (
         <>
           {[...Array(3)].map((_, i) => (
             <ExecutionSkeleton key={`next-skeleton-${i}`} />
@@ -119,6 +143,7 @@ ExecutionsList.propTypes = {
   isFetchingNextPage: PropTypes.bool,
   fetchNextPage: PropTypes.func,
   hasNextPage: PropTypes.bool,
+  hasNextPageError: PropTypes.bool,
 };
 
 export default ExecutionsList;

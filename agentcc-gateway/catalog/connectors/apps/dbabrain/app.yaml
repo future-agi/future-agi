@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dbabrain
+version: 1.0.0
+name: DBA Brain
+description: 'Open-source multi-engine DBA ops & MCP control plane: health, SQL, backups proven by restore'
+vendor:
+  name: DBA Brain
+  domains:
+  - dbabrain.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://dbabrain.dev/en/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dbabrain.dev/en/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

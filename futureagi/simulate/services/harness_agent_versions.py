@@ -16,7 +16,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import Enum
@@ -24,14 +24,23 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, JSONField, Max, OuterRef, Q
+from django.db.models import (
+    DateTimeField,
+    Exists,
+    F,
+    JSONField,
+    Max,
+    OuterRef,
+    Q,
+    Value,
+)
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.credential_validation import (
     choice_label,
-    filter_user_environment_names,
     is_reserved_environment_name,
     user_env_choices,
 )
@@ -52,6 +61,7 @@ from simulate.serializers.harness_job import (
     settled_provider_connector,
     source_entry,
 )
+from simulate.services.agent_definition import ENDPOINT_CONNECTORS
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
     complete_connection,
@@ -259,12 +269,16 @@ def names_without_values(runtime: HarnessAgentVersionRuntime | None) -> list[str
 
 def version_credential_names(runtime: HarnessAgentVersionRuntime) -> list[str]:
     """Every name a version answers for, its provider keys included; never a value."""
-    return sorted(
-        {
-            *(str(name) for name in runtime.credential_names or []),
-            *(str(name) for name in runtime.credential_fingerprints or {}),
-        }
-    )
+    held = {str(name) for name in runtime.credential_names or []}
+    names = held | {str(name) for name in runtime.credential_fingerprints or {}}
+    if (
+        "VAPI_API_KEY" in names - held
+        and (runtime.agent_payload or {}).get("connector") in _UNREAD_KEY_CONNECTORS
+    ):
+        row = _own_provider_row(runtime.agent_version_id)
+        if row is not None and _row_voice_provider(row) is None:
+            names.discard("VAPI_API_KEY")
+    return sorted(names)
 
 
 def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
@@ -274,11 +288,11 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
         return []
     held = set(version_credential_names(runtime))
     return sorted(
-        set(
-            filter_user_environment_names(
-                getattr(runtime, "required_variable_names", None) or []
-            )
-        )
+        {
+            name
+            for name in getattr(runtime, "required_variable_names", None) or []
+            if isinstance(name, str) and name and not is_reserved_environment_name(name)
+        }
         - held
     )
 
@@ -332,9 +346,12 @@ def values_to_warn_of(
         return []
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
-        names |= set(
-            filter_user_environment_names(version_credential_names(production))
-        )
+        # Names a person saved a value under, so any of them may be needed.
+        names |= {
+            name
+            for name in version_credential_names(production)
+            if not is_reserved_environment_name(name)
+        }
     missing = sorted(names - set(version_credential_names(runtime))) + [
         choice_label(choice) for choice in missing_required_choices(runtime)
     ]
@@ -435,18 +452,25 @@ def values_made_by_environment(names: Iterable[str], generated: set[str]) -> Non
 
 
 # What a reading records for an agent that drives a web browser: a chat agent whose
-# contract needs a browser, and nothing here can name the sites it would visit.
+# contract needs a browser runtime from its environment.
 BROWSER_NEED = "browser"
 
 
-def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
+def browser_gate(
+    runtime: HarnessAgentVersionRuntime | None,
+    *,
+    payload: Mapping[str, Any] | None,
+) -> None:
     """Before a build or rebuild spends anything: refuse a version whose stored
-    reading says its agent needs a browser. The kit refuses such a build only after
-    its sandbox started and read the agent again. A version with no stored reading
-    is let through."""
+    reading says its agent needs a browser when ``payload`` does not provide a
+    browser or desktop runtime environment. The kit refuses such a build only after
+    its sandbox started and read the agent again. A version with no stored reading,
+    or a build with a configured browser/desktop runtime, is let through."""
     from simulate.services.agent_setup import stored_agent
+    from simulate.services.browser_sites import needs_browser
+    from simulate.services.browser_surface import has_browser_runtime_environment
 
-    if runtime is None:
+    if runtime is None or has_browser_runtime_environment(payload):
         return
     document = stored_agent(
         runtime.agent_version_id, with_raw_setup=True, include_stale=True
@@ -455,12 +479,12 @@ def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
     contract = extension.get("contract") if isinstance(extension, Mapping) else None
     if not isinstance(contract, Mapping):
         return
-    needs = contract.get("environment_needs")
-    if isinstance(needs, list) and BROWSER_NEED in needs:
+    if needs_browser(contract):
         raise HostedHarnessError(
             "agent_type_unsupported",
-            "Browser agents aren't supported yet, so this version can't be built"
-            " into an environment.",
+            "This agent drives a web browser, so it needs a browser sandbox to build. "
+            "Enable Browser sandbox with Local world, allowed sites, a remote browser, "
+            "or Screen mode.",
             status_code=409,
             details={"environment_needs": [BROWSER_NEED]},
         )
@@ -974,24 +998,162 @@ def endpoint_credential_set(runtime: HarnessAgentVersionRuntime) -> CredentialSe
     return credential_set(runtime)
 
 
+_UNNAMED_KEY_LABELS = frozenset({"bland", "eleven_labs", "others", "twilio"})
+_UNREAD_KEY_CONNECTORS = frozenset({"phone", *ENDPOINT_CONNECTORS})
+
+
+def _related_or_none(obj: Any, attr: str) -> Any:
+    try:
+        return getattr(obj, attr, None)
+    except (AgentVersion.DoesNotExist, AgentDefinition.DoesNotExist):
+        return None
+
+
+def _row_snapshot(row: ProviderCredentials) -> Mapping[str, Any]:
+    version = _related_or_none(row, "agent_version")
+    snapshot = getattr(version, "configuration_snapshot", None)
+    return snapshot if isinstance(snapshot, Mapping) else {}
+
+
+def _row_definition(row: ProviderCredentials) -> Any:
+    version = _related_or_none(row, "agent_version")
+    return _related_or_none(version, "agent_definition") or _related_or_none(
+        row, "agent_definition"
+    )
+
+
+def _row_provider_label(row: ProviderCredentials) -> str:
+    """The authored provider label for ``row``'s owning version or definition, if any."""
+    return logical(_row_snapshot(row).get("provider")) or logical(
+        getattr(_row_definition(row), "provider", None)
+    )
+
+
+def _is_phone_agent_without_a_key(row: ProviderCredentials) -> bool:
+    """Whether ``row`` belongs to an agent reached on its own number that has no key
+    of its own: its form takes none, so a listed ``VAPI_API_KEY`` was given by name."""
+    from simulate.serializers.requests.agent_definition import configured_connector
+
+    definition = _row_definition(row)
+    if definition is None or str(getattr(definition, "api_key", "") or "").strip():
+        return False
+    fields = ("contact_number", "assistant_id", "websocket_url")
+    return (
+        configured_connector(
+            {
+                **{name: getattr(definition, name, None) for name in fields},
+                "provider": _row_provider_label(row),
+                "agent_type": _row_snapshot(row).get("agent_type")
+                or getattr(definition, "agent_type", None),
+            }
+        )
+        == "phone"
+    )
+
+
+def _row_voice_provider(row: ProviderCredentials) -> str | None:
+    """The voice provider family in ``_PROVIDER_ALIASES`` that ``row`` actually
+    belongs to, or ``None`` for non-voice/unbound rows (such as chat-endpoint keys
+    stored under ``voice_binding_writer._unbound_plan``'s default
+    ``provider_type="vapi"``, or a key under another provider label that its version
+    does not list as ``VAPI_API_KEY``)."""
+    provider_type = getattr(row, "provider_type", None)
+    if not isinstance(provider_type, str) or provider_type not in _PROVIDER_ALIASES:
+        return None
+    if provider_type != ProviderType.VAPI:
+        return provider_type
+    marker_data = _row_snapshot(row).get(MARKER)
+    if isinstance(marker_data, Mapping):
+        stamped = logical(marker_data.get("provider"))
+        if stamped and stamped != ProviderType.VAPI:
+            return None
+        if stamped == ProviderType.VAPI:
+            return ProviderType.VAPI
+    label = _row_provider_label(row)
+    if label in ("", ProviderType.VAPI):
+        return ProviderType.VAPI
+    if label in _UNNAMED_KEY_LABELS and not _is_phone_agent_without_a_key(row):
+        return None
+    if (
+        label not in ENDPOINT_CONNECTORS
+        and logical(getattr(_row_definition(row), "provider", None))
+        == ProviderType.VAPI
+    ):
+        return ProviderType.VAPI
+    runtime = getattr(_related_or_none(row, "agent_version"), "harness_runtime", None)
+    listed = getattr(runtime, "credential_fingerprints", None) or {}
+    return ProviderType.VAPI if "VAPI_API_KEY" in listed else None
+
+
+def _is_unstamped_key_row(row: ProviderCredentials) -> bool:
+    if _row_snapshot(row).get(MARKER):
+        return False
+    if str(getattr(row, "provider_type", "") or "").lower() not in (
+        "",
+        "others",
+        ProviderType.VAPI,
+    ):
+        return False
+    return not any(
+        str(getattr(row, name, "") or "").strip()
+        for name in ("assistant_id", "agent_name", "server_url")
+    )
+
+
+def _is_unbound_chat_endpoint_row(row: ProviderCredentials) -> bool:
+    """Whether ``row`` is an unstamped key row belonging to a text chat-endpoint
+    agent (stored under ``_unbound_plan``'s fallback ``provider_type="vapi"`` or a
+    non-voice provider type)."""
+    agent_type = _row_snapshot(row).get("agent_type") or getattr(
+        _row_definition(row), "agent_type", ""
+    )
+    return (
+        _is_unstamped_key_row(row)
+        and _row_provider_label(row) in {"others", *ENDPOINT_CONNECTORS}
+        and str(agent_type or "").strip().lower() == "text"
+    )
+
+
 def _own_provider_row(version_id: Any) -> ProviderCredentials | None:
     if version_id is None:
         return None
-    return ProviderCredentials.objects.filter(agent_version_id=version_id).first()
+    return (
+        ProviderCredentials.objects.select_related(
+            "agent_version", "agent_version__agent_definition"
+        )
+        .filter(agent_version_id=version_id)
+        .first()
+    )
 
 
-def _row_values(row: ProviderCredentials | None) -> dict[str, str]:
-    """A provider row's keys by the aliases a run reads them under."""
+def _row_values(
+    row: ProviderCredentials | None,
+    *,
+    allow_chat_endpoint: bool = False,
+    unread_alias: str | None = None,
+) -> dict[str, str]:
+    """A provider row's keys by the aliases a run reads them under. A redactor names
+    ``unread_alias`` to take a key no run reads from the row too."""
     if row is None:
         return {}
-    if row.provider_type == ProviderType.LIVEKIT:
+    voice_provider = _row_voice_provider(row)
+    if voice_provider == ProviderType.LIVEKIT:
         secret_values = {
             "LIVEKIT_URL": row.server_url,
             "LIVEKIT_API_KEY": row.get_api_key(),
             "LIVEKIT_API_SECRET": row.get_api_secret(),
         }
     else:
-        alias = _PROVIDER_ALIASES.get(row.provider_type, ("VAPI_API_KEY",))[0]
+        if voice_provider is not None:
+            alias = _PROVIDER_ALIASES[voice_provider][0]
+        elif allow_chat_endpoint and _is_unbound_chat_endpoint_row(row):
+            from simulate.services.hosted_runner import TARGET_API_KEY_ENV
+
+            alias = TARGET_API_KEY_ENV
+        elif unread_alias is not None:
+            alias = unread_alias
+        else:
+            return {}
         secret_values = {alias: row.get_api_key()}
     return {alias: value for alias, value in secret_values.items() if value}
 
@@ -1054,22 +1216,9 @@ def chat_endpoint_adaptation_key(
         or ""
     ).strip()
     if not api_key and allow_provider_row_fallback and stored.get("VAPI_API_KEY"):
-        snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
-        row = (
-            ProviderCredentials.objects.filter(agent_version_id=agent_version.id)
-            .only("provider_type", "assistant_id", "agent_name", "server_url")
-            .first()
-        )
-        if (
-            row is not None
-            and not snapshot.get(MARKER)
-            and str(getattr(row, "provider_type", "") or "").lower()
-            in ("", "others", "vapi")
-            and not str(getattr(row, "assistant_id", "") or "").strip()
-            and not str(getattr(row, "agent_name", "") or "").strip()
-            and not str(getattr(row, "server_url", "") or "").strip()
-        ):
-            api_key = str(stored.get("VAPI_API_KEY") or "").strip()
+        row = _own_provider_row(agent_version.id)
+        if row is not None and _is_unstamped_key_row(row):
+            api_key = _row_values(row).get("VAPI_API_KEY", "").strip()
     return api_key
 
 
@@ -1217,7 +1366,14 @@ def _version_secret_parts(
     )
     try:
         # The version's own provider row only: a definition's legacy row is not its.
-        provider_secrets = _row_values(_own_provider_row(version_id))
+        unread_alias = (
+            "VAPI_API_KEY" if "VAPI_API_KEY" not in secret_set.env else "ROW_API_KEY"
+        )
+        provider_secrets = _row_values(
+            _own_provider_row(version_id),
+            allow_chat_endpoint=runtime is None,
+            unread_alias=unread_alias if masking else None,
+        )
     except Exception:  # noqa: BLE001 - nothing of a value may reach the error
         raise _credential_unavailable() from None
     return secret_set, provider_secrets
@@ -1259,14 +1415,15 @@ def version_values_for(
 
 
 def redaction_values_for(
-    organization_id: Any, version_id: Any, *, environment: HostedHarnessJob
+    organization_id: Any, version_id: Any, *, environment: HostedHarnessJob | None
 ) -> dict[str, str] | None:
     """The values a redactor masks in ``environment``'s texts, kept in memory and
     never handed to a job: ``_version_values``, except that a row recorded at build
     time lends them to the environment the server built from it whatever its settings
     or the switch are now, as its sandbox may hold them. Any other environment gets
-    ``{}`` from such a row, as it never held them. ``None`` when the version has no
-    credential set of its own."""
+    ``{}`` from such a row, as it never held them, and so does no environment (a
+    version's own check). A key only its provider row holds is masked too, whether or
+    not a run reads it. ``None`` when the version has no credential set of its own."""
     runtime = values_row(organization_id, version_id)
     if runtime is None or not runtime.credential_blob:
         return None
@@ -1436,7 +1593,7 @@ def _drop_moved_endpoint_keys(
     secret_set: CredentialSet,
     parent_payload: Mapping[str, Any],
     payload: Mapping[str, Any],
-) -> None:
+) -> bool:
     """A chat endpoint's key is kept only for the endpoint it was saved for. A
     version whose ``config.url`` reaches another endpoint (scheme, host and port)
     than its parent's, or names none where the parent named one, starts without
@@ -1450,9 +1607,10 @@ def _drop_moved_endpoint_keys(
     endpoint = config_endpoint(payload)
     parent_endpoint = config_endpoint(parent_payload)
     if not (endpoint or parent_endpoint) or same_endpoint(endpoint, parent_endpoint):
-        return
+        return False
     for name in ENDPOINT_KEY_ENV_NAMES:
         secret_set.env.pop(name, None)
+    return True
 
 
 def _overlay(
@@ -1614,7 +1772,8 @@ def _key_fields(provider_type: Any) -> tuple[tuple[str, str | None], ...]:
             ("api_secret", "LIVEKIT_API_SECRET"),
             ("server_url", "LIVEKIT_URL"),
         )
-    alias = _PROVIDER_ALIASES.get(provider_type, ("VAPI_API_KEY",))[0]
+    aliases = _PROVIDER_ALIASES.get(provider_type)
+    alias = aliases[0] if aliases else None
     return (("api_key", alias), ("api_secret", None))
 
 
@@ -1834,6 +1993,53 @@ def _store_provider_credentials(
     row.save()
 
 
+def _url_edited_in_place(
+    parent: AgentVersion | None, base: Mapping[str, Any], payload: Mapping[str, Any]
+) -> str:
+    """The endpoint URL ``parent`` is reached at when an older edit wrote it on its
+    snapshot alone, beside the key on its row: a version that leaves the endpoint as
+    it is keeps both, so the key never reaches the URL in ``config``."""
+    from simulate.services.agent_definition import config_endpoint
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    url = str(
+        (getattr(parent, "configuration_snapshot", None) or {}).get("websocket_url")
+        or ""
+    ).strip()
+    stored = config_endpoint(base)
+    if payload.get("connector") not in HTTP_CHAT_CONNECTORS or url == stored:
+        return ""
+    return url if stored and config_endpoint(payload) == stored else ""
+
+
+def store_endpoint_key(version: AgentVersion, name: str, key: str) -> None:
+    row = _own_provider_row(version.id) or ProviderCredentials(
+        agent_version=version,
+        provider_type=ProviderType.VAPI,
+        max_concurrency=settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
+    )
+    row.api_key = key
+    row.save()
+    runtime = _side_row(version.id, blob=True)
+    secret_set = credential_set(runtime)
+    if key:
+        secret_set.env[name] = key
+    else:
+        secret_set.env.pop(name, None)
+    fingerprints = _fingerprints(version.organization_id, secret_set, {})
+    runtime.credential_blob = _encode(secret_set)
+    runtime.credential_fingerprints = fingerprints
+    runtime.credential_set_hash = hashing.credential_set_hash(fingerprints)
+    runtime.save(
+        update_fields=[
+            "credential_blob",
+            "credential_fingerprints",
+            "credential_set_hash",
+            "updated_at",
+        ]
+    )
+
+
 # --- create -------------------------------------------------------------------------
 
 
@@ -1884,13 +2090,56 @@ def _facts(
     }
 
 
-def _summary(diff: Mapping[str, Any] | None) -> str:
+def _changed_settings(
+    previous_payload: Mapping[str, Any] | None,
+    current_payload: Mapping[str, Any] | None,
+    *,
+    diff: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    """Non-secret HTTP chat endpoint settings that changed between parent and child payloads."""
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    previous = previous_payload or {}
+    current = current_payload or {}
+    connector = str(current.get("connector") or previous.get("connector") or "")
+    if connector not in HTTP_CHAT_CONNECTORS:
+        return ()
+    prev_cfg = previous.get("config")
+    curr_cfg = current.get("config")
+    prev_cfg = prev_cfg if isinstance(prev_cfg, Mapping) else {}
+    curr_cfg = curr_cfg if isinstance(curr_cfg, Mapping) else {}
+    source_changed = bool((diff or {}).get("source"))
+    labels: list[str] = []
+    if prev_cfg.get("url") != curr_cfg.get("url"):
+        labels.append("endpoint URL")
+    if prev_cfg.get("model") != curr_cfg.get("model"):
+        labels.append("model")
+    if not source_changed:
+        ignored = {"url", "model", "target_system_prompt"}
+        other_keys = (set(prev_cfg) | set(curr_cfg)) - ignored
+        other_changed = any(
+            prev_cfg.get(key) != curr_cfg.get(key) for key in other_keys
+        ) or any(
+            previous.get(key) != current.get(key)
+            for key in ("call_direction", "target_speaks_first", "mode", "connector")
+        )
+        if other_changed:
+            labels.append("settings")
+    return tuple(labels)
+
+
+def _summary(
+    diff: Mapping[str, Any] | None,
+    *,
+    settings_changed: Sequence[str] = (),
+) -> str:
     if not diff:
         return "First version"
     variables = diff.get("variables") or {}
     parts = [
         "source changed" if diff.get("source") else None,
         "prompt changed" if diff.get("prompt") else None,
+        *(f"{label} changed" for label in settings_changed),
         *(
             diffs._count("variable", "variables", verb, variables.get(verb))
             for verb in ("added", "removed", "changed")
@@ -2075,6 +2324,7 @@ def create_agent_version(
         legacy_source,
         source_access,
     )
+    from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 
     secret_files = list(secret_files or ())
     remove_names = list(remove_names)
@@ -2145,6 +2395,7 @@ def create_agent_version(
         parent_facts = effective_runtime(env, parent_runtime)
         base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
         base.pop("no_code_changes_from", None)
+        parent_payload = base
         payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
         connector = str(payload.get("connector") or "")
         if env is not None and not scope_matches(
@@ -2220,6 +2471,8 @@ def create_agent_version(
             )
         voice = None if is_code else _voice_parent(definition, parent, connector)
         voice_family = None
+        unbound_row: ProviderCredentials | None = None
+        chat_row: ProviderCredentials | None = None
         if voice is not None:
             source_tuple, provider_label = voice
             voice_family = STORAGE[logical(provider_label)]
@@ -2284,12 +2537,23 @@ def create_agent_version(
                     parent_row = None
         else:
             parent_row = _own_provider_row(getattr(parent, "id", None))
+            if parent_row is not None and _row_voice_provider(parent_row) is None:
+                unbound_row = parent_row
+                if _is_unbound_chat_endpoint_row(parent_row):
+                    chat_row = parent_row
         replaced_names: set[str] = set()
         if values_withheld and not lent_away:
             # Nothing of the recorded row is read: neither its set nor its keys.
             secret_set, provider_secrets = CredentialSet(), {}
         elif parent_runtime is None:
             secret_set, provider_secrets = CredentialSet(), _row_values(parent_row)
+            if chat_row is not None:
+                secret_set.env.update(_row_values(chat_row, allow_chat_endpoint=True))
+                if agent_payload:
+                    parent_url = _row_snapshot(chat_row).get("websocket_url")
+                    parent_payload = {
+                        "config": {"url": parent_url or definition.websocket_url}
+                    }
         elif legacy_parent and env is not None:
             skipped = replaced
             if voice_family is not None:
@@ -2321,12 +2585,23 @@ def create_agent_version(
         )
         if _remove(secret_set, provider_secrets, remove_names, kept_keys):
             parent_row = None
-        _drop_moved_endpoint_keys(secret_set, base, payload)
+        moved = _drop_moved_endpoint_keys(secret_set, parent_payload, payload)
         named = set(secret_set.env)
         _overlay(secret_set, provider_secrets, secret_values, secret_files)
+        if chat_row is not None and (
+            moved or TARGET_API_KEY_ENV in {*replaced, *remove_names}
+        ):
+            chat_row.api_key = secret_set.env.get(TARGET_API_KEY_ENV, "")
         family = voice_family or _family(
             provider_secrets, connector, getattr(parent_row, "provider_type", None)
         )
+        if unbound_row is not None or (
+            voice_family is None
+            and family == ProviderType.VAPI
+            and logical(definition.provider) in _UNNAMED_KEY_LABELS
+            and (parent_row is None or not _is_phone_agent_without_a_key(parent_row))
+        ):
+            family = None
         if (
             parent_row is None
             and not kept_keys
@@ -2543,7 +2818,12 @@ def create_agent_version(
                 if parent_runtime is not None
                 else None
             )
-            summary = _summary(diff)
+            settings_changed = (
+                _changed_settings(base, payload, diff=diff)
+                if parent_runtime is not None
+                else ()
+            )
+            summary = _summary(diff, settings_changed=settings_changed)
             commit_message = (
                 commit_message_override[:1024]
                 if commit_message_override
@@ -2585,6 +2865,8 @@ def create_agent_version(
                 source_facts,
                 payload.get("config"),
             )
+            if url := _url_edited_in_place(parent, base, payload):
+                version.configuration_snapshot["websocket_url"] = url
             version.save(update_fields=["configuration_snapshot", "updated_at"])
             runtime.agent_version = version
             runtime.summary = summary
@@ -2658,6 +2940,8 @@ def create_agent_version(
                 version.id,
                 exc.code,
             )
+    if not inherit_preflight and activate and simulation_runner_queue_excluded():
+        version.refresh_from_db()
     logger.info(
         "harness_agent_version_created version=%s definition=%s trigger=%s parent=%s"
         " names=%d",
@@ -2870,6 +3154,94 @@ def change_credentials(
     )
 
 
+SIMULATION_RUNNER_UNAVAILABLE_CODE = "simulation_runner_unavailable"
+SIMULATION_RUNNER_UNAVAILABLE_MESSAGE = (
+    "Preflight check could not run on this install because the "
+    "simulation_runner worker queue is not enabled."
+)
+
+
+def simulation_runner_queue_excluded() -> bool:
+    """Return True only on a Standalone install whose Temporal worker excludes
+    the ``simulation_runner`` queue.
+
+    On Distributed and Helm deployments, the general Temporal worker sets
+    ``TEMPORAL_EXCLUDED_QUEUES=simulation_runner`` because a dedicated
+    ``simulation-runner`` worker deployment serves that queue; seeing that
+    exclusion outside Standalone does not mean no simulation runner exists.
+    """
+    from simulate.temporal.constants import QUEUE_RUNNER
+    from tfc.temporal import embedded
+    from tfc.utils.install_setup import STANDALONE, current_setup
+
+    if current_setup() != STANDALONE:
+        return False
+    return QUEUE_RUNNER in embedded.excluded_queues()
+
+
+def _complete_preflight_without_runner(version_id: Any) -> None:
+    """Settle a non-workflow version cleanly when ``simulation_runner`` is not
+    served on this install, recording why the check was skipped instead of
+    enqueuing work onto an unpolled queue."""
+    version = AgentVersion._base_manager.filter(id=version_id).first()
+    if version is None:
+        return
+    runtime = _side_row(version_id)
+    if runtime is None:
+        return
+    if runtime.preflight_status == Status.PASSED:
+        activate_agent_version(version)
+        return
+    if runtime.preflight_status != Status.PENDING:
+        return
+    now = timezone.now()
+    kept = {
+        name: value
+        for name, value in (runtime.preflight_report or {}).items()
+        if name in _KEPT_REPORT_KEYS
+    }
+    report = {
+        **kept,
+        "checks": [
+            {
+                "id": "simulation_runner",
+                "label": "Simulation runner preflight",
+                "status": "skipped",
+                "missing": [],
+                "reason_code": SIMULATION_RUNNER_UNAVAILABLE_CODE,
+            }
+        ],
+        "missing": [],
+        "invalid": [],
+        "unverified": [],
+        "rejected": [],
+        "error": None,
+        "skipped": True,
+        "reason": SIMULATION_RUNNER_UNAVAILABLE_CODE,
+        "message": SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+    }
+    # A version discarded while waiting stays discarded.
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id, preflight_status=Status.PENDING
+    ).update(
+        preflight_status=Status.PASSED,
+        preflight_report=report,
+        preflighted_at=now,
+        updated_at=now,
+    )
+    if not updated:
+        return
+    logger.info(
+        "harness_agent_version_preflight_skipped_no_runner version=%s",
+        version.id,
+    )
+    schedule_agent_runtime_update(runtime, state=Status.PASSED)
+    from simulate.services.harness_held_builds import release_on_commit
+
+    release_on_commit(version.id)
+    activate_agent_version(version)
+
+
 def _schedule_preflight(version_id: Any) -> None:
     """Start the version's check: a code version of an Agents-page agent goes through
     its workflow (read, then checked); any other is checked at once."""
@@ -2885,6 +3257,17 @@ def _schedule_preflight(version_id: Any) -> None:
 
     started = False
     try:
+        if simulation_runner_queue_excluded():
+            if workflow_applies_to(version_id):
+                fail(
+                    version_id,
+                    code=SIMULATION_RUNNER_UNAVAILABLE_CODE,
+                    message=SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+                    retryable=False,
+                )
+            else:
+                _complete_preflight_without_runner(version_id)
+            return
         if workflow_applies_to(version_id):
             from simulate.temporal.client import start_agent_version_workflow
 
@@ -3569,6 +3952,7 @@ def _probe_values(values: Mapping[str, str]) -> list[Any]:
 def _probed_with(wanted: set[str]) -> set[str]:
     from simulate.services.harness_credential_probes import (
         PROVIDER_PROBES,
+        probe_context_names,
         probed_names,
     )
 
@@ -3576,7 +3960,7 @@ def _probed_with(wanted: set[str]) -> set[str]:
         alias
         for provider in PROVIDER_PROBES
         if wanted.intersection(probed_names(provider))
-        for alias in probed_names(provider)
+        for alias in probe_context_names(provider)
     }
 
 
@@ -4245,13 +4629,13 @@ def retry_preflight(version: AgentVersion) -> bool:
             duplicate = _live_duplicate(runtime)
             if duplicate is not None:
                 raise _duplicate(duplicate)
-            if isinstance(runtime.preflight_report, Mapping):
-                runtime.preflight_report = {
-                    name: value
-                    for name, value in runtime.preflight_report.items()
-                    if name not in _ATTEMPT_REPORT_KEYS
-                }
-                update_fields.append("preflight_report")
+        if isinstance(runtime.preflight_report, Mapping):
+            runtime.preflight_report = {
+                name: value
+                for name, value in runtime.preflight_report.items()
+                if name not in _ATTEMPT_REPORT_KEYS
+            }
+            update_fields.append("preflight_report")
         try:
             with transaction.atomic():
                 runtime.save(update_fields=update_fields)
@@ -4362,13 +4746,39 @@ def hand_move(user: Any, version_id: Any) -> dict[str, Any]:
     }
 
 
-def record_hand_move(locked: HostedHarnessJob, user: Any, version_id: Any) -> None:
+def _outside_production(version_id: Any) -> bool:
+    version = AgentVersion._base_manager.filter(id=version_id).first()
+    return (
+        version is not None
+        and (version.deleted or version.status != AgentVersion.StatusChoices.ACTIVE)
+        and not environment_owned(version.agent_definition_id)
+    )
+
+
+def _note_hand_move(
+    environment: HostedHarnessJob,
+    metadata: dict[str, Any],
+    moved: Mapping[str, Any],
+    *,
+    may_pin: bool,
+) -> None:
+    metadata[HAND_MOVE_KEY] = dict(moved)
+    if (
+        may_pin
+        and environment_policy(environment) == POLICY_FOLLOW
+        and _outside_production(moved["to"])
+    ):
+        metadata[POLICY_KEY] = POLICY_PINNED
+
+
+def record_hand_move(
+    locked: HostedHarnessJob, user: Any, version_id: Any, *, may_pin: bool = False
+) -> None:
     """Record on the locked environment that ``version_id`` is its default by hand."""
     payload = dict(locked.payload or {})
-    payload["metadata"] = {
-        **(payload.get("metadata") or {}),
-        HAND_MOVE_KEY: hand_move(user, version_id),
-    }
+    metadata = dict(payload.get("metadata") or {})
+    _note_hand_move(locked, metadata, hand_move(user, version_id), may_pin=may_pin)
+    payload["metadata"] = metadata
     locked.payload = payload
     locked.save(update_fields=["payload", "updated_at"])
 
@@ -5750,7 +6160,11 @@ def make_production(
             agent_definition_id=version.agent_definition_id, status=Statuses.ACTIVE
         ).exclude(id=version.id).update(status=Statuses.ARCHIVED, updated_at=now)
         AgentVersion._base_manager.filter(id=version.id).update(
-            status=Statuses.ACTIVE, updated_at=now
+            status=Statuses.ACTIVE,
+            activated_at=Coalesce(
+                F("activated_at"), Value(now, output_field=DateTimeField())
+            ),
+            updated_at=now,
         )
     return "promoted"
 
@@ -5989,8 +6403,35 @@ def mirror_default_status(version: AgentVersion) -> None:
             agent_definition_id=version.agent_definition_id, status=Statuses.ACTIVE
         ).exclude(id=version.id).update(status=Statuses.ARCHIVED, updated_at=now)
         AgentVersion._base_manager.filter(id=version.id).update(
-            status=Statuses.ACTIVE, updated_at=now
+            status=Statuses.ACTIVE,
+            activated_at=Coalesce(
+                F("activated_at"), Value(now, output_field=DateTimeField())
+            ),
+            updated_at=now,
         )
+
+
+def mirror_sealed_default(version: AgentVersion) -> None:
+    if not environment_owned(version.agent_definition_id):
+        return
+    Statuses = AgentVersion.StatusChoices
+    versions = AgentVersion._base_manager.filter(
+        agent_definition_id=version.agent_definition_id
+    )
+    with transaction.atomic():
+        lock_agent_production(version.agent_definition_id)
+        never_shown = (
+            versions.filter(id=version.id, status=Statuses.DRAFT)
+            .exclude(harness_runtime__preflight_status=Status.FAILED)
+            .exists()
+        )
+        newer_shown = versions.filter(
+            status=Statuses.ACTIVE,
+            deleted=False,
+            version_number__gt=version.version_number,
+        ).exists()
+        if never_shown and not newer_shown:
+            mirror_default_status(version)
 
 
 def _own_snapshot_facts(
@@ -6015,6 +6456,18 @@ def _own_snapshot_facts(
         and agent_name
     ):
         snapshot["livekit_agent_name"] = agent_name
+    from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
+
+    if (
+        source_kind == HarnessAgentVersionRuntime.SourceKind.PROVIDER
+        and (source or {}).get("provider") in HTTP_CHAT_CONNECTORS
+    ):
+        endpoint_url = (config or {}).get("url")
+        if endpoint_url:
+            snapshot["websocket_url"] = endpoint_url
+        model_name = (config or {}).get("model")
+        if model_name:
+            snapshot["model"] = model_name
     speaks_first = (config or {}).get("target_speaks_first")
     if isinstance(speaks_first, bool):
         snapshot["target_speaks_first"] = speaks_first

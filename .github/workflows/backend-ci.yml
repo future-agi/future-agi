@@ -548,7 +548,12 @@ jobs:
     needs: [changes, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true') }}
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
-    timeout-minutes: 15
+    # Room for a comparison with the released line (a release branch, its pull
+    # request, a release tag), not only for a push to dev: every migration since
+    # the last release is linted in one run. For a release that took 17.5 of the
+    # job's 24.5 minutes (Dec 2026, run 51790201036): a migration that drops
+    # storage also replays its ancestors.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: futureagi
@@ -661,11 +666,6 @@ jobs:
       FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
       PYTHONHASHSEED: "0"
       FI_CH25_SCHEMA_APPLY_STRICT: "1"
-      # conftest applies every v2 schema file to test_tfc, 040 included, so
-      # the auto read state would be READY there. The suite keeps dev's
-      # flag-off SQL (false holds while test_tfc.trajectory_items is empty);
-      # the read-state tests pin or probe their own databases.
-      FI_TRAJECTORY_STORE_READ_ENABLED: "false"
       EE_REPO_BRANCH: ${{ needs.changes.outputs.queue_target || github.head_ref || github.ref_name }}
       EE_BASE_REF: ${{ needs.changes.outputs.queue_target || github.base_ref || 'dev' }}
       # Queue events identify a base branch, not the origin of every queued PR.

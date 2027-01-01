@@ -45,7 +45,7 @@ CAUSE = {
 @pytest.fixture(autouse=True)
 def topics_on(_keep_service_state, settings, monkeypatch):
     switch_on(settings, monkeypatch, "insights", "turing_models")
-    monkeypatch.setattr(sessions_view, "credits_refused", lambda *args: None)
+    monkeypatch.setattr(sessions_view, "credits_refused", lambda *args, **kwargs: None)
     cache.clear()
     yield settings
     cache.clear()
@@ -69,7 +69,7 @@ class Reader:
         Topic.all_objects.filter(id=topic.id).update(root_cause=out)
         return out
 
-    def charge(self, organization, spend, source, source_id):
+    def charge(self, organization, spend, source, source_id, *, workspace_id=None):
         self.charged.append((source, str(source_id)))
 
 

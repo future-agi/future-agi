@@ -17,10 +17,7 @@ interface CreatedId {
 
 interface ConfigRow {
   id: string;
-  config: {
-    version_pin?: string;
-    run_config?: { version_pin?: string };
-  } | null;
+  version_id: string | null;
 }
 
 test('TASK-E2E-001: configured evaluation cards on a task detail page display pinned evaluator versions', {
@@ -35,12 +32,12 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
       'open the task detail page in the browser and inspect the configured evaluation cards in TaskConfigPanel',
     ],
     backendChecks: [
-      'Postgres tracer_custom_eval_config persists version_pin "v2" on the pinned config and omits version_pin on the unpinned config',
+      'Postgres tracer_custom_eval_config holds the V2 version as pinned_version of the pinned config and none on the unpinned config',
       'POST /tracer/eval-task/ creates the continuous task linked to both evaluation configs',
     ],
     browserChecks: [
       'both configured evaluation cards render on /dashboard/tasks/<taskId>',
-      'exactly one configured-eval-version chip is rendered and displays "V2"',
+      'exactly one configured-eval-version chip is rendered and displays "V2 · pinned"',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -72,7 +69,7 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
       { t: seeded.traceId },
     );
 
-    const { pinnedConfigId, unpinnedConfigId } = await test.step('seed evaluator V1/V2 and pinned + unpinned configs', async () => {
+    const { pinnedConfigId, unpinnedConfigId, v2Id } = await test.step('seed evaluator V1/V2 and pinned + unpinned configs', async () => {
       const registered = await probe.pg<{ id: string }>(
         `SELECT id FROM model_hub_customaimodel
           WHERE organization_id = $1 AND user_model_id = $2 AND deleted = false`,
@@ -101,6 +98,12 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
         instructions: 'Reply with exactly this JSON: {"result": "Pass", "explanation": "v2 saw {{output}}"}',
         pass_threshold: 0.8,
       });
+      const versions = await probe.pg<{ id: string; version_number: number }>(
+        `SELECT id::text AS id, version_number FROM model_hub_eval_template_version
+          WHERE eval_template_id = $1 AND deleted = false ORDER BY version_number`,
+        [template.result.id],
+      );
+      expect(versions.map((v) => v.version_number)).toEqual([1, 2]);
 
       const pinned = await actor.api.post<CreatedId>('/tracer/custom-eval-config/', {
         project: projectId,
@@ -108,12 +111,10 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
         name: pinnedEvalName,
         model: JUDGE_MODEL,
         mapping: { output: MAPPED_ATTRIBUTE },
-        config: {
-          version_pin: 'v2',
-          run_config: { version_pin: 'v2' },
-          mapping: { output: MAPPED_ATTRIBUTE },
-        },
+        config: { mapping: { output: MAPPED_ATTRIBUTE } },
         error_localizer: false,
+        // CustomEvalConfigSerializer: the id of the saved version, not its number.
+        pinned_version: versions[1].id,
       });
 
       const unpinned = await actor.api.post<CreatedId>('/tracer/custom-eval-config/', {
@@ -129,6 +130,7 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
       return {
         pinnedConfigId: pinned.result.id,
         unpinnedConfigId: unpinned.result.id,
+        v2Id: versions[1].id,
       };
     });
 
@@ -144,26 +146,29 @@ test('TASK-E2E-001: configured evaluation cards on a task detail page display pi
       });
 
       const rows = await probe.pg<ConfigRow>(
-        'SELECT id::text AS id, config FROM tracer_custom_eval_config WHERE id = ANY($1::uuid[])',
+        `SELECT id::text AS id, pinned_version_id::text AS version_id
+           FROM tracer_custom_eval_config WHERE id = ANY($1::uuid[])`,
         [[pinnedConfigId, unpinnedConfigId]],
       );
-      const pinnedRow = rows.find((r) => r.id === pinnedConfigId);
-      const unpinnedRow = rows.find((r) => r.id === unpinnedConfigId);
-      expect(pinnedRow?.config?.version_pin ?? pinnedRow?.config?.run_config?.version_pin).toBe('v2');
-      expect(unpinnedRow?.config?.version_pin).toBeUndefined();
-      expect(unpinnedRow?.config?.run_config?.version_pin).toBeUndefined();
+      expect(rows).toHaveLength(2);
+      expect(rows.find((r) => r.id === pinnedConfigId)?.version_id).toBe(v2Id);
+      expect(rows.find((r) => r.id === unpinnedConfigId)?.version_id).toBeNull();
 
       return created.result.id;
     });
 
     await test.step('open task detail page and verify V2 chip renders only on the pinned eval card', async () => {
       await page.goto(`/dashboard/tasks/${taskId}`);
-      await expect(page.getByText(pinnedEvalName, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(page.getByText(unpinnedEvalName, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(
+        page.getByTestId('task-settings-scroll').getByText(pinnedEvalName, { exact: true }),
+      ).toBeVisible({ timeout: UI_READY });
+      await expect(
+        page.getByTestId('task-settings-scroll').getByText(unpinnedEvalName, { exact: true }),
+      ).toBeVisible({ timeout: UI_READY });
 
       const versionChips = page.getByTestId('configured-eval-version');
       await expect(versionChips).toHaveCount(1);
-      await expect(versionChips).toHaveText('V2');
+      await expect(versionChips).toHaveText('V2 · pinned');
     });
   } finally {
     await req.dispose();

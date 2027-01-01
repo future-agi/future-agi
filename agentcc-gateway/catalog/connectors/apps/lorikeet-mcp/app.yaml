@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lorikeet-mcp
+version: 1.0.0
+name: Lorikeet Security
+description: Pentest findings, assets, scope checks, compliance readiness and retests from your Lorikeet account.
+vendor:
+  name: Lorikeet Security
+  domains:
+  - lorikeetsecurity.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://lorikeetsecurity.com/mcp-docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lorikeetsecurity.com/mcp-docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

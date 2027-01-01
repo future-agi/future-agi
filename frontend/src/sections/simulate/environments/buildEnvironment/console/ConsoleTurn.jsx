@@ -9,6 +9,7 @@ import {
   Collapse,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import ViewerLock from "../../components/ViewerLock";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
@@ -98,6 +99,7 @@ export function Turn({ turn }) {
         >
           {/* pre-wrap keeps the line breaks the user typed. */}
           <Typography
+            {...(turn.replayBlocked ? replayBlockProps() : {})}
             sx={{
               typography: "m3",
               color: "text.primary",
@@ -189,6 +191,8 @@ Turn.propTypes = {
     steps: PropTypes.arrayOf(STEP_SHAPE),
     // A user line still waiting for the builder.
     queued: PropTypes.bool,
+    // Session replay keeps only an empty box for this line.
+    replayBlocked: PropTypes.bool,
     // A short note with one button, e.g. how a fix ended.
     card: PropTypes.shape({
       text: PropTypes.string,
@@ -359,6 +363,43 @@ const TOOL_ROLE = {
   interrupted: "neutral",
 };
 
+// The line that opens and closes a fold below it.
+function FoldToggle({ open, onToggle, children }) {
+  return (
+    <ButtonBase
+      disableRipple
+      aria-expanded={open}
+      onClick={onToggle}
+      sx={{
+        display: "flex",
+        width: 1,
+        justifyContent: "flex-start",
+        textAlign: "start",
+        gap: 1,
+        py: 0.5,
+        px: 1,
+        borderRadius: "4px",
+        "&:hover": { bgcolor: "action.hover" },
+      }}
+    >
+      <Iconify
+        icon={
+          open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"
+        }
+        width={11}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      {children}
+    </ButtonBase>
+  );
+}
+
+FoldToggle.propTypes = {
+  open: PropTypes.bool.isRequired,
+  onToggle: PropTypes.func.isRequired,
+  children: PropTypes.node.isRequired,
+};
+
 // Where an adaptation's approval stands: only a yes the builder took is an approval.
 function approvalRow({ resolved, answerText, answerFailed }) {
   if (!resolved)
@@ -468,34 +509,13 @@ export function Step({ step }) {
   if (step.kind === "json") {
     return (
       <Box>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1}
-          onClick={() => setOpen((o) => !o)}
-          sx={{
-            py: 0.5,
-            cursor: "pointer",
-            borderRadius: "4px",
-            px: 1,
-            "&:hover": { bgcolor: "action.hover" },
-          }}
-        >
-          <Iconify
-            icon={
-              open
-                ? "solar:alt-arrow-down-linear"
-                : "solar:alt-arrow-right-linear"
-            }
-            width={11}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
+        <FoldToggle open={open} onToggle={() => setOpen((o) => !o)}>
           <Typography
             sx={{ typography: "s1", fontFamily: MONO, color: "text.secondary" }}
           >
             {step.label}
           </Typography>
-        </Stack>
+        </FoldToggle>
         <Collapse in={open} unmountOnExit>
           <Typography
             sx={{
@@ -523,32 +543,11 @@ export function Step({ step }) {
   if (step.kind === "group") {
     return (
       <Box>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1}
-          onClick={() => setOpen((o) => !o)}
-          sx={{
-            py: 0.5,
-            cursor: "pointer",
-            borderRadius: "4px",
-            px: 1,
-            "&:hover": { bgcolor: "action.hover" },
-          }}
-        >
-          <Iconify
-            icon={
-              open
-                ? "solar:alt-arrow-down-linear"
-                : "solar:alt-arrow-right-linear"
-            }
-            width={11}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
+        <FoldToggle open={open} onToggle={() => setOpen((o) => !o)}>
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
             Run activity · {step.count} update{step.count === 1 ? "" : "s"}
           </Typography>
-        </Stack>
+        </FoldToggle>
         <Collapse in={open} unmountOnExit>
           <Stack spacing={0.25} sx={{ ml: 3, mt: 0.5 }}>
             {(step.lines || []).map((line, i) => (

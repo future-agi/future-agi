@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: quarri
+version: 1.0.0
+name: Quarri
+description: 'AI data platform for timber: connect legacy systems, query, build dashboards, reconcile, automate.'
+vendor:
+  name: Quarri
+  domains:
+  - quarri.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://quarri.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://quarri.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

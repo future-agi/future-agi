@@ -55,16 +55,14 @@ export const HIDDEN_MCP_TABS = Object.freeze({
 // still excludes both sections, independently of their navigation visibility.
 export const HIDDEN_ORG_CONFIG_TABS = Object.freeze({});
 
-// Controls hidden wherever they appear, by name, because their backing routes
-// are not served by the current API.
+// Controls hidden wherever they appear, by name. The one left, switching a
+// connected app between Personal and Workspace scope, stays hidden although
+// the API serves PATCH /agentcc/connectors/apps/{app_id}/connection/.
 // Credits are served by the billing API. Organization roles and explicit
 // organization enablement gate new credit surfaces in useCentralBilling;
 // purchase also needs billing_available. Existing cloud billing stays visible.
 export const HIDDEN_GATEWAY_CONTROLS = Object.freeze({
-  // PATCH /agentcc/connectors/apps/{app_id}/connection/ is not served.
   connectorConnection: true,
-  // GET /agentcc/request-logs/volume/ is not served.
-  requestLogVolume: true,
 });
 
 // Gateway settings tabs, by their ?tab= slug. A hidden tab is left out of the

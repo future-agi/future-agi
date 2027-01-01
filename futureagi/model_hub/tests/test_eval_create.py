@@ -7,9 +7,25 @@ Covers:
 - Duplicate name rejection
 """
 
+from types import SimpleNamespace
+
 import pytest
 
-from model_hub.models.evals_metric import EvalTemplate
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from evaluations.engine.formatting import format_eval_value
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.views.separate_evals import (
+    _imported_eval_name,
+    _user_eval_name_error,
+    _user_eval_name_error_response,
+)
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import restored_workspace_context
+from tfc.utils.api_errors import ApiErrorCode
 
 # =============================================================================
 # E2E API Tests: EvalTemplateCreateV2View
@@ -73,6 +89,35 @@ class TestEvalTemplateCreateV2API:
         assert template.output_type_normalized == "percentage"
         assert template.pass_threshold == 0.7
 
+    @pytest.mark.parametrize(
+        "sent, stored",
+        [
+            ({"Choice 1": 0.5}, None),
+            ({"good": 1.0, "bad": 0.0}, {"good": 1.0, "bad": 0.0}),
+        ],
+        ids=["one_label_is_dropped", "a_real_map_is_kept"],
+    )
+    def test_create_percentage_eval_choice_scores(self, auth_client, sent, stored):
+        """One label would give every item the same score, so it is not saved."""
+        response = auth_client.post(
+            self.url,
+            _valid_payload(output_type="percentage", choice_scores=sent),
+            format="json",
+        )
+        assert response.status_code == 200
+        template = EvalTemplate.objects.get(id=response.data["result"]["id"])
+        assert template.config["output"] == "score"
+        assert template.choice_scores == stored
+        assert template.config["choice_scores"] == stored
+        assert template.choices == list(stored or {})
+        version = EvalTemplateVersion.objects.get(eval_template=template)
+        assert version.choice_scores == stored
+
+        # What a run of the saved eval makes of a judge's number.
+        if stored is None:
+            result = {"output": "score", "metrics": [{"id": "score", "value": 0.9}]}
+            assert format_eval_value(result, template) == 0.9
+
     def test_create_deterministic_eval(self, auth_client):
         """Create a Deterministic Choices eval with choice_scores.
 
@@ -97,6 +142,29 @@ class TestEvalTemplateCreateV2API:
         assert template.output_type_normalized == "deterministic"
         assert template.choice_scores == {"yes": 1.0, "no": 0.0, "maybe": 0.5}
         assert template.pass_threshold == 0.6
+
+    @pytest.mark.parametrize(
+        "choices",
+        [
+            {"Yes": 1.0, "yes": 0.0},
+            {"Yes": 1.0, "Yes ": 0.0},
+            {"Only": 1.0},
+        ],
+    )
+    def test_create_rejects_duplicate_or_single_choices(self, auth_client, choices):
+        response = auth_client.post(
+            self.url,
+            _valid_payload(
+                name=f"invalid-choice-{abs(hash(str(choices)))}",
+                output_type="deterministic",
+                choice_scores=choices,
+            ),
+            format="json",
+        )
+        assert response.status_code == 400
+        assert not EvalTemplate.objects.filter(
+            name__startswith="invalid-choice-"
+        ).exists()
 
     def test_create_sets_backward_compat_fields(self, auth_client):
         """New eval also sets backward-compatible config fields."""
@@ -193,14 +261,211 @@ class TestEvalTemplateCreateV2API:
 
     def test_create_duplicate_name_rejected(self, auth_client):
         """Duplicate names within org are rejected."""
-        # Create first
-        auth_client.post(self.url, _valid_payload(name="unique-eval"), format="json")
-        # Try duplicate
+        first = auth_client.post(
+            self.url, _valid_payload(name="unique-eval"), format="json"
+        )
+        assert first.status_code == 200
+        first_id = first.data["result"]["id"]
+
         response = auth_client.post(
             self.url, _valid_payload(name="unique-eval"), format="json"
         )
         assert response.status_code == 400
-        assert "already exists" in str(response.data["result"]).lower()
+        assert response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+        assert response.data["result"] == "An evaluation with this name already exists."
+        assert response.data["existing_template_id"] == first_id
+
+    def test_create_duplicate_name_with_visible_system_template_returns_id(
+        self, auth_client
+    ):
+        system_template = EvalTemplate.no_workspace_objects.create(
+            name="visible-system-eval",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            config={},
+            visible_ui=True,
+        )
+        response = auth_client.post(
+            self.url, _valid_payload(name="visible-system-eval"), format="json"
+        )
+        assert response.status_code == 400
+        assert response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+        assert response.data["result"] == "An evaluation with this name already exists."
+        assert response.data["existing_template_id"] == str(system_template.id)
+
+    def test_create_duplicate_name_with_hidden_user_template_omits_id(
+        self, auth_client, organization, workspace
+    ):
+        EvalTemplate.no_workspace_objects.create(
+            name="hidden-user-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={},
+            visible_ui=False,
+        )
+        response = auth_client.post(
+            self.url, _valid_payload(name="hidden-user-eval"), format="json"
+        )
+        assert response.status_code == 400
+        assert response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+        assert response.data["result"] == "An evaluation with this name already exists."
+        assert "existing_template_id" not in response.data
+
+    def test_create_duplicate_name_with_hidden_system_template_omits_id(
+        self, auth_client
+    ):
+        EvalTemplate.no_workspace_objects.create(
+            name="hidden-system-eval",
+            organization=None,
+            workspace=None,
+            owner=OwnerChoices.SYSTEM.value,
+            config={},
+            visible_ui=False,
+        )
+        response = auth_client.post(
+            self.url, _valid_payload(name="hidden-system-eval"), format="json"
+        )
+        assert response.status_code == 400
+        assert response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+        assert response.data["result"] == "An evaluation with this name already exists."
+        assert "existing_template_id" not in response.data
+
+    def test_duplicate_name_in_unreadable_workspace_omits_id(
+        self, organization, workspace, user
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Other Eval Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        existing = EvalTemplate.no_workspace_objects.create(
+            name="other-ws-hidden-id",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={},
+            visible_ui=True,
+        )
+        member = User.objects.create_user(
+            email="eval-name-member@example.com",
+            password="test-password-123!",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=member,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.MEMBER,
+                "level": Level.WORKSPACE_MEMBER,
+                "is_active": True,
+            },
+        )
+
+        with restored_workspace_context(
+            workspace=None,
+            organization=None,
+            user=None,
+            no_workspace_access=False,
+        ):
+            other_ws_request = SimpleNamespace(
+                user=user, organization=organization, workspace=other_workspace
+            )
+            other_ws_error = _user_eval_name_error(
+                existing.name, organization, request=other_ws_request
+            )
+            assert other_ws_error is not None
+            assert other_ws_error.code == ApiErrorCode.EVAL_NAME_EXISTS
+            assert (
+                other_ws_error.message == "An evaluation with this name already exists."
+            )
+            assert other_ws_error.existing_template_id is None
+            other_ws_response = _user_eval_name_error_response(other_ws_error)
+            assert other_ws_response.status_code == 400
+            assert other_ws_response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+            assert "existing_template_id" not in other_ws_response.data
+
+            no_ws_request = SimpleNamespace(
+                user=member, organization=organization, workspace=None
+            )
+            no_ws_error = _user_eval_name_error(
+                existing.name, organization, request=no_ws_request
+            )
+            assert no_ws_error is not None
+            assert no_ws_error.code == ApiErrorCode.EVAL_NAME_EXISTS
+            assert no_ws_error.existing_template_id is None
+
+    def test_update_duplicate_name_returns_code_and_respects_visibility(
+        self, auth_client, organization, workspace
+    ):
+        created = auth_client.post(
+            self.url, _valid_payload(name="editable-eval"), format="json"
+        )
+        assert created.status_code == 200
+        editable_id = created.data["result"]["id"]
+
+        visible_taken = EvalTemplate.no_workspace_objects.create(
+            name="visible-taken-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={},
+            visible_ui=True,
+        )
+        EvalTemplate.no_workspace_objects.create(
+            name="hidden-taken-eval",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={},
+            visible_ui=False,
+        )
+
+        visible_response = auth_client.put(
+            f"/model-hub/eval-templates/{editable_id}/update/",
+            {"name": "visible-taken-eval"},
+            format="json",
+        )
+        assert visible_response.status_code == 400
+        assert visible_response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+        assert (
+            visible_response.data["result"]
+            == "An evaluation with this name already exists."
+        )
+        assert visible_response.data["existing_template_id"] == str(visible_taken.id)
+
+        hidden_response = auth_client.put(
+            f"/model-hub/eval-templates/{editable_id}/update/",
+            {"name": "hidden-taken-eval"},
+            format="json",
+        )
+        assert hidden_response.status_code == 400
+        assert hidden_response.data["code"] == ApiErrorCode.EVAL_NAME_EXISTS.value
+        assert (
+            hidden_response.data["result"]
+            == "An evaluation with this name already exists."
+        )
+        assert "existing_template_id" not in hidden_response.data
+
+    def test_imported_eval_name_disambiguates_existing_name(
+        self, organization, workspace
+    ):
+        EvalTemplate.no_workspace_objects.create(
+            name="import-clash",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={},
+            visible_ui=True,
+        )
+        assert _imported_eval_name("import-clash", organization) == (
+            "import-clash-imported"
+        )
+        assert _imported_eval_name("Bad Name", organization) == "Bad Name"
 
     # --- Validation: Instructions ---
 

@@ -5,7 +5,7 @@
 // renders it. And D9's chips: a member added on New experiment carries the
 // same fields the EvalPicker's own add does (output type, the pinned version).
 import { versionPinOf } from "src/sections/common/EvalPicker/allowNaModel";
-import { getEvalRequiredKeys } from "src/sections/common/EvalPicker/evalPickerValue";
+import { evalInputsOf } from "src/sections/develop-detail/Experiment/evalInputs";
 import { autoMapEvalKeys } from "src/sections/develop-detail/Experiment/variableMapping";
 import { evaluatorModelLabel } from "src/sections/evals/components/evaluatorModels";
 import { RESPONSE_CODES } from "src/utils/constants";
@@ -321,7 +321,7 @@ export function appliedText(groupName, n, page, run = "started") {
 /**
  * D9 · the New experiment step's add for one group member: the EvalPicker's
  * own payload (EvalPickerConfigFull onSave) so the card carries the same
- * chips: the raw template (output type), its keys, and the version the
+ * chips: the raw template (output type), its inputs, and the version the
  * group add used, pinned (W1-3 `versionPinLabel`, `config.version_pin`).
  * @param {object} tpl  the template as the picker reads it (evalDetailQuery)
  * @param {Array<{id, version_number, is_default}>} versions  newest first
@@ -340,7 +340,7 @@ export function pickerAddOf(tpl, versions = []) {
     evalType: tpl?.eval_type ?? tpl?.evalType ?? "llm",
     templateType: tpl?.template_type ?? tpl?.templateType ?? "single",
     outputType: tpl?.output_type ?? tpl?.outputType ?? null,
-    requiredKeys: getEvalRequiredKeys(tpl),
+    ...evalInputsOf(tpl),
     ...(tpl?.model ? { model: tpl.model } : {}),
     ...pin,
     config: {

@@ -14,6 +14,7 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     prompt_unlinked_query,
 )
 from tracer.services.why import lanes
+from tracer.utils.prompt_linking import prompt_template_scope
 
 FROM_PROMPTS = "from Prompts"
 FROM_ATTRIBUTE = "from span attribute gen_ai.prompt.template.version"
@@ -196,17 +197,8 @@ def _add_diffs(events: list[dict], template_ids) -> None:
 
 
 def _template_scope(project) -> Q:
-    """Templates the project's workspace sees, by the rule the Prompts
-    managers apply: a workspace that is not the default one sees only its own
-    templates; the default one (or a project without a workspace) sees the
-    organization's default-workspace templates and those without one."""
-    workspace = project.workspace
-    if workspace is not None and not workspace.is_default:
-        return Q(original_template__workspace_id=workspace.id)
-    return Q(original_template__workspace__isnull=True) | Q(
-        original_template__workspace__is_default=True,
-        original_template__workspace__organization_id=project.organization_id,
-    )
+    """Templates the project's workspace sees, matching the Prompts managers."""
+    return prompt_template_scope(project.workspace, project.organization_id)
 
 
 def _known_versions(project, linked, pairs) -> dict:
@@ -234,6 +226,20 @@ def _known_versions(project, linked, pairs) -> dict:
     }
 
 
+def versions_by_pair(versions) -> dict[tuple[str, str], str]:
+    """``{(template name, version name): version id}`` over ``versions``: the
+    version an unlinked span that sent the pair ran. A pair two of them share
+    names neither, so its spans are counted as no version Prompts knows."""
+    found: dict[tuple[str, str], str | None] = {}
+    for version in versions:
+        if version.original_template is None:
+            continue
+        pair = (version.original_template.name, version.template_version)
+        key = str(version.id)
+        found[pair] = key if found.get(pair, key) == key else None
+    return {pair: key for pair, key in found.items() if key is not None}
+
+
 def collect(project, start, end, run) -> tuple[str, list[dict]]:
     """The lane's origin ("" when no LLM span names a prompt) and its events.
 
@@ -254,10 +260,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     versions = _known_versions(project, linked, pairs)
     # A span left unlinked when its label moved still ran a version Prompts
     # knows: count it as that version, so the move is not a new prompt.
-    by_pair: dict[tuple[str, str], str] = {
-        (version.original_template.name, version.template_version): key
-        for key, version in versions.items()
-    }
+    by_pair = versions_by_pair(versions.values())
     unknown: dict[str, str] = {}
 
     def key_of(row) -> str:

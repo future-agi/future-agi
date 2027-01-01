@@ -428,7 +428,9 @@ def _build_test_payload(policy, config=None):
             "pipeline_mode": "parallel",
             "fail_open": False,
         }
-    key = SimpleNamespace(id=uuid.UUID(KEY_ID), gateway_key_id="synthetic-key")
+    keys = SimpleNamespace(
+        values_list=lambda *columns: [(uuid.UUID(KEY_ID), "synthetic-key")]
+    )
     with (
         patch(
             "agentcc.services.config_push._load_guardrail_policies",
@@ -441,7 +443,7 @@ def _build_test_payload(policy, config=None):
         patch("agentcc.services.config_push._assemble_providers", return_value={}),
         patch(
             "agentcc.models.AgentccAPIKey.no_workspace_objects.filter",
-            return_value=[key],
+            return_value=keys,
         ),
     ):
         return _build_payload(ORG_ID, config)
@@ -500,7 +502,14 @@ def test_saved_numeric_rows_and_sibling_policy_survive_full_payload_roundtrip(
     organization,
 ):
     key = _key(organization)
-    checks = _numeric_checks()
+    sibling_check = {
+        "name": "keyword-blocklist",
+        "enabled": True,
+        "action": "block",
+        "threshold": 0.5,
+        "config": {"words": ["forbidden"], "whole_word": True, "max_matches": 5},
+    }
+    checks = [*_numeric_checks()[:-1], sibling_check]
     serializer = AgentccGuardrailPolicySerializer(
         data={
             "name": "saved-numeric-transport",
@@ -548,7 +557,7 @@ def test_saved_numeric_rows_and_sibling_policy_survive_full_payload_roundtrip(
             "configuration_error": "invalid_config",
             "config": {},
         }
-    assert selected[SIBLING["name"]] == _project_key_check(SIBLING)
+    assert selected[sibling_check["name"]] == _project_key_check(sibling_check)
     assert live[str(sibling.id)]["checks"]["secret-detection"]["enabled"] is True
     assert (
         "configuration_error" not in live[str(sibling.id)]["checks"]["secret-detection"]

@@ -233,6 +233,7 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 		dur := time.Duration(checks[i].EffectiveWindowSeconds()) * time.Second
 		w := r.windows[localWindowKey(checks[i].Key, dur)]
 		w.count += checks[i].Cost
+		checks[i].Used = w.count
 		checks[i].Remaining = checks[i].Limit - w.count
 		if checks[i].Remaining < 0 {
 			checks[i].Remaining = 0
@@ -241,14 +242,27 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 	return redisstate.LimitDecision{Allowed: true, Refused: -1, Window: now.UnixNano()}
 }
 
-// ReadCounters returns the current count for each query without mutating any
-// window state (redisstate.UsageReader).
-func (r *RateLimiter) ReadCounters(_ context.Context, queries []redisstate.CounterQuery) ([]int64, error) {
+// ReadCounters is ReadWindows without the reset times (redisstate.UsageReader).
+func (r *RateLimiter) ReadCounters(ctx context.Context, queries []redisstate.CounterQuery) ([]int64, error) {
+	windows, err := r.ReadWindows(ctx, queries)
+	if err != nil || windows == nil {
+		return nil, err
+	}
+	out := make([]int64, len(windows))
+	for i, w := range windows {
+		out[i] = w.Used
+	}
+	return out, nil
+}
+
+// ReadWindows returns the current count and window end for each query without
+// mutating any window state (redisstate.UsageReader).
+func (r *RateLimiter) ReadWindows(_ context.Context, queries []redisstate.CounterQuery) ([]redisstate.CounterWindow, error) {
 	if len(queries) == 0 {
 		return nil, nil
 	}
 	now := time.Now()
-	out := make([]int64, len(queries))
+	out := make([]redisstate.CounterWindow, len(queries))
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -263,19 +277,19 @@ func (r *RateLimiter) ReadCounters(_ context.Context, queries []redisstate.Count
 			continue
 		}
 		if now.Sub(w.windowStart) < dur {
-			out[i] = w.count
+			out[i] = redisstate.CounterWindow{Used: w.count, ResetAt: w.windowStart.Add(dur)}
 		}
 	}
 	return out, nil
 }
 
 // Settle adds delta to each key's counter, never below 0, when the key's
-// window is still the one AllowN added to at window (a time in UnixNano).
-func (r *RateLimiter) Settle(keys []string, window int64, delta int64, _ bool) {
+// window is still the one AllowN added to at d.Window (a time in UnixNano).
+func (r *RateLimiter) Settle(keys []string, d redisstate.LimitDecision, delta int64) {
 	if delta == 0 {
 		return
 	}
-	at := time.Unix(0, window)
+	at := time.Unix(0, d.Window)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()

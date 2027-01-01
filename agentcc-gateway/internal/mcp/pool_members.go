@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 )
@@ -109,7 +110,7 @@ func (s *Server) callClient(cc *CallContext, serverID string) (dispatchClient, *
 		if errors.As(err, &limited) {
 			return nil, upstreamRateLimitDenial(limited.RetryAfterSec)
 		}
-		slog.Warn("mcp org pool cannot serve the call", "org", pool.OrgID(), "server", serverID, "error", scrubbed(err))
+		slog.Warn("mcp org pool cannot serve the call", "org", pool.OrgID(), "server", serverID, "error", loggedFailure(err))
 		return nil, upstreamUnavailable(serverID)
 	}
 	// The pool checks connection health at acquisition; a lifetime change
@@ -120,6 +121,8 @@ func (s *Server) callClient(cc *CallContext, serverID string) (dispatchClient, *
 	settings := CallSettings{}
 	if client := clientUnder(uc); client != nil {
 		settings = client.CallSettings()
+	} else if tc, ok := uc.(interface{ Timeout() time.Duration }); ok {
+		settings.Timeout = tc.Timeout()
 	}
 	return &poolDispatchClient{UpstreamClient: uc, settings: settings}, nil
 }
@@ -165,4 +168,18 @@ func clientUnder(uc UpstreamClient) *Client {
 		}
 	}
 	return nil
+}
+
+// SetUpstreamCallSettings updates per-call settings on the *Client wrapped by
+// uc, preserving its existing MaxResultBytes when s.MaxResultBytes <= 0. Calls
+// already in flight keep their prior settings.
+func SetUpstreamCallSettings(uc UpstreamClient, s CallSettings) {
+	c := clientUnder(uc)
+	if c == nil {
+		return
+	}
+	if s.MaxResultBytes <= 0 {
+		s.MaxResultBytes = c.CallSettings().MaxResultBytes
+	}
+	c.SetCallSettings(s)
 }

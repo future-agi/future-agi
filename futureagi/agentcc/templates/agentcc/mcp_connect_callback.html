@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="refresh" content="3;url={{ return_url }}" />
+    <meta http-equiv="refresh" content="1;url={{ return_url }}" />
     <title>Future AGI</title>
     <style>
       /* Palette from frontend/src/theme/ds-tokens.js. No fetched resources. */
@@ -65,6 +65,33 @@
         margin-bottom: 24px;
         font-size: 0.875rem;
         font-weight: 500;
+      }
+
+      .brand-sep {
+        color: var(--secondary);
+        font-weight: 400;
+      }
+
+      .brand-app {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 10px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        font-size: 0.8125rem;
+        font-weight: 600;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        align-items: center;
+        margin-top: 8px;
+      }
+
+      .actions a {
+        margin-top: 0;
       }
 
       .outcome-icon {
@@ -179,6 +206,10 @@
           </defs>
         </svg>
         <span aria-hidden="true">Future AGI</span>
+        {% if brand_app %}
+        <span class="brand-sep" aria-hidden="true">×</span>
+        <span class="brand-app">{{ brand_app }}</span>
+        {% endif %}
       </header>
       <svg
         class="outcome-icon"
@@ -204,12 +235,17 @@
         {% endif %}
       </svg>
       {% if app %}
-      <p class="app-name">Sign-in for {{ app }}</p>
+      <p class="app-name">Sign-in for {{ app }}{% if server_host %} at {{ server_host }}{% endif %}</p>
       {% endif %}
       <h1>{{ heading }}</h1>
       <p>{{ detail }}</p>
-      <p class="note">Returning to Connectors in 3 seconds.</p>
-      <a href="{{ return_url }}">Return to Connectors</a>
+      <p class="note">{% if managed_url and brand_app %}Opening your {{ brand_app }} MCP page in 1 second.{% else %}Returning to Connectors in 1 second.{% endif %}</p>
+      <div class="actions">
+        {% if managed_url and brand_app %}
+        <a href="{{ managed_url }}">Open {{ brand_app }} MCP page</a>
+        {% endif %}
+        <a href="{{ return_url }}">Return to Connectors</a>
+      </div>
     </main>
   </body>
 </html>

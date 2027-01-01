@@ -50,7 +50,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 from simulate.tests.test_harness_versioning_record import _authoring
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 
 @pytest.fixture(autouse=True)
@@ -229,6 +229,29 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
     assert AgentFixIssueJob.no_workspace_objects.count() == 1
 
 
+def test_run_epoch_over_http_keeps_the_cents_of_a_budget_in_cent_credits(
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    environments_entitled,
+    django_capture_on_commit_callbacks,
+):
+    made, case = _reviewed(environment, project)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            _route(environment, made, "run-epoch/"),
+            {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 50},
+            format="json",
+            HTTP_X_FI_CREDIT_UNIT="",
+        )
+
+    assert response.status_code == 200, response.content
+    [only] = AgentFixIssueJob.no_workspace_objects.all()
+    assert only.launch["budget_credits"] == 0.5
+
+
 def test_run_epoch_over_http_without_the_plan_feature_starts_nothing(
     environment,
     project,
@@ -340,7 +363,7 @@ def test_run_epoch_after_a_timed_out_epoch_makes_a_second_job_of_the_import(
         assert jobs.advance_issue_job(str(first.id)) is True
     first.refresh_from_db()
     assert first.ending["code"] == "issue_epoch_timed_out"
-    assert first.ending["message"].endswith("Import more evidence, then run Epoch.")
+    assert first.ending["message"].endswith(NEXT_STEP)
     # Run Epoch discarded the drafts it did not keep, so the review needs a new one.
     extra = EvidenceImportCase.objects.create(
         evidence_import=made, position=9, source_id=str(uuid.uuid4()), status="pending"
@@ -377,9 +400,9 @@ def _complete(job, keys, captured):
     return job
 
 
-NOTHING_TO_RUN = (
-    "Nothing in this import is left to run. Import more evidence, then run Epoch."
-)
+# The tests an Epoch added stay in the environment, so they can be run again.
+NEXT_STEP = "Run the environment's tests, then run Epoch from that run, or import more evidence."
+NOTHING_TO_RUN = f"Nothing in this import is left to run. {NEXT_STEP}"
 
 
 def test_after_a_completed_epoch_the_review_says_to_import_more_evidence(
@@ -502,7 +525,7 @@ def test_an_import_whose_baseline_did_not_finish_says_to_import_more_evidence(
 
     job.refresh_from_db()
     assert job.ending["code"] == "issue_epoch_baseline_failed"
-    assert job.ending["message"].endswith("Import more evidence, then run Epoch.")
+    assert job.ending["message"].endswith(NEXT_STEP)
 
 
 def test_an_import_whose_epoch_could_not_be_scheduled_says_to_import_more(
@@ -517,7 +540,7 @@ def test_an_import_whose_epoch_could_not_be_scheduled_says_to_import_more(
 
     job.refresh_from_db()
     assert job.ending["code"] == "issue_epoch_dispatch_failed"
-    assert job.ending["message"].endswith("Import more evidence, then run Epoch.")
+    assert job.ending["message"].endswith(NEXT_STEP)
 
 
 def test_an_issues_endings_still_say_run_epoch_again():

@@ -104,7 +104,11 @@ afterEach(() => {
 });
 const use = (adapter) => {
   axiosInstance.defaults.adapter = async (config) => {
-    seen.push({ url: config.url, data: config.data });
+    seen.push({
+      url: config.url,
+      data: config.data,
+      timeout: config.timeout,
+    });
     return adapter(config);
   };
 };
@@ -126,6 +130,25 @@ describe("the session exchange through the host axios instance", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].url).toBe(SESSION_EXCHANGE_PATH);
     expect(JSON.parse(seen[0].data)).toEqual({ audience: "omega-squad" });
+  });
+
+  it("an action does not wait for minutes on a dead line, and less when the browser is offline", async () => {
+    use(offline);
+    const client = createOmegaClient({
+      mintAssertion: createAssertionMinter(),
+    });
+    const ask = (method) =>
+      client.omegaJson("/workspace/sandboxes", { method }).catch(() => {});
+    await ask("GET");
+    await ask("DELETE");
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await ask("GET");
+    await ask("DELETE");
+    online.mockRestore();
+    // Reading waits longer: a slow sign-in service must not close the pages.
+    expect(seen.map(({ timeout }) => timeout)).toEqual([
+      60_000, 20_000, 60_000, 5_000,
+    ]);
   });
 
   it("the host's rejection has no `response`, and its `status` is the envelope's flag", async () => {
@@ -161,6 +184,32 @@ describe("the session exchange through the host axios instance", () => {
           : "Omega isn't responding",
       );
       expect(copy.retry).toBeFalsy();
+    }
+  });
+
+  it("a support session is no ended session, and the host signs nobody out for it", async () => {
+    const error = await mintVia(
+      answer(
+        403,
+        envelope(
+          "permission_error",
+          "support_session",
+          "A session started by support cannot use Omega.",
+        ),
+      ),
+    );
+    expect(error).toMatchObject({
+      state: OMEGA_STATE.REFUSED,
+      status: 403,
+      code: "support_session",
+    });
+    // One exchange: no token refresh, no second try.
+    expect(seen).toHaveLength(1);
+    for (const copyOf of [sandboxErrorCopy, deploymentErrorCopy]) {
+      const copy = copyOf(error);
+      expect(copy.title).toBe("A support session can't use Omega");
+      expect(copy.description).toBe(error.message);
+      expect(copy.signIn ?? copy.retry ?? copy.reload).toBeUndefined();
     }
   });
 

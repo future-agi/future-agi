@@ -3210,7 +3210,12 @@ class RealInstallationTests(PlanTestCase):
     def installation(
         self, docker: FakeDocker, *, env: str, production: bool = False
     ) -> Installation:
-        self.write("deploy/.env.production" if production else ".env", env)
+        if production:
+            # Production Compose calls take an owner-only env file with the admin token.
+            env += "AGENTCC_ADMIN_TOKEN=installed-admin-fixture\n"
+            self.write("deploy/.env.production", env).chmod(0o600)
+        else:
+            self.write(".env", env)
         installation = Installation(
             self.root,
             production=production,
@@ -9739,6 +9744,27 @@ class RestoreExecutionContractTests(unittest.TestCase):
                 self.assertRaises(CompatibilityError),
             ):
                 execution_files(plain(prepared.manifest), authority, raw)
+
+
+class CodeEvalFallbackNoteTests(PlanTestCase):
+    """CODE_EXECUTOR_LOCAL_FALLBACK ran code evals in the workers up to v1.68."""
+
+    def test_the_removed_setting_is_a_note_and_never_blocks(self):
+        for value, noted in (("true", True), ("Yes", True), ("false", False)):
+            with self.subTest(value=value):
+                plan = self.plan(
+                    self.distributed(
+                        PREVIOUS, extra_env={"CODE_EXECUTOR_LOCAL_FALLBACK": value}
+                    )
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+                self.assertEqual(
+                    any("CODE_EXECUTOR_LOCAL_FALLBACK" in n for n in plan["notes"]),
+                    noted,
+                    plan["notes"],
+                )
 
 
 class ExecutorAppArmorProfileTests(PlanTestCase):

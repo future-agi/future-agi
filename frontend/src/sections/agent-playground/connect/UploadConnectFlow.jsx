@@ -5,8 +5,8 @@ import { useSnackbar } from "notistack";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
-import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import {
   useAgentScan,
   useStopReplacedScan,
@@ -30,19 +30,23 @@ import KeysNotChecked from "src/sections/simulate/environments/components/KeysNo
 import {
   DISABLED_FALLBACK,
   NAME_FIRST_REASON,
-} from "src/sections/simulate/environments/panels/preflightCopy";
+} from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
-import EntryPicker from "./EntryPicker";
+import EntryPicker from "src/sections/common/agents/EntryPicker";
 import {
   UPLOAD_ENTRY_HELP,
   entryError,
   entryOptionsOf,
   pickedEntry,
-} from "./entryFile";
+} from "src/sections/common/agents/entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { TextLink } from "./connectBits";
-import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/common/agents/envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -64,7 +68,7 @@ import { UPLOAD_SOURCE } from "./connectSources";
 import { ACTION_SX } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
-import { ZIP_KIND, kindOf } from "./uploadKind";
+import { ZIP_KIND, kindOf } from "src/sections/common/agents/uploadKind";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
 import {
   PROJECT_KEPT_ON_RECONNECT,
@@ -73,8 +77,12 @@ import {
 } from "../connected/detail/autoTracerCatalog";
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
+const VIEWER_CONNECT_LOCK = "You don't have permission to connect agents.";
+const VIEWER_UPLOAD_LOCK =
+  "You don't have permission to upload or connect agents.";
 
-const defaultName = (picked, folder) => folder?.name || picked?.name || "";
+const defaultName = (picked, folder) =>
+  folder?.uploadedName || folder?.name || picked?.name || "";
 
 const NO_REQUIRED = { key: "", names: [] };
 const NO_FEEDBACK = { key: "", missing: [], missingFiles: [], rejected: [] };
@@ -104,9 +112,7 @@ export default function UploadConnectFlow({
   const prefillProjectName =
     prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
-  const { role } = useAuthContext();
-  const canConnect =
-    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
+  const { canEdit: canConnect } = useSimulationAccess();
   const keepsDraft = !onComplete || !!draftKey;
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(UPLOAD_SOURCE, draftKey)) || {},
@@ -253,7 +259,7 @@ export default function UploadConnectFlow({
     picked,
     manual,
     onPick: setPicked,
-    settledScanId: draft.scanId || null,
+    settledScanId: draft.picked || draft.manual ? draft.scanId || null : null,
   });
 
   const envNames = manual ? [] : picked?.envNames || [];
@@ -357,6 +363,7 @@ export default function UploadConnectFlow({
   });
 
   const toDetails = () => {
+    if (!canConnect) return;
     if (onComplete) {
       onComplete({
         source,
@@ -384,7 +391,7 @@ export default function UploadConnectFlow({
   const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
-    if (connecting.current) return;
+    if (!canConnect || connecting.current) return;
     connecting.current = true;
     setProjectConflict(null);
     const files = credentialFileRefs(credentials.secretFiles);
@@ -512,13 +519,15 @@ export default function UploadConnectFlow({
           Pick the folder with the agent&apos;s code, not a whole repository. We
           upload it once and list the agents in it.
         </Typography>
-        <FolderUploadField
-          folder={folder}
-          onUploaded={forgetUpload}
-          onUploading={uploadingChanged}
-          disabled={!canConnect || startScan.isPending}
-          testId="connect-upload-dropzone"
-        />
+        <ViewerLock locked={!canConnect} title={VIEWER_UPLOAD_LOCK}>
+          <FolderUploadField
+            folder={folder}
+            onUploaded={forgetUpload}
+            onUploading={uploadingChanged}
+            disabled={!canConnect || startScan.isPending}
+            testId="connect-upload-dropzone"
+          />
+        </ViewerLock>
         {found}
         {showLocalAlk && <RunWithAlk path={DEFAULT_BUNDLE_PATH} />}
       </>
@@ -540,17 +549,19 @@ export default function UploadConnectFlow({
         : "Next: name it and add its values";
     }
     action = (
-      <Button
-        size="medium"
-        variant="contained"
-        color="primary"
-        disabled={actionDisabled}
-        onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
-        sx={{ ...BTN_SX, ...ACTION_SX }}
-      >
-        Continue
-      </Button>
+      <ViewerLock locked={!canConnect} title={VIEWER_CONNECT_LOCK}>
+        <Button
+          size="medium"
+          variant="contained"
+          color="primary"
+          disabled={actionDisabled}
+          onClick={toDetails}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
+          sx={{ ...BTN_SX, ...ACTION_SX }}
+        >
+          Continue
+        </Button>
+      </ViewerLock>
     );
   } else {
     body = (
@@ -663,28 +674,29 @@ export default function UploadConnectFlow({
       connect.isPending ||
       Boolean(projectConflict?.activePoller);
     actionDisabled = connectDisabled;
-    action = (
+    const connectButton = (
+      <Button
+        size="medium"
+        variant="contained"
+        color="primary"
+        disabled={connectDisabled}
+        onClick={() => connectAgent(false)}
+        startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
+        sx={{ ...BTN_SX, flexShrink: 0 }}
+      >
+        Connect agent
+      </Button>
+    );
+    action = !canConnect ? (
+      <ViewerLock locked title={VIEWER_CONNECT_LOCK}>
+        {connectButton}
+      </ViewerLock>
+    ) : (
       <DisabledReason
         disabled={connectDisabled && !connect.isPending}
-        reason={
-          !canConnect
-            ? "You don't have permission to connect agents"
-            : connectBlocked
-              ? hint
-              : DISABLED_FALLBACK
-        }
+        reason={connectBlocked ? hint : DISABLED_FALLBACK}
       >
-        <Button
-          size="medium"
-          variant="contained"
-          color="primary"
-          disabled={connectDisabled}
-          onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
-        >
-          Connect agent
-        </Button>
+        {connectButton}
       </DisabledReason>
     );
   }

@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import workspace_read_only
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
@@ -100,7 +101,10 @@ class SQLViewMixin:
                 build_error_envelope(str(exc), status_code=status), status=status
             )
         elif isinstance(exc, service.AdmissionFull):
-            return Response(build_error_envelope(str(exc), status_code=429), status=429)
+            return Response(
+                build_error_envelope(str(exc), status_code=429, code=exc.code),
+                status=429,
+            )
         return super().handle_exception(exc)
 
 
@@ -245,7 +249,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
         return response
 
 
-class SavedSQLQueryViewSet(SQLViewMixin, ViewSet):
+class SavedSQLQueryViewSet(RefusesSupportWritesMixin, SQLViewMixin, ViewSet):
     @validated_request(
         query_serializer=SQLListSerializer, responses={200: SQLSavedListSerializer}
     )

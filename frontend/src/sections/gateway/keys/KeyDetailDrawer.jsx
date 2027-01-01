@@ -21,14 +21,12 @@ import {
   PageLink,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import WhyDisabled from "../components/WhyDisabled";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import KeyLiveLimitsSection from "./KeyLiveLimitsSection";
 import SecretRotationSection from "./SecretRotationSection";
-import {
-  CONFIG_KEY_ROTATE_REASON,
-  canRotateSecret,
-  isConfigKey,
-} from "./secretRotation";
+import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import MetricStrip from "src/components/metric-strip";
 import CodeBlock from "src/components/code-block";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
@@ -38,6 +36,7 @@ import EventTime from "../components/EventTime";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
 import { formatPercent } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
 import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
@@ -48,6 +47,7 @@ import {
   KEY_STATUS,
   effectiveKeyStatus,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   sentenceCase,
 } from "./key-format";
@@ -70,9 +70,21 @@ const METADATA_LABELS = {
   log_content: "Log content",
   rate_limit_rpm: "Rate limit (requests per minute)",
   rate_limit_tpm: "Rate limit (tokens per minute)",
-  allowed_ips: "Allowed IP addresses",
 };
 const LOG_CONTENT_WORDS = { metadata_only: "Metadata only" };
+
+// The limits that the gateway holds the key to are named beside them. A key made
+// before it did has the numbers alone, and nothing limits it.
+const LIMITS = ["rate_limit_rpm", "rate_limit_tpm"];
+const HELD_LIMITS = "rate_limits_enforced";
+const isHeld = (metadata, name) =>
+  String(metadata[HELD_LIMITS] || "")
+    .split(",")
+    .includes(name);
+const limitWords = (metadata, name) => {
+  if (!isHeld(metadata, name)) return `${metadata[name]} (not enforced)`;
+  return String(metadata[name]) === "0" ? "None" : String(metadata[name]);
+};
 
 // Raw ids are never content (A6): a setting named "..._id", or whose value is
 // a uuid, a long hex string or a prefixed id, is not printed.
@@ -87,6 +99,9 @@ function metadataRowsFor(metadata) {
     .filter(
       ([name, value]) =>
         name !== "org_id" &&
+        // Shown as Allowed IP addresses, from the list the gateway applies.
+        name !== "allowed_ips" &&
+        name !== HELD_LIMITS &&
         !RESERVED_KEY_METADATA.has(name) &&
         value !== null &&
         value !== undefined &&
@@ -94,14 +109,17 @@ function metadataRowsFor(metadata) {
         typeof value !== "object" &&
         !isIdLike(name, value),
     )
-    .map(([name, value]) => ({
-      name,
-      label: METADATA_LABELS[name] || sentenceCase(name),
-      value:
-        name === "log_content"
-          ? LOG_CONTENT_WORDS[value] || sentenceCase(value)
-          : String(value),
-    }));
+    .map(([name, value]) => {
+      let words = String(value);
+      if (name === "log_content")
+        words = LOG_CONTENT_WORDS[value] || sentenceCase(value);
+      else if (LIMITS.includes(name)) words = limitWords(metadata, name);
+      return {
+        name,
+        label: METADATA_LABELS[name] || sentenceCase(name),
+        value: words,
+      };
+    });
   // Two settings that read the same keep their own name to tell them apart.
   const count = {};
   rows.forEach((row) => {
@@ -259,6 +277,11 @@ const KeyDetailDrawer = ({
         toolbar: { show: false },
       },
       colors: [theme.palette.primary.main],
+      markers: isolatedPointMarkers(
+        sparklineSeries,
+        [theme.palette.primary.main],
+        theme.palette.background.paper,
+      ),
       stroke: { curve: "smooth", width: 2 },
       fill: { type: "solid", opacity: 0.15 },
       tooltip: {
@@ -267,7 +290,7 @@ const KeyDetailDrawer = ({
         y: { formatter: (v) => (v != null ? v.toLocaleString() : "0") },
       },
     }),
-    [theme],
+    [theme, sparklineSeries],
   );
 
   const { data: guardrailPolicies } = useGuardrailPolicies();
@@ -285,9 +308,9 @@ const KeyDetailDrawer = ({
     ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
-  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
-  // and end its grace period.
-  const rotatable = live && canRotateSecret(keyData, canRevoke);
+  // Secret rotation (TH-14033): who may revoke the key may end its grace
+  // period and, unless it belongs to another person, rotate its secret.
+  const rotatable = live && canRotateSecret(keyData, canRevoke, userId);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -333,16 +356,15 @@ const KeyDetailDrawer = ({
               </GatewayAdminOnly>
             )}
             {live && canRevoke(keyData) && (
-              <Button
-                variant="outlined"
-                onClick={() => rotatable && onRotateSecret?.(keyData)}
-                disabled={!rotatable}
-                title={
-                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
-                }
-              >
-                Rotate secret
-              </Button>
+              <WhyDisabled reason={rotateSecretRefusal(keyData, userId)}>
+                <Button
+                  variant="outlined"
+                  onClick={() => rotatable && onRotateSecret?.(keyData)}
+                  disabled={!rotatable}
+                >
+                  Rotate secret
+                </Button>
+              </WhyDisabled>
             )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
@@ -427,7 +449,9 @@ const KeyDetailDrawer = ({
               <DetailRow label="Key" mono>
                 {keyPrefixLabel(keyData.keyPrefix)}
               </DetailRow>
-              <DetailRow label="Owner">{keyData.owner || "—"}</DetailRow>
+              <DetailRow label="Owner">
+                {keyOwnerName(keyData) || "—"}
+              </DetailRow>
               <DetailRow label="Created">
                 <EventTime value={keyData.created_at} fallback="—" />
               </DetailRow>
@@ -463,6 +487,11 @@ const KeyDetailDrawer = ({
               emptyText="All providers"
             />
           </DetailSection>
+          {keyData.allowedIps && (
+            <DetailSection title="Allowed IP addresses">
+              <ChipList items={keyData.allowedIps} emptyText="Any address" />
+            </DetailSection>
+          )}
 
           {metadataRows.length > 0 && (
             <DetailSection title="Settings">
@@ -474,6 +503,10 @@ const KeyDetailDrawer = ({
                 ))}
               </Box>
             </DetailSection>
+          )}
+
+          {live && (
+            <KeyLiveLimitsSection gatewayId={gatewayId} keyId={keyData.id} />
           )}
 
           <Divider />

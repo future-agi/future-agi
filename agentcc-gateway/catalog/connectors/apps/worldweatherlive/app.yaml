@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: worldweatherlive
+version: 1.0.0
+name: WorldWeather Live
+description: Weather for 5.52M+ locations in 248 countries and territories. Daily forecast benchmarks on the web.
+vendor:
+  name: WorldWeather Live
+  domains:
+  - worldweatherlive.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://worldweatherlive.io/agents.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://worldweatherlive.io/agents.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

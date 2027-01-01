@@ -25,6 +25,7 @@ logger = structlog.get_logger(__name__)
 
 RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_RUNTIME_URL"
 REST_RUNTIME_URL_ENV = "AGENTCC_REST_CONNECTORS_RUNTIME_URL"
+ALLOW_INSECURE_RUNTIME_URL_ENV = "AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL"
 _TEMPLATE_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,31})\}")
 _URL_VAR_VALUE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _FORBIDDEN_AUTHORIZE_PARAMS = frozenset(
@@ -52,24 +53,55 @@ class Pilot:
     revocation_url: str
     scopes: tuple[str, ...]
     authorize_params: tuple[tuple[str, str], ...]
+    pkce: bool = True
+
+
+def _allow_insecure_runtime_url() -> bool:
+    """Return True only when internal-dev plain-HTTP runtime URLs are explicitly enabled."""
+    val = getattr(settings, ALLOW_INSECURE_RUNTIME_URL_ENV, None)
+    if val is None:
+        val = os.environ.get(ALLOW_INSECURE_RUNTIME_URL_ENV, "")
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in {"1", "true", "yes"}
 
 
 def runtime_url() -> str | None:
-    """Return the configured connectors runtime base URL if valid, else None."""
+    """Return the configured connectors runtime base URL if valid, else None.
+
+    Stays HTTPS-strict (plus loopback) by default. Plain ``http://`` operator
+    addresses (such as internal Docker Compose ``http://agentcc-connectors:8090``)
+    are accepted only when ``AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL`` is
+    explicitly truthy.
+    """
     raw = getattr(settings, RUNTIME_URL_ENV, None) or os.environ.get(
         RUNTIME_URL_ENV, ""
     )
+    base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
+    if base.startswith("http://") and _allow_insecure_runtime_url():
+        address = base.removeprefix("http://")
+        return base if mcp_safe_fetch.is_operator_address(address) else None
     return _normalize_base_url(raw)
 
 
 def rest_runtime_url() -> str | None:
-    """Return the configured REST connectors runtime base URL if valid, else None."""
-    raw = (
-        getattr(settings, REST_RUNTIME_URL_ENV, None)
-        or os.environ.get(REST_RUNTIME_URL_ENV, "")
-        or runtime_url()
-        or ""
+    """Return the configured REST connectors runtime base URL if valid, else None.
+
+    Plain http is the operator's own runtime inside the deployment, so its
+    ``host:port`` meets the gateway's rule for that address, or its host is
+    loopback. ``runtime_url``, where people sign in, stays strict."""
+    raw = next(
+        (
+            value
+            for name in (REST_RUNTIME_URL_ENV, RUNTIME_URL_ENV)
+            if (value := getattr(settings, name, None) or os.environ.get(name, ""))
+        ),
+        "",
     )
+    base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
+    address = base.removeprefix("http://")
+    if address != base and mcp_safe_fetch.is_operator_address(address):
+        return base
     return _normalize_base_url(raw)
 
 
@@ -182,6 +214,17 @@ def authorize_params(
     return tuple(params)
 
 
+def oauth_authorize_params(
+    app_id: str,
+    params: tuple[tuple[str, str], ...],
+    scopes: tuple[str, ...] | list[str],
+) -> tuple[tuple[str, str], ...]:
+    """Apply vendor-specific scope encoding to a validated authorize query."""
+    if app_id in {"zoho-crm", "zoho-desk"} and len(scopes) > 1:
+        return (*params, ("scope", ",".join(scopes)))
+    return params
+
+
 def pilot(
     entry: Mapping[str, object], *, provider: Mapping[str, object] | None = None
 ) -> Pilot | None:
@@ -221,11 +264,15 @@ def pilot(
     scopes_list = raw_scopes if isinstance(raw_scopes, list) else []
     if params is None or not all(isinstance(s, str) and s for s in scopes_list):
         return None
+    params = oauth_authorize_params(app_id, params, scopes_list)
     assert authorize is not None and token is not None
     parts = urlsplit(authorize)
     group = oauth2.get("clientGroup")
     client_group = group if isinstance(group, str) and group else app_id
     if clients.is_excluded_oauth_name(client_group):
+        return None
+    pkce = oauth2.get("pkce", True)
+    if type(pkce) is not bool:
         return None
     return Pilot(
         app_id=app_id,
@@ -236,6 +283,7 @@ def pilot(
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes_list),
         authorize_params=params,
+        pkce=pkce,
     )
 
 
@@ -264,18 +312,68 @@ from agentcc.services import microsoft_connect_gate as microsoft  # noqa: E402
 logger = structlog.get_logger(__name__)
 
 PILOT_GROUPS = {
-    "google_drive": "google",
     "gmail": "google",
+    "google_drive": "google",
+    "google-drive": "google",
     "google_calendar": "google",
+    "google-calendar": "google",
     "google_docs": "google",
+    "google-docs": "google",
     "google_sheets": "google",
+    "google-sheets": "google",
+    "google_slides": "google",
+    "google-slides": "google",
+    "google_meet": "google",
+    "google-meet": "google",
+    "google_bigquery": "google",
+    "google-bigquery": "google",
+    "google_analytics": "google",
+    "google-analytics": "google",
+    "google_tasks": "google",
+    "google-tasks": "google",
+    "google-admin": "google",
+    "google-chat": "google",
+    "google-contacts": "google",
+    "google-forms": "google",
+    "gcp-gcs": "google",
+    "gcp-pubsub": "google",
+    "youtube": "google",
     "microsoft_teams": "microsoft",
+    "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
+    "microsoft-outlook": "microsoft",
     "microsoft_onedrive": "microsoft",
+    "microsoft-onedrive": "microsoft",
     "microsoft_sharepoint": "microsoft",
+    "microsoft-sharepoint": "microsoft",
+    "microsoft_excel": "microsoft",
+    "microsoft-excel": "microsoft",
+    "microsoft_entra": "microsoft",
+    "microsoft-entra": "microsoft",
+    "microsoft_entra_id": "microsoft",
+    "microsoft-entra-id": "microsoft",
+    "microsoft-onenote": "microsoft",
+    "microsoft-planner": "microsoft",
+    "microsoft-todo": "microsoft",
+    "azure-devops": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
+# FutureAGI's own providers outside the Google and Microsoft groups that sign
+# each person in with the OAuth their record declares: app id to provider id.
+# The gateway pins the same pairs (declaredOAuthPilots in
+# internal/mcp/vendors/served_set.go) and refuses any other.
+DECLARED_PILOTS = {
+    "discord": "oauth",
+    "linkedin": "futureagi-rest",
+    "outreach": "futureagi-rest",
+    "quickbooks": "futureagi-rest",
+    "reddit": "futureagi-rest",
+    "salesloft": "futureagi-rest",
+    "spotify": "futureagi-rest",
+    "zoho-crm": "futureagi-rest",
+    "zoho-desk": "futureagi-rest",
+}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"
@@ -296,17 +394,20 @@ def pilot_provider(entry) -> bool:
     if not isinstance(entry, Mapping):
         return False
     record = connector_catalog.provider_record(entry)
-    return (
-        isinstance(record, Mapping)
-        and record.get("id") == PROVIDER_ID
-        and record.get("app") in PILOT_GROUPS
-    )
+    if not isinstance(record, Mapping):
+        return False
+    app, provider = record.get("app"), record.get("id")
+    if not isinstance(app, str):
+        return False
+    if provider == PROVIDER_ID and app in PILOT_GROUPS:
+        return True
+    return provider is not None and DECLARED_PILOTS.get(app) == provider
 
 
 # The pilot apps that may be served with FutureAGI's platform client.
 PLATFORM_CLIENT_APPS = frozenset(
-    app for app, group in PILOT_GROUPS.items() if group == "google"
-)
+    app for app, group in PILOT_GROUPS.items() if group in ("google", "microsoft")
+) | frozenset(DECLARED_PILOTS)
 
 
 def _client_sources(record):
@@ -325,15 +426,21 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client: only a Google pilot record that declares the platform source does.
-    Microsoft's pilots stay on the organization's own client, whatever their
-    record declares."""
+    client: its ``clientSources`` names ``platform``, and for a Microsoft pilot
+    the Microsoft connect gate is open too."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
-    return record.get("app") in PLATFORM_CLIENT_APPS and (  # type: ignore[union-attr,operator]
-        connect_clients.PLATFORM in _client_sources(record)
-    )
+    if not isinstance(record, Mapping):
+        return False
+    app = record.get("app")
+    if app not in PLATFORM_CLIENT_APPS:
+        return False
+    if microsoft.blocked(record, app_id=app) or not microsoft.platform_allowed(
+        record, app_id=app
+    ):
+        return False
+    return connect_clients.PLATFORM in _client_sources(record)
 
 
 def gateway_admits(record) -> bool:
@@ -367,6 +474,17 @@ def gateway_serves(entry) -> bool:
     if not isinstance(entry, Mapping):
         return False
     return gateway_admits(connector_catalog.provider_record(entry))
+
+
+def sign_in_refused(record) -> bool:
+    """Whether a provider ``record`` declares a sign-in the gateway refuses, so
+    its card reads ``COMING_SOON`` whatever clients are installed."""
+    return (
+        isinstance(record, Mapping)
+        and not connector_catalog._mcp_oauth(record)
+        and pilot({}, provider=record) is not None
+        and not gateway_admits(record)
+    )
 
 
 def held_back(entry) -> bool:
@@ -505,5 +623,6 @@ def sign_in(org, server_id: str, entry):
         resource="",
         scopes=declared.scopes,
         authorize_params=declared.authorize_params,
+        pkce=getattr(declared, "pkce", True),
     )
     return found, chosen

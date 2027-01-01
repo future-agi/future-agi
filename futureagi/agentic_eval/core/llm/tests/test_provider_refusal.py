@@ -194,7 +194,7 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
             ),
         ],
     )
-    def test_sync_does_not_retry_or_fallback_on_non_retryable_errors(
+    def test_sync_refusal_is_not_retried_and_is_the_error_when_the_fallback_fails(
         self, monkeypatch, make_exc, expected_status
     ):
         llm = self._make_direct_llm()
@@ -206,7 +206,11 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
 
         monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", fail_once)
         with (
-            patch.object(llm, "_handle_final_fallback") as fallback,
+            patch.object(
+                llm,
+                "_handle_final_fallback",
+                side_effect=ValueError("FAILED_TO_PROCESS_EVALUATION"),
+            ) as fallback,
             patch("agentic_eval.core.llm.llm.time.sleep") as sleep,
         ):
             with pytest.raises(ProviderRequestRefusalError) as caught:
@@ -215,10 +219,107 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
         assert len(calls) == 1
         assert caught.value.status_code == expected_status
         assert "sk-secret123456" not in str(caught.value)
-        fallback.assert_not_called()
+        fallback.assert_called_once()
         sleep.assert_not_called()
 
-    def test_async_does_not_retry_or_fallback_on_401(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("model", "error", "message"),
+        [
+            ("", litellm.BadRequestError, "LLM Provider NOT provided"),
+            ("some-model", litellm.AuthenticationError, "invalid platform key"),
+            ("some-model", litellm.ContextWindowExceededError, "prompt is too long"),
+        ],
+    )
+    @pytest.mark.parametrize("own_key", [True, False], ids=["own-key", "platform-key"])
+    def test_a_refused_model_goes_straight_to_the_fallback_models(
+        self, monkeypatch, own_key, model, error, message
+    ):
+        """The first model has no name on a self-hosted install with only an
+        OpenAI key, and litellm answers 400."""
+        import asyncio
+
+        llm = self._make_direct_llm(model=model)
+        if not own_key:
+            llm.api_key = None
+            llm._given_key_arguments = lambda: {}
+        calls = []
+
+        def refuse(**_kw):
+            calls.append(1)
+            raise error(message=message, model=model, llm_provider="")
+
+        async def refuse_async(**_kw):
+            refuse()
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", refuse)
+        monkeypatch.setattr(
+            "agentic_eval.core.llm.llm.litellm.acompletion", refuse_async
+        )
+        messages = [{"role": "user", "content": "hi"}]
+        with (
+            patch.object(llm, "_handle_final_fallback", return_value="ok") as fallback,
+            patch.object(
+                llm, "_handle_final_fallback_async", return_value="ok"
+            ) as fallback_async,
+            patch("agentic_eval.core.llm.llm.time.sleep") as sleep,
+            patch("agentic_eval.core.llm.llm.asyncio.sleep") as sleep_async,
+        ):
+            assert llm._get_completion_content(messages) == "ok"
+            assert len(calls) == 1
+            assert asyncio.run(llm._get_completion_content_async(messages)) == "ok"
+            assert len(calls) == 2
+
+        fallback.assert_called_once()
+        fallback_async.assert_called_once()
+        sleep.assert_not_called()
+        sleep_async.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("status_code", "error_type", "code", "final"),
+        [
+            (403, "guardrail_error", "content_blocked", True),
+            (429, "rate_limit_error", "rate_limit_exceeded", False),
+        ],
+    )
+    def test_a_refusal_by_the_gateways_policy_is_final_unless_it_is_temporary(
+        self, monkeypatch, status_code, error_type, code, final
+    ):
+        from agentcc.services.platform_key import is_gateway_policy_refusal
+
+        llm = self._make_direct_llm()
+        calls = []
+
+        def refuse(**_kw):
+            calls.append(1)
+            error = litellm.APIError(
+                status_code=status_code,
+                message="refused",
+                model="gpt-5",
+                llm_provider="openai",
+            )
+            error.body = {"error": {"type": error_type, "code": code}}
+            assert is_gateway_policy_refusal(error)
+            raise error
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", refuse)
+        messages = [{"role": "user", "content": "hi"}]
+        with (
+            patch.object(llm, "_handle_final_fallback", return_value="ok") as fallback,
+            patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+        ):
+            if final:
+                with pytest.raises(ProviderRequestRefusalError):
+                    llm._get_completion_content(messages)
+                assert len(calls) == 1
+                fallback.assert_not_called()
+            else:
+                assert llm._get_completion_content(messages) == "ok"
+                assert len(calls) == 3
+                fallback.assert_called_once()
+
+    def test_async_refusal_is_not_retried_and_is_the_error_when_the_fallback_fails(
+        self, monkeypatch
+    ):
         import asyncio
 
         llm = self._make_direct_llm()
@@ -231,7 +332,11 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
             )
 
         monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.acompletion", fail_once)
-        with patch.object(llm, "_handle_final_fallback_async") as fallback:
+        with patch.object(
+            llm,
+            "_handle_final_fallback_async",
+            side_effect=ValueError("FAILED_TO_PROCESS_EVALUATION"),
+        ) as fallback:
             with pytest.raises(ProviderRequestRefusalError) as caught:
                 asyncio.run(
                     llm._get_completion_content_async(
@@ -241,7 +346,58 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
 
         assert len(calls) == 1
         assert caught.value.status_code == 401
-        fallback.assert_not_called()
+        fallback.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("model", "error", "message"),
+        [
+            ("", litellm.BadRequestError, "LLM Provider NOT provided"),
+            ("some-model", litellm.AuthenticationError, "invalid platform key"),
+            ("some-model", litellm.ContextWindowExceededError, "prompt is too long"),
+        ],
+    )
+    def test_a_refused_platform_model_goes_straight_to_the_fallback_models(
+        self, monkeypatch, model, error, message
+    ):
+        """With no key of the caller's own, as 'Write with AI' runs: on a
+        self-hosted install with only an OpenAI key the platform's first model
+        has no name, and litellm answers 400."""
+        import asyncio
+
+        llm = self._make_direct_llm(model=model)
+        llm.api_key = None
+        llm._given_key_arguments = lambda: {}
+        calls = []
+
+        def refuse(**_kw):
+            calls.append(1)
+            raise error(message=message, model=model, llm_provider="")
+
+        async def refuse_async(**_kw):
+            refuse()
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", refuse)
+        monkeypatch.setattr(
+            "agentic_eval.core.llm.llm.litellm.acompletion", refuse_async
+        )
+        messages = [{"role": "user", "content": "hi"}]
+        with (
+            patch.object(llm, "_handle_final_fallback", return_value="ok") as fallback,
+            patch.object(
+                llm, "_handle_final_fallback_async", return_value="ok"
+            ) as fallback_async,
+            patch("agentic_eval.core.llm.llm.time.sleep") as sleep,
+            patch("agentic_eval.core.llm.llm.asyncio.sleep") as sleep_async,
+        ):
+            assert llm._get_completion_content(messages) == "ok"
+            assert len(calls) == 1
+            assert asyncio.run(llm._get_completion_content_async(messages)) == "ok"
+            assert len(calls) == 2
+
+        fallback.assert_called_once()
+        fallback_async.assert_called_once()
+        sleep.assert_not_called()
+        sleep_async.assert_not_called()
 
     def test_transient_503_retries_and_falls_back_with_fallback_model_pricing(
         self, monkeypatch
@@ -270,7 +426,7 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
 
         priced_models = []
 
-        def fake_calc_cost(model_name, _usage):
+        def fake_calc_cost(model_name, _usage, **_options):
             priced_models.append(model_name)
             return {
                 "prompt_cost": 0.001,

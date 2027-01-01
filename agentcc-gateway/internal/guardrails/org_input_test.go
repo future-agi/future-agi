@@ -22,7 +22,7 @@ func (g *inputMutationCheck) Check(_ context.Context, input *CheckInput) *CheckR
 	close(g.started)
 	<-g.finish
 	input.Request.Messages[0].Content[1] = 'X'
-	input.Response.Choices[0].Message.Content[1] = 'Y'
+	input.Response.Choices[0].Message.Content = json.RawMessage(`"other"`)
 	input.Metadata["org_id"] = "other"
 	close(g.done)
 	return &CheckResult{Pass: true}
@@ -69,5 +69,37 @@ func TestCloneCheckInputPreservesExtras(t *testing.T) {
 	owned.Metadata["org_id"] = "other"
 	if string(req.Messages[0].Content) != `"hello"` {
 		t.Fatal("message bytes shared")
+	}
+}
+
+// The copy of an answer for a check is in memory of its own, and an answer that has no
+// JSON gives no copy.
+func TestCloneCheckInputOwnsItsAnswer(t *testing.T) {
+	input := answerWithMessages("", "my ", "falcon <b>")
+	text := &input.Response.Choices[0].Message.Content
+	*text = append(make(json.RawMessage, 0, len(*text)+8), *text...)
+	input.Response.Extra = map[string]json.RawMessage{"citations": json.RawMessage(`["a"]`)}
+	input.Metadata = map[string]string{"org_id": "original"}
+	before, _ := json.Marshal(input)
+	owned, err := cloneCheckInput(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copied, _ := json.Marshal(owned); string(copied) != string(before) {
+		t.Fatalf("the check reads another answer:\n got %s\nwant %s", copied, before)
+	}
+	content := &owned.Response.Choices[0].Message.Content // the same text, that no check writes into
+	*content = append(*content, 'X')
+	owned.Response.Extra["citations"][2] = 'X'
+	owned.Response.Choices[0].FinishReason = "other"
+	if after, _ := json.Marshal(input); string(after) != string(before) {
+		t.Errorf("the check wrote into the answer:\n now %s\nwas %s", after, before)
+	}
+	if after := (*text)[:len(*text)+1]; after[len(*text)] != 0 {
+		t.Errorf("the check wrote behind the text of the answer: %q", after)
+	}
+	input.Response.Choices[0].Message.Content = json.RawMessage(`"half`)
+	if owned, err := cloneCheckInput(input); err == nil || owned != nil {
+		t.Errorf("an answer that is not JSON gives the copy %+v, error %v", owned, err)
 	}
 }

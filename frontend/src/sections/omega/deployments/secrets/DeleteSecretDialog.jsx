@@ -27,6 +27,9 @@ export default function DeleteSecretDialog({ secret: open, onClose }) {
   const [typed, setTyped] = useState("");
   const revoke = useRevokeSecret();
   const used = secret?.bindingCount ?? 0;
+  const unused = secret?.lastUsedAt
+    ? "Nothing uses it now."
+    : "Nothing uses it yet.";
 
   const close = () => {
     if (revoke.isPending) return;
@@ -47,7 +50,12 @@ export default function DeleteSecretDialog({ secret: open, onClose }) {
     );
 
   return (
-    <ClosableDialog open={Boolean(open)} onClose={close} maxWidth="xs" fullWidth>
+    <ClosableDialog
+      open={Boolean(open)}
+      onClose={close}
+      maxWidth="xs"
+      fullWidth
+    >
       <DialogTitle
         sx={{ typography: "m1", fontWeight: 600, overflowWrap: "anywhere" }}
       >
@@ -59,7 +67,7 @@ export default function DeleteSecretDialog({ secret: open, onClose }) {
         <Typography typography="s1" color="text.secondary">
           {used > 0
             ? `It is used in ${used === 1 ? "1 place" : `${used} places`}. Revisions running now keep their value, but the next start of anything that picks it (a deploy, rollback or token rotation) fails until another secret is picked.`
-            : "Nothing uses it yet."}{" "}
+            : unused}{" "}
           This cannot be undone. Type the name to confirm.
         </Typography>
         <TextField
@@ -121,6 +129,7 @@ DeleteSecretDialog.propTypes = {
     credentialId: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
     bindingCount: PropTypes.number,
+    lastUsedAt: PropTypes.string,
   }),
   onClose: PropTypes.func.isRequired,
 };

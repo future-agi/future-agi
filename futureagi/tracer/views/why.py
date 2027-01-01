@@ -31,10 +31,12 @@ marker list, answer 404 while the explainer is off for the organization
 """
 
 import math
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from hashlib import sha256
 from typing import NamedTuple
+from uuid import UUID
 
 import structlog
 from django.core.cache import cache
@@ -49,6 +51,7 @@ from rest_framework.views import APIView
 from accounts.authentication import is_browser_session, workspace_read_only
 from accounts.models.organization_membership import org_admin_q
 from accounts.models.workspace import Workspace
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.constants.levels import Level
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
@@ -80,7 +83,6 @@ from tracer.models.why import (
 from tracer.serializers.filters import SessionFilterListField
 from tracer.services.clickhouse.query_builders.eval_metrics import (
     CHOICES,
-    PASS_FAIL,
     normalize_eval_output_type,
 )
 from tracer.services.clickhouse.read_budget import (
@@ -115,6 +117,7 @@ from tracer.services.why import (
     series,
     topic_series,
 )
+from tracer.services.why.collectors.model import SPEECH_PART
 from tracer.services.why.explain import MEASUREMENT, NOISE
 from tracer.services.why.lanes import LANES, STATES, utc
 from tracer.utils.attribute_suggestion_contract import ATTRIBUTE_KEY_MAX_UTF8_BYTES
@@ -141,6 +144,9 @@ EARLIEST_START = datetime(2000, 1, 1, tzinfo=UTC)
 LATEST_END_AHEAD = timedelta(days=1)
 # Two weeks after a change plus the four weeks its normal band reads.
 MAX_SERIES_WINDOW = timedelta(days=42)
+# A topic's last 30 days against the 30 before them, as its page compares
+# them: its sessions are counted in PostgreSQL, a day at a time.
+MAX_STRETCHES_WINDOW = timedelta(days=60)
 MAX_COMPARE_WINDOW = timedelta(days=31)
 MAX_POINTS = 2000
 MAX_VALUE = 1e12
@@ -392,6 +398,11 @@ class WhyEventSerializer(serializers.Serializer):
 class WhyEventsResultSerializer(serializers.Serializer):
     sources = WhySourceSerializer(many=True)
     events = WhyEventSerializer(many=True)
+    # Parts of a connected lane left unchecked because their read was over
+    # budget: "speech", the model lane's speech models.
+    unchecked = serializers.ListField(
+        child=serializers.ChoiceField(choices=[SPEECH_PART])
+    )
 
 
 class WhyEventsResponseSerializer(serializers.Serializer):
@@ -748,6 +759,9 @@ class WhyCompareResultSerializer(serializers.Serializer):
     # Tests reweighted_effect when balance.balanced is False, else effect.
     p = serializers.FloatField(allow_null=True)
     share = serializers.FloatField(allow_null=True)
+    # The same share over the level a number moved to, in an explanation's own
+    # comparison; null here, where no move is asked about.
+    later_share = serializers.FloatField(allow_null=True)
     balance = WhyBalanceSerializer()
     reweighted_effect = serializers.FloatField(allow_null=True)
     also_moved = WhyAlsoMovedSerializer(many=True)
@@ -1302,7 +1316,9 @@ class WhyBehaviourView(InsightsLicenseRequired, APIView):
             if config is None:
                 return self._gm.not_found("Eval not found")
             output = normalize_eval_output_type(eval_output_type_for_config(config))
-            outcome = pairs.eval_outcome(config.id, output == PASS_FAIL)
+            outcome = pairs.outcome_for_metric(
+                {"id": config.id, "output": output, "reverse_output": _reverses(config)}
+            )
         return _read(
             self._gm,
             lambda: pairs.shown(
@@ -1370,8 +1386,40 @@ def _read_result(explanation: WhyExplanation) -> dict:
     return {**result, **explanations._no_data(result)}
 
 
-def _summary(explanation: WhyExplanation) -> dict:
-    """What a list row shows; the snapshot's numbers only once completed."""
+def _topic_id(value) -> str:
+    """A topic's id as it is saved, or "" for a value that is none."""
+    try:
+        return str(UUID(str(value)))
+    except ValueError:
+        return ""
+
+
+def _topic_of(explanation: WhyExplanation) -> str:
+    """The id of the topic the number is of, or "": any other number, and a
+    report sample's topic, which lives in its run."""
+    metric = (explanation.request or {}).get("metric") or {}
+    if metric.get("type") != topic_series.TYPE or metric.get("run_id"):
+        return ""
+    return _topic_id(metric.get("topic_id"))
+
+
+def _topics_gone(project_id, topic_ids) -> set[str]:
+    """Those of ``topic_ids`` that are no longer in the project: erased, or
+    removed. Their page answers "Topic not found", so nothing links to it."""
+    asked = {topic_id for topic_id in topic_ids if topic_id}
+    if not asked:
+        return set()
+    from tracer.models.topics import Topic
+    from tracer.views.topics.topic import _removed
+
+    found = Topic.no_workspace_objects.filter(project_id=project_id, id__in=asked)
+    kept = found.only("id", "status", "origin_ref")
+    return asked - {str(topic.pk) for topic in kept if not _removed(topic)}
+
+
+def _summary(explanation: WhyExplanation, gone: Collection[str] = ()) -> dict:
+    """What a list row shows; the snapshot's numbers only once completed.
+    ``gone`` is ``_topics_gone``."""
     asked = explanation.request or {}
     result = _read_result(explanation) if explanation.status == COMPLETED else {}
     verdict = result.get("verdict") or {}
@@ -1392,6 +1440,7 @@ def _summary(explanation: WhyExplanation) -> dict:
         "snapshot_at": explanation.snapshot_at,
         "saved_at": explanation.saved_at,
         "created_at": explanation.created_at,
+        "topic_gone": _topic_of(explanation) in gone,
     }
 
 
@@ -1404,9 +1453,40 @@ def _without_answer(summary: dict) -> dict:
     return {**summary, "metric": metric, "label": "", "headline": None}
 
 
-def _served(result: dict) -> dict:
+def _event_topics(result: dict) -> list[str]:
+    """The topics the snapshot's changes name (a new kind of request)."""
+    found = [event for event in result.get("events") or [] if _is_dict(event)]
+    diffs = [event.get("diff") for event in found]
+    return [_topic_id(diff.get("topic_id")) for diff in diffs if _is_dict(diff)]
+
+
+def _served(result: dict, gone: Collection[str] = ()) -> dict:
     """A saved snapshot as the API serves it: its example pair without when
-    the pair's runs arrived, which only source retention reads."""
+    the pair's runs arrived, which only source retention reads, a change
+    that names a topic in ``gone`` without its id, which only opens its
+    page, and each change marked with whether the run can split traces by it
+    (``explanations._comparable``), so the page checks only those."""
+    if gone and result.get("events"):
+        events_shown = []
+        for event in result["events"]:
+            diff = event.get("diff") if isinstance(event, dict) else None
+            if isinstance(diff, dict) and _topic_id(diff.get("topic_id")) in gone:
+                event = {**event, "diff": {**diff, "topic_id": None}}
+            events_shown.append(event)
+        result = {**result, "events": events_shown}
+    found = result.get("events")
+    if isinstance(found, list):
+        result = {
+            **result,
+            "events": [
+                (
+                    {**event, "splits_traces": explanations._comparable(event)}
+                    if _is_dict(event) and event.get("kind")
+                    else event
+                )
+                for event in found
+            ],
+        }
     behaviour = result.get("behaviour")
     summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
     if not isinstance(behaviour, dict) or not isinstance(summary, dict):
@@ -1425,11 +1505,15 @@ def _detail(explanation: WhyExplanation) -> dict:
         # The worker needs the exact selection for later checks. Project
         # viewers only receive its size, never user-entered filter values.
         asked = {**asked, "scope": {**scope, "filter_count": len(filters)}}
+    result = _read_result(explanation) if done else {}
+    gone = _topics_gone(
+        explanation.project_id, [_topic_of(explanation), *_event_topics(result)]
+    )
     return {
-        **_summary(explanation),
+        **_summary(explanation, gone),
         "progress": progress,
         "request": asked,
-        "result": _served(_read_result(explanation)) if done else {},
+        "result": _served(result, gone) if done else {},
         "error": explanation.error,
         "error_code": code,
     }
@@ -1586,6 +1670,10 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     # for one: when an Ask page saw its share step, or the start of the last
     # days compared with the days before them (Compare's "Previous 7 days").
     split_at = serializers.DateTimeField(required=False)
+    # Where the days before end, when that is not at split_at: a live topic's
+    # day set against the same day last week. The days between are in
+    # neither, and are still looked in for what changed.
+    before_end = serializers.DateTimeField(required=False)
 
     def validate(self, data):
         filters = (data.get("scope") or {}).get("filters") or []
@@ -1627,6 +1715,16 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"split_at": "Must be inside the window."}
                 )
+        if "before_end" in data:
+            live = data["metric"]["type"] == topic_series.TYPE
+            if not live or data["metric"].get("run_id") or "split_at" not in data:
+                raise serializers.ValidationError(
+                    {"before_end": "Only used to compare a live topic's days."}
+                )
+            if not data["start"] < data["before_end"] <= data["split_at"]:
+                raise serializers.ValidationError(
+                    {"before_end": "Must be after the start, by split_at."}
+                )
         if data["compare"] == explanations.BEFORE_MARKER:
             if data.get("marker_id") is None:
                 raise serializers.ValidationError(
@@ -1642,7 +1740,11 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"split": "Only used to compare two groups."}
             )
-        return _check_window(data, MAX_SERIES_WINDOW)
+        topic = data["metric"]["type"] == topic_series.TYPE
+        stretches = topic and "split_at" in data
+        return _check_window(
+            data, MAX_STRETCHES_WINDOW if stretches else MAX_SERIES_WINDOW
+        )
 
 
 def _check_groups(data, filters) -> None:
@@ -1717,6 +1819,9 @@ class WhyExplanationSummarySerializer(serializers.Serializer):
     # there.
     saved_at = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
+    # Whether the topic the number is of is no longer in the project, so it
+    # has no page to open. Read live, not part of the snapshot.
+    topic_gone = serializers.BooleanField()
 
 
 class WhyExplanationListResultSerializer(serializers.Serializer):
@@ -1772,6 +1877,8 @@ class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
     # in how the number is measured (rescore_results.read), or null without
     # one. Only sent while the explainer is on.
     rescore = serializers.JSONField(required=False, allow_null=True)
+    # Read live: whether a new re-score may start. Only sent with ``rescore``.
+    rescore_allowed = serializers.BooleanField(required=False)
 
 
 class WhyExplanationDetailResponseSerializer(serializers.Serializer):
@@ -1810,15 +1917,20 @@ def _explained_metric(gm, project, metric):
     saved: dict = {**metric, "output": output}
     # Kept only when set: the page reads no better side into the pass rate
     # of an eval whose verdict is reversed.
-    template_config = getattr(config.eval_template, "config", None) or {}
-    if template_config.get("reverse_output"):
+    if _reverses(config):
         saved["reverse_output"] = True
     return saved, label, None
 
 
+def _reverses(config: CustomEvalConfig) -> bool:
+    """Whether an eval config's verdict is reversed."""
+    template_config = getattr(config.eval_template, "config", None) or {}
+    return bool(template_config.get("reverse_output"))
+
+
 # Not read-only: starting an explanation writes, so Viewers get the
 # workspace write check's 403 on POST and can still list.
-class WhyExplanationsView(InsightsLicenseRequired, APIView):
+class WhyExplanationsView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -1846,8 +1958,11 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
         asks = [_explains_ask_answer(row) for row in rows]
         # One entitlement check, and only when an Ask answer is listed.
         hidden = any(asks) and not _instant_eval_allowed(project)
+        gone = _topics_gone(project.pk, [_topic_of(row) for row in rows])
         listed = [
-            _without_answer(_summary(row)) if hidden and ask else _summary(row)
+            _without_answer(_summary(row, gone))
+            if hidden and ask
+            else _summary(row, gone)
             for row, ask in zip(rows, asks, strict=True)
         ]
         return self._gm.success_response({"explanations": listed})
@@ -1944,6 +2059,7 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             filters,
             data.get("split_at"),
             data.get("split"),
+            data.get("before_end"),
         )
         if topic_filters:
             from tracer.services.topics.scope import bound_filters
@@ -2049,7 +2165,9 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
                 # Loaded here: the re-score reads Instant eval's services.
                 from tracer.services.why import rescore_results
 
-                detail["rescore"] = rescore_results.latest(explanation)
+                state = rescore_results.latest(explanation)
+                detail["rescore"] = state
+                detail["rescore_allowed"] = rescore_results.allowed(state)
             recorded = detail["result"].get("change_journey") or {}
             transitions = (recorded.get("transitions") or [])[:2]
             if explanation.recovery_evidence:
@@ -2304,7 +2422,7 @@ def _recheck_saved(project, at) -> None:
 
 # Not read-only: recording a release writes, so Viewers get the workspace
 # write check's 403 on POST.
-class WhyMarkersView(InsightsLicenseRequired, APIView):
+class WhyMarkersView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2397,7 +2515,7 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
         return self._gm.success_response({"markers": [_marker(row) for row in rows]})
 
 
-class WhyMarkerDetailView(InsightsLicenseRequired, APIView):
+class WhyMarkerDetailView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2433,7 +2551,9 @@ class WhyExpectedMarkerResponseSerializer(serializers.Serializer):
 
 # Not read-only: marking writes a marker, so Viewers get the workspace write
 # check's 403.
-class WhyExplanationExpectedView(InsightsLicenseRequired, APIView):
+class WhyExplanationExpectedView(
+    RefusesSupportWritesMixin, InsightsLicenseRequired, APIView
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2525,7 +2645,9 @@ def _saved(request, explanation_id) -> WhyExplanation | None:
 
 # Not read-only: saving keeps the explanation in the project's changes for
 # everyone, so Viewers get the workspace write check's 403.
-class WhyExplanationSavedView(InsightsLicenseRequired, APIView):
+class WhyExplanationSavedView(
+    RefusesSupportWritesMixin, InsightsLicenseRequired, APIView
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 

@@ -17,6 +17,7 @@ CONTRACT = json.loads(files(__package__).joinpath("profiles.json").read_text())
 KIND_KEYS = (
     "fi.span.kind",
     "gen_ai.span.kind",
+    "traceloop.span.kind",
     "llm.request.type",
     "openinference.span.kind",
 )
@@ -36,7 +37,7 @@ def uses_content_presence(attributes: dict[str, Any]) -> bool:
 def requires_immutable_admission(attributes: dict[str, Any]) -> bool:
     return any(key in attributes for key in CONTRACT["reserved_admission_keys"]) or (
         "fi.usage.contribution" in attributes
-        and attributes["fi.usage.contribution"] != "none"
+        and attributes["fi.usage.contribution"] not in ("none", "additive")
     )
 
 

@@ -42,7 +42,13 @@ def _launch_once(**mode):
         patch.object(
             agent_reading_sandbox,
             "_launch_spec",
-            return_value=(SimpleNamespace(), {}, {}, 600, "fagi_ep_rd_test"),
+            return_value=agent_reading_sandbox._ReadingLaunchSpec(
+                spec=SimpleNamespace(),
+                env={},
+                material={},
+                timeout_seconds=600,
+                token="fagi_ep_rd_test",
+            ),
         ),
         patch(
             "simulate.services.sandbox_admission.acquire_platform_slot",

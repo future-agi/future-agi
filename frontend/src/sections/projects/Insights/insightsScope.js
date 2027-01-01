@@ -1,3 +1,4 @@
+import { buildConfig, clampSample } from "src/api/project/insightReports";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { DATE_OPTION_LABELS } from "src/sections/projects/LLMTracing/DateRangePill";
 import {
@@ -10,7 +11,17 @@ import {
   scopeLabel,
   splitWindow,
 } from "src/sections/projects/observeScope";
+import {
+  creditsAsUnitUsd,
+  creditsAsUsdWords,
+} from "src/sections/topics/explore/live/creditUnit";
 import { formatCount } from "./insightsFormat";
+
+export {
+  DEFAULT_SAMPLE_SIZE,
+  buildConfig,
+  cleanAttributes,
+} from "src/api/project/insightReports";
 
 // What a report reads, and the request bodies that start it.
 //
@@ -40,8 +51,6 @@ export const sampleSizeOptions = (current) =>
   Number.isInteger(current) && !SAMPLE_SIZES.includes(current)
     ? [...SAMPLE_SIZES, current].sort((a, b) => a - b)
     : SAMPLE_SIZES;
-export const DEFAULT_SAMPLE_SIZE = 300;
-const MIN_SAMPLE_SIZE = 10;
 const LABEL_MAX = 300;
 
 export const isFixedScope = (scope) => scope?.preset === FIXED_PRESET;
@@ -93,6 +102,24 @@ export function editableScope(saved = {}, unit, now = new Date()) {
     now,
   );
   return { ...scope, label: scopeLabel(scope) };
+}
+
+// The periods the Topics tab offers that a report can have read, in days.
+const TOPICS_DAYS = { "7D": 7, "30D": 30, "3M": 90 };
+
+/**
+ * The Topics period that shows the days a run read, in days: its preset is
+ * one Topics offers, it read them unfiltered, and no more than a seventh of
+ * them has passed since. Null when Topics would show another period.
+ */
+export function sameTopicsDays(run, now = Date.now()) {
+  const scope = run?.scope || {};
+  const days = TOPICS_DAYS[savedDateOption(scope)];
+  const ran = Date.parse(run?.started_at || run?.created_at || "");
+  if (!days || !(now - ran <= (days / 7) * DAY_MS)) return null;
+  const narrowed =
+    scope.search?.trim() || splitWindow(scope.filters).filters.length > 0;
+  return narrowed ? null : days;
 }
 
 /** What the date pill says for a date the Observe presets don't name. */
@@ -249,37 +276,6 @@ export function toPopulation(items = []) {
     out.push(row);
   });
   return out;
-}
-
-const clampSample = (size) =>
-  Math.min(
-    1000,
-    Math.max(MIN_SAMPLE_SIZE, Math.round(size || DEFAULT_SAMPLE_SIZE)),
-  );
-
-export const cleanAttributes = (attributes = []) =>
-  attributes
-    .filter((a) => a?.key?.trim())
-    .map((a) => ({
-      key: a.key.trim(),
-      type: a.type || "boolean",
-      description: (a.description || "").trim().slice(0, 300),
-      filter_by: a.type === "boolean" ? Boolean(a.filter_by) : false,
-    }));
-
-/** The config part shared by draft-preview and new-run requests. */
-export function buildConfig(draft) {
-  const config = {
-    name: (draft.name || "").trim().slice(0, 255),
-    unit: draft.unit,
-    lens: draft.lens,
-    question: (draft.question || "").trim().slice(0, 500),
-    agent_description: (draft.agentDescription || "").trim().slice(0, 500),
-    instructions: (draft.instructions || "").trim().slice(0, 1000),
-    attributes: cleanAttributes(draft.attributes),
-  };
-  if (draft.sampleSize) config.sample_size = clampSample(draft.sampleSize);
-  return config;
 }
 
 // Rows handed over ride along; a scope of filters is read on the server.
@@ -462,10 +458,10 @@ export function topicCostNote({
   const reading = model || "fast";
   const each = Number.isFinite(perK.reports) ? perK.reports / 1000 : null;
   const sort = basic ? null : perK.topics?.[reading];
-  const credits = (n) =>
-    `about ${Number(n.toFixed(n < 10 ? 1 : 0)).toLocaleString("en-US")} ${n === 1 ? "credit" : "credits"}`;
-  const report = each === null ? "" : `, ${credits(each)} each`;
-  const topics = Number.isFinite(sort) ? `, ${credits(sort)} per 1,000` : "";
+  const report = each === null ? "" : `, about ${creditsAsUnitUsd(each)} each`;
+  const topics = Number.isFinite(sort)
+    ? `, ${creditsAsUsdWords(sort)} per 1,000`
+    : "";
   const how = basic
     ? TOPICS_READ.basic
     : TOPICS_READ[reading] || TOPICS_SHORT_READ;

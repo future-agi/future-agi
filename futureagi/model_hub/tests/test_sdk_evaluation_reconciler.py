@@ -1,4 +1,4 @@
-"""Tests for the PENDING SDK evaluation reconciler."""
+"""Tests for the lost SDK evaluation reconciler."""
 
 from datetime import timedelta
 from unittest.mock import patch
@@ -7,6 +7,7 @@ import pytest
 from django.utils import timezone
 
 from model_hub.tasks import sdk_evaluation_reconciler as reconciler
+from tfc.temporal.evaluations.types import EVALUATION_ACTIVITY_TIMEOUT
 
 
 @pytest.fixture(autouse=True)
@@ -162,6 +163,107 @@ class TestReconcilePendingEvaluations:
             Evaluation.no_workspace_objects.get(id=old.id).status
             == StatusChoices.FAILED
         )
+
+
+STALE_CLAIM = reconciler.PROCESSING_EVALUATION_THRESHOLD + timedelta(minutes=1)
+
+
+@pytest.mark.django_db
+class TestReconcileProcessingEvaluations:
+    @pytest.fixture
+    def make_processing(self, user, organization, eval_template):
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+
+        def make(claim_age, **fields):
+            row = _make_evaluation(
+                user,
+                organization,
+                eval_template,
+                StatusChoices.PROCESSING,
+                timedelta(days=3),
+            )
+            Evaluation.no_workspace_objects.filter(id=row.id).update(
+                updated_at=timezone.now() - claim_age, **fields
+            )
+            return row
+
+        return make
+
+    def test_stale_processing_without_workflow_is_failed(self, make_processing):
+        from model_hub.models.evaluation import StatusChoices
+
+        row = make_processing(STALE_CLAIM)
+        with patch.object(reconciler, "_workflow_state", return_value="absent"):
+            result = reconciler.reconcile_pending_evaluations()
+
+        assert result == {"candidates": 1, "marked_failed": 1}
+        row.refresh_from_db()
+        assert row.status == StatusChoices.FAILED
+        assert row.error_message == reconciler.RECONCILED_PROCESSING_MESSAGE
+
+    @pytest.mark.parametrize("state", ["running", "unknown"])
+    def test_stale_processing_with_live_or_unknown_workflow_is_untouched(
+        self, make_processing, state
+    ):
+        from model_hub.models.evaluation import StatusChoices
+
+        row = make_processing(STALE_CLAIM)
+        with patch.object(reconciler, "_workflow_state", return_value=state):
+            reconciler.reconcile_pending_evaluations()
+
+        row.refresh_from_db()
+        assert row.status == StatusChoices.PROCESSING
+        assert not row.error_message
+
+    def test_a_claim_an_attempt_may_still_hold_is_untouched(self, make_processing):
+        """A batched evaluation has no workflow of its own, so a lookup finds
+        none while it runs."""
+        from model_hub.models.evaluation import StatusChoices
+
+        row = make_processing(EVALUATION_ACTIVITY_TIMEOUT)
+        with patch.object(
+            reconciler, "_workflow_state", return_value="absent"
+        ) as lookup:
+            reconciler.reconcile_pending_evaluations()
+
+        lookup.assert_not_called()
+        row.refresh_from_db()
+        assert row.status == StatusChoices.PROCESSING
+
+    def test_a_dataset_run_is_untouched(self, make_processing):
+        from model_hub.models.evaluation import StatusChoices
+
+        row = make_processing(STALE_CLAIM, data={"jury_dataset_run": True})
+        with patch.object(reconciler, "_workflow_state", return_value="absent"):
+            reconciler.reconcile_pending_evaluations()
+
+        row.refresh_from_db()
+        assert row.status == StatusChoices.PROCESSING
+
+    @pytest.mark.parametrize("progress", ["completed", "claimed again"])
+    def test_progress_during_the_lookup_is_kept(self, make_processing, progress):
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+
+        row = make_processing(STALE_CLAIM)
+        status = (
+            StatusChoices.COMPLETED
+            if progress == "completed"
+            else StatusChoices.PROCESSING
+        )
+
+        def lookup(evaluation_id):
+            Evaluation.no_workspace_objects.filter(id=evaluation_id).update(
+                status=status, updated_at=timezone.now()
+            )
+            return "absent"
+
+        with patch.object(reconciler, "_workflow_state", side_effect=lookup):
+            result = reconciler.reconcile_pending_evaluations()
+
+        assert result == {"candidates": 1, "marked_failed": 0}
+        row.refresh_from_db()
+        assert row.status == status
+        assert not row.error_message
 
 
 def test_reconciler_runs_every_five_minutes_as_a_registered_activity():

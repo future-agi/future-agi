@@ -9,6 +9,7 @@ from model_hub.services.run_metadata_public import (
     public_run_metadata,
     reject_reserved_metadata_keys,
 )
+from model_hub.utils.remote_address import config_for_reader
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
 
@@ -67,7 +68,25 @@ class ExternalRunCreateRequestSerializer(StrictInputSerializer):
         swagger_schema_fields = {"additionalProperties": False}
 
     run_id = serializers.UUIDField()
-    dataset_version_id = serializers.UUIDField()
+    dataset_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "The dataset version the run is pinned to. Leave it out and send "
+            "dataset_id to run on the dataset's rows as they are now."
+        ),
+    )
+    dataset_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Required without dataset_version_id: the run is pinned to the latest "
+            "version when it holds the dataset's current rows, else to a new "
+            "snapshot of all of them. expected_items may then name rows by row id."
+        ),
+    )
     expected_items = serializers.ListField(
         child=ExternalRunIdentitySerializer(), min_length=1, max_length=10000
     )
@@ -80,7 +99,16 @@ class ExternalRunCreateRequestSerializer(StrictInputSerializer):
 
     def to_internal_value(self, data):
         reject_reserved_metadata_keys(data)
+        if isinstance(data, dict) and data.get("dataset_version_id") == "":
+            data = {**data, "dataset_version_id": None}
         return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        if attrs["dataset_version_id"] is None and attrs["dataset_id"] is None:
+            raise serializers.ValidationError(
+                {"dataset_version_id": "Provide dataset_version_id or dataset_id."}
+            )
+        return attrs
 
     def validate_evaluator_metric_ids(self, values):
         if len(values) != len(set(values)):
@@ -131,7 +159,10 @@ class ExternalRunBindingSerializer(serializers.Serializer):
     metric_id = serializers.UUIDField()
     evaluator_version_id = serializers.UUIDField()
     template_id = serializers.UUIDField()
-    version_number = serializers.IntegerField()
+    version_number = serializers.IntegerField(
+        allow_null=True,
+        help_text="Null for a built-in evaluator, which has no saved version.",
+    )
     binding_config = JsonValueField(allow_null=True)
     binding_model = serializers.CharField(allow_null=True, allow_blank=True)
     prompt_messages = JsonValueField(allow_null=True)
@@ -147,6 +178,10 @@ class ExternalRunBindingSerializer(serializers.Serializer):
         # A binding's settings are returned as its run settings.
         if "binding_config" in data:
             data["binding_config"] = run_settings(data["binding_config"])
+        if "config_snapshot" in data:
+            data["config_snapshot"] = config_for_reader(
+                data["config_snapshot"], self.context.get("request")
+            )
         return data
 
 
@@ -331,8 +366,16 @@ class ExperimentRunItemCountsSerializer(serializers.Serializer):
 
 class ExperimentRunResultSummarySerializer(serializers.Serializer):
     passed = serializers.IntegerField()
+    completed = serializers.IntegerField()
     total = serializers.IntegerField()
     pass_rate = serializers.FloatField(allow_null=True)
+    completion_rate = serializers.FloatField(allow_null=True)
+    scored = serializers.BooleanField(
+        help_text=(
+            "False when no counted result has a pass/fail score: passed then "
+            "counts every completed result."
+        )
+    )
     median_latency_ms = serializers.FloatField(allow_null=True)
 
 

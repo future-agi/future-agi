@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: control-plane
+version: 1.0.0
+name: Control Plane
+description: 'Control Plane (controlplane.com): deploy and operate workloads across AWS, GCP, Azure, and more.'
+vendor:
+  name: Control Plane
+  domains:
+  - cpln.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://controlplane.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://controlplane.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

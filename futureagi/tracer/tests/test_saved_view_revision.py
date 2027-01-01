@@ -171,16 +171,63 @@ class TestSavedViewRevision:
         assert result["config"] == before
 
     @pytest.mark.parametrize("method", ["put", "patch", "delete"])
-    def test_nonowner_forbidden_before_precondition(
-        self, client_for, writer_b, shared_view, method
+    def test_viewer_forbidden_before_precondition(
+        self, client_for, viewer_c, shared_view, method
     ):
-        response = getattr(client_for(writer_b), method)(
+        response = getattr(client_for(viewer_c), method)(
             _view_url(shared_view), {}, format="json"
         )
         assert response.status_code == 403
         assert response.json()["code"] == "permission_denied"
         shared_view.refresh_from_db()
         assert shared_view.revision == 1 and not shared_view.deleted
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    @pytest.mark.parametrize("orphan", [False, True])
+    def test_writer_changes_a_view_shared_by_a_colleague(
+        self, client_for, writer_b, user, shared_view, method, orphan
+    ):
+        if orphan:
+            shared_view.created_by = None
+            shared_view.save()
+        response = getattr(client_for(writer_b), method)(
+            _view_url(shared_view), {"name": "Team view"}, format="json"
+        )
+        assert response.status_code == 200, response.json()
+        shared_view.refresh_from_db()
+        assert shared_view.name == "Team view"
+        assert shared_view.revision == 2
+        assert shared_view.updated_by == writer_b
+        assert shared_view.created_by == (None if orphan else user)
+
+    def test_colleagues_do_not_overwrite_each_other(
+        self, auth_client, client_for, writer_b, shared_view
+    ):
+        first = client_for(writer_b).patch(
+            _view_url(shared_view),
+            {"expected_revision": 1, "name": "Team view"},
+            format="json",
+        )
+        assert first.status_code == 200
+        second = auth_client.patch(
+            _view_url(shared_view),
+            {"expected_revision": 1, "name": "Owner view"},
+            format="json",
+        )
+        assert second.status_code == 409
+        shared_view.refresh_from_db()
+        assert shared_view.name == "Team view"
+
+    @pytest.mark.parametrize("method", ["get", "put", "patch", "delete"])
+    def test_personal_view_stays_with_its_owner(
+        self, client_for, writer_b, saved_view, method
+    ):
+        response = getattr(client_for(writer_b), method)(
+            _view_url(saved_view), {} if method != "get" else None, format="json"
+        )
+        assert response.status_code == 404
+        saved_view.refresh_from_db()
+        assert saved_view.revision == 1 and not saved_view.deleted
 
     def test_writer_can_duplicate(self, client_for, writer_b, shared_view):
         response = client_for(writer_b).post(
@@ -193,34 +240,23 @@ class TestSavedViewRevision:
         shared_view.refresh_from_db()
         assert shared_view.revision == 1
 
+    @pytest.mark.parametrize("actor", ["admin_d", "writer_b"])
     @pytest.mark.parametrize("orphan", [False, True])
-    def test_admin_cleanup_only(
-        self, client_for, admin_d, writer_b, shared_view, saved_view, orphan
+    def test_colleague_deletes_shared_views_only(
+        self, request, client_for, actor, shared_view, saved_view, orphan
     ):
         if orphan:
             shared_view.created_by = None
             shared_view.save()
             saved_view.created_by = None
             saved_view.save()
-        admin = client_for(admin_d)
+        client = client_for(request.getfixturevalue(actor))
         assert (
-            admin.patch(
-                _view_url(shared_view), {"expected_revision": 1}, format="json"
-            ).status_code
-            == 403
-        )
-        assert (
-            client_for(writer_b)
-            .delete(_view_url(shared_view) + "&expected_revision=1")
-            .status_code
-            == 403
-        )
-        assert (
-            admin.delete(_view_url(saved_view) + "&expected_revision=1").status_code
+            client.delete(_view_url(saved_view) + "&expected_revision=1").status_code
             == 404
         )
         assert (
-            admin.delete(_view_url(shared_view) + "&expected_revision=1").status_code
+            client.delete(_view_url(shared_view) + "&expected_revision=1").status_code
             == 200
         )
         shared_view.refresh_from_db()
@@ -267,9 +303,9 @@ class TestSavedViewRevision:
         "actor,expected",
         [
             ("user", (True, True, True)),
-            ("writer_b", (False, False, False)),
+            ("writer_b", (False, True, True)),
             ("viewer_c", (False, False, False)),
-            ("admin_d", (False, False, True)),
+            ("admin_d", (False, True, True)),
         ],
     )
     def test_policy_matrix(self, request, client_for, shared_view, actor, expected):
@@ -500,6 +536,69 @@ class TestSavedViewTabOrder:
         )
         assert not SavedViewTabOrder.objects.exists()
 
+    def test_partial_reorder_keeps_other_views_slots(
+        self, auth_client, project, workspace, user
+    ):
+        t1 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Traces 1",
+            tab_type="traces",
+            position=0,
+        )
+        t2 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Traces 2",
+            tab_type="traces",
+            position=1,
+        )
+        i1 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Imagine 1",
+            tab_type="imagine",
+            position=2,
+        )
+        i2 = SavedView.objects.create(
+            project=project,
+            workspace=workspace,
+            created_by=user,
+            name="Imagine 2",
+            tab_type="imagine",
+            position=3,
+        )
+        positions = {v.id: v.position for v in (t1, t2, i1, i2)}
+
+        initial = [str(t1.id), str(t2.id), str(i2.id), str(i1.id)]
+        assert reorder(auth_client, project, initial, 0).status_code == 200
+
+        resp_traces = reorder(auth_client, project, [str(t2.id), str(t1.id)], 1)
+        assert resp_traces.status_code == 200
+        expected_after_traces = [str(t2.id), str(t1.id), str(i2.id), str(i1.id)]
+        assert resp_traces.json()["result"]["tab_order"]["order"] == (
+            expected_after_traces
+        )
+        listing = auth_client.get(f"{BASE_URL}/?project_id={project.id}").json()[
+            "result"
+        ]
+        assert listing["tab_order"]["order"] == expected_after_traces
+        assert [v["id"] for v in listing["custom_views"]] == expected_after_traces
+
+        resp_imagine = reorder(auth_client, project, [str(i1.id), str(i2.id)], 2)
+        assert resp_imagine.status_code == 200
+        expected_after_imagine = [str(t2.id), str(t1.id), str(i1.id), str(i2.id)]
+        assert resp_imagine.json()["result"]["tab_order"]["order"] == (
+            expected_after_imagine
+        )
+        actual = dict(
+            SavedView.objects.filter(id__in=positions).values_list("id", "position")
+        )
+        assert actual == positions
+
     def test_workspace_bucket_and_clean(self, auth_client, workspace, user, project):
         view = SavedView.objects.create(
             workspace=workspace, created_by=user, name="Users", tab_type="users"
@@ -602,6 +701,112 @@ def test_saved_view_viewer_cannot_mutate(
     assert response.status_code == 403
     shared_view.refresh_from_db()
     assert shared_view.revision == 1 and not shared_view.deleted
+
+
+@pytest.mark.django_db
+def test_policy_owner_demoted_to_viewer(workspace, project, client_for):
+    author = member(workspace, "workspace_member")
+    view = SavedView.objects.create(
+        project=project,
+        workspace=workspace,
+        created_by=author,
+        name="Author view",
+        tab_type="traces",
+        visibility="personal",
+    )
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=author, workspace=workspace
+    ).update(role="workspace_viewer")
+
+    client = client_for(author)
+    list_res = client.get(f"{BASE_URL}/?project_id={project.id}")
+    assert list_res.status_code == 200
+    row = next(
+        v for v in list_res.data["result"]["custom_views"] if v["id"] == str(view.id)
+    )
+    assert row["is_owner"] is True
+    assert row["can_edit"] is False
+    assert row["can_delete"] is False
+
+    detail_res = client.get(_view_url(view))
+    assert detail_res.status_code == 200
+    detail = detail_res.data["result"]
+    assert detail["is_owner"] is True
+    assert detail["can_edit"] is False
+    assert detail["can_delete"] is False
+
+
+@pytest.mark.django_db
+def test_sibling_workspace_viewer_owner_cannot_mutate(
+    workspace, project, user, client_for
+):
+    from accounts.models.organization_membership import OrganizationMembership
+
+    workspace.is_default = False
+    workspace.save()
+    sibling = Workspace.no_workspace_objects.create(
+        name="SiblingViewer",
+        organization=workspace.organization,
+        is_default=True,
+        created_by=user,
+    )
+    project.workspace = sibling
+    project.save()
+
+    actor = member(workspace, "workspace_member")
+    org_membership = OrganizationMembership.no_workspace_objects.get(
+        user=actor, organization=workspace.organization
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=actor,
+        workspace=sibling,
+        role="workspace_viewer",
+        is_active=True,
+        organization_membership=org_membership,
+    )
+    record = SavedView.no_workspace_objects.create(
+        project=project,
+        workspace=sibling,
+        created_by=actor,
+        name="Sibling personal",
+        tab_type="traces",
+        visibility="personal",
+    )
+
+    original_from_db = Workspace.from_db
+
+    def legacy_from_db(*args, **kwargs):
+        instance = original_from_db(*args, **kwargs)
+        if instance.id == workspace.id:
+            instance.is_default = True
+        return instance
+
+    with patch.object(Workspace, "from_db", side_effect=legacy_from_db):
+        client = client_for(actor)
+        list_res = client.get(f"{BASE_URL}/?project_id={project.id}")
+        assert list_res.status_code == 200
+        row = next(
+            v
+            for v in list_res.data["result"]["custom_views"]
+            if v["id"] == str(record.id)
+        )
+        assert row["can_edit"] is False
+        assert row["can_delete"] is False
+
+        put_res = client.put(
+            _view_url(record),
+            {"name": "Renamed", "expected_revision": 1},
+            format="json",
+        )
+        assert put_res.status_code == 403
+
+        del_res = client.delete(_view_url(record) + "&expected_revision=1")
+        assert del_res.status_code == 403
+
+    record.refresh_from_db()
+    assert record.name == "Sibling personal"
+    assert record.revision == 1
+    assert not record.deleted
 
 
 @pytest.mark.django_db

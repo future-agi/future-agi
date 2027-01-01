@@ -206,6 +206,7 @@ def _inline_user_metric_rows(sql, params, span_rows, user_id, session_id):
     )
     columns = """project_id UUID, observation_type String, service_name String,
         start_time DateTime64(6, 'UTC'), trace_id String, id String,
+        parent_span_id String,
         end_user_id Nullable(UUID), trace_session_id Nullable(UUID),
         _version UInt64, is_deleted UInt8, status String, latency_ms Int32,
         end_time Nullable(DateTime64(6, 'UTC'))"""
@@ -279,6 +280,7 @@ def test_user_page_metrics_exact_physical_replay_inline(case, expected_calls):
             moment.isoformat(sep=" ", timespec="microseconds"),
             "trace",
             "span",
+            "",
             str(uuid.UUID(int=20)),
             str(uuid.UUID(int=30)),
             version,
@@ -1647,9 +1649,12 @@ def test_session_message_filter_and_sort_are_applied_before_page():
 
     assert "argMax(tuple(input), _version).1 AS latest_input" in sql
     assert "argMin(input, start_time) AS first_message" in sql
-    assert "HAVING first_message ILIKE %(having_" in sql
+    assert (
+        "HAVING positionUTF8(lowerUTF8(toString(first_message)), "
+        "lowerUTF8(toString(%(having_"
+    ) in sql
     assert "ORDER BY first_message ASC, session_id ASC" in sql
-    assert "%needle%" in params.values()
+    assert "needle" in params.values()
 
 
 @pytest.mark.unit

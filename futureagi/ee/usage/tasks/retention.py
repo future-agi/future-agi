@@ -37,8 +37,10 @@ else:
         "retention_tasks_unavailable",
         dependency="ee.cloud.tasks.retention",
         detail=(
-            "Optional cloud retention package is not installed; "
-            "scheduled retention deletion will not run."
+            "Optional cloud retention package is not installed; scheduled trace "
+            "and plan-window retention deletion will not run. Other daily jobs "
+            "apply the retention windows an organization chose for eval results, "
+            "simulation recordings and gateway logs."
         ),
     )
 

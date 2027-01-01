@@ -35,6 +35,7 @@ import { CONCURRENCY_RANGE, EXPERIMENT_STEP, TRIALS_RANGE } from "../constants";
 import { flattenRuns } from "../runPlan";
 import { useRunExperimentStoreShallow } from "../../states";
 import {
+  allCarriedLine,
   carryOf,
   costLine,
   historyFromRuns,
@@ -59,7 +60,7 @@ import {
   useScopePreviewRows,
 } from "../scopeRows";
 import { endpoints } from "src/utils/axios";
-import { rowIdsFilter } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
+import { isPendingRowId } from "src/sections/develop-detail/DataTab/Versions/selectedSample";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import {
   reviewLine,
@@ -74,6 +75,7 @@ import {
 } from "../reviewModel";
 import { emptyInputNote, serverSampleRows } from "../scopePreview";
 import { modalityWarnings } from "../variableMapping";
+import { expectedColumnIdOf, isRunPromptColumn } from "../readsOnSampleModel";
 import { useModelInputs } from "../modelInputs";
 import { mediaRunsOf } from "./mediaRuns";
 import { defaultRecipe } from "src/sections/common/RunSources/recipe/recipeModel";
@@ -90,14 +92,17 @@ function R4ReviewBlock({ values, runs, setValue }) {
   const { kind: datasetKind, dataset } = useDatasetKind(ctx.datasetId);
   const rowNoun = datasetKind === "task_suite" ? "task" : "row";
   const setStep = useRunExperimentStoreShallow((st) => st.setCurrentStep);
-  // A door's selected rows: read them all (the sample is only a page).
-  const ids = values.rowIds ?? [];
+  // A door's selected rows: read them all (the sample is only a page). The
+  // table has no filter for row ids, so the read itself keeps only these.
+  const ids = (values.rowIds ?? []).filter((id) => !isPendingRowId(id));
   const { data: selected } = useQuery({
     queryKey: ["experiment-create", "scope-rows", ctx.datasetId, ids.join(",")],
-    queryFn: () =>
-      readAllTableRows(endpoints.develop.getDatasetDetail(ctx.datasetId), {
-        filters: JSON.stringify([rowIdsFilter(ids)]),
-      }),
+    queryFn: ({ signal }) =>
+      readAllTableRows(
+        endpoints.develop.getDatasetDetail(ctx.datasetId),
+        {},
+        { rowIds: ids, signal },
+      ),
     select: (res) => res.rows,
     enabled: Boolean(ctx.datasetId && ids.length),
   });
@@ -114,24 +119,25 @@ function R4ReviewBlock({ values, runs, setValue }) {
     values,
     versions: ctx.versions,
     savedVersions: ctx.savedVersions,
+    runsCurrentRows: ctx.runsCurrentRows,
+    columns: ctx.mappingColumns,
     datasetId: ctx.datasetId,
   });
   // options-truth L3 G3: carry-over on prices only the new rows (the same
   // number the carry line and the footer show).
-  const carry = values.rowIds?.length
-    ? null
-    : carryOf({
-        values,
-        versions: ctx.versions,
-        savedVersions: ctx.savedVersions,
-        history,
-        preview: carryPreview,
-      });
-  const rows = values.rowIds?.length
-    ? values.rowIds.length
-    : carry
-      ? carry.toRun
-      : Number(ctx.exampleCount) || 0;
+  const carry = carryOf({
+    values,
+    versions: ctx.versions,
+    savedVersions: ctx.savedVersions,
+    currentRows: ctx.runsCurrentRows,
+    history,
+    preview: carryPreview,
+  });
+  const rows = carry
+    ? carry.rows
+    : values.rowIds?.length || Number(ctx.exampleCount) || 0;
+  // The rows of one run, where a line speaks of a single number.
+  const mostRows = carry ? carry.toRun : rows;
   // S5: each run's at a time never passes the experiment's "At most".
   const maxConcurrency = Number(values.maxConcurrency) || null;
   const replay = replayOf(values);
@@ -157,7 +163,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
   });
   const line = reviewLine({
     runs: runs.length,
-    rows,
+    rows: mostRows,
     tries,
     costUsd: cost?.total,
     timeText: cost?.timeText ?? null,
@@ -194,7 +200,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
           environment: dataset?.environment,
           safety: c.r4.safety,
           tries: runTriesOf(c, tries),
-          rows,
+          rows: mostRows,
           rowNoun,
         }).reviewWarning,
     )
@@ -232,7 +238,11 @@ function R4ReviewBlock({ values, runs, setValue }) {
     values.userEvalMetrics ?? [],
     scopeRows,
     ctx.columns ?? [],
-    { useStats: false, referenceColumnId: values.columnId ?? null },
+    {
+      useStats: false,
+      referenceColumnId:
+        expectedColumnIdOf(values.columnId, ctx.columns) ?? null,
+    },
   );
   const sends = rowsSendLine(cards, ctx.mappingColumns ?? ctx.columns ?? [], {
     inputColumn: ctx.inputColumn,
@@ -288,7 +298,11 @@ function R4ReviewBlock({ values, runs, setValue }) {
         fontWeight="fontWeightSemiBold"
         data-testid="review-line"
       >
-        {perRun ? perRun.headline : line}
+        {carry && !carry.toRun
+          ? allCarriedLine(values, rowNoun)
+          : perRun
+            ? perRun.headline
+            : line}
       </Typography>
       {isSurfaceShown("exp.new.runSettings") && perRun?.worstMath ? (
         <Typography
@@ -380,7 +394,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
                     : capText(r.capPerTry, {
                         perRun: r.capIsRun,
                         tries:
-                          (Number(rows) || 0) *
+                          (Number(mostRows) || 0) *
                           runTriesOf(cards[r.configIndex], tries),
                       }) ?? "—"}
                 </td>
@@ -634,7 +648,10 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
   // every run (each run plays at the smaller of the two), so it sits under
   // Advanced with that meaning instead of claiming to set each run's number.
   const anyOwnNumber = (values.promptConfig ?? []).some((c) => Boolean(c?.r4));
-  const reference = (userColumns ?? []).find((c) => c.id === values.columnId);
+  const isReference = (c) => c.id === values.columnId;
+  const reference =
+    (userColumns ?? []).find(isReference) ??
+    (formCtx.mappingColumns ?? []).find(isReference);
   // options-truth L3 G3 (S5): a run card with its own tries plays those;
   // the experiment's Trials is only for runs that set none (prompt,
   // agent graph, endpoint).
@@ -925,7 +942,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
             ) : null}
             <Line>
               <Typography typography="s2" color="text.secondary">
-                Expected answers
+                {isRunPromptColumn(reference) ? "Baseline" : "Expected answers"}
               </Typography>
               <Typography typography="s2">
                 {reference ? reference.name : "None"}

@@ -8,6 +8,7 @@ import EvalPickerConfigFull from "./EvalPickerConfigFull";
 
 const { capturedProps } = vi.hoisted(() => ({
   capturedProps: {
+    dataset: null,
     tracing: null,
     simulation: null,
     llmPrompt: null,
@@ -223,6 +224,7 @@ const configFullTree = ({
   sourceTimeWindow,
   evalData,
   requireInputs,
+  takenEvalNames,
   onSave = () => {},
 } = {}) => (
   <EvalPickerProvider
@@ -236,6 +238,7 @@ const configFullTree = ({
     sourceTimeWindow={sourceTimeWindow}
     initialEval={evalData || null}
     requireInputs={requireInputs}
+    takenEvalNames={takenEvalNames}
   >
     <EvalPickerConfigFull
       evalData={evalData || DEFAULT_EVAL_DATA}
@@ -523,7 +526,9 @@ describe("pinned decision binding hydration", () => {
 
   it("resets to an explicitly chosen version and does not reapply the saved binding on refetch", async () => {
     const evalData = savedBinding();
-    const view = renderConfigFull({ evalData });
+    // A host that runs the picked version.
+    const source = "simulation";
+    const view = renderConfigFull({ source, evalData });
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Authored bad"),
     );
@@ -537,7 +542,7 @@ describe("pinned decision binding hydration", () => {
         usage_count: 3,
       })),
     };
-    view.rerender(configFullTree({ evalData }));
+    view.rerender(configFullTree({ source, evalData }));
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Version two bad"),
     );
@@ -668,6 +673,33 @@ describe("EvalPickerConfigFull — task preview time window", () => {
       ),
     ).toBe(false);
   });
+});
+
+describe("EvalPickerConfigFull — dataset test of a built-in evaluator", () => {
+  const originalDetail = stableEvalDetail.data;
+  beforeEach(() => {
+    capturedProps.dataset = null;
+  });
+  afterEach(() => {
+    stableEvalDetail.data = originalDetail;
+  });
+
+  // The dataset test offers no ranked run for a built-in evaluator.
+  it.each([
+    { source: "dataset", owner: "system", builtIn: true },
+    { source: "custom", owner: "system", builtIn: true },
+    { source: "dataset", owner: "user", builtIn: false },
+    { source: "custom", owner: "user", builtIn: false },
+  ])(
+    "says built-in: $builtIn for a $owner evaluator on $source",
+    async ({ source, owner, builtIn }) => {
+      stableEvalDetail.data = { ...DEFAULT_DETAIL, owner };
+      renderConfigFull({ source });
+      await waitFor(() =>
+        expect(capturedProps.dataset?.isSystemEval).toBe(builtIn),
+      );
+    },
+  );
 });
 
 describe("EvalPickerConfigFull — model hydration on edit", () => {
@@ -1145,6 +1177,45 @@ describe("EvalPickerConfigFull — saved eval name in edit mode", () => {
       expect(input).toBeDisabled();
       unmount();
     }
+  });
+});
+
+describe("EvalPickerConfigFull — default name of a new eval", () => {
+  const nameInput = () =>
+    screen.findByPlaceholderText("e.g. toxicity-check, my-custom-eval");
+
+  it("starts an experiment's eval with the wizard's name", async () => {
+    renderConfigFull({ source: "experiment", takenEvalNames: ["Tone"] });
+    const input = await nameInput();
+    await waitFor(() => expect(input).toHaveValue("Toxicity"));
+  });
+
+  it("follows the names in use as they load, until the user types a name", async () => {
+    const { rerender } = renderConfigFull({ source: "experiment" });
+    const input = await nameInput();
+    await waitFor(() => expect(input).toHaveValue("Toxicity"));
+
+    rerender(
+      configFullTree({ source: "experiment", takenEvalNames: ["Toxicity"] }),
+    );
+    await waitFor(() => expect(input).toHaveValue("Toxicity_v2"));
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "Toxicity strict");
+    rerender(
+      configFullTree({ source: "experiment", takenEvalNames: ["Other"] }),
+    );
+    expect(input).toHaveValue("Toxicity strict");
+  });
+
+  it("keeps the timestamped name on a dataset, whose hidden evals still hold their names", async () => {
+    renderConfigFull({ source: "dataset" });
+    const input = await nameInput();
+    await waitFor(() =>
+      expect(input.value).toMatch(
+        /^toxicity_dataset_\d{2}_[a-z]{3}_\d{4}_\d{2}_\d{2}$/,
+      ),
+    );
   });
 });
 

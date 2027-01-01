@@ -1,10 +1,10 @@
-from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.pairwise_preferences import PairwisePreference
@@ -47,7 +47,7 @@ def _pair(request, experiment_id, data):
     return {"experiment": experiment, "run_a": a, "run_b": b}, rows
 
 
-class PairwisePreferenceView(APIView):
+class PairwisePreferenceView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -86,26 +86,15 @@ class PairwisePreferenceView(APIView):
     @primary_required
     def get(self, request, experiment_id):
         """Summarize human votes for this ordered run pair."""
+        from model_hub.services.pairwise_judges import human_summary, judge_summary
+
         pair, rows = _pair(request, experiment_id, request.validated_query_data)
-        votes = PairwisePreference.objects.filter(
-            **pair,
-            source="human",
-            row_id__in=rows,
-        )
-        result = votes.aggregate(
-            a_wins=Count("id", filter=Q(winner="a")),
-            b_wins=Count("id", filter=Q(winner="b")),
-            ties=Count("id", filter=Q(winner="tie")),
-            rows_reviewed=Count("row_id", distinct=True),
-        )
+        result = human_summary(pair, rows, request.user, caller_workspace(request))
         if "judge_job" in request.validated_query_data:
-            from model_hub.services.pairwise_judges import judge_summary
             from model_hub.views.pairwise_judges import scoped_job
 
             job = scoped_job(
                 request, experiment_id, request.validated_query_data["judge_job"]
             )
             result.update(judge_summary(pair, rows, job))
-        own = votes.filter(created_by=request.user).values_list("row_id", "winner")
-        result["mine"] = {str(row): winner for row, winner in own}
         return Response({**result, "rows_total": rows.count()})

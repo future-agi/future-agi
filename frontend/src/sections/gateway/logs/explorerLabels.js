@@ -54,6 +54,7 @@ export const ATTEMPT_REASONS = {
   content_filter: "Content filtered",
   network: "Network error",
   skipped_insufficient_credits: "Insufficient credits",
+  skipped_budget: "No room in the budget",
   retry_budget: "Retry budget spent",
   attempt_budget: "Attempt budget spent",
   deadline: "Deadline reached",
@@ -105,6 +106,12 @@ export const STEPS = [
   "final",
   "other",
 ];
+
+// The gateway logs all agent headers of chat completions, embeddings, rerank
+// and capability calls. On these APIs it records the run id, while agent and
+// step headers are read for cost limits only and are not recorded in the log.
+export const NO_AGENT_IN_LOG =
+  "Requests to the Messages, Responses, text completion, Gemini, image and audio APIs record no agent or step.";
 
 export const POLICY_VARIANTS = { stable: "Stable", candidate: "Candidate" };
 

@@ -2,26 +2,26 @@
  * Transparent per-second hosted sandbox pricing & competitor comparison.
  *
  * Mirrors the sealed rate card in omega-ee (`packages/billing/src/sandbox-pricing.ts`):
- *   - Compute CPU: $0.048 / vCPU-hour ($0.00001333 / vCPU-second)
- *   - Compute RAM: $0.015 / GiB-hour  ($0.00000417 / GiB-second)
- *   - Egress:      $0.12 / GB std ($0.16 / GB prem; 1 GB Dev · 10 GB Team · 100 GB Business / mo free)
- *   - Storage:     $0.13 / GB-month (first 5 GB free)
+ *   - Compute CPU: $0.03 / vCPU-hour ($0.00000833 / vCPU-second)
+ *   - Compute RAM: $0.008 / GiB-hour ($0.00000222 / GiB-second)
+ *   - Egress:      $0.09 / GB std ($0.16 / GB prem; 1 GB Dev · 10 GB Team · 100 GB Business / mo free)
+ *   - Storage:     $0.10 / GB-month (first 5 GB free)
  *   - Infrastructure failures (`failed_infra`): $0.00 billed.
  */
 
 export const SECONDS_PER_HOUR = 3600;
 
 export const HOSTED_SANDBOX_RATES = Object.freeze({
-  cpuUsdPerVcpuHour: 0.048,
-  cpuUsdPerVcpuSecond: 0.00001333,
-  ramUsdPerGibHour: 0.015,
-  ramUsdPerGibSecond: 0.00000417,
-  egressUsdPerGb: 0.12,
+  cpuUsdPerVcpuHour: 0.03,
+  cpuUsdPerVcpuSecond: 0.00000833,
+  ramUsdPerGibHour: 0.008,
+  ramUsdPerGibSecond: 0.00000222,
+  egressUsdPerGb: 0.09,
   egressPremiumUsdPerGb: 0.16,
   egressFreeGbPerMonth: 1,
-  storageUsdPerGbMonth: 0.13,
+  storageUsdPerGbMonth: 0.1,
   storageFreeGb: 5,
-  snapshotUsdPerGbMonth: 0.05,
+  snapshotUsdPerGbMonth: 0.03,
   snapshotFreeGb: 5,
   keptFilesUsdPerGbMonth: 0.1,
   keptFilesFreeGb: 1,
@@ -30,7 +30,7 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
   warmClaimP50Ms: 81.49,
   referenceContainerVcpus: 2,
   referenceContainerRamGib: 4,
-  referenceContainerHourUsd: 0.156,
+  referenceContainerHourUsd: 0.092,
 });
 
 export const SANDBOX_GPU_TIERS = Object.freeze([
@@ -110,15 +110,15 @@ export const SANDBOX_GPU_TIERS = Object.freeze([
 
 export const OMEGA_SANDBOX_RATES = Object.freeze({
   label: "Omega Sandboxes",
-  cpuUsdPerVcpuHour: 0.048,
-  ramUsdPerGibHour: 0.015,
-  cpuUsdPerVcpuSecond: 0.048 / SECONDS_PER_HOUR,
-  ramUsdPerGibSecond: 0.015 / SECONDS_PER_HOUR,
-  egressUsdPerGb: 0.12,
+  cpuUsdPerVcpuHour: 0.03,
+  ramUsdPerGibHour: 0.008,
+  cpuUsdPerVcpuSecond: 0.03 / SECONDS_PER_HOUR,
+  ramUsdPerGibSecond: 0.008 / SECONDS_PER_HOUR,
+  egressUsdPerGb: 0.09,
   egressPremiumUsdPerGb: 0.16,
   egressFreeGbPerMonth: 1,
   egressFreeGbByPlan: Object.freeze({ developer: 1, team: 10, business: 100 }),
-  storageUsdPerGbMonth: 0.13,
+  storageUsdPerGbMonth: 0.1,
   storageFreeGb: 5,
   failedInfraChargeUsd: 0,
 });

@@ -63,6 +63,19 @@ describe("buildTracingPreviewListParams", () => {
     expect(params).not.toHaveProperty("allow_sampled");
   });
 
+  it("asks the span list for no row attributes, and only for Span rows", () => {
+    const build = (rowType) =>
+      buildTracingPreviewListParams({
+        selectedProjectId: "project-1",
+        effectiveFilters: [],
+        rowType,
+      });
+
+    expect(build("Span").attribute_keys).toBe("[]");
+    expect(build("Trace")).not.toHaveProperty("attribute_keys");
+    expect(build("Session")).not.toHaveProperty("attribute_keys");
+  });
+
   it("merges an exact rare field omitted by the preview-row catalog", () => {
     const fields = mergeTracingFieldNames(
       ["input", "output"],

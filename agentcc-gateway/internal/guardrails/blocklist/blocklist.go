@@ -160,6 +160,15 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *BlocklistGuardrail) Name() string            { return "keyword-blocklist" }
 func (g *BlocklistGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *BlocklistGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *BlocklistGuardrail) ComputesOnly() bool { return true }
+
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *BlocklistGuardrail) ChecksMessageTexts() {}
+
 // MutatesInput tells the dynamic scheduler to run remediation before parallel
 // readers and publish only a completed check's private copy.
 func (g *BlocklistGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }
@@ -167,6 +176,14 @@ func (g *BlocklistGuardrail) MutatesInput() bool { return g.remediation != Remed
 // Check scans messages for blocklisted words/phrases and custom regexes,
 // optionally remediating matched spans on input.
 func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil || len(g.patterns) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -175,10 +192,26 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		matched, spans := g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		return buildRedactedResult(matched, spans, g.maxMatches)
 	}
 
 	text := extractAllText(ctx, input)
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -188,7 +221,12 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	for _, p := range g.patterns {
 		select {
 		case <-ctx.Done():
-			return buildResult(matched, spans, g.maxMatches)
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("blocklist check interrupted: %v", ctx.Err()),
+				Err:     ctx.Err(),
+			}
 		default:
 		}
 		indices := p.regex.FindAllStringIndex(text, -1)
@@ -208,7 +246,35 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 		}
 	}
 
-	return buildResult(matched, spans, g.maxMatches)
+	result := buildResult(matched, spans, g.maxMatches)
+	if input.Response != nil && input.RewriteResponse && rem != RemediationBlock {
+		matchedIdx := make([]bool, len(g.patterns))
+		for i := range input.Response.Choices {
+			choice := &input.Response.Choices[i]
+			beforeMessage, _ := json.Marshal(choice.Message)
+			updated, _, changed := g.remediateMessageContent(ctx, choice.Message.Content, rem, matchedIdx)
+			if changed {
+				choice.Message.Content = updated
+				choice.Logprobs = nil
+			}
+			guardrails.RewriteCallArguments(ctx, &choice.Message, func(text string, again bool) string {
+				replaced, _ := g.detectAndReplaceText(ctx, text, rem, matchedIdx)
+				return replaced
+			})
+			if refusal := choice.Message.Refusal; refusal != nil && *refusal != "" {
+				replaced, _ := g.detectAndReplaceText(ctx, *refusal, rem, matchedIdx)
+				choice.Message.Refusal = &replaced
+			}
+			if audio := choice.Message.Audio; audio != nil && audio.Transcript != "" {
+				audio.Transcript, _ = g.detectAndReplaceText(ctx, audio.Transcript, rem, matchedIdx)
+			}
+			afterMessage, _ := json.Marshal(choice.Message)
+			if string(beforeMessage) != string(afterMessage) {
+				choice.Logprobs = nil
+			}
+		}
+	}
+	return result
 }
 
 func buildResult(matched []string, spans []MatchSpan, maxMatches int) *guardrails.CheckResult {
@@ -274,36 +340,16 @@ func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
+			if t, ok := guardrails.MessageText(ctx, &c.Message); ok {
 				parts = append(parts, t)
+			}
+			if c.Message.Refusal != nil && *c.Message.Refusal != "" {
+				parts = append(parts, *c.Message.Refusal)
+			}
+			if c.Message.Audio != nil && c.Message.Audio.Transcript != "" {
+				parts = append(parts, c.Message.Audio.Transcript)
 			}
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
 }

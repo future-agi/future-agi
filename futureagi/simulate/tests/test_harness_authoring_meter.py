@@ -71,6 +71,157 @@ def post(log, secret="test-meter-hook"):
     )
 
 
+def settle(attempt, **ending):
+    """Verify the attempt's cleanup: from then on its requests are charged."""
+    from simulate.models import HostedHarnessAttempt
+
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        cleanup_verified_at=timezone.now(), **ending
+    )
+
+
+FAILED = {"state": "failed", "terminal_stage": "failed"}
+PLATFORM_FAULT = {
+    **FAILED,
+    "failure_attribution": "platform_internal",
+    "terminal_failure": {"code": "sandbox_lost", "evidence_source": "platform"},
+}
+AGENT_FAILURE = {
+    **FAILED,
+    "failure_attribution": "user_actionable",
+    "terminal_failure": {"code": "agent_crashed", "evidence_source": "guest"},
+}
+
+
+@pytest.mark.parametrize("old_plan", [True, False], ids=["old-plan", "new-plan"])
+@pytest.mark.parametrize(
+    ("ending", "charged"),
+    [
+        pytest.param({"state": "completed", "terminal_stage": "completed"}, 1, id="ok"),
+        pytest.param(AGENT_FAILURE, 1, id="agent-failure"),
+        # Settled with no cause found: charged, as v1.68.0 did.
+        pytest.param(FAILED, 1, id="unattributed-failure"),
+        pytest.param(PLATFORM_FAULT, 0, id="platform-fault"),
+    ],
+)
+def test_an_attempt_is_charged_by_how_it_ended(
+    bound, django_capture_on_commit_callbacks, monkeypatch, old_plan, ending, charged
+):
+    """One event per request once the attempt is settled, and none for our own fault,
+    whether the request, a late one or a replay comes; each plan pays it once."""
+    from ee.cloud.billing import consumer
+
+    attempt, key, _, events, _ = bound
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: not old_plan)
+
+    def sent():
+        return {event.event_id: event for event in events}
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    harness_usage.replay_harness_usage(attempt, incremental=True)
+    meter.replay_requests()
+    assert events == [], "how it ends is not known yet"
+
+    settle(attempt, **ending)
+    harness_usage.replay_harness_usage(attempt)
+    assert len(sent()) == charged
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key, request_id="late-request")).status_code == 200
+    assert len(sent()) == 2 * charged
+    harness_usage.replay_harness_usage(attempt)
+    meter.replay_requests()
+    assert len(sent()) == 2 * charged
+
+    # Both plans book the credits sent: they carry the markup, so none is added.
+    [record] = HarnessAuthoringRequest.no_workspace_objects.first().report["records"]
+    booked = [
+        consumer._legacy_plan_credits(event.amount, event.event_type, event.properties)
+        if old_plan
+        else event.amount
+        for event in sent().values()
+    ]
+    assert booked == [pytest.approx(record["credits"])] * (2 * charged)
+    assert record["credits"] == pytest.approx(record["cost_usd"] * 100 * 1.2)
+    assert harness_usage.harness_consumption(attempt.job)["ai_credits"] == (
+        pytest.approx(sum(booked))
+    )
+
+
+def test_a_late_result_that_clears_our_fault_charges_the_attempt(
+    bound, django_capture_on_commit_callbacks
+):
+    attempt, key, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    settle(attempt, **PLATFORM_FAULT)
+    meter.replay_requests(attempt_id=attempt.id)
+    request = HarnessAuthoringRequest.no_workspace_objects.get()
+    assert events == [] and request.billed_at is not None
+
+    settle(
+        attempt,
+        state="completed",
+        terminal_stage="completed",
+        failure_attribution=None,
+        terminal_failure=None,
+    )
+    meter.replay_requests(attempt_id=attempt.id)
+    [event] = events
+    assert event.amount > 0
+    # Resent until the usage log has it, like any other charge.
+    request.refresh_from_db()
+    assert request.billed_at is None
+
+
+def test_the_sweep_charges_a_settled_attempt_no_seal_reached(
+    bound, django_capture_on_commit_callbacks
+):
+    """Also one deleted since: its row must not stop the sweep for the others."""
+    attempt, key, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    meter.sweep_meter()
+    assert events == []
+    settle(attempt, deleted=True)
+    meter.sweep_meter()
+    assert len(events) == 1
+
+
+def test_chat_in_an_attempts_sandbox_is_charged_with_the_attempt(
+    bound, django_capture_on_commit_callbacks
+):
+    """v1.68.0 billed that chat from the attempt's own ledger, or not at all when the
+    attempt ended through our fault."""
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        issue_conversation_capability,
+    )
+
+    attempt, _, values, events, _ = bound
+    lease = issue_conversation_capability(
+        ensure_conversation(attempt.job),
+        endpoint_base_url="https://platform.example",
+        provider_ref="attempt-chat",
+        attempt=attempt,
+        ttl_seconds=60,
+    ).lease
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt, lease=lease)
+    chat = HarnessAuthoringKey.no_workspace_objects.get(
+        scope=f"lease:{lease.id}:{lease.fence_hash}"
+    )
+    assert chat.billable
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(chat)).status_code == 200
+    assert events == []
+    settle(attempt, **PLATFORM_FAULT)
+    meter.replay_requests(attempt_id=attempt.id)
+    assert events == []
+    settle(attempt, **AGENT_FAILURE)
+    meter.replay_requests(attempt_id=attempt.id)
+    assert len(events) == 1
+
+
 def test_key_is_persisted_encrypted_and_bound_only_to_execution(bound):
     attempt, key, values, _, client = bound
     # Only the authoring identity is set: the run phase's customer and judge keep
@@ -96,10 +247,171 @@ def test_meter_unavailable_refuses_launch(bound):
         meter.bind_authoring_key(attempt.job, values, attempt=attempt)
 
 
+@pytest.mark.parametrize("code", ["authoring_meter_unavailable", "invalid_json"])
+def test_a_gateway_that_cannot_meter_leaves_the_attempt_to_its_ledger(
+    hosted_attempt,  # noqa: F811
+    settings,
+    monkeypatch,
+    code,
+):
+    """A gateway without log delivery, or older than authoring keys, refuses every
+    import. The launch goes on without a scoped key, and with no key row the attempt's
+    own ledger bills it."""
+    settings.CLOUD_DEPLOYMENT = "US"
+    client = Mock()
+    client.import_keys.side_effect = meter.GatewayClientError(
+        "refused", status_code=400, error_code=code
+    )
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    attempt = hosted_attempt.attempt
+    values = {
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "AGENTCC_API_KEY": "simulator-key",
+    }
+
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+
+    assert "ALK_AUTHORING_GATEWAY_API_KEY" not in values
+    assert values["AGENTCC_API_KEY"] == "simulator-key"
+    assert meter.authoring_preflight(values) == ""
+    assert not meter.scope_is_metered(f"attempt:{attempt.id}")
+    assert meter.loadable_keys() == []
+
+
+def test_a_key_already_installed_is_kept_when_the_gateway_stops_metering(bound):
+    attempt, _, values, _, client = bound
+    client.import_keys.side_effect = meter.GatewayClientError(
+        "refused", status_code=400, error_code="authoring_meter_unavailable"
+    )
+    with pytest.raises(HostedHarnessError, match="usage meter is unavailable"):
+        meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+    assert meter.scope_is_metered(f"attempt:{attempt.id}")
+
+
+def _gateway_answering(monkeypatch, answers):
+    """A gateway client whose key checks answer in turn, and the waits between them."""
+    client = Mock()
+    client.get_key.side_effect = answers
+    slept = []
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    monkeypatch.setattr(meter.time, "sleep", slept.append)
+    return client, slept
+
+
+def _not_held():
+    return meter.GatewayClientError(
+        "not found", status_code=404, error_code="key_not_found"
+    )
+
+
+def test_a_replica_without_the_key_yet_does_not_refuse_the_launch(
+    hosted_attempt,  # noqa: F811
+    settings,
+    monkeypatch,
+):
+    settings.CLOUD_DEPLOYMENT = "US"
+    client, slept = _gateway_answering(
+        monkeypatch, [_not_held(), {"key_type": "internal", "status": "active"}]
+    )
+    attempt = hosted_attempt.attempt
+    values = {"ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash"}
+
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+
+    assert values["ALK_AUTHORING_GATEWAY_API_KEY"]
+    assert client.import_keys.call_count == 2 * meter._INSTALL_IMPORTS
+    assert slept == [0.5]
+
+
+def test_the_key_is_offered_to_the_other_replicas_before_it_is_handed_out(
+    hosted_attempt,  # noqa: F811
+    settings,
+    monkeypatch,
+):
+    """Each admin call may reach another replica, and one without the key answers 401
+    to the sandbox until it next pulls its keys. Calls here take the replicas in turn;
+    a balancer that picks at random can still miss one."""
+    settings.CLOUD_DEPLOYMENT = "US"
+    replicas = [{}, {}, {}]
+    calls = iter(range(1000))
+
+    def next_replica():
+        return replicas[next(calls) % len(replicas)]
+
+    def import_keys(keys):
+        held = next_replica()
+        held.update({key["id"]: {**key, "status": "active"} for key in keys})
+
+    def get_key(identifier):
+        held = next_replica()
+        if identifier not in held:
+            raise _not_held()
+        return held[identifier]
+
+    client = Mock(import_keys=import_keys, get_key=get_key)
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    monkeypatch.setattr(meter.time, "sleep", lambda _seconds: None)
+    attempt = hosted_attempt.attempt
+    values = {"ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash"}
+
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+
+    assert values["ALK_AUTHORING_GATEWAY_API_KEY"]
+    key = HarnessAuthoringKey.no_workspace_objects.get(attempt=attempt)
+    assert all(meter.key_id(key) in held for held in replicas)
+
+
+@pytest.mark.parametrize(
+    ("code", "metered"), [("gateway_error", True), ("invalid_json", False)]
+)
+def test_a_later_import_that_fails_never_refuses_the_launch(
+    hosted_attempt,  # noqa: F811
+    settings,
+    monkeypatch,
+    code,
+    metered,
+):
+    """One replica took the key, then another was unreachable or predates it. A key that
+    replica would refuse is not handed out; the ledger bills the attempt instead."""
+    settings.CLOUD_DEPLOYMENT = "US"
+    client = Mock()
+    client.import_keys.side_effect = [
+        {"received": 1, "loaded": 1},
+        meter.GatewayClientError("failed", error_code=code),
+    ]
+    client.get_key.return_value = {"key_type": "internal", "status": "active"}
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    attempt = hosted_attempt.attempt
+    values = {"ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash"}
+
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+
+    assert ("ALK_AUTHORING_GATEWAY_API_KEY" in values) is metered
+    assert meter.scope_is_metered(f"attempt:{attempt.id}") is metered
+
+
+def test_a_key_no_replica_serves_still_refuses_the_launch(
+    hosted_attempt,  # noqa: F811
+    settings,
+    monkeypatch,
+):
+    settings.CLOUD_DEPLOYMENT = "US"
+    tries = len(meter._INSTALL_RETRY_DELAYS_SECONDS) + 1
+    client, slept = _gateway_answering(monkeypatch, [_not_held()] * tries)
+    attempt = hosted_attempt.attempt
+    values = {"ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash"}
+
+    with pytest.raises(HostedHarnessError, match="usage meter is unavailable"):
+        meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+
+    assert client.get_key.call_count == tries
+    assert slept == list(meter._INSTALL_RETRY_DELAYS_SECONDS)
+
+
 def test_webhook_requires_server_secret(bound):
     _, key, _, events, _ = bound
     response = post(entry(key), secret="guest-key")
-    assert response.status_code == 400
+    assert response.status_code == 401
     assert not HarnessAuthoringRequest.no_workspace_objects.exists()
     assert events == []
 
@@ -108,6 +420,7 @@ def test_guest_cannot_lower_charge_and_late_duplicate_is_idempotent(
     bound, django_capture_on_commit_callbacks
 ):
     attempt, key, _, events, _ = bound
+    settle(attempt)
     log = entry(key, metadata={"org_id": str(uuid4()), "job_id": str(uuid4())})
     with django_capture_on_commit_callbacks(execute=True):
         assert post(log).status_code == 200
@@ -176,6 +489,27 @@ def test_expired_key_is_not_reused(bound):
     assert meter.loadable_keys() == []
 
 
+def test_sweep_retires_an_expired_key_the_gateway_no_longer_holds(bound):
+    attempt, key, _, _, client = bound
+    client.revoke_key.side_effect = meter.GatewayClientError(
+        "not held", status_code=503, error_code="revocation_not_broadcast"
+    )
+    meter.revoke_attempt_keys(attempt.id)
+    meter.sweep_meter()
+    key.refresh_from_db()
+    assert key.revoked_at is not None
+    assert key.revocation_confirmed_at is None
+    assert client.revoke_key.call_count == 2
+
+    key.expires_at = timezone.now() - timedelta(seconds=1)
+    key.save()
+    meter.sweep_meter()
+    key.refresh_from_db()
+    assert key.revocation_confirmed_at is not None
+    meter.sweep_meter()
+    assert client.revoke_key.call_count == 3
+
+
 def test_standalone_chat_restart_gets_new_identity(bound):
     from simulate.services.hosted_harness_conversation import (
         ensure_conversation,
@@ -217,6 +551,7 @@ def test_acknowledged_event_stops_replay(bound, django_capture_on_commit_callbac
     from ee.usage.models.usage import UsageEventLog
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     with django_capture_on_commit_callbacks(execute=True):
         assert post(entry(key)).status_code == 200
     event = events[0]
@@ -241,6 +576,7 @@ def test_meter_retry_after_emitter_outage(
     from ee.usage.services import emitter
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     monkeypatch.setattr(emitter, "emit", lambda event: None)
     with django_capture_on_commit_callbacks(execute=True):
         assert post(entry(key)).status_code == 200
@@ -345,6 +681,8 @@ def test_hosted_launch_delivers_scoped_key_and_preflight(bound, settings, monkey
         assert_only_the_entrypoints_are_harness_steps,
     )
 
+    # Turns per-run sandbox keys on for Cloud, so the run key is not the shared one.
+    settings.RL_METERING_PLATFORM_ORG_ID = str(uuid4())
     attempt, _, _, _, _ = bound
     payload = _payload()
     payload["source"] = {
@@ -692,6 +1030,7 @@ def test_import_keys_omits_key_type_for_customer_and_sends_internal_for_authorin
             created_at=None,
             expires_at=None,
             organization_id=uuid4(),
+            workspace_id=None,
             user_id=uuid4(),
             previous_key_hash="",
             previous_key_expires_at=None,

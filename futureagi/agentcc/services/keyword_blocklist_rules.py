@@ -1,8 +1,9 @@
 """The settings a keyword-blocklist check runs on (docs-agentcc-711, item 1).
 
-The gateway's keyword-blocklist check reads three keys of its config:
-``words``, ``whole_word`` and ``max_matches`` (agentcc-gateway
-internal/guardrails/blocklist/blocklist.go). Every other key used to be
+The gateway's keyword-blocklist check reads five keys of its config:
+``words``, ``patterns``, ``whole_word``, ``max_matches`` and ``remediation``
+(agentcc-gateway internal/guardrails/blocklist/blocklist.go). Every other key
+used to be
 saved and pushed, and the gateway ignored it. A check that named a stored
 blocklist (``blocklist_id``, ``blocklist_ids``) saved with no warning and
 blocked none of that list's words, because stored blocklists never reach
@@ -26,19 +27,39 @@ from typing import Any
 from agentcc.services.config_push import OrgConfigRejected
 
 KEYWORD_BLOCKLIST = "keyword-blocklist"
-KEYWORD_BLOCKLIST_CONFIG_KEYS = ("words", "whole_word", "max_matches")
+KEYWORD_BLOCKLIST_CONFIG_KEYS = (
+    "words",
+    "patterns",
+    "whole_word",
+    "max_matches",
+    "remediation",
+)
 KEYWORD_BLOCKLIST_UNKNOWN_KEY = "keyword_blocklist_unknown_key"
+STORED_BLOCKLIST_WRITE_REFUSED = (
+    "Stored blocklists are not synchronized to the gateway and cannot be used "
+    "as a safety control. Put the forbidden terms in an inline "
+    "keyword-blocklist config.words or config.patterns array instead."
+)
 
 
 def unknown_key_message(param: str) -> str:
     return (
         f"{param} is not a keyword-blocklist setting. The check reads only "
         f"{', '.join(KEYWORD_BLOCKLIST_CONFIG_KEYS)}. Stored blocklists "
-        "(blocklist_id) are not supported: put the words in config.words. "
-        "Omit the key from the check's config in replacement checks/rules "
-        "arrays (including guardrail policy checks). For a checks-map patch, "
-        "send the key as null to remove it."
+        "(blocklist_id) are not supported: put the words in config.words or "
+        "regexes in config.patterns. Omit the key from the check's config in "
+        "replacement checks/rules arrays (including guardrail policy checks). "
+        "For a checks-map patch, send the key as null to remove it."
     )
+
+
+def first_unknown_key_error(config: Any, *, path: str = "config") -> str | None:
+    """Return the error for the first unsupported keyword-blocklist key, or None."""
+    if not isinstance(config, Mapping):
+        return None
+    for key, _ in _unknown(config):
+        return unknown_key_message(f"{path}.{key}")
+    return None
 
 
 class KeywordBlocklistUnknownKey(OrgConfigRejected):

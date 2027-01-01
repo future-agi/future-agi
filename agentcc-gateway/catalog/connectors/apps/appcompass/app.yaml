@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: appcompass
+version: 1.0.0
+name: AppCompass
+description: Finds where a mobile app's funnel loses users and revenue and returns ranked, sourced fixes.
+vendor:
+  name: AppCompass
+  domains:
+  - appcompass.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://appcompass.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://appcompass.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

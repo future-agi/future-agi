@@ -46,26 +46,55 @@ export function serverAuth(serverConfig, vaultRows = []) {
   return { kind: "none", label: "No auth", state: "none", header: "" };
 }
 
+// The status API's rows by server id.
+export function serversById(status) {
+  const rows = new Map();
+  (status?.servers || []).forEach((row) => {
+    const id = getMCPServerId(row);
+    if (id) rows.set(id, row);
+  });
+  return rows;
+}
+
+// How many of `tools` (the organization's live tools) each server gives, or
+// null while that list has not been read.
+export function toolCountsByServer(tools) {
+  if (!Array.isArray(tools)) return null;
+  // By name in a Map: a server may be called "constructor".
+  const counts = new Map();
+  tools.forEach((tool) => {
+    const id = tool?.server_id || tool?.server;
+    if (id) counts.set(id, (counts.get(id) || 0) + 1);
+  });
+  return counts;
+}
+
+// A server's tool count: the status API's own, else what the tool list holds;
+// null when neither says or when the gateway's own row omits it.
+export function serverToolCount(live, counts, id) {
+  const ownCount = getMCPServerToolCount(live);
+  if (ownCount !== null) return ownCount;
+  if (live?.server_id) return null;
+  return counts ? counts.get(id) || 0 : null;
+}
+
 // With statusRead false (the status read failed), each server's health is
 // unknown, whatever an earlier read said.
 export function serverRows(
   mcp,
   status,
   vaultRows = [],
-  { statusRead = true } = {},
+  { statusRead = true, tools } = {},
 ) {
+  const toolCounts = statusRead ? toolCountsByServer(tools) : null;
   const servers =
     mcp?.servers && typeof mcp.servers === "object" ? mcp.servers : {};
-  const health = {};
-  (status?.servers || []).forEach((row) => {
-    const id = getMCPServerId(row);
-    if (id) health[id] = row;
-  });
+  const health = serversById(status);
   return Object.keys(servers)
     .sort()
     .map((id) => {
       const config = servers[id] || {};
-      const live = health[id];
+      const live = health.get(id);
       return {
         id,
         config,
@@ -74,8 +103,10 @@ export function serverRows(
         transport: (config.transport || "http").toUpperCase(),
         health: serverHealth(live, config, { statusRead }),
         live,
-        // Unknown (null) while the status read fails, not 0.
-        toolCount: live ? getMCPServerToolCount(live) : statusRead ? 0 : null,
+        // Unknown (null) while the status read fails or no read says, not 0.
+        toolCount:
+          serverToolCount(live, toolCounts, id) ??
+          (live || !statusRead ? null : 0),
         lastError: live?.last_error || "",
         era: live?.era || config.era || "",
         lastRefreshed: live?.last_refreshed_at || "",
@@ -86,6 +117,7 @@ export function serverRows(
 
 export const STATUS_FILTERS = [
   { value: "connected", label: "Connected" },
+  { value: "configured", label: "Configured" },
   { value: "unhealthy", label: "Unhealthy" },
   { value: "disabled", label: "Disabled" },
   { value: "not_connected", label: "Not connected" },
@@ -107,6 +139,7 @@ function statusKey(row) {
   if (!row.live) return "not_connected";
   if (verdict.tone === "healthy") return "connected";
   if (verdict.tone === "error") return "unhealthy";
+  if (verdict.tone === "pending") return "configured";
   return "not_connected";
 }
 
@@ -142,11 +175,7 @@ export const TTL_KEYS = [
 // both) is sent back under that spelling, unchanged.
 const CARRIED = [
   "enabled",
-  "timeout_ms",
-  "timeoutMs",
   "era",
-  "forward_headers",
-  "forwardHeaders",
   "labels",
   "propagate_depth",
   "propagateDepth",
@@ -205,6 +234,30 @@ function storedTtlSeconds(cfg) {
   return seconds != null && seconds >= 0 ? Math.floor(seconds) : null;
 }
 
+// The timeout and forwarded headers, stored under either spelling. The dialog
+// edits both and saves them in snake_case only: a second spelling sent along
+// would win over the edited or cleared value.
+export const storedTimeoutMs = (cfg) => cfg?.timeout_ms ?? cfg?.timeoutMs;
+export const storedForwardHeaders = (cfg) =>
+  cfg?.forward_headers ?? cfg?.forwardHeaders ?? [];
+
+export const parseHeaderNames = (text) =>
+  String(text || "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+const HEADER_NAME = /^[A-Za-z0-9-]+$/;
+// The caller's own sign-in never travels to an outside server.
+const NEVER_FORWARDED = new Set(["authorization", "cookie"]);
+
+/** The first header name that cannot be forwarded, or null. */
+export const refusedHeaderName = (names) =>
+  names.find(
+    (name) =>
+      !HEADER_NAME.test(name) || NEVER_FORWARDED.has(name.toLowerCase()),
+  ) ?? null;
+
 // Edit only non-secret fields. A missing enabled flag keeps the saved default.
 export function serverForm(editServer, hasCredential = false) {
   const cfg = editServer?.config || {};
@@ -218,6 +271,9 @@ export function serverForm(editServer, hasCredential = false) {
     header: cfg.auth?.header || editServer?.storedHeader || "",
     apiKey: "",
     toolsCacheTtl: ttl == null ? "" : String(ttl),
+    transport: cfg.transport || "http",
+    timeoutMs: String(storedTimeoutMs(cfg) ?? ""),
+    forwardHeaders: storedForwardHeaders(cfg).join(", "),
   };
 }
 
@@ -243,9 +299,26 @@ export function probeAuth(form, editServer) {
   return {};
 }
 
-const PROBE_ERRORS = {
+// A sentence for each code of the gateway's probe (internal/mcp/probe.go).
+export const PROBE_ERRORS = {
+  invalid_url:
+    "This is not an address of a server. Enter a full URL that starts with https://, without a user name or password in it.",
+  egress_refused:
+    "The gateway does not connect to private or internal addresses, and this one is, or it sends the gateway on to one. On your own installation the operator can allow it with AGENTCC_MCP_EGRESS_PRIVATE_ALLOW.",
+  https_required:
+    "The gateway connects to this server only over https. Use its https:// address.",
+  unreachable:
+    "The gateway could not reach this server. Check the address, that the server is running, and that its certificate is valid.",
+  timeout:
+    "The server did not answer in time. Check that it is running, then test again.",
+  auth_required:
+    "This server wants a token or a sign-in. Choose Bearer token or API key under Authentication. If you did, the server did not take it. For a server that only offers a sign-in, look for its app under Connectors.",
   not_mcp:
     "This URL did not answer as an MCP server. Use the server's MCP endpoint (it often ends in /mcp).",
+  upstream_error:
+    "The server answered as an MCP server, but its list of tools could not be read. Look at the server's own log.",
+  unsupported_protocol_version:
+    "The server speaks a version of the MCP protocol that this gateway does not know.",
 };
 
 // mcp-probe-v1's result in a sentence.

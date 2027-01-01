@@ -304,8 +304,33 @@ def test_rule_serializer_exposes_typed_thresholds():
     )
     data = rules.serialize_rule(rule)
     assert data["occurrence_threshold"] == 7
+    assert data["project_name"] is None
     assert "severity_threshold" not in data
     assert "trigger_value" not in data
+
+
+def test_rule_serializer_exposes_project_name():
+    project_id = uuid.uuid4()
+    rule = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Project scoped alert",
+        enabled=True,
+        project_id=project_id,
+        project=SimpleNamespace(name="Checkout bot"),
+        trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        trigger_value=None,
+        filters={},
+        slack_connection_id=uuid.uuid4(),
+        slack_channel_id="C0123456789",
+        slack_channel_name="production-alerts",
+        cooldown_seconds=300,
+        last_triggered_at=None,
+        created_at=timezone.now(),
+        updated_at=timezone.now(),
+    )
+    data = rules.serialize_rule(rule)
+    assert data["project_id"] == str(project_id)
+    assert data["project_name"] == "Checkout bot"
 
 
 def test_rule_serializer_maps_occurrence_threshold_to_stored_value(monkeypatch):
@@ -468,6 +493,100 @@ class TestAlertPredicate:
         )
         assert events._matches(rule, event) is expected
 
+    @pytest.mark.parametrize(
+        ("severities", "event_kind", "before", "after", "expected"),
+        [
+            # Placeholder snapshot at publish: never checked against the filter.
+            (
+                ["critical"],
+                "new_issue",
+                {},
+                {"severity": "medium", "severity_source": "default"},
+                False,
+            ),
+            (
+                ["medium"],
+                "new_issue",
+                {},
+                {"severity": "medium", "severity_source": "default"},
+                False,
+            ),
+            # First grade of the issue.
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "critical", "severity_source": "llm"},
+                True,
+            ),
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "low", "severity_source": "llm"},
+                False,
+            ),
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "critical", "severity_source": "manual"},
+                True,
+            ),
+            # Still unassessed (e.g. insufficient evidence).
+            (
+                ["medium"],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "medium", "severity_source": "default"},
+                False,
+            ),
+            # A later regrade is not a new issue.
+            (
+                ["critical"],
+                "issue_changed",
+                {"severity": "high", "severity_source": "llm"},
+                {"severity": "critical", "severity_source": "llm"},
+                False,
+            ),
+            # Issues created with a real grade match at once.
+            (
+                ["high"],
+                "new_issue",
+                {},
+                {"severity": "high", "severity_source": "legacy"},
+                True,
+            ),
+            # Without a severity filter the rule fires at publish.
+            (
+                [],
+                "new_issue",
+                {},
+                {"severity": "medium", "severity_source": "default"},
+                True,
+            ),
+            (
+                [],
+                "issue_changed",
+                {"severity": "medium", "severity_source": "default"},
+                {"severity": "critical", "severity_source": "llm"},
+                False,
+            ),
+        ],
+    )
+    def test_new_issue_severity_filter_waits_for_the_first_grade(
+        self, severities, event_kind, before, after, expected
+    ):
+        rule = SimpleNamespace(
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            trigger_value=None,
+            filters={"severities": severities} if severities else {},
+        )
+        event = SimpleNamespace(
+            event_kind=event_kind, before=before, after={"visible": True, **after}
+        )
+        assert events._matches(rule, event) is expected
+
     def test_invisible_issue_never_matches(self):
         rule = SimpleNamespace(
             trigger_type=FeedAlertTrigger.NEW_ISSUE, trigger_value=None, filters={}
@@ -582,6 +701,50 @@ class TestAlertEventPipeline:
         )
         assert state.last_event_id == event.id
 
+    def test_new_issue_severity_filter_fires_on_the_graded_issue(
+        self, organization, workspace, user, observe_project, slack_connection, issue
+    ):
+        critical = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            filters={"severities": ["critical"]},
+            cooldown_seconds=0,
+        )
+        medium = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            filters={"severities": ["medium"]},
+            cooldown_seconds=0,
+        )
+        issue.priority = Priority.MEDIUM
+        issue.severity_source = "default"
+        issue.save(update_fields=["priority", "severity_source"])
+        events.record_issue_event(cluster=issue, before=None, source_key="publish:1")
+        before = events.issue_snapshot(issue)
+        issue.priority = Priority.URGENT
+        issue.severity_source = "llm"
+        issue.save(update_fields=["priority", "severity_source"])
+        events.record_issue_event(cluster=issue, before=before, source_key="grade:1")
+        assert not ErrorFeedIssueEvent.no_workspace_objects.filter(
+            source_key="publish:1"
+        ).exists()
+        events._queue_event(
+            ErrorFeedIssueEvent.no_workspace_objects.get(source_key="grade:1")
+        )
+
+        delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(rule=critical)
+        assert delivery.event.source_key == "grade:1"
+        assert "Severity: *Critical*" in events._message(delivery)[1][0]["text"]["text"]
+        assert not ErrorFeedAlertDelivery.no_workspace_objects.filter(
+            rule=medium
+        ).exists()
+
     def test_occurrence_threshold_fires_once_when_the_count_falls_and_returns(
         self, organization, workspace, user, observe_project, slack_connection, issue
     ):
@@ -683,6 +846,173 @@ class TestAlertEventPipeline:
         assert rule.last_triggered_at is not None
         post.assert_called_once()
 
+    def test_record_skips_changes_no_rule_can_match(
+        self, organization, workspace, user, observe_project, slack_connection, issue
+    ):
+        _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        )
+        before = {**events.issue_snapshot(issue), "occurrences": 5}
+        issue.error_count = 6
+        issue.save(update_fields=["error_count"])
+
+        events.record_issue_event(
+            cluster=issue, before=before, source_key="occ-no-match:5-6"
+        )
+        assert ErrorFeedIssueEvent.no_workspace_objects.count() == 0
+
+        _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            name="Occ 6",
+            trigger_type=FeedAlertTrigger.OCCURRENCES_CROSSED,
+            trigger_value=6,
+        )
+        events.record_issue_event(
+            cluster=issue, before=before, source_key="occ-match:5-6"
+        )
+        assert ErrorFeedIssueEvent.no_workspace_objects.count() == 1
+
+        before_six = {**events.issue_snapshot(issue), "occurrences": 6}
+        issue.error_count = 7
+        issue.save(update_fields=["error_count"])
+        events.record_issue_event(
+            cluster=issue, before=before_six, source_key="occ-no-cross:6-7"
+        )
+        assert ErrorFeedIssueEvent.no_workspace_objects.count() == 1
+
+    def test_drain_processes_backlog_beyond_one_batch(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        )
+        snapshot = events.issue_snapshot(issue)
+        ErrorFeedIssueEvent.no_workspace_objects.bulk_create(
+            [
+                ErrorFeedIssueEvent(
+                    organization=organization,
+                    workspace=workspace,
+                    project=observe_project,
+                    cluster=issue,
+                    event_kind="issue_changed",
+                    source_key=f"backlog:{idx}",
+                    before=snapshot,
+                    after=snapshot,
+                )
+                for idx in range(250)
+            ]
+        )
+        new_event = ErrorFeedIssueEvent.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            cluster=issue,
+            event_kind="new_issue",
+            source_key="backlog:new-issue",
+            before={},
+            after=snapshot,
+        )
+        monkeypatch.setattr(events, "_send_delivery", lambda delivery_id: None)
+
+        events.drain_feed_alerts._original_func()
+
+        assert (
+            ErrorFeedIssueEvent.no_workspace_objects.filter(
+                processed_at__isnull=True
+            ).count()
+            == 0
+        )
+        assert ErrorFeedAlertDelivery.no_workspace_objects.filter(
+            rule=rule, event=new_event
+        ).exists()
+
+    def test_drain_steps_past_failing_event(
+        self,
+        monkeypatch,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        slack_connection,
+        issue,
+    ):
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        )
+        snapshot = events.issue_snapshot(issue)
+        created = ErrorFeedIssueEvent.no_workspace_objects.bulk_create(
+            [
+                ErrorFeedIssueEvent(
+                    organization=organization,
+                    workspace=workspace,
+                    project=observe_project,
+                    cluster=issue,
+                    event_kind="issue_changed",
+                    source_key=f"fail-step:{idx}",
+                    before=snapshot,
+                    after=snapshot,
+                )
+                for idx in range(150)
+            ]
+        )
+        failing_id = created[10].id
+        due_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
+            rule=rule,
+            event=created[0],
+            cluster=issue,
+            channel_id=rule.slack_channel_id,
+            status=FeedAlertDeliveryStatus.PENDING,
+            next_attempt_at=timezone.now(),
+        )
+        real_queue = events._queue_event
+
+        def _flaky_queue(event):
+            if event.id == failing_id:
+                raise RuntimeError("boom")
+            return real_queue(event)
+
+        sent = []
+        monkeypatch.setattr(events, "_queue_event", _flaky_queue)
+        monkeypatch.setattr(
+            events, "_send_delivery", lambda delivery_id: sent.append(delivery_id)
+        )
+
+        events.drain_feed_alerts._original_func()
+
+        unprocessed = list(
+            ErrorFeedIssueEvent.no_workspace_objects.filter(
+                processed_at__isnull=True
+            ).values_list("id", flat=True)
+        )
+        assert unprocessed == [failing_id]
+        assert due_delivery.id in sent
+
 
 @pytest.mark.api
 @pytest.mark.django_db
@@ -693,7 +1023,7 @@ class TestCentralAlertAPI:
         from tracer.models.monitor import UserAlertMonitor
 
         monkeypatch.setattr(
-            "tracer.views.alerts.check_ee_can_create", lambda *args, **kwargs: None
+            "tfc.ee_gating.check_ee_can_create", lambda *args, **kwargs: None
         )
         created = auth_client.post(
             "/tracer/alerts/",
@@ -724,6 +1054,48 @@ class TestCentralAlertAPI:
         removed = auth_client.delete(f"/tracer/alerts/metric/{alert_id}/")
         assert removed.status_code == status.HTTP_200_OK
         assert not UserAlertMonitor.no_workspace_objects.filter(pk=alert_id).exists()
+
+    def test_metric_kind_refused_at_plan_limit_counts_whole_org(
+        self, auth_client, organization, user, observe_project
+    ):
+        from tfc.ee_gating import FeatureUnavailable
+        from tracer.models.monitor import UserAlertMonitor
+        from tracer.tests.test_monitor import (
+            create_other_workspace_project_and_monitor,
+        )
+
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/alerts/",
+                {
+                    "kind": "metric",
+                    "name": "Limit metric alert",
+                    "project": str(observe_project.id),
+                    "metric_type": "span_response_time",
+                    "threshold_type": "static",
+                    "threshold_operator": "greater_than",
+                    "critical_threshold_value": 1,
+                    "notification_emails": ["alerts@example.com"],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [1]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
 
     def test_error_feed_options_return_only_workspace_projects(
         self, monkeypatch, auth_client, observe_project
@@ -770,10 +1142,13 @@ class TestCentralAlertAPI:
         assert created.status_code == status.HTTP_201_CREATED
         alert_id = created.json()["result"]["id"]
         assert created.json()["result"]["severity_threshold"] == "high"
+        assert created.json()["result"]["project_name"] == observe_project.name
 
         listed = auth_client.get("/tracer/alerts/?kind=error_feed")
         assert listed.status_code == status.HTTP_200_OK
-        assert [row["id"] for row in listed.json()["result"]["alerts"]] == [alert_id]
+        listed_alerts = listed.json()["result"]["alerts"]
+        assert [row["id"] for row in listed_alerts] == [alert_id]
+        assert listed_alerts[0]["project_name"] == observe_project.name
 
         threshold_update = auth_client.patch(
             f"/tracer/alerts/error_feed/{alert_id}/",

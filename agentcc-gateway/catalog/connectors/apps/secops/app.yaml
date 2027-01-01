@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: secops
+version: 1.0.0
+name: Ausbab SecOps
+description: 'Read your Ausbab SecOps data: traffic, WAF, alerts, incidents, logs, servers and compliance.'
+vendor:
+  name: Ausbab SecOps
+  domains:
+  - ausbab-secops.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://ausbab-secops.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ausbab-secops.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

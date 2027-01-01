@@ -16,6 +16,7 @@ from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.models import HostedHarnessJob
+from simulate.services.harness_design_contract import declared_columns
 from simulate.services.harness_versioning import drafts, world_sqlite
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError
@@ -489,7 +490,7 @@ def _with_tables(
     contract = _json(environment_files, "contract.json")
     data_schema = contract.get("data_schema") if isinstance(contract, dict) else None
     schemas = {
-        str(name): _schema(columns)
+        str(name): _schema(declared_columns(columns))
         for name, columns in (
             data_schema.items() if isinstance(data_schema, dict) else ()
         )

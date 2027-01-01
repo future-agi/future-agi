@@ -26,18 +26,18 @@ export const ACCOUNT_POOL_ANALYTICS_SCOPES = [
   { id: "workspace", label: "Workspace" },
 ];
 
+// Only names the server sends (AccountPoolsAnalyticsResponseSerializer in
+// agentcc/serializers/account_pools.py). error_rate_pct is already 0 to 100.
 export const EMPTY_ACCOUNT_POOL_ANALYTICS = Object.freeze({
-  source: "live",
   range: "7d",
   scope: "all",
   summary: {
     total_requests: 0,
     total_tokens: 0,
     cached_tokens: 0,
-    cache_hit_rate: 0,
     total_cost_usd: 0,
     error_count: 0,
-    error_rate: 0,
+    error_rate_pct: 0,
     avg_latency_ms: 0,
     unique_users: 0,
     unique_api_keys: 0,
@@ -56,17 +56,15 @@ export function normalizeAccountPoolAnalytics(raw, { range = "7d", scope = "all"
   }
   const summary = payload.summary && typeof payload.summary === "object" ? payload.summary : {};
   return {
-    source: payload.source || "live",
     range: payload.range || range,
     scope: payload.scope || scope,
     summary: {
       total_requests: Number(summary.total_requests ?? 0),
       total_tokens: Number(summary.total_tokens ?? 0),
       cached_tokens: Number(summary.cached_tokens ?? 0),
-      cache_hit_rate: Number(summary.cache_hit_rate ?? 0),
       total_cost_usd: Number(summary.total_cost_usd ?? 0),
       error_count: Number(summary.error_count ?? 0),
-      error_rate: Number(summary.error_rate ?? 0),
+      error_rate_pct: Number(summary.error_rate_pct ?? 0),
       avg_latency_ms: Number(summary.avg_latency_ms ?? 0),
       unique_users: Number(summary.unique_users ?? 0),
       unique_api_keys: Number(summary.unique_api_keys ?? 0),

@@ -342,62 +342,28 @@ def validate_row_ids_filter(config):
         raise ValidationError({"filters": "Invalid row-ID filter."}) from None
 
 
-def validate_read_columns(filters, sort, columns_map):
-    from model_hub.services.dataset_splits import validate_split_filter
-    from model_hub.services.expression_rows import validate_expression_filter
-
-    available = set(columns_map)
-    eval_ids = set(failure_columns(columns_map))
-    for item in filters:
-        key = str(item.get("column_id", ""))
-        config = item.get("filter_config") or {}
-        if nested_filter_path(item, columns_map) is not None:
-            continue
-        if key in COLLAB_FILTERS:
-            collab_filter_values(item)
-        elif key == "system:expression":
-            validate_expression_filter(config)
-        elif key == "system:row_ids":
-            validate_row_ids_filter(config)
-        elif key == "system:language":
-            if not (
-                config.get("filter_type") == "categorical"
-                and config.get("filter_op") == "in"
-                and config.get("filter_value") == ["__other__"]
-            ):
-                raise ValidationError({"filters": "Invalid language filter."})
-        elif key == "system:splits":
-            validate_split_filter(config)
-        elif key in FAILED_FILTERS:
-            value = config.get("filter_value")
-            if key == "system:row_failed":
-                valid = (
-                    config.get("filter_type") == "boolean"
-                    and config.get("filter_op") == "equals"
-                    and value is True
-                )
-            else:
-                valid = (
-                    config.get("filter_type") == "categorical"
-                    and config.get("filter_op") == "in"
-                    and isinstance(value, list)
-                    and bool(value)
-                    and all(isinstance(v, str) and v in eval_ids for v in value)
-                )
-            if not valid:
-                raise ValidationError(
-                    {"filters": "Invalid or inaccessible failed-evaluation filter."}
-                )
-        elif key not in available:
-            raise ValidationError(
-                {"column_id": "Unknown or inaccessible dataset column."}
-            )
-    if any(
-        str(item.get("column_id", "")) not in available | {"system:order"}
-        for item in sort
-    ):
+def validate_failed_filter(item, columns_map):
+    """Refuse a failed-only filter the stored verdicts of this dataset can't answer."""
+    config = item.get("filter_config") or {}
+    value = config.get("filter_value")
+    if item.get("column_id") == "system:row_failed":
+        valid = (
+            config.get("filter_type") == "boolean"
+            and config.get("filter_op") == "equals"
+            and value is True
+        )
+    else:
+        eval_ids = set(failure_columns(columns_map))
+        valid = (
+            config.get("filter_type") == "categorical"
+            and config.get("filter_op") == "in"
+            and isinstance(value, list)
+            and bool(value)
+            and all(isinstance(v, str) and v in eval_ids for v in value)
+        )
+    if not valid:
         raise ValidationError(
-            {"column_id": "Unknown or inaccessible dataset sort column."}
+            {"filters": "Invalid or inaccessible failed-evaluation filter."}
         )
 
 

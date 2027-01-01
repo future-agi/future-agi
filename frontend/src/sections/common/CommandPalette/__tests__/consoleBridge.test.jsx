@@ -117,7 +117,7 @@ afterEach(() => {
 describe("the palette on the Console tab", () => {
   it("Cmd-K on the Console tab opens the same palette", async () => {
     renderTab();
-    fireEvent.keyDown(document.body, { key: "k", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     expect(
       await screen.findByRole("dialog", { name: "Command palette" }),
     ).toBeVisible();

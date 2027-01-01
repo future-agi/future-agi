@@ -74,7 +74,9 @@ function TagRow({ tag, tags }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => name !== tag.name && !nameErr && save({ name })}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          onKeyDown={(e) =>
+            e.key === "Enter" && !e.nativeEvent?.isComposing && e.target.blur()
+          }
           error={Boolean(nameErr)}
           inputProps={{ "aria-label": `Name of ${tag.name}` }}
           sx={{ width: 150 }}

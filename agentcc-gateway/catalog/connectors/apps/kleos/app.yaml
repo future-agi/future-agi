@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: kleos
+version: 1.0.0
+name: Kleos
+description: Plan, write, approve and publish a small business's marketing; see if AI assistants recommend it.
+vendor:
+  name: Kleos
+  domains:
+  - getkleos.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://getkleos.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getkleos.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

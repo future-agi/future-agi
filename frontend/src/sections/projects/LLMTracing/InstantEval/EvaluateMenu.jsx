@@ -35,12 +35,13 @@ ActionLock.propTypes = {
  * them, or run saved evaluators. Each action shows only when its handler is
  * given; with none, nothing renders. Instant eval and Insights are
  * Enterprise: without them an action is marked and still opens, onto the
- * upgrade gate its page shows.
+ * upgrade gate its page shows. With `addEvaluatorsDisabledReason` "Add
+ * evaluators" stays listed, switched off, and says why in place of its detail.
  *
  * With the Insights hub on, each item says in one short line what it does
  * and its tooltip says the rest and where the result lands (Insights › Ask,
- * Reports or Topics). `topicsHref` then adds, after a divider, "Sort into
- * topics · Always on", a link to the project's Topics.
+ * the Insights tab or Insights › Topics). `topicsHref` then adds, after a
+ * divider, "Sort into topics · Always on", a link to the project's Topics.
  */
 export default function EvaluateMenu({
   unit,
@@ -49,6 +50,7 @@ export default function EvaluateMenu({
   onAddEvaluators,
   topicsHref,
   count,
+  addEvaluatorsDisabledReason,
   onScoreAnalytics,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -75,7 +77,7 @@ export default function EvaluateMenu({
       detail: hub
         ? "New report"
         : `Start an Insights report on these ${meta.plural}.`,
-      tip: `A report on these ${meta.plural}. Result: Insights › Reports`,
+      tip: `A report on these ${meta.plural}. Result: in the Insights tab`,
       feature: CAPABILITY.INSIGHTS,
       onClick: onFindPatterns,
     },
@@ -83,17 +85,22 @@ export default function EvaluateMenu({
       key: "evaluators",
       icon: "solar:list-check-linear",
       title: "Add evaluators",
-      detail: hub
-        ? "Saved evaluators"
-        : "Run saved evaluators on this view, once or continuously.",
-      tip: "Run saved evaluators on this view, once or continuously",
+      detail:
+        addEvaluatorsDisabledReason ||
+        (hub
+          ? "Saved evaluators"
+          : "Run saved evaluators on this view, once or continuously."),
+      tip: addEvaluatorsDisabledReason
+        ? undefined
+        : "Run saved evaluators on this view, once or continuously",
+      disabled: Boolean(addEvaluatorsDisabledReason),
       onClick: onAddEvaluators,
     },
     onScoreAnalytics && {
       key: "score-analytics",
-      icon: "solar:chart-2-linear",
-      title: "Score analytics",
-      detail: "Inspect score distributions, trends, and annotator agreement.",
+      icon: "solar:star-linear",
+      title: "Annotation scores",
+      detail: "What people, end users and the API scored here.",
       onClick: onScoreAnalytics,
     },
     sortIntoTopics && {
@@ -213,7 +220,9 @@ export default function EvaluateMenu({
             <MenuItem
               key={action.key}
               {...action.link}
+              disabled={action.disabled}
               onClick={() => {
+                if (action.disabled) return;
                 setAnchor(null);
                 action.onClick?.();
               }}
@@ -246,5 +255,6 @@ EvaluateMenu.propTypes = {
   topicsHref: PropTypes.string,
   // How many rows are in view, when known: Ask's tip names them.
   count: PropTypes.number,
+  addEvaluatorsDisabledReason: PropTypes.string,
   onScoreAnalytics: PropTypes.func,
 };

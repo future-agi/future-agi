@@ -1,4 +1,4 @@
-import { Box } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +7,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { useDebounce } from "src/hooks/use-debounce";
 import { trackEvent, Events } from "src/utils/Mixpanel";
+import { useUploadedRuns } from "src/api/develop/uploaded-runs";
 import ExperimentTabEmptyState from "../ExperimentTab/ExperimentTabEmptyState";
+import UploadedRunsGroup from "./UploadedRunsGroup";
 import ListLoadError from "src/sections/common/ux/ListLoadError";
 import {
   PAGE_SIZE,
@@ -19,7 +21,7 @@ import {
 // ── Component ────────────────────────────────────────────────────────
 
 const ExperimentTab = React.forwardRef(
-  ({ experimentSearch, setRowSelected, sdkRunShown }, ref) => {
+  ({ experimentSearch, setRowSelected, sdkRunShown, viewEntry }, ref) => {
     const { dataset } = useParams();
     const navigate = useNavigate();
 
@@ -60,6 +62,12 @@ const ExperimentTab = React.forwardRef(
 
     const rows = response?.results || [];
     const totalCount = response?.count || 0;
+    // Runs uploaded by the SDK, the CLI or a file are no experiments of the
+    // app, so the list above never holds them: they are read on their own.
+    const uploaded = useUploadedRuns(dataset);
+    const uploadedRuns = (
+      <UploadedRunsGroup uploaded={uploaded} search={debouncedSearch} />
+    );
 
     // ── Auto-refresh when experiments are running ────────────────────
     const hasRunning = rows.some((r) => REFRESH_STATUSES.has(r.status));
@@ -135,6 +143,16 @@ const ExperimentTab = React.forwardRef(
     // ── Empty state ──────────────────────────────────────────────────
     // Only after a read that succeeded and came back empty.
     if (isSuccess && rows.length === 0 && !debouncedSearch) {
+      if (uploaded.runs.length) {
+        return (
+          <Box sx={{ flex: 1, p: 1.5 }}>
+            {uploadedRuns}
+            <Typography variant="s2" color="text.secondary">
+              No experiments run in the app yet.
+            </Typography>
+          </Box>
+        );
+      }
       return <ExperimentTabEmptyState sdkRunShown={sdkRunShown} />;
     }
 
@@ -149,6 +167,8 @@ const ExperimentTab = React.forwardRef(
           overflow: "hidden",
         }}
       >
+        {viewEntry}
+        {uploadedRuns}
         <DataTable
           columns={columns}
           data={rows}
@@ -193,6 +213,8 @@ ExperimentTab.propTypes = {
   setCurrentTab: PropTypes.func,
   // an SDK run's panel is shown above the table (the page's run= parameter)
   sdkRunShown: PropTypes.bool,
+  // the line that leads to the runs view, over the rows (ExperimentTabSwitch)
+  viewEntry: PropTypes.node,
 };
 
 export default ExperimentTab;

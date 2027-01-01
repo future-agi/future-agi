@@ -37,6 +37,7 @@ import {
   reviewedCount,
 } from "./workspaceModel";
 import { fmtScore } from "src/sections/common/format/fmt";
+import { rowTitleOf } from "src/sections/experiment-detail/matrix/MatrixRowHeader";
 import OneLine from "./OneLine";
 
 const PHONE_TARGET = { minHeight: 44, minWidth: 44 };
@@ -258,7 +259,7 @@ const RailRow = memo(function RailRow({
         </Typography>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <OneLine
-            text={row.title ?? ""}
+            text={rowTitleOf(row)}
             sx={{ typography: "s3", color: "text.secondary" }}
           />
         </Box>
@@ -439,7 +440,7 @@ function RailStrip({
               key={r.row_id}
               component="button"
               type="button"
-              aria-label={`${r.label} · ${r.title ?? ""}`}
+              aria-label={`${r.label} · ${rowTitleOf(r)}`}
               aria-current={current ? "true" : undefined}
               onClick={() => onSelectRow(r.row_id)}
               sx={{
@@ -592,7 +593,9 @@ export default function TaskRail({
     .map((id) => byId.get(id))
     .filter(Boolean)
     .filter(
-      (r) => !needle || `${r.label} ${r.title}`.toLowerCase().includes(needle),
+      (r) =>
+        !needle ||
+        `${r.label} ${rowTitleOf(r)}`.toLowerCase().includes(needle),
     );
   // The current row stays visible (pinned) even when the filter hides it.
   const pinned =

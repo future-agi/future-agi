@@ -236,7 +236,7 @@ describe("M3 · typed Parquet and JSON, CSV unchanged", () => {
     expect(byLabel.Groundedness.type).toBe("DOUBLE");
     expect(byLabel.Correctness.type).toBe("BOOLEAN");
     expect(byLabel.mixed.type).toBeUndefined();
-    expect(byLabel["Groundedness reason"].type).toBeUndefined();
+    expect(byLabel["Groundedness-reason"].type).toBeUndefined();
     // Parquet column types from the typed rows: a float column of whole
     // numbers stays DOUBLE.
     const typeOf = (label) =>
@@ -249,10 +249,11 @@ describe("M3 · typed Parquet and JSON, CSV unchanged", () => {
     expect(typeOf("Correctness")).toBe("BOOLEAN");
     expect(typeOf("mixed")).toBe("BYTE_ARRAY");
     expect(typeOf("question")).toBe("BYTE_ARRAY");
-    // CSV: the cell text byte for byte (0.90 stays 0.90, Passed stays Passed).
+    // CSV: the cell text (0.90 stays 0.90, Passed stays Passed), and only the
+    // dataset's own columns: these evals have no reason column.
     const csv = datasetFile({ format: "csv", ...built, nameParts: ["x"] }).data;
-    expect(csv.split("\r\n")[1]).toBe("r1,1,,hi,3,0.90,true,0.5,1,,Passed,");
-    expect(csv.split("\r\n")[2]).toBe("r2,2,,yo,,1e-3,False,n/a,0.25,,Failed,");
+    expect(csv.split("\r\n")[1]).toBe("hi,3,0.90,true,0.5,1,Passed");
+    expect(csv.split("\r\n")[2]).toBe("yo,,1e-3,False,n/a,0.25,Failed");
   });
 
   it("the Parquet file is written from the typed rows", () => {

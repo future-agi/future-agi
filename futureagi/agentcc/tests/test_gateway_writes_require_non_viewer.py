@@ -13,7 +13,7 @@ organization-wide settings.
 
 The gateway's own configuration is stricter: the gateway settings writes
 (config, providers, guardrails, budgets, reload and the MCP server and MCP
-guardrail writes), every org-config version change and every provider
+guardrail writes), an MCP tool run, every org-config version change and every provider
 credential change also need an organization Owner or Admin (IsOrgGatewayAdmin
 in agentcc/permissions.py). A Viewer is refused by the role check first, with
 its message; a Member is refused by the Owner/Admin check, with its own.
@@ -304,6 +304,8 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",
+                # Runs a tool with the organization's own MCP keys.
+                "test-mcp-tool",
                 "reload",
             )
         ),
@@ -587,7 +589,7 @@ def outbound():
         patch(
             "agentcc.services.config_push.push_org_config", return_value=True
         ) as config_push,
-        patch("agentcc.views.email_alert.send_alert_email") as send_email,
+        patch("agentcc.views.email_alert.send_test_email") as send_email,
     ):
         gateway_client.return_value.health_check.return_value = {"status": "ok"}
         auth_bridge.sync_keys.return_value = 0
@@ -865,9 +867,15 @@ def test_view_permission_alone_lets_an_owner_or_admin_make_an_admin_only_change(
 
 
 def test_view_permission_alone_lets_a_member_retry_a_delivery(
-    client_as, saved_settings, outbound
+    client_as, organization, saved_settings, outbound
 ):
+    # A Member reads the deliveries of the workspace's own keys.
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=organization, gateway_key_id="key-delivery", name="delivery key"
+    )
     event = saved_settings.event
+    event.payload = {"event": event.event_type, "api_key_id": "key-delivery"}
+    event.save(update_fields=["payload"])
 
     response = client_as("member").post(
         f"{WEBHOOK_EVENTS}/{event.id}/retry/", {}, format="json"

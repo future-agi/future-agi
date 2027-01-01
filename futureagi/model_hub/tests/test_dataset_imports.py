@@ -1,9 +1,11 @@
 """Import batches persist reviewed values and never cross a tenant boundary."""
 
 import uuid
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
+from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import SourceChoices
@@ -113,6 +115,36 @@ def test_estimate_does_not_generate_or_create_jobs(actors):
     ]
     provider.assert_not_called()
     assert DatasetImportJob.objects.count() == 0
+
+
+def test_generate_from_saved_rows_uses_the_first_fifty(actors):
+    a, _, client, _, provider = actors
+    clear_workspace_context()
+    rows = Row.no_workspace_objects.bulk_create(
+        [Row(dataset=a["dataset"], order=order) for order in range(51)]
+    )
+    Cell.no_workspace_objects.bulk_create(
+        [
+            Cell(
+                dataset=a["dataset"],
+                column=a["column"],
+                row=row,
+                value=f"Question {row.order}",
+            )
+            for row in rows
+        ]
+    )
+    body = payload(a)
+    body["source"]["basis"] = "all"
+    body["source"].pop("description")
+
+    response = client.post(URL, body, format="json")
+
+    assert response.status_code == 200, response.content
+    config = provider.call_args.args[2]
+    assert [str(row_id) for row_id in config["reference_row_ids"]] == [
+        str(row.id) for row in rows[:50]
+    ]
 
 
 def test_trace_project_is_scoped_before_reader(actors, monkeypatch):
@@ -311,15 +343,21 @@ def test_batch_failure_rolls_back_rows_and_exact_counts(actors, monkeypatch):
         original(*args, **kwargs)
         raise RuntimeError("failed after write")
 
+    stored = Dataset.no_workspace_objects.filter(pk=a["dataset"].pk)
+    long_ago = timezone.now() - timedelta(days=2)
+    stored.update(updated_at=long_ago)
     monkeypatch.setattr(dataset_imports, "write_rows", fail)
     with pytest.raises(RuntimeError):
         dataset_imports.execute_import_job(job_id)
     job = DatasetImportJob.objects.get(pk=job_id)
     assert (job.state, job.done, job.total) == ("failed", 0, 2)
     assert not Row.no_workspace_objects.filter(dataset=a["dataset"]).exists()
+    assert stored.get().updated_at == long_ago
     monkeypatch.setattr(dataset_imports, "write_rows", original)
     dataset_imports.execute_import_job(job_id)
     assert Row.no_workspace_objects.filter(dataset=a["dataset"]).count() == 2
+    # The dataset list shows when the rows were added.
+    assert stored.get().updated_at > long_ago + timedelta(days=1)
 
 
 @pytest.fixture
@@ -683,7 +721,8 @@ REFUSED_SHEET_BODIES = [
     # The same sessions body with nothing unknown at the top level.
     (
         lambda a, p: _sessions_body(p),
-        {"source": ["filters", "window"], "target": ["dataset_id"]},
+        # The window is declared now (TH-16381); sessions filters are not.
+        {"source": ["filters"], "target": ["dataset_id"]},
     ),
     # A sessions source is declared now, but not past the Observe selection
     # cap of 200 ids.

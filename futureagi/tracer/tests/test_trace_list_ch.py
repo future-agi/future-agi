@@ -461,6 +461,105 @@ class TestUsageSortedSingleQuery:
         count_sql, _ = builder.build_usage_sorted_query(sort, count_only=True)
         assert count_sql.startswith("SELECT count() AS total FROM (")
 
+    def test_outer_final_read_is_bounded_by_window(self, project_id):
+        from datetime import datetime, timedelta
+
+        from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+        from tracer.services.clickhouse.query_builders.filter_seed_witness import (
+            ceil_hour,
+            floor_hour,
+        )
+        from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+            _SPAN_BOUND_MAX,
+            _SPAN_BOUND_MIN,
+        )
+        from tracer.services.clickhouse.v2.query_builders.why_compare import (
+            TRACE_LOOKBACK,
+        )
+
+        start = datetime(2026, 10, 15, 10, 23, 0)
+        end = datetime(2026, 10, 15, 11, 45, 0)
+        filters = [
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        "2026-10-15T10:23:00Z",
+                        "2026-10-15T11:45:00Z",
+                    ],
+                },
+            }
+        ]
+        builder = ObserveTraceListQueryBuilderV2(
+            project_id=project_id,
+            filters=filters,
+            page_number=0,
+            page_size=10,
+        )
+        sort = [{"column_id": "cost", "direction": "desc"}]
+
+        plain_sql, plain_params = builder.build_usage_sorted_query(sort)
+        total_sql, total_params = builder.build_usage_sorted_query(
+            sort, include_total=True
+        )
+        count_sql, count_params = builder.build_usage_sorted_query(
+            sort, count_only=True
+        )
+
+        expected_floor = _unix_microseconds(floor_hour(start) - TRACE_LOOKBACK)
+        expected_ceil = _unix_microseconds(ceil_hour(end) + TRACE_LOOKBACK)
+
+        for sql, params in (
+            (plain_sql, plain_params),
+            (total_sql, total_params),
+            (count_sql, count_params),
+        ):
+            outer_idx = sql.index("FROM spans FINAL")
+            inner_idx = sql.index("AND trace_id IN (")
+            outer_prewhere = sql[outer_idx:inner_idx]
+            assert (
+                "start_time >= fromUnixTimestamp64Micro(%(usage_span_floor_us)s)"
+                in outer_prewhere
+            )
+            assert (
+                "start_time < fromUnixTimestamp64Micro(%(usage_span_ceil_us)s)"
+                in outer_prewhere
+            )
+            assert params["usage_span_floor_us"] == expected_floor
+            assert params["usage_span_ceil_us"] == expected_ceil
+
+        extreme_filters = [
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        "0001-01-01T00:00:00Z",
+                        "9999-12-31T23:59:59Z",
+                    ],
+                },
+            }
+        ]
+        extreme_builder = ObserveTraceListQueryBuilderV2(
+            project_id=project_id,
+            filters=extreme_filters,
+            page_number=0,
+            page_size=10,
+        )
+        _, extreme_params = extreme_builder.build_usage_sorted_query(sort)
+        assert extreme_params["usage_span_floor_us"] == _unix_microseconds(
+            _SPAN_BOUND_MIN
+        )
+        clamped_upper = _SPAN_BOUND_MAX - TRACE_LOOKBACK - timedelta(hours=1)
+        assert extreme_params["usage_span_ceil_us"] == _unix_microseconds(
+            ceil_hour(clamped_upper) + TRACE_LOOKBACK
+        )
+
     def test_view_uses_single_query_for_nonempty_and_empty_page0_and_falls_back_past_end(
         self, project_id
     ):
@@ -469,6 +568,7 @@ class TestUsageSortedSingleQuery:
         from unittest import mock
 
         from tracer.services.clickhouse.query_service import QueryResult
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
         from tracer.views.trace import TraceView
 
         def run_case(
@@ -477,6 +577,8 @@ class TestUsageSortedSingleQuery:
             page_rows: list[dict],
             content_rows: list[dict] | None = None,
             fallback_total: int = 0,
+            raise_deadline: bool = False,
+            bounded_export: bool = False,
         ):
             view = TraceView.__new__(TraceView)
             view._gm = SimpleNamespace(
@@ -492,7 +594,9 @@ class TestUsageSortedSingleQuery:
             calls = []
 
             def fake_execute(sql, params, **kwargs):
-                calls.append(sql)
+                calls.append((sql, kwargs))
+                if raise_deadline:
+                    raise ReadDeadlineExceeded("usage sort timed out")
                 if sql.startswith("SELECT count() AS total FROM ("):
                     return QueryResult(
                         [{"total": fallback_total}], 1, "clickhouse", 1.0
@@ -540,6 +644,7 @@ class TestUsageSortedSingleQuery:
                     analytics=analytics,
                     org_project_ids=None,
                     org=org,
+                    bounded_export=bounded_export,
                 )
             return resp, calls
 
@@ -548,14 +653,17 @@ class TestUsageSortedSingleQuery:
         assert resp0[0] == "ok"
         assert resp0[1]["metadata"]["total_rows"] == 0
         assert len(calls0) == 1
-        assert "count() OVER () AS _total_rows" in calls0[0]
+        assert "count() OVER () AS _total_rows" in calls0[0][0]
+        assert calls0[0][1]["server_execution_cap_ms"] > 0
 
         # Case 2: empty page past end (page_number > 0) -> falls back to count_only=True.
         resp_past, calls_past = run_case(page_number=2, page_rows=[], fallback_total=13)
         assert resp_past[0] == "ok"
         assert resp_past[1]["metadata"]["total_rows"] == 13
         assert len(calls_past) == 2
-        assert calls_past[1].startswith("SELECT count() AS total FROM (")
+        assert calls_past[0][1]["server_execution_cap_ms"] > 0
+        assert calls_past[1][0].startswith("SELECT count() AS total FROM (")
+        assert calls_past[1][1]["server_execution_cap_ms"] > 0
 
         # Case 3: non-empty page -> reads _total_rows from Phase 1 without a
         # second count_only scan and strips _total_rows before serialization.
@@ -571,6 +679,7 @@ class TestUsageSortedSingleQuery:
             "_root_start_hour": start_hour,
             "_root_version": 1,
         }
+        session_id = str(uuid.uuid4())
         page_row = {
             **root_identity,
             "observation_type": "AGENT",
@@ -581,7 +690,7 @@ class TestUsageSortedSingleQuery:
             "latency_ms": 120.0,
             "model": "gpt-4o",
             "provider": "openai",
-            "trace_session_id": "",
+            "trace_session_id": session_id,
             "cost": 0.042,
             "total_tokens": 100,
             "prompt_tokens": 60,
@@ -606,11 +715,127 @@ class TestUsageSortedSingleQuery:
         assert resp_nonempty[0] == "ok"
         assert resp_nonempty[1]["metadata"]["total_rows"] == 13
         assert not any(
-            sql.startswith("SELECT count() AS total FROM (") for sql in calls_nonempty
+            sql.startswith("SELECT count() AS total FROM (")
+            for sql, _ in calls_nonempty
         )
-        assert (
-            sum("count() OVER () AS _total_rows" in sql for sql in calls_nonempty) == 1
-        )
+        usage_calls = [
+            kwargs
+            for sql, kwargs in calls_nonempty
+            if "count() OVER () AS _total_rows" in sql
+        ]
+        assert len(usage_calls) == 1
+        assert usage_calls[0]["server_execution_cap_ms"] > 0
         table_rows = resp_nonempty[1]["table"]
         assert len(table_rows) == 1
         assert "_total_rows" not in table_rows[0]
+        # The row carries its session's id under the grid column's key.
+        assert table_rows[0]["session_id"] == session_id
+        assert "trace_session_id" not in table_rows[0]
+
+        # The CSV export keeps its columns: no session id cell.
+        resp_export, _ = run_case(
+            page_number=0,
+            page_rows=[page_row],
+            content_rows=[content_row],
+            bounded_export=True,
+        )
+        assert resp_export[0] == "ok"
+        assert "session_id" not in resp_export[1]["table"][0]
+
+        # Case 4: server execution cap timeout propagates ReadDeadlineExceeded.
+        with pytest.raises(ReadDeadlineExceeded):
+            run_case(page_number=0, page_rows=[], raise_deadline=True)
+
+    def test_list_traces_of_session_usage_sort_timeout_returns_503(self, project_id):
+        import inspect
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.views.trace import TraceView
+
+        view = TraceView.__new__(TraceView)
+        view._gm = SimpleNamespace(
+            success_response=lambda payload: ("ok", payload),
+            bad_request=lambda msg: ("bad_request", msg),
+            custom_error_response=lambda status_code, message, **kwargs: (
+                status_code,
+                message,
+                kwargs,
+            ),
+        )
+        org = SimpleNamespace(id="org-a")
+        request = SimpleNamespace(
+            organization=org,
+            user=SimpleNamespace(organization=org),
+            query_params={},
+            validated_query_data={
+                "project_id": project_id,
+                "filters": [],
+                "sort_params": [{"column_id": "cost", "direction": "desc"}],
+                "page_number": 0,
+                "page_size": 10,
+            },
+        )
+        analytics = mock.MagicMock()
+        analytics.execute_ch_query.side_effect = ReadDeadlineExceeded(
+            "usage sort timed out"
+        )
+        project = SimpleNamespace(id=project_id, trace_type="observe")
+        project_qs = mock.MagicMock()
+        project_qs.filter.return_value.first.return_value = project
+
+        with (
+            mock.patch("tracer.views.trace.apply_topic_filter", return_value=None),
+            mock.patch(
+                "tracer.views.trace._project_queryset_for_request",
+                return_value=project_qs,
+            ),
+            mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
+            mock.patch(
+                "tracer.views.trace.V2AnalyticsQueryService",
+                return_value=analytics,
+            ),
+            mock.patch("tracer.views.trace.logger") as mock_logger,
+        ):
+            eval_config.objects.filter.return_value.select_related.return_value = []
+            status_code, _message, extra = inspect.unwrap(
+                TraceView.list_traces_of_session
+            )(view, request)
+
+        analytics.execute_ch_query.assert_called_once()
+        assert status_code == 503
+        assert extra["code"] == "service_unavailable"
+        warning_events = [
+            call.args[0] for call in mock_logger.warning.call_args_list if call.args
+        ]
+        exception_events = [
+            call.args[0] for call in mock_logger.exception.call_args_list if call.args
+        ]
+        assert "observe_trace_list_query_unavailable" in warning_events
+        assert "observe_trace_list_request_failed" not in exception_events
+
+
+_SESSION = uuid.UUID("5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11")
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        ({"trace_session_id": _SESSION}, str(_SESSION)),
+        ({"trace_session_id": str(_SESSION)}, str(_SESSION)),
+        ({"trace_session_id": "00000000-0000-0000-0000-000000000000"}, None),
+        ({"trace_session_id": ""}, None),
+        ({"trace_session_id": None}, None),
+        ({}, None),
+    ],
+    ids=["uuid", "uuid-string", "nil-uuid", "empty", "none", "missing"],
+)
+def test_trace_row_session_id(row, expected):
+    from tracer.views.trace import _trace_row_session_id
+
+    assert _trace_row_session_id(row) == expected

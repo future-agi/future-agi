@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // ProviderFunc is the function that calls the LLM provider.
@@ -167,6 +168,7 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
+	models.LeaveBodyLine(ctx)
 	attachInspection(ctx, rc)
 	// Make the authoritative request context available to plugins without
 	// copying correlation fields into client-visible metadata or changing the
@@ -314,9 +316,14 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 
 	// Provider call
 	if err := ctx.Err(); err != nil {
-		rc.Flags.Timeout = true
+		ended := models.ErrEndedBeforeCall(ctx)
+		if models.ShutdownError(ctx, err) != nil {
+			rc.AddError(ended)
+		} else {
+			rc.Flags.Timeout = true
+		}
 		e.RunPostPlugins(ctx, rc)
-		return models.ErrRequestTimeout("request timed out before provider call")
+		return ended
 	}
 
 	// Request-side commit step: runs only after all pre-plugins admit the
@@ -368,6 +375,10 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if err := providerCall(models.WithDispatchTrace(ctx), rc); err != nil {
 		providerElapsed := time.Since(start)
 		rc.RecordTiming("provider", providerElapsed)
+		if cut := models.ShutdownError(ctx, err); cut != nil {
+			err = cut
+		}
+		err = routing.BudgetHopError(rc, err)
 		rc.AddError(err)
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,
@@ -428,8 +439,8 @@ func (e *Engine) RunRequestPlugins(ctx context.Context, rc *models.RequestContex
 // order, and returns the first error, which it records on rc. It is for a
 // handler that receives an answer outside Process (a background response's
 // answer, refreshed on GET), so the plugins named still check that answer
-// before it is served: the guardrail plugin's output checks. No other plugin
-// runs, so nothing is priced, logged or counted again.
+// before it is served (the guardrail plugin's output checks), or book its cost
+// once. No other plugin runs.
 func (e *Engine) RunResponsePlugins(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
@@ -624,6 +635,7 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		rc.CaptureProviderUsage()
 	}
 	var blocked *models.APIError
+	var finalizers []func(bool)
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
 	for _, p := range e.postSequential {
@@ -636,6 +648,9 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		start := time.Now()
 		result := p.ProcessResponse(ctx, rc)
 		rc.RecordTiming("post_"+p.Name(), time.Since(start))
+		if result.FinalizeResponse != nil {
+			finalizers = append(finalizers, result.FinalizeResponse)
+		}
 
 		if result.Error != nil {
 			slog.Warn("post-plugin error",
@@ -657,7 +672,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	if commit != nil && blocked == nil && len(rc.Errors) == 0 {
 		blocked = commitResponse(ctx, rc, commit)
 	}
-	if blocked == nil && len(rc.Errors) == 0 {
+	accepted := blocked == nil && len(rc.Errors) == 0
+	for i := range finalizers {
+		idx := i
+		if !accepted {
+			idx = len(finalizers) - 1 - i
+		}
+		finalizers[idx](accepted)
+	}
+	if accepted {
 		blocked = e.publish(ctx, rc, isCacheHit)
 	}
 
@@ -805,6 +828,30 @@ type ModelAdmission interface {
 // a resolved provider ID after the initial pre-plugin pass.
 type ProviderAdmission interface {
 	AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError
+}
+
+// AttemptHold is an optional interface implemented by plugins that hold a
+// request's cost while it is in flight, to hold that of the attempt about to be
+// sent, which can cost more than the one before it.
+type AttemptHold interface {
+	HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError
+}
+
+// HoldAttempt runs the AttemptHold plugins for an attempt of kind, for model
+// on provider (an empty model is the one the request names), and returns the
+// first refusal.
+func (e *Engine) HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError {
+	if e == nil {
+		return nil
+	}
+	for _, p := range e.plugins {
+		if hold, ok := p.(AttemptHold); ok {
+			if err := hold.HoldAttempt(ctx, rc, kind, provider, model); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // AdmitModel runs the ModelAdmission checks for model, in priority order, and

@@ -32,6 +32,10 @@ _DEFAULTS = {
 }
 _SETTINGS = {FAST: "INSIGHTS_FAST_MODEL", THINKING: "INSIGHTS_THINKING_MODEL"}
 _TIMEOUT = 180
+# Room on top of what an answer takes, for a model that thinks before it
+# writes one: its thinking counts against the cap, and a reply cut short is
+# paid for and lost. Room that is not used costs nothing.
+THINKING_TOKENS = 2000
 
 
 # The model gateway or provider refused the call itself (unknown model, refused
@@ -239,10 +243,10 @@ class Spend:
 def call_cost(
     model: str, gateway_cost: float, prompt_tokens: int, completion_tokens: int
 ) -> float:
-    """What one model call cost: the gateway's figure, else the model's token
-    price. The gateway prices only the models in its catalogue, not the Turing
-    aliases, so a zero falls back to the platform's price list, as Falcon AI's
-    billing does."""
+    """What one model call cost: ``call_llm_raw``'s figure, else the model's
+    token price, both at the prices PLATFORM_AI_PRICES_AT keeps. The gateway
+    prices only the models in its catalogue, not the Turing aliases, so a zero
+    falls back to the platform's price list, as Falcon AI's billing does."""
     if gateway_cost and gateway_cost > 0:
         return float(gateway_cost)
     if not model or not (prompt_tokens or completion_tokens):
@@ -255,6 +259,7 @@ def call_cost(
         priced = calculate_total_cost(
             model,
             {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+            platform=True,
         )
         raw_total = priced.get("total_cost")
         if raw_total is None:
@@ -318,7 +323,12 @@ def usage_cost(
     never priced at $0."""
     known = isinstance(cost_usd, int | float) and not isinstance(cost_usd, bool)
     if known and math.isfinite(cost_usd) and cost_usd > 0:
-        return float(cost_usd), True
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+        )
+
+        # The agent passes on what the gateway charged it, at today's price.
+        return platform_model_cost(model, float(cost_usd)), True
     if not (input_tokens or output_tokens or image_parts):
         return 0.0, True
     if _token_price(model) is not None:
@@ -330,20 +340,28 @@ def usage_cost(
 
 
 def parse_json(raw: str):
-    """The first JSON object or array in a model reply, tolerating fences."""
+    """The first JSON object or array in a model reply, tolerating fences and
+    stray closing brackets after it. Anything else after it is refused: the
+    model may have closed the object early and gone on, and what it wrote
+    first would be only part of the answer."""
     text = (raw or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
-        text = text.rstrip("`").strip()
-    starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
-    if not starts:
+    fence = None
+    if not text.startswith(("{", "[")):
+        # A fence around the answer comes before any bracket or starts a line.
+        # One quoted inside a JSON string does neither: its line breaks are
+        # escaped there.
+        fence = re.search(r"\A[^{\[]*?```|^[ \t]*```", text, re.MULTILINE)
+    opening = re.compile(r"[{\[]").search(text, fence.end() if fence else 0)
+    if opening is None:
         raise ValueError("no JSON in reply")
-    start = min(starts)
-    closer = "}" if text[start] == "{" else "]"
-    end = text.rfind(closer)
-    if end <= start:
-        raise ValueError("unterminated JSON in reply")
-    return json.loads(text[start : end + 1])
+    value, stop = json.JSONDecoder().raw_decode(text, opening.start())
+    trailing = text[stop:]
+    if fence:
+        # Prose may follow the closing fence.
+        trailing = trailing.partition("```")[0]
+    if trailing.strip(" \t\r\n]}"):
+        raise ValueError("unexpected trailing output in reply")
+    return value
 
 
 def _managed(model: str) -> bool:

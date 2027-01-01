@@ -47,6 +47,15 @@ class ExtendedPageNumberPagination(PageNumberPagination):
         return response
 
 
+HEAVY_LIST_MAX_PAGE_SIZE = 1_000
+
+
+class HeavyListPagination(ExtendedPageNumberPagination):
+    """Keep high-volume collection endpoints bounded to one thousand rows."""
+
+    max_page_size = HEAVY_LIST_MAX_PAGE_SIZE
+
+
 class StableCursorPagination(CursorPagination):
     """Opt-in cursor pagination ordered by ``created_at`` with direction-tagged tokens.
 
@@ -59,7 +68,7 @@ class StableCursorPagination(CursorPagination):
 
     page_size = 10
     page_size_query_param = "limit"
-    max_page_size = API_MAX_PAGE_SIZE
+    max_page_size = min(200, API_MAX_PAGE_SIZE)
     cursor_query_param = "cursor"
     ordering: tuple[str, ...] = ("-created_at", "-id")
 

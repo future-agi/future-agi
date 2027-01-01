@@ -30,11 +30,14 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     eval_logger_version_column,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
 from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
     naive_utc,
+    ran_models,
 )
+from tracer.services.clickhouse.v2.query_builders.why_series import EVAL_COUNTED
 
 PROMPT = "prompt"
 MODEL = "model"
@@ -146,6 +149,9 @@ def _membership(project_id, start, end, candidate) -> tuple[str, str, dict]:
     params["value"] = candidate["value"]
     params["peers"] = list(candidate.get("peers", ()))
     had = f"has({_ARRAYS[candidate['kind']]}, %(value)s)"
+    if candidate["kind"] == MODEL:
+        had, names = ran_models("spellings", [candidate["value"]], start, end)
+        params.update(names)
     if candidate["kind"] == PROMPT:
         member = (
             "(has(prompts, %(value)s)"
@@ -295,8 +301,8 @@ def pairs_query(
                             ORDER BY {version} DESC
                             LIMIT 1 BY id
                         )
-                        WHERE row_live AND row_completed
-                          AND output_bool IS NOT NULL AND trace_id IS NOT NULL
+                        WHERE row_live AND {EVAL_COUNTED[PASS_FAIL]}
+                          AND trace_id IS NOT NULL
                         ORDER BY created_at DESC, log_id DESC
                         LIMIT 1 BY scored_trace, target
                     )
@@ -351,31 +357,14 @@ def transcript_query(
     NULL) and the first ``MAX_TEXT_CHARS`` characters of its input
     (``input_text``) and output (``output_text``). Each span is read by its
     newest stored copy, as in the other reads, and kept when that copy is in
-    the window and live.
-
-    With ``refs`` (the trajectory read state projects the pointer columns),
-    each text is a content ref (``trajectory_refs.content_ref_sql``) around
-    that same cut, with the span's pointers: on a deduplicated span the
-    stored text is only a preview, and the caller rebuilds the cut from the
-    span's items (``pairs``). Without, the statement names no pointer column,
-    exactly as before the store existed."""
+    the window and live."""
+    del refs
     params = _params(project_id, start, end)
     params["trace_ids"] = tuple(str(trace) for trace in trace_ids)
     params["chars"] = MAX_TEXT_CHARS
     params["spans"] = MAX_TRANSCRIPT_SPANS
     input_text = "substringUTF8(input, 1, %(chars)s)"
     output_text = "substringUTF8(output, 1, %(chars)s)"
-    pointers = ""
-    if refs:
-        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
-
-        input_text = content_ref_sql("input", text_sql=input_text)
-        output_text = content_ref_sql("output", text_sql=output_text)
-        pointers = (
-            ",\n            project_id, payload_encoding, payload_envelope,"
-            " item_scope_id, input_item_hashes, output_item_hashes,"
-            " tool_def_hashes, created_at"
-        )
     # PREWHERE keeps the input and output columns, the widest of a span, to
     # the granules that hold the two traces.
     sql = f"""
@@ -384,7 +373,7 @@ def transcript_query(
         {output_text} AS output_text
     FROM (
         SELECT trace_id, id, start_time, observation_type, trace_session_id,
-            input, output, is_deleted{pointers}
+            input, output, is_deleted
         FROM spans
         PREWHERE {_SCAN}
           AND trace_id IN %(trace_ids)s

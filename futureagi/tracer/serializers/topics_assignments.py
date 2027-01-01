@@ -13,11 +13,15 @@ from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.serializers.trace import (
+    TraceExportQuerySerializer,
     TraceListQuerySerializer,
     TraceObserveListQuerySerializer,
     TraceVoiceCallListQuerySerializer,
 )
-from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.serializers.trace_session import (
+    TraceSessionExportQuerySerializer,
+    TraceSessionListQuerySerializer,
+)
 
 MAX_LOOKUP_UNITS = 500
 UNIT_ID_CHARS = 128
@@ -26,7 +30,7 @@ MAX_LOOKUP_LENSES = 20
 TOPIC_PARAM_CHARS = 128
 TOPIC_PARAM_HELP = (
     "A topic from Insights › Topics as <lens>:<topic id>: the list shows that "
-    "topic's newest 10,000 units in its window."
+    "topic's newest 1,500 units in its window."
 )
 
 
@@ -77,6 +81,12 @@ class TraceSessionListTopicQuerySerializer(TraceSessionListQuerySerializer):
     topic = _topic_field()
 
 
+class TraceSessionExportTopicQuerySerializer(TraceSessionExportQuerySerializer):
+    """The session CSV export; its list call does the narrowing."""
+
+    topic = _topic_field()
+
+
 class TraceObserveListTopicQuerySerializer(TraceObserveListQuerySerializer):
     topic = _topic_field()
 
@@ -88,6 +98,13 @@ class TraceListTopicQuerySerializer(TraceListQuerySerializer):
 class TraceVoiceCallListTopicQuerySerializer(TraceVoiceCallListQuerySerializer):
     """A voice project's call list (its Trace tab), narrowed to a topic's
     calls as the trace list is."""
+
+    topic = _topic_field()
+
+
+class TraceExportTopicQuerySerializer(TraceExportQuerySerializer):
+    """The Trace tab CSV export (traces or voice calls); its list call does
+    the narrowing."""
 
     topic = _topic_field()
 

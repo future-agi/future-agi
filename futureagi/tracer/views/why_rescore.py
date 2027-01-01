@@ -9,9 +9,10 @@ Instant eval run over the sample and answers 201 with the re-score as the
 explanation's detail reads it (``rescore``).
 
 Only an explanation whose verdict is its own eval's change can be re-scored:
-the change names the versions. It needs the Insights entitlement and the
-explainer switch, as every Why view does, and a signed-in session. It writes
-and spends credits, so Viewers get the workspace write check's 403.
+the change names the versions. It needs the Insights and Instant eval
+entitlements and the explainer switch, as Why re-score starts an Instant eval
+run, and a signed-in session. It writes and spends credits, so Viewers get the
+workspace write check's 403.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -34,6 +36,7 @@ from tracer.views.why import (
     ERROR_RESPONSES,
     SESSION_ONLY,
     _project,
+    _require_instant_eval,
     _scoped_explanations,
     _take,
     why_gated,
@@ -240,7 +243,7 @@ def _label(plan_found: rescore.Plan, version) -> str:
     return f"{name} v{version.version_number}"
 
 
-class WhyRescoreView(InsightsLicenseRequired, APIView):
+class WhyRescoreView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -274,6 +277,7 @@ class WhyRescoreView(InsightsLicenseRequired, APIView):
         )
         if explanation is None or _project(request, explanation.project_id) is None:
             return self._gm.not_found("Explanation not found")
+        _require_instant_eval(explanation.project)
         result = explanation.result or {}
         if result.get("family") != explain.MEASUREMENT:
             return self._refused(
@@ -289,6 +293,7 @@ class WhyRescoreView(InsightsLicenseRequired, APIView):
                 status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY, "rate_limited"
             )
         try:
+            rescore.check_startable(explanation)
             old, new = rescore.versions_for(explanation)
             found = rescore.plan(explanation, old, new)
             if confirmed is None:

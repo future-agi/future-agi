@@ -16,7 +16,11 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
+import {
+  isEnteredSource,
+  isPlatformSource,
+  sourceLabel,
+} from "src/sections/common/agents/connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -40,7 +44,11 @@ import ToolBindingFlag from "./ToolBindingFlag";
 import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
-import { STEP_LABEL, failureText, isReadingFailure } from "./versionLabels";
+import {
+  STEP_LABEL,
+  failureText,
+  isReadingFailure,
+} from "src/sections/common/agents/versionLabels";
 
 const TRACED = new Set(["traceai", "opentelemetry"]);
 
@@ -327,7 +335,7 @@ export default function AgentDefinitionTab() {
   const source = agent?.source ?? version?.config?.provider;
   const isPhone = source === "phone";
   const readFrom = source ? sourceLabel(source) : null;
-  const provenance = isPhone
+  const provenance = isEnteredSource(source)
     ? "Read-only · entered by you"
     : readFrom
       ? `Read-only · read from ${readFrom}`
@@ -363,6 +371,11 @@ export default function AgentDefinitionTab() {
     } else {
       configuration = <Note>No definition stored for this version</Note>;
     }
+    if (isPlatformSource(source) || isEnteredSource(source)) {
+      configRows = hostedConfigurationRows({
+        description: agent?.description,
+      });
+    }
   } else if (isError && !version) {
     configuration = <Note>Couldn&apos;t load this version</Note>;
   } else if (stored.isError) {
@@ -374,7 +387,7 @@ export default function AgentDefinitionTab() {
       version?.isActive === true ||
       (agent?.activeVersionId != null && versionId === agent.activeVersionId);
     configRows = storedAgentRows(details, {
-      observeProject: isCurrentVersion ? (agent?.observeProject ?? null) : null,
+      observeProject: isCurrentVersion ? agent?.observeProject ?? null : null,
       configuredEnvNames,
     });
     configNote = (
@@ -576,6 +589,7 @@ export default function AgentDefinitionTab() {
               key={versionId}
               behaviour={flowRow.flow.behaviour}
               gaps={flowRow.flow.gaps}
+              flowEntry={flowRow.flow.flowEntry}
               toolFlags={toolsRow?.flags}
             />
           )}

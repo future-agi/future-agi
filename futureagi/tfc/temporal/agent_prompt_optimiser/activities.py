@@ -41,9 +41,14 @@ from simulate.utils.agent_prompt_optimiser import (
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
 from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
-from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
+from tfc.temporal.common.evaluation_denials import (
+    terminal_evaluation_denial,
+    terminal_missing_package,
+)
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_errors import is_missing_prompt_opt
+from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
 
@@ -59,84 +64,15 @@ def _compute_total_trials(optimiser_type: str, config: Dict[str, Any]) -> int:
     """
     Calculate total trials based on optimizer type and configuration.
 
-    Each optimizer has different loop structures:
-    - random_search: num_variations trials (simple iteration)
-    - metaprompt: num_rounds trials (iterative refinement)
-    - bayesian: n_trials trials (Optuna-driven search)
-    - protegi: Expansion-based with beam search (multiple evals per round)
-    - promptwizard: Mutation + refinement phases (multiple evals per iteration)
-    - gepa: max_metric_calls (evolutionary optimization)
+    Settings outside the allowed limits fail the run without retries: another
+    attempt would read the same stored configuration.
     """
-    optimiser_type = optimiser_type.lower()
-
-    if optimiser_type == "random_search":
-        # Simple: one trial per variation
-        return int(config.get("num_variations", 3))
-
-    elif optimiser_type == "metaprompt":
-        # Simple: one trial per round
-        return int(config.get("num_rounds", 5))
-
-    elif optimiser_type == "bayesian":
-        # Simple: one trial per Optuna iteration
-        return int(config.get("n_trials", 10))
-
-    elif optimiser_type == "protegi":
-        # Complex: expansion phase creates many candidates per round
-        # Per round: beam_size prompts each generate num_gradients * prompts_per_gradient new prompts
-        # All candidates in the pool get scored
-        num_rounds = int(config.get("num_rounds", 3))
-        beam_size = int(config.get("beam_size", 3))
-        num_gradients = int(config.get("num_gradients", 4))
-        prompts_per_gradient = int(config.get("prompts_per_gradient", 1))
-
-        # Round 1: start with 1 prompt
-        # Subsequent rounds: start with beam_size prompts
-        total = 0
-        current_beam = 1  # Initial prompt
-        for round_num in range(num_rounds):
-            # Expansion: each prompt in beam generates new candidates
-            expanded = current_beam * num_gradients * prompts_per_gradient
-            # Candidate pool = current beam + expanded prompts
-            candidate_pool_size = current_beam + expanded
-            total += candidate_pool_size
-            # Next round starts with beam_size (top candidates selected)
-            current_beam = min(beam_size, candidate_pool_size)
-
-        return total
-
-    elif optimiser_type == "promptwizard":
-        # Complex: mutation + refinement phases per iteration
-        # Per iteration:
-        #   - Mutation: mutate_rounds * 2 (thinking styles) variations
-        #   - Score: 1 (current) + mutated variations
-        #   - Refinement: beam_size prompts get refined
-        #   - Final score: current best + refined
-        refine_iterations = int(config.get("refine_iterations", 2))
-        mutate_rounds = int(config.get("mutate_rounds", 3))
-        beam_size = int(config.get("beam_size", 1))
-        thinking_styles = 2  # Based on the optimizer implementation
-
-        total = 0
-        for _ in range(refine_iterations):
-            # Mutation phase: generates mutate_rounds * thinking_styles variants
-            mutated_count = mutate_rounds * thinking_styles
-            # Score candidates: current + mutated
-            total += 1 + mutated_count
-            # Refinement phase: top beam_size prompts get refined (1 refined each)
-            refined_count = beam_size
-            # Final scoring: current best + refined variants
-            total += 1 + refined_count
-
-        return total
-
-    elif optimiser_type == "gepa":
-        # Simple: max_metric_calls is the total budget
-        return int(config.get("max_metric_calls", 150))
-
-    else:
-        # Unknown optimizer type - return 0
-        return 0
+    try:
+        return count_optimiser_trials(optimiser_type, config)
+    except OptimiserSettingsError as exc:
+        raise ApplicationError(
+            str(exc), type="InvalidOptimiserSettings", non_retryable=True
+        ) from exc
 
 
 def _select_scenario_manifest(execution_data: dict) -> List[str]:
@@ -206,16 +142,19 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            optimiser_type = run.optimiser_type
+            configuration = run.configuration or {}
+
+            # Settings outside the limits fail the run before any work starts
+            total_trials = _compute_total_trials(optimiser_type, configuration)
+
             # Update status if not already running
             if run.status != AgentPromptOptimiserRun.Status.RUNNING:
                 run.status = AgentPromptOptimiserRun.Status.RUNNING
                 run.save(update_fields=["status", "updated_at"])
                 logger.info("Run status updated to RUNNING", run_id=run_id)
 
-            # Get basic info
             test_execution_id = str(run.test_execution_id)
-            optimiser_type = run.optimiser_type
-            configuration = run.configuration or {}
 
             # Get test execution data
             execution_data = get_full_test_execution_data(test_execution_id)
@@ -227,8 +166,6 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
 
             # Pin scenario manifest deterministically
             scenario_manifest = _select_scenario_manifest(execution_data)
-
-            total_trials = _compute_total_trials(optimiser_type, configuration)
 
             # Check for existing trials (resume case) - no lock needed for reads
             latest_trial = (
@@ -288,6 +225,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            total_trials = _compute_total_trials(
+                run.optimiser_type, run.configuration or {}
+            )
+
             # Check for existing trials (resume case)
             latest_trial = (
                 PromptTrial.objects.filter(agent_prompt_optimiser_run=run)
@@ -306,9 +247,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
 
             # Calculate remaining trials
             completed = latest_trial.trial_number if latest_trial else -1
-            total_trials = _compute_total_trials(
-                run.optimiser_type, run.configuration or {}
-            )
             remaining = max(0, total_trials - max(0, completed))
 
             if remaining <= 0:
@@ -418,6 +356,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             # Completed trials are checkpointed, but a partial baseline/trial
             # is not. Retrying would repeat provider calls and successful judges.
             raise terminal_evaluation_denial(denial) from denial
+        except ImportError as exc:
+            if not is_missing_prompt_opt(exc):
+                raise
+            raise terminal_missing_package(exc) from exc
 
 
 @activity.defn

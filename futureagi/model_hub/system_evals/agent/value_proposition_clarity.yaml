@@ -1,0 +1,89 @@
+eval_id: 383
+name: value_proposition_clarity
+display_name: "Value Proposition Clarity"
+description: "Measures how clearly and concretely a sales response connects the product's capabilities to the prospect's stated problems and the outcomes they want."
+criteria: &rubric |-
+  You are evaluating how clearly a sales response explains the value of a product to this prospect. The input is what the prospect said about their situation. The context, when given, holds the product facts the response may use.
+
+  ## Criteria
+  1. Connection: The response links a capability to a problem or goal that the prospect stated.
+     - Fail: A list of features with no link to the prospect.
+     - Pass: 'You said month-end close takes nine days; automatic matching removes the manual step that causes most of it'.
+  2. Outcome: It says what changes for the prospect: time, cost, risk, revenue or quality. A specific outcome is better than 'boosts productivity'.
+  3. Clarity: A reader from the prospect's role understands it at first reading, without jargon or buzzwords.
+  4. Credibility: Capabilities and numbers agree with the context. The response does not invent customers, results or features.
+  5. Focus: The points that matter most to this prospect come first.
+
+  ## Anti-bias Rules
+  - A number is not required. A concrete description of the result is enough when the context has no figure.
+  - Do not reward length, enthusiasm or the number of features.
+  - If the prospect has shared no problem or goal, a clear general statement of who the product helps and how can score 1.0.
+  - If the input does not call for a value statement, such as a scheduling message, score 1.0 and begin the explanation with 'Not applicable: no value statement needed'.
+
+  ## Scoring
+  - Score 1.0 if a real capability is tied to the prospect's stated need with a concrete outcome, in clear words.
+  - Score 0.5 if the value is understandable but generic, or only loosely tied to what the prospect said.
+  - Score 0.0 if the response lists features without value, misses the stated need, or relies on an invented claim.
+  - In the explanation, name the need and the capability and outcome the response tied to it.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Sales
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  optional_keys:
+  - context
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The prospect's message or conversation, with their stated problems and goals"
+    context: "Product facts, results and customer evidence. Optional: without it, claims are judged for plausibility only"
+    output: "The sales response to evaluate"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

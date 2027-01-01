@@ -6,6 +6,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER_DIR = ROOT / "deploy" / "hub-runner"
+PROD_HUB_COMPOSE = ROOT / "deploy" / "docker-compose.production.hub.yml"
+
+
+def _service_block(compose_text: str, service_name: str) -> str:
+    marker = f"  {service_name}:\n"
+    start = compose_text.index(marker)
+    lines = compose_text[start:].splitlines()
+    block = [lines[0]]
+    for line in lines[1:]:
+        if line and not line.startswith("    ") and not line.startswith("#"):
+            break
+        block.append(line)
+    return "\n".join(block)
 
 
 class HubRunnerAssetsTests(unittest.TestCase):
@@ -55,6 +68,40 @@ class HubRunnerAssetsTests(unittest.TestCase):
             "/var/lib/docker",
         ):
             self.assertIn(mount, compose)
+
+    def test_production_hub_compose_requires_prod_env_vars_and_tls_certs(self):
+        self.assertTrue(PROD_HUB_COMPOSE.is_file())
+        compose = PROD_HUB_COMPOSE.read_text(encoding="utf-8")
+
+        backend = _service_block(compose, "backend")
+        for var in (
+            "${OMEGA_HUB_PUBLIC_API_URL:?",
+            "${OMEGA_HUB_APP_URL:?",
+            "${OMEGA_HUB_CHECKER_TOKEN:?",
+        ):
+            self.assertIn(var, backend)
+
+        checker = _service_block(compose, "hub-checker")
+        for needle in (
+            "image: futureagi/omega-hub-checker:${OMEGA_HUB_CHECKER_VERSION:?",
+            "profiles: !reset []",
+            "build: !reset null",
+            "OMEGA_HUB_CHECKER_TOKEN: ${OMEGA_HUB_CHECKER_TOKEN:?",
+            "OMEGA_HUB_RUNNER_IMAGE: ${OMEGA_HUB_RUNNER_IMAGE:?",
+            'OMEGA_HUB_RUNNER_WAIT: "0"',
+            "DOCKER_HOST: ${OMEGA_HUB_RUNNER_DOCKER_HOST:?",
+            "${OMEGA_HUB_RUNNER_TLS_DIR:?",
+            ":/certs/client:ro",
+            "depends_on: !override",
+            "restart: always",
+        ):
+            self.assertIn(needle, checker)
+
+    def test_production_hub_compose_disables_hub_runner_in_production(self):
+        compose = PROD_HUB_COMPOSE.read_text(encoding="utf-8")
+        runner = _service_block(compose, "hub-runner")
+        self.assertIn('profiles: !override ["not-in-production"]', runner)
+        self.assertIn("build: !reset null", runner)
 
 
 if __name__ == "__main__":

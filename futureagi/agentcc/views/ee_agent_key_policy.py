@@ -19,13 +19,14 @@ from decimal import Decimal
 
 import structlog
 from rest_framework import serializers, status
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
+from accounts.permissions import RefusesSupportSession
 from agentcc import permissions as agentcc_permissions
 from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.mcp_service_provisioning import AgentccEEServiceCredential
@@ -289,6 +290,12 @@ class WorkspaceAgentKeyPolicyView(ProvisioningAvailabilityMixin, APIView):
     reaches every live key at the gateway's next key sync."""
 
     permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         responses={200: AgentKeyPolicyResponseSerializer, **_errors(401, 403, 404)}

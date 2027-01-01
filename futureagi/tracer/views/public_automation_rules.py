@@ -163,8 +163,8 @@ def _role_refusal(request, project, rule) -> str | None:
     ``ProjectAutomationRuleViewSet.get_project`` needs a workspace writer and
     its ``get_object`` a queue manager for a rule attached to a queue.
 
-    The queue manager check needs a live queue: for a deleted queue nobody
-    passes it, so the app answers 403 to every change. Here a workspace writer
+    The queue manager check needs a live queue: for a deleted queue the app only
+    lets its managers switch the rule off or delete it. Here a workspace writer
     may still disable such a rule, and enable answers the app's run-time scope
     refusal (400) instead.
     """
@@ -306,7 +306,8 @@ class _RuleSwitchView(_RuleView):
         entitlement_check = getattr(
             queue_helpers, "automation_rule_entitlement_check", None
         )
-        if entitlement_check is not None:
+        # As in the app, the limit applies only when a rule is switched on.
+        if entitlement_check is not None and not rule.enabled:
             entitlement = entitlement_check(rule)
             if entitlement is not None and not entitlement.allowed:
                 return (

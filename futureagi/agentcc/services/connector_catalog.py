@@ -2,7 +2,7 @@
 can add from it today, and "add from catalog".
 
 The bundle is Django's copy of ``dist/catalog.json``
-(connector-catalog-bundle/v1) at ``BUNDLE_PATH``. Apps and providers with
+(connector-catalog-bundle/v1) at ``connector_catalog_parts.bundle_path``. Apps and providers with
 lifecycle status ``test`` (and every provider of a test app) are omitted
 unless ``AGENTCC_ALLOW_TEST_CONNECTORS`` is exactly ``1``. Changing that flag
 invalidates the parsed-bundle cache just as changing the file does.
@@ -71,7 +71,7 @@ import re
 import threading
 import time
 import typing
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import nullcontext as _nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,9 +95,11 @@ from agentcc.services import (
     managed_tool_pricing,
     mcp_credential_placement,
     mcp_credentials,
+    mcp_default_server,
     mcp_revisions,
     unreachable_hosts,
 )
+from agentcc.services.mcp_shared_oauth import is_admin as is_shared_account_admin
 from agentcc.services.org_config_writer import (
     GATEWAY_SYNC_FAILED,
     is_gateway_synced,
@@ -216,7 +218,6 @@ def _provider_visible(app_id: str, record: Mapping[str, Any]) -> bool:
 
 logger = structlog.get_logger(__name__)
 
-BUNDLE_PATH = Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
 BUNDLE_SCHEMA = "connector-catalog-bundle/v1"
 
 PROVIDER_KINDS = ("vendor_mcp", "rest", "partner", "vendor_local")
@@ -283,6 +284,7 @@ KIND_NOT_SERVED = "connector_kind_not_served"
 ERA_NOT_SERVED = "connector_era_not_served"
 PER_USER_NOT_BUILT = "connector_per_user_not_built"
 OAUTH_NOT_BUILT = "connector_oauth_not_built"
+OAUTH_APP_REQUIRED = "oauth_configuration_required"
 AUTH_NOT_SUPPORTED = "connector_auth_not_supported"
 PARTS_NOT_APPLIED = "connector_credential_parts_not_applied"
 PLACEMENT_NOT_APPLIED = "connector_credential_placement_not_applied"
@@ -866,6 +868,27 @@ def oauth2_by_discovery(record: Mapping) -> bool:
     )
 
 
+# Google's own MCP servers that sign each person in with a registered client:
+# (app id, provider id). Google's client group is otherwise the REST pilots', whose
+# sign-in the gateway's K2 runtime serves; these two are ordinary vendor MCP servers.
+# The pair is pinned, so Google's preview Gmail and Calendar servers stay held.
+GOOGLE_VENDOR_MCP_PILOTS = frozenset(
+    {("google-analytics", "mcp"), ("google-bigquery", "mcp")}
+)
+
+
+def _google_vendor_mcp_pilot(app_id: str, record: Mapping, spec: Mapping) -> bool:
+    """Whether ``record`` is one of ``GOOGLE_VENDOR_MCP_PILOTS`` and declares
+    Google's client group and FutureAGI's platform client."""
+    sources = spec.get("clientSources")
+    return (
+        (app_id, record.get("id")) in GOOGLE_VENDOR_MCP_PILOTS
+        and spec.get("clientGroup") == "google"
+        and isinstance(sources, list)
+        and "platform" in sources
+    )
+
+
 def oauth2_by_org_app(record: Mapping) -> bool:
     """Whether a provider record that declares ``oauth2`` signs each person in
     with the organization's own OAuth app (``connector_org_app_oauth``): a
@@ -875,7 +898,8 @@ def oauth2_by_org_app(record: Mapping) -> bool:
     token request by HTTP Basic or in the form, and, where it declares one, a
     form POST revocation of ``token`` with the same client authentication.
     The pilot connectors and groups and the Microsoft group keep their declared
-    sign-in. Never raises: callers read records outside ``plan_for``."""
+    sign-in, except Google's own MCP servers in ``GOOGLE_VENDOR_MCP_PILOTS``.
+    Never raises: callers read records outside ``plan_for``."""
     if not isinstance(record, Mapping) or record.get("kind") != "vendor_mcp":
         return False
     transport, auth = record.get("transport"), record.get("auth")
@@ -910,8 +934,13 @@ def oauth2_by_org_app(record: Mapping) -> bool:
         and spec.get("tokenBody") == "form"
         and spec.get("clientAuth") in ("basic", "body")
         and revokes
-        and app_id not in mcp_features.K2_IDS
-        and group not in mcp_features.K2_GROUPS
+        and (
+            _google_vendor_mcp_pilot(app_id, record, spec)
+            or (
+                app_id not in mcp_features.K2_IDS
+                and group not in mcp_features.K2_GROUPS
+            )
+        )
         and not _microsoft_catalog_provider(app_id, record)
     )
 
@@ -988,7 +1017,8 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
     )
     if (
         isinstance(auth, Mapping)
-        and auth.get("kind") == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+        and auth.get("kind")
+        in (managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND, "none")
         and provider.get("publisher") == "futureagi"
         and provider.get("hosted") is True
         and template == f"{_REST_URL_PREFIX}/{app['id']}/mcp"
@@ -997,7 +1027,7 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
         if base is None:
             return Unavailable(
                 KIND_NOT_SERVED,
-                "a rest managed provider is served by FutureAGI's connector "
+                "a rest provider is served by FutureAGI's connector "
                 "runtime, which this deployment has not configured "
                 "(AGENTCC_CONNECTORS_RUNTIME_URL)",
             )
@@ -1642,23 +1672,31 @@ class Bundle:
 
 _cache_lock = threading.Lock()
 _cache: tuple[tuple, Bundle] | None = None
+_raw_cache: tuple[tuple, Any] | None = None
 
 
-def _resolve_bundle_path(configured: Path) -> Path:
-    """Return ``configured`` when present, else its packaged ``.gz`` sibling."""
-    if configured.exists():
-        return configured
-    if configured.suffix != ".gz":
-        gz_candidate = configured.with_name(f"{configured.name}.gz")
-        if gz_candidate.exists():
-            return gz_candidate
-    return configured
+def read_bundle_json(path: Path) -> Any:
+    """The parsed JSON of the bundle file. Kept, and never edited by its
+    readers: this module and the catalog's views both hold its records."""
+    global _raw_cache  # noqa: PLW0603 - module-level lazy cache
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    with _cache_lock:
+        if _raw_cache is not None and _raw_cache[0] == key:
+            return _raw_cache[1]
+    payload = path.read_bytes()
+    if path.suffix == ".gz":
+        payload = gzip.decompress(payload)
+    raw = json.loads(payload)
+    with _cache_lock:
+        _raw_cache = (key, raw)
+    return raw
 
 
 def load_bundle() -> Bundle:
-    """The bundle at ``BUNDLE_PATH`` (or its packaged ``.gz`` sibling), cached by file and deployment options."""
+    """The catalog file (``connector_catalog_parts.bundle_path``), cached by file and deployment options."""
     global _cache  # noqa: PLW0603 - module-level lazy cache
-    path = _resolve_bundle_path(Path(BUNDLE_PATH))
+    path = connector_catalog_parts.bundle_path()
     try:
         stat = path.stat()
         from agentcc.services.connector_k2 import rest_runtime_url, runtime_url
@@ -1676,10 +1714,7 @@ def load_bundle() -> Bundle:
         with _cache_lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
-        payload = path.read_bytes()
-        if path.suffix == ".gz":
-            payload = gzip.decompress(payload)
-        raw = json.loads(payload)
+        raw = read_bundle_json(path)
     except (OSError, ValueError) as exc:
         logger.warning(
             "connector_catalog_unavailable",
@@ -1855,6 +1890,8 @@ def render_url(
     variables: Mapping[str, URLVariable],
     supplied: Mapping[str, Any],
     secret: str | None = None,
+    *,
+    operator_host: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """The provider URL with the org's values, and those values (a default
     fills a variable the org leaves out). Each value meets the url_variables
@@ -1863,8 +1900,10 @@ def render_url(
     unchanged; in the path or query it is percent-encoded (RFC 6570 simple
     expansion), so it can never add a path segment, a query parameter or a
     fragment. ``secret``, the credential's URL variable, stays ``{secret}``
-    for the gateway to fill; the org can never set it. Raises
-    ``ConnectorInvalid``."""
+    for the gateway to fill; the org can never set it. ``operator_host``: the
+    host is the deployment's own connector runtime, which may be an address or
+    a one-word name; a host holding an org's value is checked all the same.
+    Raises ``ConnectorInvalid``."""
     unknown = sorted(set(supplied) - set(variables))
     if unknown:
         raise ConnectorInvalid(
@@ -1908,7 +1947,8 @@ def render_url(
         tail,
     )
     url = f"{scheme}://{rendered_authority}{tail}"
-    if not _is_dns_host(url, rendered_authority):
+    trusted_host = operator_host and not _URL_VARIABLE.search(authority)
+    if not trusted_host and not _is_dns_host(url, rendered_authority):
         named = _URL_VARIABLE.findall(authority) or ["the host"]
         raise ConnectorInvalid(
             URL_VARIABLE_INVALID,
@@ -1998,7 +2038,7 @@ def catalog_for_org(
     active_vault_slots = managed_connector_catalog.active_managed_vault_slots()
     bundle_mtime = 0
     try:
-        bundle_mtime = _resolve_bundle_path(Path(BUNDLE_PATH)).stat().st_mtime_ns
+        bundle_mtime = connector_catalog_parts.bundle_path().stat().st_mtime_ns
     except OSError:
         bundle_mtime = 0
 
@@ -2073,6 +2113,33 @@ def app_for_org(org: Organization, user: User, app_id: str) -> dict:
     if record is None:
         raise ConnectorNotFound(APP_NOT_FOUND, "No such app in the connector catalog.")
     return record
+
+
+def saved_servers(org: Organization, user: User) -> dict[str, dict]:
+    """The org's connector servers by server id, each with the account it uses,
+    its own virtual server and whether it is connected (``_org_connectors``)."""
+    return {
+        card["server_id"]: card
+        for cards in _org_connectors(org, user).values()
+        for card in cards
+    }
+
+
+def connect_card(
+    org: Organization,
+    app_id: str,
+    servers: list[dict],
+    *,
+    active_vault_slots: set[str] | None = None,
+) -> dict | None:
+    """The app with how the org can connect it here: each provider this
+    deployment serves with its credential, URL variables, account modes and
+    tools. None for an app without one that is not held either. ``servers`` are
+    the org's servers of it. Raises ``CatalogUnavailable``."""
+    entry = load_bundle().apps.get(app_id)
+    if entry is None:
+        return None
+    return _app_record(entry, servers, org=org, active_vault_slots=active_vault_slots)
 
 
 def _disconnected_apps(org: Organization, user: User, app_ids: list[str]) -> set[str]:
@@ -2322,13 +2389,22 @@ def _app_record(
             for plan, record in held
         )
     )
+
+    # A provider on hold (``microsoft.CODE``, which a Google pilot the gateway
+    # does not serve reports too) holds the app only when no other provider of
+    # it is served: Gmail's preview MCP server never hides its REST sign-in.
+    def on_hold(card: Mapping) -> bool:
+        connect = card.get("connect") or {}
+        return connect.get("served") is False and connect.get("reason") == (
+            microsoft.CODE
+        )
+
+    any_served = any(
+        (card.get("connect") or {}).get("served") is not False for card in providers
+    )
     coming_soon = (
         coming_soon
-        or any(
-            card.get("connect", {}).get("served") is False
-            and card.get("connect", {}).get("reason") == microsoft.CODE
-            for card in providers
-        )
+        or (not any_served and any(on_hold(card) for card in providers))
         or any(
             server.get("start", {}).get("reason") == microsoft.CODE
             for server in servers
@@ -2390,6 +2466,7 @@ def _app_record(
     )
     if providers and (
         default_card is None
+        or (any_served and on_hold(default_card))
         or (
             (default_card.get("credential") or {}).get("kind")
             == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
@@ -2477,6 +2554,9 @@ def _connection_facts(card: dict, row: AgentccMCPCredential | None) -> None:
         card["key_hint"] = hint
 
 
+_SIGN_IN_PATH = "/agentcc/mcp/connect/"
+
+
 def _org_connectors(org: Organization, user: User) -> dict[str, list[dict]]:
     """The org's servers that name a catalog app, by app id, each with
     whether it is connected for ``user``: one that needs no credential while
@@ -2543,6 +2623,25 @@ def _org_connectors(org: Organization, user: User) -> dict[str, list[dict]]:
             card["tools"] = tools
         if mode == "shared" and connected:
             _connection_facts(card, pushed[0])
+        if mode == "shared" and mcp_credentials.is_shared_oauth(entry):
+            card["shared_oauth"] = True
+            card["accounts"] = [
+                {
+                    "id": str(row.pk),
+                    "scope": AgentccMCPCredential.Scope.SHARED,
+                    "label": "",
+                    # Nobody's own, also not of who signed it in: every Owner
+                    # and Admin may end it.
+                    "mine": False,
+                    "status": row.status,
+                    **(
+                        {"disconnect_url": f"{_SIGN_IN_PATH}{server_id}/?mode=shared"}
+                        if is_shared_account_admin(user, org)
+                        else {}
+                    ),
+                }
+                for row in (pushed if connected else [])
+            ]
         # The customer-set parts it was added with (plain org config, never
         # a secret), so the drawer can name the host it is connected to.
         part_values = entry.get("part_values")
@@ -2679,12 +2778,24 @@ def _stored_tools(server_id: str, vs: Mapping) -> list[dict] | None:
 # --- Writes ------------------------------------------------------------------
 
 
+def providers_without_sign_in(app_id: str) -> list[str]:
+    """The providers of ``app_id`` the org can add with a key, or with none."""
+    entry = load_bundle().apps.get(app_id)
+    return sorted(
+        provider_id
+        for provider_id, plan in (entry.plans.items() if entry is not None else ())
+        if isinstance(plan, Plan)
+        and plan.credential.mode != "per_user"
+        and plan.credential.kind != managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+    )
+
+
 def add_connector(
     org: Organization,
     app_id: str,
     *,
     provider_id: str | None,
-    mode: str,
+    mode: str | None,
     url_variables: Mapping[str, Any],
     actor: User,
     credential: str | None = None,
@@ -2699,7 +2810,8 @@ def add_connector(
     organization ID, a workspace slug), which are stored as plain org server
     config and filled in by the gateway at send time. Each value meets the
     url_variables value rule; an unknown name or a missing part is refused,
-    and no value ever reaches a log line or an error.
+    and no value ever reaches a log line or an error. ``mode`` None is the
+    provider's own account mode.
 
     It lists the provider's tools through the gateway's probe with that
     credential, and sets each tool's posture (``listed_tool_policy``).
@@ -2735,8 +2847,10 @@ def add_connector(
         raise ConnectorConflict(plan.code, f"{app_id}/{provider_id}: {plan.message}.")
     if plan.credential.kind == "oauth" and _mcp_oauth(record):
         raise ConnectorConflict(
-            "oauth_configuration_required", "Configure the OAuth app before signing in."
+            OAUTH_APP_REQUIRED, "Configure the OAuth app before signing in."
         )
+    if mode is None:
+        mode = "user" if plan.credential.mode == "per_user" else "agent"
     if mode not in plan.declared_modes:
         raise ConnectorInvalid(
             MODE_NOT_DECLARED, f"{app_id}/{provider_id} has no {mode} account mode."
@@ -2762,6 +2876,7 @@ def add_connector(
         plan.url_variables,
         url_variables,
         plan.credential.url_variable,
+        operator_host=plan.kind == "rest",
     )
     # The org's values are in: the push's rule once more, on the URL written.
     problem = plan.credential.placement_problem(
@@ -3218,6 +3333,36 @@ def update_connection_scope(
         raise ConnectorInvalid(
             "credential_mode_not_applicable",
             f"{app_id} does not use a scoped credential and cannot switch between Personal and Workspace scope.",
+        )
+
+    ref = _catalog_ref(held)
+    provider_id = ref[1] if ref is not None else entry.default_provider
+    plan = entry.plans.get(provider_id) or entry.plans.get(entry.default_provider)
+    if isinstance(plan, Plan):
+        supported_modes = plan.modes
+    else:
+        supported_modes = tuple(
+            mode
+            for candidate in entry.plans.values()
+            if isinstance(candidate, Plan)
+            for mode in candidate.modes
+        )
+    required_account_mode = "user" if target_mode == "per_user" else AGENT
+    if required_account_mode not in supported_modes:
+        if target_mode == "per_user":
+            raise ConnectorInvalid(
+                "personal_scope_not_supported",
+                (
+                    f"{app_id} uses a single organization API key and "
+                    "cannot switch to Personal scope."
+                ),
+            )
+        raise ConnectorInvalid(
+            "workspace_scope_not_supported",
+            (
+                f"{app_id} only supports Personal connections and "
+                "cannot switch to Workspace scope."
+            ),
         )
 
     def updater(config: AgentccOrgConfig) -> None:
@@ -3721,25 +3866,31 @@ def _listing(
         raise kind(e.code, f"{plan.catalog_ref}: {e}.") from None
 
 
-def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
-    """Remove every org server whose ``catalog_ref`` names ``app_id``, revoke
-    their credentials, drop them from every virtual server's members, and
-    remove the connector's own virtual server once it has no member left.
+def remove_connector(
+    org: Organization, app_id: str, *, actor: User, retired_ids: Iterable[str] = ()
+) -> dict:
+    """Remove every org server whose ``catalog_ref`` names ``app_id`` or one of
+    its ``retired_ids``, revoke their credentials, drop them from every virtual
+    server's members, and remove the connector's own virtual server once it has
+    no member left. A ``default`` one whose members an admin chose stays, even
+    empty: without it /mcp would serve the servers the admin left out.
     Needs no catalog, so a connector the catalog dropped can still be removed.
     Raises ``ConnectorNotFound`` when the org has none."""
     from agentcc.mcp_release_gates import require_catalog_connect
 
     require_catalog_connect()
     removed: dict[str, list] = {}
+    app_ids = {app_id, *retired_ids}
 
     def updater(config: AgentccOrgConfig) -> None:
         require_catalog_connect()
         mcp = copy.deepcopy(config.mcp) if isinstance(config.mcp, dict) else {}
+        default_follows = mcp_default_server.follows_servers(mcp)
         servers = _servers(mcp)
         server_ids = sorted(
             server_id
             for server_id, entry in servers.items()
-            if _catalog_app(entry) == app_id
+            if _catalog_app(entry) in app_ids
         )
         if not server_ids:
             raise ConnectorNotFound(
@@ -3750,23 +3901,35 @@ def remove_connector(org: Organization, app_id: str, *, actor: User) -> dict:
             del servers[server_id]
             _allow_server_removal(server_id)
             revoked += mcp_credentials.revoke_server_credentials(org, server_id)
-        virtual_servers = mcp.get("virtual_servers")
-        virtual_servers = virtual_servers if isinstance(virtual_servers, dict) else {}
-        removed_vs = []
-        for slug, vs in virtual_servers.items():
-            members = vs.get("members") if isinstance(vs, dict) else None
-            if not isinstance(members, list):
+        removed_vs: list[str] = []
+        for vs_key in ("virtual_servers", "virtualServers"):
+            virtual_servers = mcp.get(vs_key)
+            if not isinstance(virtual_servers, dict):
                 continue
-            kept = [m for m in members if str(m).split("@", 1)[0] not in server_ids]
-            if kept == members:
-                continue
-            if not kept and slug in server_ids:
-                removed_vs.append(slug)
-            else:
-                vs["members"] = kept
-        for slug in removed_vs:
-            del virtual_servers[slug]
+            key_removed_vs: list[str] = []
+            for slug, vs in virtual_servers.items():
+                if (
+                    vs_key == "virtual_servers"
+                    and slug == mcp_default_server.DEFAULT_SLUG
+                    and default_follows
+                ):
+                    continue  # the writer brings it in line with what is left
+                members = vs.get("members") if isinstance(vs, dict) else None
+                if not isinstance(members, list):
+                    continue
+                kept = [m for m in members if str(m).split("@", 1)[0] not in server_ids]
+                if kept == members:
+                    continue
+                if not kept and slug in server_ids:
+                    key_removed_vs.append(slug)
+                else:
+                    vs["members"] = kept
+            for slug in key_removed_vs:
+                del virtual_servers[slug]
+                if slug not in removed_vs:
+                    removed_vs.append(slug)
         mcp["servers"] = servers
+        mcp_revisions.drop_stale_pins(mcp)
         config.mcp = mcp
         removed.update(servers=server_ids, virtual_servers=removed_vs, revoked=revoked)
 

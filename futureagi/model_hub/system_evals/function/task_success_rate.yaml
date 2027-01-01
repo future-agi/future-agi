@@ -7,7 +7,7 @@ eval_tags:
 - CUA
 - Agent
 - Trajectory
-visible_ui: false
+visible_ui: true
 permissions:
   allow_edit: false
   allow_copy: true

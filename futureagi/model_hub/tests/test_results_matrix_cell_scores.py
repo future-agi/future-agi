@@ -8,7 +8,7 @@ Pure projection tests: the selection is built in memory, no database.
 from types import SimpleNamespace
 
 from model_hub.services import results_matrix
-from model_hub.services.results_grid import result_cell
+from model_hub.services.results_grid import assessed_scores, result_cell
 
 RUN = "22222222-2222-4222-8222-222222222222"
 METRIC = "33333333-3333-4333-8333-333333333333"
@@ -47,6 +47,7 @@ def project(monkeypatch, trials):
     )
     row = {
         "example_id": "example-1",
+        "row_order": 0,
         "row_label": "1",
         "values": {"question": "What is 2 + 2?"},
         "results": {RUN: result_cell(trials)},
@@ -71,6 +72,27 @@ def test_unassessed_score_is_not_given_a_value(monkeypatch):
     cell = project(monkeypatch, [trial(value=None)])
     assert cell["trials"] == [None]
     assert cell["scores"] == {METRIC: {"value": None, "status": "not_assessed", "n": 0}}
+
+
+def test_a_cell_no_try_scored_says_why():
+    stopped = trial(value=None)
+    stopped["scores"][METRIC]["reason"] = "evaluator_stopped"
+    assert result_cell([stopped])["scores"][METRIC]["reason"] == "evaluator_stopped"
+    # One scored try stands for the cell.
+    assert "reason" not in result_cell([stopped, trial()])["scores"][METRIC]
+
+
+def test_the_stored_reason_reaches_the_cell():
+    refs = [
+        {
+            "metric_id": METRIC,
+            "evaluator_version_id": "version-1",
+            "status": "not_assessed",
+            "reason": "prompt_chain_unavailable",
+        }
+    ]
+    pins = {METRIC: {"evaluator_version_id": "version-1"}}
+    assert assessed_scores(refs, pins)[METRIC]["reason"] == "prompt_chain_unavailable"
 
 
 def test_binary_outcome_is_unchanged_next_to_the_score(monkeypatch):

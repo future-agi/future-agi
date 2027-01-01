@@ -20,7 +20,6 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
-from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -790,8 +789,8 @@ def test_a_marker_outside_the_callers_scope_is_not_removed(
 
 
 # ─── The explainer switch ────────────────────────────────────────────────────
-OFF = ("self_hosted_off", "hosted_not_in_group", "hosted_posthog_off", "hosted_raises")
-ON = ("self_hosted_on", "hosted_in_group")
+OFF = ("self_hosted_off", "hosted_off")
+ON = ("self_hosted_on", "hosted_on", "hosted_posthog_off", "hosted_raises")
 
 
 def _switch(mode, settings, monkeypatch, organization):
@@ -799,32 +798,16 @@ def _switch(mode, settings, monkeypatch, organization):
     asked: list = []
     hosted = mode.startswith("hosted")
     settings.CLOUD_DEPLOYMENT = "DEV" if hosted else ""
-    # A hosted deployment ignores the setting, so it is on where it must not
-    # matter.
-    settings.WHY_EXPLAINER = mode in (
-        "self_hosted_on",
-        "hosted_not_in_group",
-        "hosted_posthog_off",
-        "hosted_raises",
-    )
-    if mode in ("hosted_in_group", "hosted_not_in_group"):
-
-        def flag(name, distinct_id, groups=None):
-            asked.append((name, groups))
-            wanted = {"organization": str(organization.id)}
-            return mode == "hosted_in_group" and groups == wanted
-
-        monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    elif mode == "self_hosted_off":
-        # The flag is on, so the 404 shows a self-hosted install never asks.
+    settings.WHY_EXPLAINER = mode not in OFF
+    if mode in ("self_hosted_off", "hosted_off", "self_hosted_on", "hosted_on"):
         monkeypatch.setattr(
-            posthog_tracker, "is_feature_enabled", lambda *_, **__: True
+            posthog_tracker,
+            "is_feature_enabled",
+            lambda *args, **kwargs: asked.append(args) or (mode in OFF),
         )
     elif mode == "hosted_posthog_off":
         monkeypatch.setattr(posthog_tracker, "client", None)
     elif mode == "hosted_raises":
-        # The test process can be self-hosted with analytics disabled.
-        # Exercise the hosted tracker branch against the fake client below.
         monkeypatch.setattr(
             "tfc.deployment_telemetry.config.is_self_hosted_deployment", lambda: False
         )
@@ -877,12 +860,7 @@ def test_every_why_write_answers_404_while_the_explainer_is_off(
     assert [row.id for row in _rows(observe_project)] == [kept.id]
     assert not WhyExplanation.no_workspace_objects.exists()
     assert started == []
-    if mode == "hosted_not_in_group":
-        group = {"organization": str(organization.id)}
-        assert asked and all(entry == ("whyExplainer", group) for entry in asked)
-    if mode == "hosted_raises":
-        # The setting is on, so only a failed flag check can explain the 404.
-        assert asked and all(entry == ("raised", None) for entry in asked)
+    assert asked == []
 
     # The reads that write nothing stay open.
     monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
@@ -911,7 +889,7 @@ def test_why_writes_go_through_once_the_explainer_is_on(
     monkeypatch,
 ):
     client = _session(user, organization, workspace)
-    _switch(mode, settings, monkeypatch, organization)
+    asked = _switch(mode, settings, monkeypatch, organization)
 
     created = client.post(MARKERS, _release(observe_project, _recent()), format="json")
     assert created.status_code == status.HTTP_201_CREATED, created.content
@@ -920,33 +898,16 @@ def test_why_writes_go_through_once_the_explainer_is_on(
     assert listed.status_code == status.HTTP_200_OK, listed.content
     removed = client.delete(f"{MARKERS}{marker_id}/")
     assert removed.status_code == status.HTTP_200_OK, removed.content
-    asked = client.post(EXPLANATIONS, _question(observe_project), format="json")
-    assert asked.status_code == status.HTTP_200_OK, asked.content
+    explained = client.post(EXPLANATIONS, _question(observe_project), format="json")
+    assert explained.status_code == status.HTTP_200_OK, explained.content
     assert len(started) == 1
+    assert asked == []
 
 
 def test_the_switch_is_off_without_an_organization(settings):
     settings.CLOUD_DEPLOYMENT = ""
     settings.WHY_EXPLAINER = True
     assert not gate.enabled_for(None)
-
-
-def test_a_failing_flag_lookup_reads_as_off_and_logs_its_traceback(
-    settings, monkeypatch, organization
-):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-    settings.WHY_EXPLAINER = True
-
-    def broken(*args, **kwargs):
-        raise RuntimeError("flag service unreachable")
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", broken)
-    with capture_logs() as logged:
-        assert not gate.enabled_for(organization)
-    [failed] = [row for row in logged if row["event"] == "why_flag_unavailable"]
-    assert failed["log_level"] == "error"
-    assert failed["exc_info"]
-    assert failed["organization_id"] == str(organization.pk)
 
 
 # ─── The Agent lane ──────────────────────────────────────────────────────────

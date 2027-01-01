@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button } from "@mui/material";
+import { Box, Button, IconButton, Stack } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { useForm, useWatch } from "react-hook-form";
 import { useMutation } from "@tanstack/react-query";
@@ -9,7 +9,11 @@ import { inferPresetForLegacy } from "src/sections/projects/legacyPresetInferenc
 import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
-import { enqueueSnackbar } from "src/components/snackbar";
+import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
 import { formatDate } from "src/utils/report-utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
@@ -26,9 +30,10 @@ import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
 import {
-  EVAL_TASK_DATASET_SOURCE_URL,
-  parseDatasetSourceParams,
-} from "./datasetSourceApi";
+  webhookErrors,
+  webhookPayload,
+} from "src/sections/common/EvalsTasks/task_webhook";
+import { EVAL_TASK_DATASET_SOURCE_URL } from "./datasetSourceApi";
 
 const DatasetSourceTaskValidationSchema = z
   .object({
@@ -53,8 +58,6 @@ const TaskCreatePage = () => {
   const canCreateTask =
     RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role];
   const [searchParams] = useSearchParams();
-  const datasetSourceParams = parseDatasetSourceParams(searchParams);
-  const isDatasetPrefill = datasetSourceParams.sourceType === "dataset";
   const preselectedProject = searchParams.get("project") || "";
   const preselectedFilters = (() => {
     try {
@@ -66,8 +69,9 @@ const TaskCreatePage = () => {
   })();
   const preselectedStartDate = searchParams.get("startDate") || null;
   const preselectedEndDate = searchParams.get("endDate") || null;
-  // `returnTo` — path to go back to when the user cancels or clicks the
-  // back arrow (set by entrypoints like the tracing "Add Evals" button).
+  // `returnTo` — path to go back to when the user cancels, clicks the
+  // back arrow or creates the task (set by entrypoints like the dataset
+  // toolbar's "New eval task" and the tracing "Add Evals" button).
   // Restricted to same-origin paths to avoid open-redirect risks.
   const returnTo = safeInAppPath(searchParams.get("returnTo"));
   const cancelDestination = returnTo || "/dashboard/tasks";
@@ -95,13 +99,13 @@ const TaskCreatePage = () => {
 
   const baseDefaults = {
     name: "",
-    sourceType: datasetSourceParams.sourceType,
-    datasetId: datasetSourceParams.datasetId,
-    datasetName: datasetSourceParams.datasetName,
-    datasetVersionId: datasetSourceParams.datasetVersionId,
-    rowIds: datasetSourceParams.rowIds,
+    sourceType: "trace",
+    datasetId: "",
+    datasetName: "",
+    datasetVersionId: "",
+    rowIds: null,
     columnMapping: {},
-    project: isDatasetPrefill ? "" : preselectedProject,
+    project: preselectedProject,
     rowType: "spans",
     filters: Array.isArray(preselectedFilters) ? preselectedFilters : [],
     spansLimit: 100000,
@@ -113,6 +117,11 @@ const TaskCreatePage = () => {
     // The default range above is twelve months; a preselected one isn't ours.
     datePreset: preselectedStartDate || preselectedEndDate ? "Custom" : "12M",
     runType: "historical",
+    // Null is "not set": sent only once someone fills it in.
+    weekly_spend_limit_usd: null,
+    run_condition: null,
+    webhook_url: null,
+    webhook_condition: null,
   };
 
   // A draft without a preset would inherit the 12M default from the spread
@@ -129,42 +138,12 @@ const TaskCreatePage = () => {
         }
       : draftValues || {};
 
-  // Explicit dataset-source URL prefill must open in dataset mode with the
-  // requested dataset/version/rowIds instead of falling back to an unrelated
-  // live-trace draft.
-  const urlDatasetOverrides = isDatasetPrefill
-    ? {
-        sourceType: "dataset",
-        project: "",
-        ...(datasetSourceParams.datasetId
-          ? { datasetId: datasetSourceParams.datasetId }
-          : {}),
-        ...(datasetSourceParams.datasetName
-          ? { datasetName: datasetSourceParams.datasetName }
-          : {}),
-        ...(datasetSourceParams.datasetVersionId
-          ? { datasetVersionId: datasetSourceParams.datasetVersionId }
-          : {}),
-        ...(datasetSourceParams.rowIds
-          ? { rowIds: datasetSourceParams.rowIds }
-          : {}),
-      }
-    : {};
-
-  const initialFormValues = {
-    ...baseDefaults,
-    ...draft,
-    ...urlDatasetOverrides,
-  };
-  if (initialFormValues.sourceType === "dataset") {
-    initialFormValues.project = "";
-  }
-
   const { control, handleSubmit, getValues, setValue, watch } = useForm({
     // Spread saved draft values OVER the defaults so any new fields
-    // we add later still get their defaults when an old draft loads, while
-    // explicit dataset prefill params take precedence on entry.
-    defaultValues: initialFormValues,
+    // we add later still get their defaults when an old draft loads.
+    // A new task cannot evaluate dataset rows yet, so a link or an old draft
+    // that asks for a dataset source opens the live-trace form.
+    defaultValues: { ...baseDefaults, ...draft, sourceType: "trace" },
     resolver: buildTaskCreateResolver(),
   });
 
@@ -208,14 +187,46 @@ const TaskCreatePage = () => {
       // Only a readable success/id confirms saving. Keep the draft if the
       // response is lost or unreadable; repeating create is not deduplicated.
       clearDraft();
+      const taskPath = `/dashboard/tasks/${newTaskId}`;
+      if (!returnTo) {
+        enqueueSnackbar("Task saved. Check its status on the task page.", {
+          variant: "success",
+        });
+        navigate(taskPath);
+        return;
+      }
+      // Opened from another page (e.g. a dataset): go back there and let
+      // the toast lead to the new task instead of pulling the user away.
       enqueueSnackbar("Task saved. Check its status on the task page.", {
         variant: "success",
+        action: (id) => (
+          <Stack direction="row" alignItems="center" gap={0.5}>
+            <Button
+              size="small"
+              color="primary"
+              onClick={() => {
+                closeSnackbar(id);
+                navigate(taskPath);
+              }}
+            >
+              View task
+            </Button>
+            <IconButton
+              size="small"
+              aria-label="Dismiss"
+              onClick={() => closeSnackbar(id)}
+              sx={{ p: 0.5, color: "text.secondary" }}
+            >
+              <Iconify width={16} icon="solar:close-linear" />
+            </IconButton>
+          </Stack>
+        ),
       });
-      navigate(`/dashboard/tasks/${newTaskId}`);
+      navigate(returnTo);
     },
     onError: (err) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(err, creationUnconfirmed),
+        withoutFieldName(getSafeActionErrorMessage(err, creationUnconfirmed)),
         { variant: "error" },
       );
     },
@@ -249,9 +260,15 @@ const TaskCreatePage = () => {
       return;
     }
 
-    const samplingError = samplingContextError(getValues());
+    const rawValues = getValues();
+    const samplingError = samplingContextError(rawValues);
     if (samplingError) {
       enqueueSnackbar(samplingError, { variant: "error" });
+      return;
+    }
+    const firstWebhookError = Object.values(webhookErrors(rawValues))[0];
+    if (firstWebhookError) {
+      enqueueSnackbar(firstWebhookError, { variant: "error" });
       return;
     }
     const {
@@ -283,6 +300,8 @@ const TaskCreatePage = () => {
       evals_details: evalsDetails,
       start_date: startDate,
       end_date: endDate,
+      ...executionPayload(rawValues),
+      ...webhookPayload(rawValues),
     };
     createTask({
       endpoint: endpoints.project.createEvalTask(),

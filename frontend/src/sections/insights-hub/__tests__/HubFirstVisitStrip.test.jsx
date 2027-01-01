@@ -30,6 +30,11 @@ const state = vi.hoisted(() => ({
 vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
   useOrgOverview: () => ({ data: undefined }),
 }));
+// The header's change badge read (WhyEntry tests cover it).
+vi.mock("src/sections/topics/why/whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ data: undefined }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: (id) =>
     state.details[id] ?? {
@@ -92,7 +97,7 @@ import {
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
-const STRIP = "How Topics, Ask and Reports fit together";
+const STRIP = "How the Topics, Ask and Insights tabs fit together";
 const seenKey = (userId) => `insights-hub-strip-seen:${userId}`;
 
 // The router's navigate, for moves the hub's own controls don't make.
@@ -248,9 +253,7 @@ describe("the hub's first-visit strip", () => {
     const hide = within(strip()).getByRole("button", { name: "Hide" });
     fireEvent.mouseOver(hide);
     expect(await screen.findByText(HUB_STRIP_HIDE_TIP)).toBeInTheDocument();
-    expect(HUB_STRIP_HIDE_TIP).toBe(
-      "Hide. The ⓘ next to Insights brings it back.",
-    );
+    expect(HUB_STRIP_HIDE_TIP).toBe("Hide. The ⓘ by the title brings it back.");
 
     vi.mocked(trackEvent).mockClear();
     fireEvent.click(hide);
@@ -261,7 +264,7 @@ describe("the hub's first-visit strip", () => {
       screen.getByRole("button", { name: "How they fit together" }),
     );
     // Back on the same page, it stays hidden.
-    clickTab("Reports");
+    clickTab("Insights");
     clickTab("Ask");
     expect(location()).toBe("/dashboard/insights/p1/ask");
     expect(strip()).toBeNull();
@@ -270,7 +273,7 @@ describe("the hub's first-visit strip", () => {
   it("retires on a pathname change and stays gone on the way back", () => {
     renderHub("/dashboard/insights/p1/ask");
     expect(strip()).toBeInTheDocument();
-    clickTab("Reports");
+    clickTab("Insights");
     expect(location()).toBe("/dashboard/insights/p1/reports");
     expect(strip()).toBeNull();
     clickTab("Ask");
@@ -358,7 +361,7 @@ describe("the hub's first-visit strip", () => {
     expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
       "Topics, What's happening?",
       "Ask, Is this happening?",
-      "Reports, Why is it happening?",
+      "Insights, Why is it happening?",
     ]);
     // On a project's page each one is live, to that project's tab.
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -407,7 +410,7 @@ describe("the hub's first-visit strip", () => {
     expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
   });
 
-  it("shows a voice project its three tabs, Topics, Ask and Reports", () => {
+  it("shows a voice project its three tabs, Topics, Ask and Insights", () => {
     state.details.p1 = {
       ...loaded(),
       data: { id: "p1", name: "Alpha", source: "simulator" },
@@ -423,7 +426,7 @@ describe("the hub's first-visit strip", () => {
     ).toEqual([
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
-      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
+      ["Insights, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
     expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
   });
@@ -441,7 +444,7 @@ describe("the hub's first-visit strip", () => {
 
   it("opens a tab from a column through the tab row's handler", () => {
     renderHub("/dashboard/insights/p1/ask");
-    fireEvent.click(within(strip()).getByRole("link", { name: /^Reports/ }));
+    fireEvent.click(within(strip()).getByRole("link", { name: /^Insights/ }));
     expect(location()).toBe("/dashboard/insights/p1/reports");
     expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
       [

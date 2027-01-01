@@ -15,6 +15,7 @@ const EvalPickerProvider = ({
   sourceColumnInventoryControls,
   extraColumns = [],
   existingEvals = [],
+  takenEvalNames = [],
   onEvalAdded,
   onClose,
   // When editing an existing eval, skip the list and open config directly
@@ -66,6 +67,9 @@ const EvalPickerProvider = ({
   hideCompositeCreate = false,
   // Opt-in: context options a new eval starts with ticked (e.g. ["call_context"]).
   defaultContextOptions = null,
+  // Opt-in: the caller has run its evals already, and evaluates those rows
+  // again once an eval on it runs another version.
+  hasEarlierResults = false,
 }) => {
   const [step, setStep] = useState(initialEval ? "config" : "list");
   const [selectedEval, setSelectedEvalState] = useState(
@@ -139,6 +143,7 @@ const EvalPickerProvider = ({
         selectedEval,
         setSelectedEval,
         existingEvals,
+        takenEvalNames,
         onEvalAdded,
         onClose: handleClose,
         reset: handleReset,
@@ -165,6 +170,7 @@ const EvalPickerProvider = ({
         requireInputs,
         hideCompositeCreate,
         defaultContextOptions,
+        hasEarlierResults,
       }}
     >
       {children}
@@ -183,6 +189,7 @@ EvalPickerProvider.propTypes = {
   sourceColumnInventoryControls: PropTypes.node,
   extraColumns: PropTypes.array,
   existingEvals: PropTypes.array,
+  takenEvalNames: PropTypes.arrayOf(PropTypes.string),
   onEvalAdded: PropTypes.func,
   onClose: PropTypes.func,
   initialEval: PropTypes.object,
@@ -212,6 +219,7 @@ EvalPickerProvider.propTypes = {
   requireInputs: PropTypes.bool,
   hideCompositeCreate: PropTypes.bool,
   defaultContextOptions: PropTypes.arrayOf(PropTypes.string),
+  hasEarlierResults: PropTypes.bool,
 };
 
 export default EvalPickerProvider;

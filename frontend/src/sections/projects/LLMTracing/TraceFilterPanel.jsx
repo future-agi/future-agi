@@ -6,6 +6,7 @@
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
 import { replayBlockProps } from "src/utils/replay-block";
+import { normalizeFieldType } from "./normalizeFieldType";
 import {
   Checkbox,
   Radio,
@@ -66,6 +67,7 @@ import {
 } from "src/api/contracts/filter-contract";
 import {
   getPickerOptionCount,
+  isPickerOptionCountApprox,
   getPickerOptionExactMatches,
   getPickerOptionLabel,
   getPickerOptionSearchText,
@@ -86,6 +88,7 @@ import {
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
 import {
   OBSERVE_SKILL_COPY,
+  SKILL_COLUMNS,
   SKILL_COL_TYPE,
   isSkillFileValue,
   isUuid,
@@ -232,13 +235,41 @@ const BASE_TRACE_FILTER_FIELDS = [
   { value: "provider", label: "Provider", type: "string" },
   { value: "environment", label: "Environment", type: "string" },
   { value: "release", label: "Release", type: "string" },
-  { value: "tag", label: "Tag", type: "string" },
+  {
+    value: "tag",
+    label: "Tag",
+    type: "string",
+    // A trace holds a list of tags and the server matches whole tags in it, so
+    // it has no "starts with" or "ends with" for them.
+    operators: [
+      "in",
+      "not_in",
+      "contains",
+      "not_contains",
+      "is_null",
+      "is_not_null",
+    ],
+  },
 ];
 
 // Users discover custom attributes through the trace catalog, but these row
 // fields belong to the Users registry. Keep their identity and input type
 // authoritative even when that shared catalog publishes a trace-system alias.
-const USER_FILTER_FIELDS = [
+// DateTime64(6) timestamps (activated_at / last_active) are never matched by
+// exact-microsecond "on"/"not on", so narrow them to range and null operators
+// (matching TIMESTAMP_FILTER_FIELD on Traces/Spans).
+export const USER_DATETIME_OPERATORS = [
+  "greater_than",
+  "less_than",
+  "greater_than_or_equal",
+  "less_than_or_equal",
+  "between",
+  "not_between",
+  "is_null",
+  "is_not_null",
+];
+
+export const USER_FILTER_FIELDS = [
   {
     value: "user_id",
     label: "User ID",
@@ -247,8 +278,18 @@ const USER_FILTER_FIELDS = [
   },
   { value: "user_id_type", label: "User ID Type", type: "string" },
   { value: "user_id_hash", label: "User ID Hash", type: "string" },
-  { value: "activated_at", label: "First Active", type: "datetime" },
-  { value: "last_active", label: "Last Active", type: "datetime" },
+  {
+    value: "activated_at",
+    label: "First Active",
+    type: "datetime",
+    operators: USER_DATETIME_OPERATORS,
+  },
+  {
+    value: "last_active",
+    label: "Last Active",
+    type: "datetime",
+    operators: USER_DATETIME_OPERATORS,
+  },
   { value: "num_active_days", label: "Active Days", type: "number" },
   { value: "total_cost", label: "Total Cost ($)", type: "number" },
   { value: "total_tokens", label: "Total Tokens", type: "number" },
@@ -324,6 +365,7 @@ export const getSkillFilterFields = (tab) => {
     type: "string",
     category: "skills",
     apiColType: SKILL_COL_TYPE,
+    ...(SKILL_COLUMNS[value]?.ops?.includes("in") ? {} : { singleValue: true }),
     ...extra,
   });
   return [
@@ -566,6 +608,7 @@ export const toStaticFilterProperty = (
       : {}),
     ...(field.operators ? { operators: field.operators } : {}),
     ...(field.runtimeValues ? { runtimeValues: field.runtimeValues } : {}),
+    ...(field.singleValue ? { singleValue: true } : {}),
   };
   // Skill fields are not in the dashboard property registry.
   if (property.apiColType === SKILL_COL_TYPE) return property;
@@ -971,44 +1014,6 @@ const BASIC_TO_QUERY_OP = {
   starts_with: "starts_with",
 };
 
-const NUMERIC_TYPES = new Set([
-  "number",
-  "float",
-  "integer",
-  "int",
-  "decimal",
-  "double",
-  "numeric",
-  "long",
-]);
-
-const DATE_TYPES = new Set(["date", "datetime", "timestamp"]);
-const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
-const ARRAY_TYPES = new Set(["array", "list", "json"]);
-const MAP_TYPES = new Set(["map", "object"]);
-
-const normalizeFieldType = (rawType, attributeTypes) => {
-  if (!rawType) return "string";
-  const t = String(rawType).toLowerCase();
-  // The catalog uses json for a union of storage types, not just arrays.
-  // Mixed scalars use the typed value picker so equality preserves each type.
-  if (
-    t === "json" &&
-    Array.isArray(attributeTypes) &&
-    attributeTypes.length > 1 &&
-    attributeTypes.every((type) =>
-      ["string", "number", "boolean"].includes(type),
-    )
-  )
-    return "string";
-  if (NUMERIC_TYPES.has(t)) return "number";
-  if (DATE_TYPES.has(t)) return "date";
-  if (BOOLEAN_TYPES.has(t)) return "boolean";
-  if (ARRAY_TYPES.has(t)) return "array";
-  if (MAP_TYPES.has(t)) return "map";
-  return "string";
-};
-
 const isPlainObject = (value) =>
   value !== null &&
   typeof value === "object" &&
@@ -1118,7 +1123,7 @@ const getOperators = (fieldType) => {
 const isNativeIdField = (id, colType) =>
   ID_ONLY_FIELDS.has(id) && isNativeColumnType(colType);
 
-const getOperatorsForFilter = (filter, property) => {
+export const getOperatorsForFilter = (filter, property) => {
   if (
     isNativeIdField(
       filter?.field,
@@ -1150,21 +1155,18 @@ const getDefaultOperatorForFilter = (filter, ops) => {
     : ops[0]?.value || "equals";
 };
 
-const getEquivalentPanelOperator = (operator) => {
-  if (operator === "in") return "equals";
-  if (operator === "not_in") return "not_equals";
-  return operator;
-};
+// The row with its operator mapped onto the field's own operators. Null when
+// the operator is negated (NEGATED_OPERATORS) and the field has no negation
+// for it: the row is left out, never inverted to the type's positive default.
+export const normalizeFilterRowOperator = (filter, property) => {
+  const ops = getOperatorsForFilter(filter, property);
+  const allowed = ops.map((op) => op.value);
+  if (allowed.includes(filter?.operator)) return filter;
 
-export const normalizeFilterRowOperator = (filter) => {
-  const ops = getOperatorsForFilter(filter);
-  if (ops.some((op) => op.value === filter?.operator)) return filter;
-
-  const equivalentOperator = getEquivalentPanelOperator(filter?.operator);
-  const operator = ops.some((op) => op.value === equivalentOperator)
-    ? equivalentOperator
-    : getDefaultOperatorForFilter(filter, ops);
-  return { ...filter, operator };
+  const operator = panelOperatorForAi(filter?.operator, allowed);
+  if (operator) return { ...filter, operator };
+  if (NEGATED_OPERATORS.has(filter?.operator)) return null;
+  return { ...filter, operator: getDefaultOperatorForFilter(filter, ops) };
 };
 
 const DEFAULT_OP_FOR_TYPE = {
@@ -1184,9 +1186,6 @@ const DEFAULT_OP_FOR_TYPE = {
 // the same canonical `in` / `not_in` API shape.
 const HYDRATE_STRING_OP = { equals: "in", not_equals: "not_in" };
 
-// Categorical / thumbs ops in saved views — reverse the save-side LEGACY_OP_ALIAS so the menu renders.
-const HYDRATE_CATEGORICAL_OP = { equals: "is", not_equals: "is_not" };
-
 const NO_VALUE_OPS = new Set(["is_null", "is_not_null"]);
 
 // Build the list of *valid, applyable* filter rows: a row needs a field and,
@@ -1195,7 +1194,8 @@ const NO_VALUE_OPS = new Set(["is_null", "is_not_null"]);
 // flush-on-close path so both compute the filter set identically.
 const computeValidFilters = (rows) => {
   const valid = rows
-    .map(normalizeFilterRowOperator)
+    .map((row) => normalizeFilterRowOperator(row))
+    .filter(Boolean)
     .map((row) => {
       if (
         normalizeFieldType(row.fieldType) === "map" &&
@@ -1229,7 +1229,7 @@ export const serializeFilterSet = (filters) =>
       field: f.field,
       registryId: f.registryId,
       apiColType: f.apiColType,
-      operator: normalizeFilterRowOperator(f).operator,
+      operator: normalizeFilterRowOperator(f)?.operator,
       value: f.value,
       valueTypes: f.valueTypes,
     })),
@@ -1517,7 +1517,8 @@ export function findTraceFilterProperty(properties, filter) {
 // The server takes at most 256 choices and 256 choice labels for a field,
 // each label at most 512 characters (AIFilterSchemaFieldSerializer), and
 // matches an answer to a choice by its string form, so choices go as plain
-// values with their labels beside them.
+// values with their labels beside them. The same 256-choice request limit
+// applies to both smart-mode and schema-grounded AI filter schemas.
 const AI_SCHEMA_CHOICE_LIMIT = 256;
 const AI_SCHEMA_LABEL_MAX_LENGTH = 512;
 
@@ -1634,6 +1635,8 @@ const AI_NOT_EQUALS_OPERATORS = new Set([
   "not_equal_to",
   "not_in",
 ]);
+// Operators that exclude. A row never turns one into an including operator.
+const NEGATED_OPERATORS = new Set([...AI_NOT_EQUALS_OPERATORS, "not_contains"]);
 
 // The operator among `allowed` that means what the answer's operator means.
 // The server says is / is_not (equal_to / not_equal_to for numbers); a row
@@ -1645,7 +1648,8 @@ const panelOperatorForAi = (operator, allowed) => {
   const same = AI_EQUALS_OPERATORS.has(operator)
     ? ["equals", "in"]
     : AI_NOT_EQUALS_OPERATORS.has(operator)
-      ? ["not_equals", "not_in"]
+      ? // An array field's only negation is not_contains.
+        ["not_equals", "not_in", "not_contains"]
       : [];
   return same.find((op) => allowed.includes(op)) || null;
 };
@@ -4687,9 +4691,10 @@ function ValuePicker({
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
-  const preserveValueWhitespace =
-    propertyCategory === "annotation" &&
-    ["categorical", "string"].includes(property?.type);
+  // Server-listed picker values are matched verbatim by the backend (no
+  // trimming), so preserve leading/trailing and whitespace-only values across
+  // all picker fields instead of trimming them to a non-matching string.
+  const preserveValueWhitespace = true;
 
   // A property that answers its own value search (the screen reads the
   // options from its own API): the settled search text goes to
@@ -4771,14 +4776,15 @@ function ValuePicker({
   const isIdOnlyField =
     !hasStaticChoices &&
     isNativeIdField(propertyId, property?.apiColType || propertyCategory);
-  // A field whose values are read from the server once its list opens (not
-  // an ID, which takes typed values only, nor free text).
+  // Session values come from the curated trace_sessions catalog, so list them
+  // on open like Sessions' Session ID while keeping trace_id/span_id search-only.
+  const isSearchOnlyIdField = isIdOnlyField && propertyId !== "session";
   const listsValuesOnOpen =
     readsRemoteFilterValues(source) &&
     !hasStaticChoices &&
     !isSkillField &&
     !isSessionFreeTextField &&
-    !isIdOnlyField;
+    !isSearchOnlyIdField;
 
   // Backend search: every non-static cursor-backed vocabulary. A real
   // annotation, annotator, or dynamic eval value outside page one cannot be
@@ -4839,7 +4845,7 @@ function ValuePicker({
       !isSessionFreeTextField &&
       Boolean(anchorEl) &&
       !customSearchValueTooLong &&
-      (!isIdOnlyField || Boolean(debouncedSearch)),
+      (!isSearchOnlyIdField || Boolean(debouncedSearch)),
   });
   // `exhausted` is the authoritative terminal state. `limit_reached` remains
   // resumable when the hook validated an advancing signed cursor.
@@ -4953,7 +4959,7 @@ function ValuePicker({
     if (
       !search ||
       isSessionFreeTextField ||
-      isIdOnlyField ||
+      isSearchOnlyIdField ||
       searchesOwnValues
     )
       return options;
@@ -4965,7 +4971,7 @@ function ValuePicker({
     options,
     search,
     isSessionFreeTextField,
-    isIdOnlyField,
+    isSearchOnlyIdField,
     searchesOwnValues,
     customSearchValueTooLong,
   ]);
@@ -5048,11 +5054,20 @@ function ValuePicker({
         : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
+  // Native session filters bind against ClickHouse UUID columns; never offer
+  // `+ Specify` for display labels or while suggestions are still loading.
+  const isSessionUuidField =
+    metricType === "system_metric" &&
+    (filterValueMetricName === "session" ||
+      propertyId === "session_id" ||
+      propertyId === "trace_session_id");
   const showCustomValueRow = Boolean(
     property?.allowCustomValue !== false &&
+      !isLoading &&
       customSearchValue &&
       !customSearchValueTooLong &&
-      !searchMatchesExistingOption,
+      !searchMatchesExistingOption &&
+      (!isSessionUuidField || isUuid(customSearchValue)),
   );
 
   // What the closed trigger says while nothing is chosen. A closed Skills
@@ -5472,6 +5487,7 @@ function ValuePicker({
             });
             const isSelected = selectedIndexFor(optionValue, optionType) >= 0;
             const count = getPickerOptionCount(opt);
+            const countApprox = count != null && isPickerOptionCountApprox(opt);
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
@@ -5538,12 +5554,16 @@ function ValuePicker({
                     variant="s1"
                     component="span"
                     data-filter-value-count
+                    {...(countApprox && {
+                      title: `About ${count.toLocaleString("en-US")}`,
+                    })}
                     sx={{
                       flexShrink: 0,
                       color: "text.tertiary",
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
+                    {countApprox ? "~" : ""}
                     {count.toLocaleString("en-US")}
                   </Typography>
                 )}
@@ -5759,7 +5779,7 @@ function FilterRow({
   const allOps = getOperatorsForFilter(filter, selectedProp);
   // Optional per-flow allowlist; currentOpDef resolves against the full set.
   const ops = operatorFilter ? allOps.filter(operatorFilter) : allOps;
-  const safeOperator = normalizeFilterRowOperator(filter).operator;
+  const safeOperator = normalizeFilterRowOperator(filter)?.operator;
   const currentOpDef = allOps.find((o) => o.value === safeOperator);
   const updateRow = useCallback(
     (changes, options) =>
@@ -5958,7 +5978,11 @@ function FilterRow({
           variant="outlined"
           onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
-            flex: 1,
+            // As wide as its words at least, so on a narrow panel it takes
+            // the next line instead of printing over its neighbours.
+            flex: "1 0 auto",
+            maxWidth: "100%",
+            whiteSpace: "nowrap",
             borderColor: "divider",
             color: "text.disabled",
           }}
@@ -6480,6 +6504,10 @@ const TraceFilterPanel = ({
   ValuePickerOverride,
   showAi = true,
   showQueryTab = true,
+  // The caller's own Expression mode, shown beside Basic and Query, and the
+  // mode the panel opens in (null keeps the last one).
+  expressionTab = null,
+  initialTab = null,
   categories: categoriesOverride,
   propertyFilter,
   operatorFilter,
@@ -6656,8 +6684,13 @@ const TraceFilterPanel = ({
   );
   const chooseTab = (tab) => {
     setActiveTab(tab);
-    rememberMode(modeMemoryKey, tab);
+    if (tab !== "expression") rememberMode(modeMemoryKey, tab);
   };
+  useEffect(() => {
+    if (open && initialTab) setActiveTab(initialTab);
+  }, [open, initialTab]);
+  const shownTab =
+    activeTab === "expression" && !expressionTab ? "basic" : activeTab;
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -6675,9 +6708,16 @@ const TraceFilterPanel = ({
         // refuses the whole request.
         .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
-          const type = ["number", "integer", "float"].includes(p.type)
-            ? "number"
-            : "string";
+          let type = "string";
+          const panelType = normalizeFieldType(p.type, p.attributeTypes);
+          if (["number", "integer", "float"].includes(p.type)) {
+            type = "number";
+          } else if (["date", "datetime", "timestamp"].includes(p.type)) {
+            type = "datetime";
+          } else if (["boolean", "array", "map"].includes(panelType)) {
+            // The server keeps same-field `is` rows apart on these types.
+            type = panelType;
+          }
           return {
             field: p.id,
             property_id: p.registryId,
@@ -6685,7 +6725,9 @@ const TraceFilterPanel = ({
             category: p.category,
             type,
             operators: getOperators(p.type).map((o) => o.value),
-            ...(Array.isArray(p.choices) && p.choices.length
+            ...(Array.isArray(p.choices) &&
+            p.choices.length > 0 &&
+            p.choices.length <= AI_SCHEMA_CHOICE_LIMIT
               ? { choices: p.choices }
               : {}),
           };
@@ -6706,6 +6748,7 @@ const TraceFilterPanel = ({
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    limitMessage: aiLimitMessage,
     refusal: aiRefusal,
   } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
@@ -7321,12 +7364,12 @@ const TraceFilterPanel = ({
             valueTypes: f.valueTypes,
           });
         });
-        setRows(enriched);
+        // A saved row the field cannot negate is left out (null).
+        const kept = enriched.filter(Boolean);
+        setRows(kept.length ? kept : [{ ...effectiveDefaultRow }]);
         // Seed last-applied with the already-applied set so the first
         // auto-apply pass after opening doesn't refire the same filters.
-        lastAppliedRef.current = serializeFilterSet(
-          computeValidFilters(enriched),
-        );
+        lastAppliedRef.current = serializeFilterSet(computeValidFilters(kept));
       } else {
         const initialRows = [{ ...effectiveDefaultRow }];
         setRows(initialRows);
@@ -7625,8 +7668,8 @@ const TraceFilterPanel = ({
       onClose();
       return;
     }
-    if (aiFilters.length > 0) {
-      const aiRows = aiFilters.map((f) => {
+    const aiRows = aiFilters
+      .map((f) => {
         // Attribute fields are intentionally excluded from aiFilterSchema;
         // keep same-id raw attributes from hijacking an AI-selected system id.
         const prop = f.property_id
@@ -7640,7 +7683,7 @@ const TraceFilterPanel = ({
                 property.id === f.field && property.category !== "attribute",
             );
         const fieldType = prop?.type || "string";
-        return {
+        const row = {
           field: prop?.id || f.field,
           registryId: f.property_id || prop?.registryId,
           fieldCategory: resolveFieldCategory(undefined, prop),
@@ -7649,7 +7692,12 @@ const TraceFilterPanel = ({
           operator: f.operator || DEFAULT_OP_FOR_TYPE[fieldType] || "equals",
           value: Array.isArray(f.value) ? f.value : [f.value],
         };
-      });
+        // A negated answer the property has no negation for is left out
+        // rather than read as its positive.
+        return normalizeFilterRowOperator(row, prop) ? row : null;
+      })
+      .filter(Boolean);
+    if (aiRows.length > 0) {
       // Additive: append AI rows to existing valid filters, no dedup.
       const merged = [...(computeValidFilters(rows) || []), ...aiRows];
       const validFilters = computeValidFilters(merged);
@@ -7793,9 +7841,12 @@ const TraceFilterPanel = ({
                 variant="caption"
                 sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
               >
-                {/* A request the server refused says what to change; only
-                    an outage or a timeout is "unavailable". */}
-                {aiRefusal || "AI unavailable, use filters below"}
+                {/* A rate limit says which budget ran out and how long to
+                    wait; a request the server refused says what to change;
+                    only an outage or a timeout is "unavailable". */}
+                {aiLimitMessage ||
+                  aiRefusal ||
+                  "AI unavailable, use filters below"}
               </Typography>
             )}
             {aiEmpty && !aiError && !aiLoading && (
@@ -7824,7 +7875,7 @@ const TraceFilterPanel = ({
         {/* Tabs */}
         {showQueryTab && (
           <Tabs
-            value={activeTab}
+            value={shownTab}
             onChange={(_, v) => {
               chooseTab(v);
               // The notices are about the last Query edit and the last Ask
@@ -7843,11 +7894,12 @@ const TraceFilterPanel = ({
           >
             <Tab value="basic" label="Basic" />
             <Tab value="query" label="Query" />
+            {expressionTab && <Tab value="expression" label="Expression" />}
           </Tabs>
         )}
 
         {/* Basic tab */}
-        {(activeTab === "basic" || !showQueryTab) && (
+        {(shownTab === "basic" || !showQueryTab) && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
             {rows.length >= 2 && (() => {
               const alwaysAndSet = new Set(alwaysAndFields || []);
@@ -8067,6 +8119,11 @@ const TraceFilterPanel = ({
           </Box>
         )}
 
+        {/* Expression tab — the caller's own content */}
+        {showQueryTab && shownTab === "expression" && (
+          <Box sx={{ px: 0.5, pt: 0.25 }}>{expressionTab}</Box>
+        )}
+
         {/* Query tab — inline token builder using same properties from dashboard API */}
         {showQueryTab && activeTab === "query" && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
@@ -8087,8 +8144,9 @@ const TraceFilterPanel = ({
               initialTokens={rows
                 .filter((r) => {
                   if (!r.field) return false;
-                  if (NO_VALUE_OPS.has(normalizeFilterRowOperator(r).operator))
-                    return true;
+                  const normalized = normalizeFilterRowOperator(r);
+                  if (!normalized) return false;
+                  if (NO_VALUE_OPS.has(normalized.operator)) return true;
                   return Array.isArray(r.value)
                     ? r.value.length > 0
                     : r.value !== "" &&
@@ -8237,6 +8295,8 @@ TraceFilterPanel.propTypes = {
   ValuePickerOverride: PropTypes.elementType,
   showAi: PropTypes.bool,
   showQueryTab: PropTypes.bool,
+  expressionTab: PropTypes.node,
+  initialTab: PropTypes.oneOf(["basic", "query", "expression"]),
   categories: PropTypes.array,
   propertyFilter: PropTypes.func,
   operatorFilter: PropTypes.func,

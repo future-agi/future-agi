@@ -24,7 +24,7 @@ const LABEL = {
   settings: {},
 };
 const VIEW = {
-  org_name: "Acme AI",
+  org_name: "shared review",
   dataset_name: "Support agent - golden set",
   queue: {
     name: "Quality · #4A",
@@ -98,7 +98,7 @@ describe("ReviewLinkPage", () => {
   it("shows the header, the instructions and the first sampled item", () => {
     renderAt("/review/tok1");
     expect(screen.getByTestId("review-link-title").textContent).toBe(
-      "Review for Acme AI · Support agent - golden set",
+      "Review · Support agent - golden set",
     );
     expect(
       screen.getByText(/^Invited by Maya Chen · 2 items · expires /),
@@ -185,6 +185,10 @@ describe("ReviewLinkPage", () => {
     [
       { statusCode: 403 },
       "This review link is waiting for an admin to approve it.",
+    ],
+    [
+      { statusCode: 403, result: "Public links are turned off" },
+      "Public links are turned off",
     ],
   ])("shows the link error %#", (error, copy) => {
     viewError = error;

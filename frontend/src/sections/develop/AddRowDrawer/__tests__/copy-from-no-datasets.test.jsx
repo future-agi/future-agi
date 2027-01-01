@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   post: null,
   // Set per test; one stable reference across renders.
   datasets: [],
+  // What the picker last asked the dataset list for.
+  listArgs: null,
 }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -35,7 +37,10 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   };
 });
 vi.mock("src/api/develop/develop-detail", () => ({
-  useDevelopDatasetList: () => ({ data: h.datasets }),
+  useDevelopDatasetList: (...args) => {
+    h.listArgs = args;
+    return { data: h.datasets };
+  },
   useGetDatasetColumns: () => ({
     data: undefined,
     isLoading: false,
@@ -85,6 +90,20 @@ const settle = () => new Promise((r) => setTimeout(r, 50));
 afterEach(() => {
   h.post = null;
   h.datasets = [];
+});
+
+describe("the datasets the picker offers", () => {
+  const datasets = [{ datasetId: "a", name: "A" }];
+
+  it("offers no experiment runs for a new dataset: the server can't copy one", () => {
+    renderModal({ datasets, datasetId: null });
+    expect(h.listArgs[3]).toEqual({});
+  });
+
+  it("still offers them as a source of rows for an existing dataset", () => {
+    renderModal({ datasets, datasetId: "cur" });
+    expect(h.listArgs[3]).toEqual({ include_experiments: true });
+  });
 });
 
 describe("Copy from another dataset with nothing chosen (FR-DATASETS-002)", () => {

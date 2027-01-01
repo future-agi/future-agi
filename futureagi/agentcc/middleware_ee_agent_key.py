@@ -26,6 +26,7 @@ from agentcc.services import ee_agent_key_policy as policy
 from agentcc.services.ee_provisioning_availability import provisioning_enabled
 from tfc.logging.share_paths import redact_share_path
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.path_redaction import redact_token_path
 
 logger = structlog.get_logger(__name__)
 
@@ -106,8 +107,8 @@ class EEAgentKeyScopeMiddleware:
 
     @staticmethod
     def _audit(binding, request):
-        # A refused request can be on a share route; never record its bearer.
-        path = redact_share_path(request.path)[:300]
+        # A refused request can be on a share or review link; never record its bearer.
+        path = redact_token_path(redact_share_path(request.path))[:300]
         window = f"cn22c:scope-refused:{binding.id}:{request.method}:{hashlib.sha256(path.encode()).hexdigest()[:16]}"
         try:
             first = cache.add(window, 1, AUDIT_WINDOW_SECONDS)

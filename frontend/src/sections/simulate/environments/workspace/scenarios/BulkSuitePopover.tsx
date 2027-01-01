@@ -56,12 +56,17 @@ export default function BulkSuitePopover({
     null,
   );
   const [copiedCommand, setCopiedCommand] = useState(false);
+  // Reading the selection comes before the save, so it counts as busy too.
+  const [readingKeys, setReadingKeys] = useState(false);
   const createSuite = useCreateNamedSuite(envId);
   const updateSuite = useUpdateNamedSuite(envId);
   const deleteSuite = useDeleteNamedSuite(envId);
   const open = Boolean(anchorEl);
   const busy =
-    createSuite.isPending || updateSuite.isPending || deleteSuite.isPending;
+    readingKeys ||
+    createSuite.isPending ||
+    updateSuite.isPending ||
+    deleteSuite.isPending;
   const trimmedName = suiteNameInput.trim();
   const submitDisabled = !trimmedName || busy || loading;
   const dialogTitle = "Add " + formatScenarioCount(count) + " to a suite";
@@ -84,6 +89,7 @@ export default function BulkSuitePopover({
   const handleSubmit = async () => {
     if (submitDisabled) return;
     let scenarioKeys: string[];
+    setReadingKeys(true);
     try {
       scenarioKeys = await resolveValidKeys();
     } catch {
@@ -91,6 +97,8 @@ export default function BulkSuitePopover({
         variant: "error",
       });
       return;
+    } finally {
+      setReadingKeys(false);
     }
 
     if (scenarioKeys.length === 0) {

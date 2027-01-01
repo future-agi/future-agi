@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: memgit
+version: 1.0.0
+name: memgit
+description: One memory for Claude Code, Cursor and Codex on every machine, versioned with diff and rollback
+vendor:
+  name: memgit
+  domains:
+  - memgit.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://memgit.dev/?utm_source=mcp-registry&utm_medium=directory
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://memgit.dev/?utm_source=mcp-registry&utm_medium=directory
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

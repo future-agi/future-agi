@@ -9,23 +9,23 @@ import {
   simulateV3CallExecutionWorkers,
   simulateV3TestExecutionTrialRoutes,
 } from "src/generated/api-contracts/api";
-import { MIN_CONNECTED_CALLS } from "src/sections/test-detail/debugFailuresRule";
+import { MIN_CONNECTED_CALLS } from "src/api/simulate-environments/debugFailuresRule";
 import useKpis from "src/hooks/useKpis";
-import { extractKpis } from "src/sections/test-detail/common";
-import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import { extractKpis } from "src/api/simulate-environments/runKpis";
+import { normalizeEvalResult } from "src/utils/evalResult";
 import {
   ACTIVE_EXECUTION_STATUSES,
+  RUN_STOP_STATUS,
   SCORING_STATUS,
   STOPPABLE_EXECUTION_STATUSES,
+  TRIAL_UNDER_WAY,
   runColor,
   runStateFor,
-} from "src/sections/simulate/environments/workspace/runs/runs.constants";
-import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
-import { RUN_STOP_STATUS } from "src/sections/simulate/environments/workspace/runs/detail/live/liveStop.constants";
+} from "src/api/simulate-environments/runLifecycle";
 import {
   sanitizeToolPayload,
   sanitizeTranscriptDetailed,
-} from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
+} from "src/api/simulate-environments/transcriptSanitize";
 import {
   fetchRunCalls,
   refetchWaitingRunOnMount,
@@ -215,7 +215,7 @@ export function useRunDetail(
 ) {
   const queryClient = useQueryClient();
   const summaryEnabled = !!executionId && !callsShown;
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: summaryEnabled,
     matches: (event) => runUpdateMatches(event, queryClient, executionId),
     onInvalidate: () => {
@@ -224,8 +224,12 @@ export function useRunDetail(
   });
   const query = useQuery({
     queryKey: runSummaryKey(executionId),
-    queryFn: async () => {
-      const data = await fetchRunCalls(executionId, { page: 1, page_size: 1 });
+    queryFn: async ({ signal }) => {
+      const data = await fetchRunCalls(
+        executionId,
+        { page: 1, page_size: 1 },
+        { signal },
+      );
       // A later request's snapshot landed while this one was in flight.
       const current = queryClient.getQueryData(runSummaryKey(executionId));
       return current?.requestedAt > data.requestedAt ? current : data;
@@ -236,16 +240,21 @@ export function useRunDetail(
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     // Like the calls table, a finished run is read again while calls are scoring.
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active:
-          (ACTIVE_EXECUTION_STATUSES.has(
-            queryState.state.data?.execution?.status,
-          ) &&
-            !isExecutionStopSettled(queryState.state.data?.execution)) ||
-          queryState.state.data?.summary?.scoring?.pending > 0,
+    refetchInterval: (queryState) => {
+      const active =
+        (ACTIVE_EXECUTION_STATUSES.has(
+          queryState.state.data?.execution?.status,
+        ) &&
+          !isExecutionStopSettled(queryState.state.data?.execution)) ||
+        queryState.state.data?.summary?.scoring?.pending > 0;
+      // With the socket up too, as the calls table: not every change to a run
+      // sends an event, and an Epoch's check run sends almost none.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
-      }),
+      });
+    },
     staleTime: 1000 * 60 * 5,
   });
   const execution = query.data?.execution;
@@ -511,9 +520,10 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  * @property {?string} direction     "Inbound"|"Outbound" (`call_type`); voice only.
  * @property {?string} phone         `phone_number`.
  * @property {?string} provider      `provider`.
+ * @property {?string} providerLabel `provider_label`: the provider's display name.
  * @property {?number} durationS     `duration` (seconds).
  * @property {Array<{ role: "agent"|"customer"|string, text: string,
- *   thinking?: string, at: ?number, toolCalls: ?any }>} turns  From
+ *   thinking?: string, at: ?number, toolCalls: unknown }>} turns  From
  *   `transcript` (voice `CallTranscriptSerializer`, chat
  *   `ChatMessageSerializer`); `thinking` is a message's reasoning, if any.
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
@@ -800,6 +810,9 @@ function callEvalResult(evalId, data, canonical) {
     reason: canonical?.reason ?? data.reason ?? "",
     output_type: data.type,
     status: canonical && "status" in canonical ? canonical.status : data.status,
+    required: canonical?.required,
+    optional: canonical?.optional,
+    passThreshold: canonical?.pass_threshold,
     error: data.error === true,
     skipped: data.skipped === true || data.status === "skipped",
     template_type: data.template_type,
@@ -858,8 +871,9 @@ const NON_CONVERSATION_CONTENT_KINDS = new Set([
 
 function isConversationPart(part) {
   return (
-    !NON_CONVERSATION_CONTENT_KINDS.has(String(part.kind || "").toLowerCase()) &&
-    !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
+    !NON_CONVERSATION_CONTENT_KINDS.has(
+      String(part.kind || "").toLowerCase(),
+    ) && !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
   );
 }
 
@@ -960,6 +974,7 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
+    providerLabel: raw.provider_label ?? null,
     providerEndReason: raw.provider_end_reason ?? null,
     mediaConnectedOffsetMs: raw.media_connected_offset_ms ?? null,
     // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
@@ -1013,7 +1028,7 @@ export function mapCallDetail(raw) {
 export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(enabled && callExecId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) => {
       if (event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN) {
@@ -1041,9 +1056,9 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
   return useQuery({
     ...options,
     queryKey: ["simulation-call-detail-v3", callExecId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.runResultsV3.callDetail(callExecId))
+        .get(endpoints.runResultsV3.callDetail(callExecId), { signal })
         .then((response) => response.data),
     enabled: isEnabled,
     staleTime: 1000 * 60 * 5,
@@ -1065,13 +1080,17 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
       const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
         data?.status?.toLowerCase(),
       );
+      const active =
+        liveCall ||
+        isScoring ||
+        isLocalizing ||
+        data?.csat_status === "pending" ||
+        data?.scoring_status === "pending";
+      // With the socket up too: a call's start, one of its several verdicts and
+      // a CSAT without a score send no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
       return fallbackRefetchInterval(queryState, {
-        active:
-          liveCall ||
-          isScoring ||
-          isLocalizing ||
-          data?.csat_status === "pending" ||
-          data?.scoring_status === "pending",
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
       });
     },
@@ -1108,7 +1127,7 @@ export function useTrialRoutes(
       toolCalls,
       compare,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await simulateV3TestExecutionTrialRoutes(
         testExecutionId,
         {
@@ -1116,6 +1135,7 @@ export function useTrialRoutes(
           tool_calls: toolCalls,
           ...(compare ? { compare: compare.join(",") } : {}),
         },
+        { signal },
       );
       return response.data;
     },
@@ -1155,7 +1175,7 @@ export function useCallWorkers(
   attempt = null,
 ) {
   const queryClient = useQueryClient();
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: Boolean(callExecutionId),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -1174,11 +1194,12 @@ export function useCallWorkers(
       callStatus,
       attempt,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       // An earlier attempt's record, as the rerun kept it, when one is picked.
       const response = await simulateV3CallExecutionWorkers(
         callExecutionId,
         attempt ? { attempt } : undefined,
+        { signal },
       );
       const record = response.status === 200 ? response.data : null;
       return {
@@ -1214,6 +1235,8 @@ export function useCallWorkers(
     refetchInterval: (queryState) => {
       if (queryState.state.error) return false;
       const waitMs = readAgainDelay(queryState.state.data?.readAgainAt);
+      // With the socket up too: a read that finds no record sends no event.
+      if (connected && waitMs !== false) return waitMs;
       return fallbackRefetchInterval(queryState, {
         active: waitMs !== false,
         baseMs: waitMs || MIN_FALLBACK_POLL_MS,
@@ -1238,10 +1261,10 @@ export function useCallTraces(executionId, callExecutionId) {
   const suppressRetryForRef = useRef(null);
   const query = useQuery({
     queryKey: ["simulation-call-traces-v3", executionId, callExecutionId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await axios.get(
         endpoints.runResultsV3.traces(executionId),
-        { params: { call_execution_id: callExecutionId } },
+        { params: { call_execution_id: callExecutionId }, signal },
       );
       return response.data;
     },

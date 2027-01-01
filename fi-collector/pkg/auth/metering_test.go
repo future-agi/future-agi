@@ -486,3 +486,196 @@ func TestCheckUsageZeroUsageKey(t *testing.T) {
 		t.Fatal("zero usage should be allowed")
 	}
 }
+
+func TestMetering_PaymentPauseAndStaleMonthRollover(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	m := NewMetering(rdb, nil, slog.Default())
+	m.now = func() time.Time { return time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC) }
+	ctx := context.Background()
+	orgID := "org-fc-pause"
+	_ = mr.Set("plan:"+orgID, "team")
+
+	// Stale prior-month total_spend and dimension pause keys must NOT block January ingest.
+	_ = mr.Set("pause:"+orgID+":total_spend", "2026-12")
+	_ = mr.Set("pause:"+orgID+":observe_ingest_gb", "2026-12")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); !res.Allowed {
+		t.Fatalf("stale December pause must not block January ingest, got %+v", res)
+	}
+
+	// Current-month total_spend pause MUST block.
+	_ = mr.Set("pause:"+orgID+":total_spend", "2027-01")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); res.Allowed || res.ErrorCode != "BUDGET_PAUSED" {
+		t.Fatalf("current-month total_spend pause must block with BUDGET_PAUSED, got %+v", res)
+	}
+	mr.Del("pause:" + orgID + ":total_spend")
+
+	// Payment pause NEVER auto-clears on month roll (even with prior-month timestamp).
+	_ = mr.Set("pause:"+orgID+":payment", "2026-11")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); res.Allowed || res.ErrorCode != "PAYMENT_PAUSED" {
+		t.Fatalf("payment pause must block with PAYMENT_PAUSED across month roll, got %+v", res)
+	}
+
+	// Clearing payment pause restores ingest.
+	mr.Del("pause:" + orgID + ":payment")
+	if res := m.CheckIngestBytes(ctx, orgID, 128); !res.Allowed {
+		t.Fatalf("clearing payment pause must restore ingest, got %+v", res)
+	}
+}
+
+func TestIsCloudDeployment(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"US", true},
+		{"EU", true},
+		{"DEV", true},
+		{" us ", true},
+		{"eu", true},
+		{"Dev", true},
+		{"", false},
+		{"   ", false},
+		{"false", false},
+		{"self-hosted", false},
+		{"aws", false},
+		{"staging", false},
+		{"PROD", false},
+	} {
+		if got := IsCloudDeployment(tc.value); got != tc.want {
+			t.Errorf("IsCloudDeployment(%q) = %v, want %v", tc.value, got, tc.want)
+		}
+		if got := (Config{CloudDeployment: tc.value}).CloudDeploymentOn(); got != tc.want {
+			t.Errorf("Config{CloudDeployment: %q}.CloudDeploymentOn() = %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}
+
+func TestMeteringSelfHostedDisablesFreeTierHardCaps(t *testing.T) {
+	var nilMetering *Metering
+	nilMetering.SetEnforceHardCaps(true)
+	if nilMetering.EnforceHardCaps() {
+		t.Fatal("nil Metering must report EnforceHardCaps() == false")
+	}
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	m := NewMetering(rdb, nil, slog.Default())
+	m.now = func() time.Time { return now }
+	if !m.EnforceHardCaps() {
+		t.Fatal("NewMetering must default to EnforceHardCaps() == true for Cloud compatibility")
+	}
+
+	ctx := context.Background()
+	for _, plan := range []string{"free", "developer"} {
+		t.Run("plan="+plan, func(t *testing.T) {
+			mr.FlushAll()
+			orgID := "org-selfhost-" + plan
+			_ = mr.Set("plan:"+orgID, plan)
+			obsKey := ObserveIngestKey(orgID, now)
+			storageKey := MonthlyUsageKey(orgID, "storage", now)
+			eventsKey := MonthlyUsageKey(orgID, "tracing_events", now)
+			// Exceed all three Cloud free-tier caps (1 GB ingest, 50 GiB storage, 50k events).
+			_ = mr.Set(obsKey, "2000000000")
+			_ = mr.Set(storageKey, "60000000000")
+			_ = mr.Set(eventsKey, "60000")
+			_ = mr.Set(LifetimeUsageKey(orgID, "observe_ingest_gb"), "2000000000")
+
+			// Cloud mode (enforceHardCaps=true): all three Cloud free-tier caps reject.
+			m.SetEnforceHardCaps(true)
+			if res, held := m.ReserveIngestBytes(ctx, orgID, 1024); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || held != nil {
+				t.Fatalf("Cloud ReserveIngestBytes: got res=%+v held=%v, want FREE_TIER_LIMIT with nil reservation", res, held)
+			}
+			if res := m.CheckIngestBytes(ctx, orgID, 1024); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
+				t.Fatalf("Cloud CheckIngestBytes: got %+v, want FREE_TIER_LIMIT", res)
+			}
+			_ = mr.Set("tracing_billing_mode:"+orgID, "storage")
+			if res := m.CheckIngest(ctx, orgID, 1); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "storage" {
+				t.Fatalf("Cloud CheckIngest(storage): got %+v, want FREE_TIER_LIMIT on storage", res)
+			}
+			_ = mr.Set("tracing_billing_mode:"+orgID, "events")
+			if res := m.CheckIngest(ctx, orgID, 1); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "tracing_events" {
+				t.Fatalf("Cloud CheckIngest(events): got %+v, want FREE_TIER_LIMIT on tracing_events", res)
+			}
+
+			// Self-hosted mode (enforceHardCaps=false): none of the Cloud hard caps block or reserve.
+			m.SetEnforceHardCaps(false)
+			if m.EnforceHardCaps() {
+				t.Fatal("SetEnforceHardCaps(false) did not disable hard caps")
+			}
+			_ = mr.Set("quota:"+orgID+":observe_ingest_gb", "0")
+			if res, held := m.ReserveIngestBytes(ctx, orgID, 1024); !res.Allowed || res.ErrorCode != "" || held != nil {
+				t.Fatalf("self-hosted ReserveIngestBytes: got res=%+v held=%v, want allowed with nil reservation", res, held)
+			}
+			if mr.Exists(ingestReservationsKey(obsKey)) {
+				t.Fatal("self-hosted ReserveIngestBytes must not create Redis reservation keys")
+			}
+			if res := m.CheckIngestBytes(ctx, orgID, 1024); !res.Allowed || res.ErrorCode != "" {
+				t.Fatalf("self-hosted CheckIngestBytes: got %+v, want allowed", res)
+			}
+			_ = mr.Set("tracing_billing_mode:"+orgID, "storage")
+			if res := m.CheckIngest(ctx, orgID, 1); !res.Allowed || res.ErrorCode != "" || res.Dimension != "storage" {
+				t.Fatalf("self-hosted CheckIngest(storage): got %+v, want allowed on storage", res)
+			}
+			if res := m.CheckIngestPayload(ctx, orgID, 10, 1024); !res.Allowed || res.ErrorCode != "" {
+				t.Fatalf("self-hosted CheckIngestPayload(storage): got %+v, want allowed", res)
+			}
+			_ = mr.Set("tracing_billing_mode:"+orgID, "events")
+			if res := m.CheckIngest(ctx, orgID, 1); !res.Allowed || res.ErrorCode != "" || res.Dimension != "tracing_events" {
+				t.Fatalf("self-hosted CheckIngest(events): got %+v, want allowed on tracing_events", res)
+			}
+			if res := m.CheckIngestPayload(ctx, orgID, 10, 1024); !res.Allowed || res.ErrorCode != "" {
+				t.Fatalf("self-hosted CheckIngestPayload(events): got %+v, want allowed", res)
+			}
+
+			// Explicit pause flags remain honored when hard caps are off.
+			_ = mr.Set("pause:"+orgID+":total_spend", "2026-06")
+			if res := m.CheckIngestBytes(ctx, orgID, 1024); res.Allowed || res.ErrorCode != "BUDGET_PAUSED" {
+				t.Fatalf("self-hosted total_spend pause: got %+v, want BUDGET_PAUSED", res)
+			}
+			mr.Del("pause:" + orgID + ":total_spend")
+			_ = mr.Set("pause:"+orgID+":payment", "2026-06")
+			if res := m.CheckIngestBytes(ctx, orgID, 1024); res.Allowed || res.ErrorCode != "PAYMENT_PAUSED" {
+				t.Fatalf("self-hosted payment pause: got %+v, want PAYMENT_PAUSED", res)
+			}
+		})
+	}
+
+	t.Run("self_hosted_skips_pg_lookups", func(t *testing.T) {
+		mr.FlushAll()
+		pool, err := pgxpool.New(ctx, "postgres://test@127.0.0.1:1/test?connect_timeout=1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+
+		mPG := NewMetering(rdb, pool, slog.Default())
+		mPG.SetEnforceHardCaps(false)
+		if res, held := mPG.ReserveIngestBytes(ctx, "org-no-sub-row", 4096); !res.Allowed || res.Unavailable || held != nil {
+			t.Fatalf("self-hosted ReserveIngestBytes with unreachable PG: got res=%+v held=%v, want allowed", res, held)
+		}
+		if res := mPG.CheckIngest(ctx, "org-no-sub-row", 1); !res.Allowed || res.Unavailable || res.Dimension != "storage" {
+			t.Fatalf("self-hosted CheckIngest with unreachable PG: got %+v, want allowed on storage", res)
+		}
+		if res := mPG.CheckIngestPayload(ctx, "org-no-sub-row", 10, 1024); !res.Allowed || res.Unavailable || res.Dimension != "storage" {
+			t.Fatalf("self-hosted CheckIngestPayload with unreachable PG: got %+v, want allowed on storage", res)
+		}
+		if mr.Exists("plan:org-no-sub-row") {
+			t.Fatal("self-hosted check must not query or cache plan keys")
+		}
+		if mr.Exists("tracing_billing_mode:org-no-sub-row") {
+			t.Fatal("self-hosted check must not query or cache tracing_billing_mode keys")
+		}
+
+		// Cloud mode keeps failing closed on PG billing-mode lookup failure.
+		mPG.SetEnforceHardCaps(true)
+		if res := mPG.CheckIngest(ctx, "org-no-sub-row", 1); res.Allowed || !res.Unavailable || res.ErrorCode != "QUOTA_UNAVAILABLE" {
+			t.Fatalf("Cloud CheckIngest with unreachable PG: got %+v, want QUOTA_UNAVAILABLE", res)
+		}
+	})
+}

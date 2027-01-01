@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
@@ -159,6 +160,52 @@ def org_setup(db):
         ws_a=ws_a,
         ws_b=ws_b,
     )
+
+
+@pytest.mark.django_db
+def test_a_shared_link_opens_while_its_workspace_exists(org_setup):
+    s = org_setup
+    project = _make_project(s.org, s.ws_a, "shared-proj")
+    dashboard = Dashboard.no_workspace_objects.create(
+        name="Shared Dash", workspace=s.ws_a, created_by=s.owner
+    )
+    own = [
+        _make_link(s.org, s.ws_a, s.owner, ResourceType.PROJECT.value, project.id),
+        _make_link(s.org, s.ws_a, s.owner, ResourceType.DASHBOARD.value, dashboard.id),
+    ]
+    legacy_project = _make_project(s.org, None, "legacy-proj")
+    others = [
+        _make_link(
+            s.org, s.default_ws, s.owner, ResourceType.PROJECT.value, legacy_project.id
+        ),
+        # A link of the organization, without a workspace of its own.
+        _make_link(s.org, None, s.owner, ResourceType.PROJECT.value, legacy_project.id),
+    ]
+    unbound = [
+        _make_link(s.org, None, s.owner, ResourceType.PROJECT.value, project.id),
+        _make_link(s.org, None, s.owner, ResourceType.DASHBOARD.value, dashboard.id),
+    ]
+    own += unbound
+    # A new link is given a workspace when it is saved; older ones have none.
+    SharedLink.no_workspace_objects.filter(
+        pk__in=[link.pk for link in (*unbound, others[1])]
+    ).update(workspace=None)
+
+    def opened(links):
+        return [
+            APIClient().get(f"/tracer/shared/{link.token}/").status_code
+            for link in links
+        ]
+
+    assert opened(own + others) == [200] * 6
+
+    deleted = _jwt_client(s.owner, s.org, s.default_ws).delete(
+        f"/accounts/workspaces/{s.ws_a.id}/"
+    )
+    assert deleted.status_code == status.HTTP_200_OK, deleted.content
+
+    assert opened(own) == [404] * 4
+    assert opened(others) == [200, 200]
 
 
 @pytest.mark.django_db

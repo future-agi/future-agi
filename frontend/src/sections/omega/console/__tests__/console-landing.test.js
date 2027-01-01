@@ -3,6 +3,7 @@
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 
+import { paths } from "src/routes/paths";
 import { useThisTargets } from "src/sections/omega/hub/lib/useThis";
 
 import {
@@ -97,6 +98,46 @@ describe("Hub handoff", () => {
     expect(at("/dashboard/console/agents/a1?tab=runs")).toBeNull();
     expect(at("/dashboard/console/agents?hub=x")).toBeNull();
     expect(at("/dashboard/observe")).toBeNull();
+  });
+});
+
+describe("Run in Omega Console", () => {
+  const ID = "5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11";
+  const chat = "/dashboard/console/chat";
+
+  it("keeps the link the Skills pages build, with every flag off", () => {
+    const link = paths.dashboard.console.chatWithSkill({
+      id: ID,
+      name: "refund-policy",
+    });
+    expect(link).toBe(`${chat}?platformSkill=${ID}&skillName=refund-policy`);
+    expect(at(link, OFF)).toBeNull();
+    expect(at(`${chat}?platformSkill=${ID}`)).toBeNull();
+  });
+
+  it("drops an id that is not one, and the name with it", () => {
+    for (const id of ["", "new", "../x", `${ID}x`, "https://evil.example"]) {
+      expect(
+        at(
+          `${chat}?platformSkill=${encodeURIComponent(id)}&skillName=refund-policy&x=1`,
+        ),
+      ).toBe(`${chat}?x=1`);
+    }
+    expect(at(`${chat}?platformSkill=${ID}&platformSkill=${ID}`)).toBe(chat);
+    expect(at(`${chat}?skillName=refund-policy`)).toBe(chat);
+  });
+
+  it("drops a name that is not a skill's, and keeps the id", () => {
+    for (const name of ["Click here to sign in", "a".repeat(65), ""]) {
+      expect(
+        at(`${chat}?platformSkill=${ID}&skillName=${encodeURIComponent(name)}`),
+      ).toBe(`${chat}?platformSkill=${ID}`);
+    }
+  });
+
+  it("leaves the Console's own parameters and other routes alone", () => {
+    expect(at(`${chat}?skill=refund-policy`)).toBeNull();
+    expect(at("/dashboard/console/agents?platformSkill=x")).toBeNull();
   });
 });
 

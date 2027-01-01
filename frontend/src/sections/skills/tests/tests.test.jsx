@@ -768,6 +768,21 @@ describe("reviewed run setup", () => {
       competitors: [{ skillId: ids.competitor, version: 4 }],
     });
   });
+  it("keeps the competing-skill search out of PostHog autocapture and replay", async () => {
+    mount(setup());
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    const search = await screen.findByLabelText("Find a competing skill");
+    expect(search.closest(".ph-no-capture")).not.toBeNull();
+    // The select opens once the competing skills have loaded.
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText("Add published competitor"),
+      ).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    fireEvent.mouseDown(screen.getByLabelText("Add published competitor"));
+    const listbox = await screen.findByRole("listbox");
+    expect(listbox.closest(".ph-no-capture")).not.toBeNull();
+  });
   it("binds reviewed start to the plan fingerprint and retries the exact paid request", async () => {
     const onStarted = vi.fn();
     api.create.mockRejectedValueOnce(new Error("Lost response"));
@@ -1538,6 +1553,32 @@ describe("skill Tests sub-tabs", () => {
     expect(within(visiblePanel()).getByRole("checkbox", { name: `Select ${testCase.title}` })).toBeChecked();
     openTab("Cases");
     expect(within(visiblePanel()).getByRole("table", { name: "Saved test cases" })).toBeVisible();
+  });
+  it.each([true, false])(
+    "says testing is off, not that access is missing, when the deployment has it off (canRunTests %s)",
+    (canRunTests) => {
+      api.options.data.enabled = false;
+      mount(<TestsTab skill={{ ...skill, permissions: { canRunTests } }} />);
+      openTab("Run a test");
+      const panel = within(visiblePanel());
+      expect(
+        panel.getByText(/Model tests are not available in this deployment\./),
+      ).toBeVisible();
+      expect(
+        panel.queryByText("Workspace write access is required to run tests."),
+      ).not.toBeInTheDocument();
+    },
+  );
+  it("still names missing write access where testing is on", () => {
+    mount(
+      <TestsTab skill={{ ...skill, permissions: { canRunTests: false } }} />,
+    );
+    openTab("Run a test");
+    expect(
+      within(visiblePanel()).getByText(
+        "Workspace write access is required to run tests.",
+      ),
+    ).toBeVisible();
   });
   it("keeps the run setup mounted while another tab is open", async () => {
     mount(<TestsTab skill={skill} />);

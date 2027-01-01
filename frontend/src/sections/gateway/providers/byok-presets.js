@@ -227,6 +227,7 @@ export const REGISTRY_HOSTS = Object.freeze([
     status: "preset",
   },
   {
+    // The gateway's own name for this host is "vercel" (PRESET_ID_ALIASES).
     id: "vercel-ai-gateway",
     displayName: "Vercel AI Gateway",
     apiFormat: "openai",
@@ -269,6 +270,7 @@ const KEY_PLACEHOLDERS = {
   perplexity: "pplx-...",
   xai: "xai-...",
   huggingface: "hf_...",
+  "vercel-ai-gateway": "vck_...",
   azure: "Enter your Azure API key",
 };
 
@@ -420,6 +422,17 @@ export const PROVIDER_PRESETS = Object.freeze({
   },
   custom: CUSTOM_PRESET,
 });
+
+// Other names a card or link may use for a preset. The gateway calls Vercel AI
+// Gateway "vercel"; saved providers use the preset's own id.
+export const PRESET_ID_ALIASES = Object.freeze({ vercel: "vercel-ai-gateway" });
+
+export const resolvePresetId = (id) =>
+  PRESET_ID_ALIASES[
+    String(id || "")
+      .trim()
+      .toLowerCase()
+  ] || id;
 
 // The picker's groups, in the order they are listed. Every preset is in one.
 export const PROVIDER_GROUPS = Object.freeze([

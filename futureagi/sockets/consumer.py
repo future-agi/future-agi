@@ -17,7 +17,10 @@ from sockets.membership import (
     user_socket_group,
 )
 from sockets.no_workspace import mark_socket, refuse_marked_socket
-from sockets.org_scope import resolve_socket_organization
+from sockets.org_scope import (
+    refuse_org_2fa_socket,
+    resolve_socket_organization,
+)
 from sockets.saml_guard import SamlSocketGuard
 from sockets.targets import relay_group
 from sockets.template_scope import template_workspace_access
@@ -79,6 +82,9 @@ class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     user_id=str(self.user.id) if self.user else None,
                 )
                 await self.close(code=4002)
+                return
+            if await refuse_org_2fa_socket(self, self.organization_id):
+                self.room_group_name = None
                 return
             if await refuse_marked_socket(self):
                 self.room_group_name = None

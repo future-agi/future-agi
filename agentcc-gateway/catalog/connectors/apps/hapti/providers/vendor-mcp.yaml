@@ -1,0 +1,115 @@
+schema: connector-manifest/v1#provider
+app: hapti
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://api.hapti.dev/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Hapti account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://hapti.dev/docs/agents
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://api.hapti.dev/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Hapti-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "task.succeeded"
+      description: "A task succeeded."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Hapti-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+    - event: "task.failed"
+      description: "A task failed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Hapti-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+    - event: "task.waiting"
+      description: "The agent asks a question or an approval."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Hapti-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://hapti.dev/docs/webhooks", fetchedAt: 2026-12-31 }

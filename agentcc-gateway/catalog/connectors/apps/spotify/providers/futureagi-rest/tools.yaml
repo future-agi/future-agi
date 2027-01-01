@@ -3,9 +3,8 @@
 # become tools, and how. generate.py turns it and Spotify's own pinned
 # OpenAPI file into tools.generated.json.
 #
-# Every tool is a GET, so each one is read-only. Each tool's scope is the one
-# the spec lists for its operation; the catalog calls need none. Tools reach
-# only Spotify, so none is openWorld.
+# Each tool's method and scope come from Spotify's published operation. Read
+# tools are automatic; pausing playback is an explicitly approved PUT.
 schema: connector-gen/rest-overlay/v1
 spec: fixtures/spec/spotify-web-api.openapi.yaml.gz
 tools:
@@ -138,7 +137,7 @@ tools:
     title: Get the playback state
     description: >-
       Return the connected user's current playback: the device, whether it is playing, the progress and
-      the track or episode. It returns nothing when no device is active. It only reads; it never plays or pauses.
+      the track or episode. It returns nothing when no device is active. It only reads.
     operation: { operationId: get-information-about-the-users-current-playback }
     params:
       exclude: [market, additional_types]
@@ -147,15 +146,14 @@ tools:
     scopes: [user-read-playback-state]
     response: { maxBytes: 25000 }
 
-  - name: get_currently_playing
-    title: Get the currently playing item
-    description: >-
-      Return the track or episode the connected user is playing right now, with its progress. It returns
-      nothing when nothing is playing. It only reads.
-    operation: { operationId: get-the-users-currently-playing-track }
+
+  - name: pause_playback
+    title: Pause playback
+    description: Pause the connected user's current Spotify playback.
+    operation: { operationId: pause-a-users-playback }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: ask
     params:
-      exclude: [market, additional_types]
-    annotations: { openWorldHint: false }
-    posture: auto
-    scopes: [user-read-currently-playing]
-    response: { maxBytes: 25000 }
+      describe:
+        device_id: Optional Spotify device id to pause.
+    scopes: [user-modify-playback-state]

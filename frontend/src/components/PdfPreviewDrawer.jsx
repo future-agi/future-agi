@@ -18,6 +18,7 @@ import SvgColor from "./svg-color";
 import logger from "src/utils/logger";
 import { replayBlockProps } from "src/utils/replay-block";
 import { notePreviewedDocument } from "src/utils/replay-link-events";
+import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -36,6 +37,15 @@ const IMAGE_PREVIEW_TYPES = new Set([
   "bmp",
 ]);
 
+const saveFile = (href, name) => {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = name || "download";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
 const PdfPreviewDrawer = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -49,7 +59,8 @@ const PdfPreviewDrawer = () => {
 
   const isOpen = Boolean(openPdfPreviewDrawer);
   const covered = useDrawerCovered(isOpen);
-  const fileUrl = openPdfPreviewDrawer?.url;
+  // Everything below loads, saves or opens this address, never the raw one.
+  const fileUrl = safeDocumentUrl(openPdfPreviewDrawer?.url);
   const name = openPdfPreviewDrawer?.name;
   const type = openPdfPreviewDrawer?.type;
   const isPublic = openPdfPreviewDrawer?.isPublic;
@@ -62,20 +73,22 @@ const PdfPreviewDrawer = () => {
   useEffect(() => notePreviewedDocument(fileUrl), [fileUrl]);
 
   const handleCustomDownload = async () => {
+    if (!fileUrl) return;
+    // The browser already holds a blob: document, so it is saved directly. It
+    // has the app's origin, so it is never opened as a page.
+    if (fileUrl.startsWith("blob:")) {
+      saveFile(fileUrl, name);
+      return;
+    }
     try {
       const response = await fetch(fileUrl);
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = name || "download";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      saveFile(url, name);
       window.URL.revokeObjectURL(url);
     } catch (error) {
       logger.error("Download failed:", error);
-      window.open(fileUrl, "_blank");
+      window.open(fileUrl, "_blank", "noopener,noreferrer");
     }
   };
 
@@ -366,7 +379,7 @@ const PdfPreviewDrawer = () => {
                 width: "20px",
               }}
               alt="document icon"
-              src={getFileIcon(type, "pdf")}
+              src={getFileIcon(type?.toLowerCase())}
             />
             <Typography
               variant="m3"
@@ -384,6 +397,7 @@ const PdfPreviewDrawer = () => {
             <IconButton
               size="small"
               onClick={handleCustomDownload}
+              disabled={!fileUrl}
               title="Download file"
             >
               <SvgColor

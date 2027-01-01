@@ -190,10 +190,12 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
       stoppedRef.current = false;
 
+      const { attachedFiles, clearAttachedFiles } = panelStore.getState();
       const userMsg = {
         id: `user-${Date.now()}`,
         role: "user",
         content: text,
+        files: attachedFiles,
         created_at: new Date().toISOString(),
       };
       addMessage(userMsg);
@@ -228,8 +230,6 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         "- data_table: {dataBinding: {rowsFromSpans: true, columns: [{field: 'name', headerName: 'Span'}, {field: 'latency_ms', headerName: 'Latency'}]}}\n" +
         "- markdown analysis: {dynamicAnalysis: {prompt: 'Summarize findings...', contextFields: ['summary', 'rootSpan.input']}}\n" +
         "Span fields: name, observation_type, latency_ms, total_tokens, status, model, input, output.\n" +
-        "A span that lists input or output under content_unavailable holds only a shortened preview of it: " +
-        "do not analyze or quote that preview as the content; bound widgets show 'Full content unavailable' for it.\n" +
         "Summary fields: totalSpans, totalDurationMs, totalTokens, totalCost.\n" +
         "NEVER use static config with hardcoded values — ALWAYS use dataBinding or dynamicAnalysis.\n" +
         "For markdown analysis, use dynamicAnalysis so it re-runs on each trace.\n" +
@@ -290,7 +290,8 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         owner: requestOwner,
         messageId: null,
       });
-      if (sendChat(text, convId, context) === false) {
+      const fileIds = attachedFiles.map((file) => file.id);
+      if (sendChat(text, convId, context, fileIds) === false) {
         // The socket is not open, so nothing went out and no reply is this
         // request's: frames the reopened socket replays keep the request that
         // asked for them, and with nothing answering it resumes no run.
@@ -302,7 +303,10 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         enqueueSnackbar("Falcon isn't connected. Try again in a moment.", {
           variant: "warning",
         });
+        return;
       }
+      // Sent: the files are in the chat now. Unsent ones stay for "Ask again".
+      clearAttachedFiles();
     },
     [
       viewKey,
@@ -385,11 +389,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
       {/* Input */}
       <Box sx={{ flexShrink: 0 }}>
-        <ChatInput
-          onSend={handleSend}
-          onStop={handleStop}
-          store={panelStore}
-        />
+        <ChatInput onSend={handleSend} onStop={handleStop} store={panelStore} />
       </Box>
     </Box>
   );

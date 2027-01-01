@@ -19,6 +19,7 @@ vi.mock("src/sections/topics/why/whyExplainerFlag", () => ({
   useWhyExplainerFlag: () => h.flag,
 }));
 
+import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
 import {
   landingAddress,
   landingReads,
@@ -76,7 +77,9 @@ describe("the Topics landing's early reads", () => {
     await waitFor(() =>
       expect(kinds()).toEqual(["measures", "overview", "changes"]),
     );
-    expect(h.config).toHaveBeenCalledWith("p1", expect.anything());
+    expect(h.config).toHaveBeenCalledWith("p1", expect.anything(), {
+      upgradeRefusalHandled: true,
+    });
     const scope = {
       project_id: "p1",
       lens: "want",
@@ -89,7 +92,7 @@ describe("the Topics landing's early reads", () => {
       project_id: "p1",
       lens: "want",
     });
-    expect(h.prefetch.mock.calls[1][2]).toEqual({ ...scope, with_why: 1 });
+    expect(h.prefetch.mock.calls[1][2]).toEqual({ ...scope, with_why: true });
     expect(h.prefetch.mock.calls[2][2]).toEqual(scope);
     // The settings are kept where the page reads them.
     expect(client.getQueryData(["topics", "p1", "config"])).toEqual(LIVE);
@@ -117,7 +120,27 @@ describe("the Topics landing's early reads", () => {
     expect(h.prefetch.mock.calls[1][2]).toMatchObject({
       lens: "short",
       measure: "ended_badly",
-      with_why: 0,
+      with_why: false,
+    });
+  });
+
+  // A build that checks requests against the contract refuses a read that
+  // does not keep to it, and the page then has no list at all.
+  it("asks for what the contract takes", () => {
+    const reads = landingReads({
+      projectId: "11111111-1111-4111-8111-111111111111",
+      config: LIVE,
+      now: Date.now(),
+      withWhy: true,
+    });
+    reads.forEach(([kind, params]) => {
+      const checked = validateContractedRequestConfig({
+        method: "get",
+        url: `/tracer/topics/${kind}/`,
+        // As liveApi sends them: no filters, no parameter.
+        params: { ...params, filters: undefined },
+      });
+      expect(checked.error?.message ?? "ok").toBe("ok");
     });
   });
 

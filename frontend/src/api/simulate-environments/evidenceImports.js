@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { getApiErrorData } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -10,7 +11,10 @@ import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax,
 } from "src/generated/api-contracts/api.zod";
 import { refreshDrafts, refreshFollowers } from "./versions";
-import { designNotSaved, isDesignEnvId } from "./designEnvironment";
+import {
+  designNotSaved,
+  isDesignEnvId,
+} from "src/api/simulate-environments/designDrafts";
 import {
   ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -113,6 +117,7 @@ export const createBody = ({
   sourceKind,
   ids,
   selection,
+  topic,
   selectedAllRows,
   roles,
   transcripts,
@@ -171,6 +176,8 @@ export const createBody = ({
     project_id: projectId,
     source_kind: sourceKind,
     ...(selection ? { selection } : { ids }),
+    // The Insights topic they were picked from, so its page finds the tests.
+    ...(topic ? { topic } : {}),
     goal,
     ...settings,
   };
@@ -271,8 +278,7 @@ const staleReviewCodes = new Set([
 ]);
 
 const isStaleReview = (error, status) =>
-  status === 409 &&
-  staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+  status === 409 && staleReviewCodes.has(getApiErrorData(error).error);
 
 // The import and its review, which lives under the import's key.
 const refreshReview = (client, envId, importId) =>
@@ -303,7 +309,13 @@ export function useAddEvidenceCases(envId, importId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ caseIds: string[], drafts?: any }} */ { caseIds, drafts },
+      /**
+       * @type {{
+       *   caseIds: string[],
+       *   drafts?: Partial<Record<"environment" | "suite", import("./versions").VersionDraft | null>>,
+       * }}
+       */
+      { caseIds, drafts },
     ) => {
       const expectedDrafts = expectedDraftsOf(drafts);
       const signature = JSON.stringify({ caseIds, expectedDrafts });
@@ -342,7 +354,7 @@ export function useAddEvidenceCases(envId, importId) {
 export function useEvidenceImports(envId) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
@@ -360,13 +372,13 @@ export function useEvidenceImports(envId) {
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     retry: false,
+    // With the socket up too: a last batch with nothing left to draft ends the
+    // drafting without an event.
     refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active:
-          Array.isArray(query.state.data) &&
-          query.state.data.some((item) => item.status === "drafting"),
-        baseMs: REVIEW_POLL_MS,
-      }),
+      Array.isArray(query.state.data) &&
+      query.state.data.some((item) => item.status === "drafting")
+        ? REVIEW_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

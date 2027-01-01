@@ -1,5 +1,6 @@
 import axios from "src/utils/axios";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { OLD_API_REAUTH_CODE } from "src/utils/omega-old-api";
 
 import { OMEGA_STATE, OmegaError, describeBody } from "./omegaStates";
 import { customerCopy, retryAfterSeconds } from "./omegaReasons";
@@ -19,6 +20,8 @@ export const OMEGA_AUDIENCE = "omega-squad";
 export const SESSION_EXCHANGE_PATH = uncontractedApiPath(
   "/accounts/omega/session-exchange/",
 );
+/** A session support started for the person: live, but never the person's own. */
+export const SUPPORT_SESSION_CODE = "support_session";
 
 /**
  * Status, body and headers of a failed exchange, whichever way it was thrown.
@@ -50,9 +53,10 @@ export function exchangeAnswer(error) {
 
 /**
  * The exchange's refusals in Future AGI copy. 401: the browser session ended
- * (the host's login flow takes over). 403: a viewer, no compatible role, or a
- * stale or foreign workspace selection. 429: too many sign-ins this minute.
- * 503 or no answer: Omega is not available on this backend right now.
+ * (the host's login flow takes over). 403: support started the session, a
+ * viewer, no compatible role, or a stale or foreign workspace selection.
+ * 429: too many sign-ins this minute. 503, no answer, or an older API that
+ * refuses a live session: Omega is not available on this backend right now.
  */
 function mintFailure({ status, body, headers }) {
   const { code } = describeBody(body);
@@ -64,7 +68,9 @@ function mintFailure({ status, body, headers }) {
       ? headers.get("retry-after")
       : headers?.["retry-after"];
   const retryAfter = retryAfterSeconds(header, body);
-  if (status === 401) {
+  const isSupport =
+    (status === 401 || status === 403) && code === SUPPORT_SESSION_CODE;
+  if (status === 401 && !isSupport && code !== OLD_API_REAUTH_CODE) {
     return new OmegaError({
       state: OMEGA_STATE.SIGNED_OUT,
       status,
@@ -72,7 +78,8 @@ function mintFailure({ status, body, headers }) {
     });
   }
   let mapped;
-  if (status === 403)
+  if (isSupport) mapped = SUPPORT_SESSION_CODE;
+  else if (status === 403)
     mapped =
       code === "omega_viewer_not_admitted" ? code : "session_exchange_refused";
   else if (status === 429) mapped = "session_exchange_throttled";
@@ -94,19 +101,33 @@ function mintFailure({ status, body, headers }) {
 }
 
 /**
- * @param {{ post?: (url: string, body: object) => Promise<{ data: object }>, now?: () => number }} [deps]
- * @returns {() => Promise<{ token: string, expiresAt: number }>}
+ * How long a request waits for its key. On a line that went dead without a
+ * word it could wait for minutes, and an action that `changes` something would
+ * then start by itself when the line is back. A browser that knows it is
+ * offline fails sooner; it still tries, because Omega can run on this very
+ * machine. Reading may start late, so it waits longer for a slow sign-in.
+ */
+function keyTimeout(changes) {
+  if (!changes) return 60_000;
+  return globalThis.navigator?.onLine === false ? 5_000 : 20_000;
+}
+
+/**
+ * @param {{ post?: (url: string, body: object, config: object) => Promise<{ data: object }>, now?: () => number }} [deps]
+ * @returns {(request?: { changes?: boolean }) => Promise<{ token: string, expiresAt: number }>}
  */
 export function createAssertionMinter({
-  post = (url, body) => axios.post(url, body),
+  post = (url, body, config) => axios.post(url, body, config),
   now = () => Date.now(),
 } = {}) {
-  return async function mintAssertion() {
+  return async function mintAssertion({ changes = false } = {}) {
     let response;
     try {
-      response = await post(SESSION_EXCHANGE_PATH, {
-        audience: OMEGA_AUDIENCE,
-      });
+      response = await post(
+        SESSION_EXCHANGE_PATH,
+        { audience: OMEGA_AUDIENCE },
+        { timeout: keyTimeout(changes) },
+      );
     } catch (error) {
       throw mintFailure(exchangeAnswer(error));
     }

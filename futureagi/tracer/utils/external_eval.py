@@ -1,9 +1,18 @@
 import copy
 
+import httpx
 import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import own_key_fee_event
+from evaluations.usage_step import (
+    activity_event_id,
+    activity_step,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
+from model_hub.utils.custom_model_credentials import model_endpoint_proxy
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
@@ -14,9 +23,10 @@ from sdk.utils.helpers import (
     _template_required_keys,
     _without_unconfigured_jev_label,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.temporal import temporal_activity
-from tfc.utils.ssrf_httpx import pinned_client
+from tfc.utils.evaluation_denials import record_usage_limit_denial
+from tfc.utils.ssrf_httpx import pinned_client, tls_verify
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
@@ -70,6 +80,20 @@ def _run_external_platform_evaluation(
     return response
 
 
+def _is_code_check(eval_template) -> bool:
+    """Whether the evaluator of ``eval_template`` runs code and asks no model.
+
+    Read from what the template runs, never from its name: a judge can carry the
+    name of a code check. A composite runs nothing itself, and is typed "code"
+    also when only some of its children are.
+    """
+    if getattr(eval_template, "template_type", None) == "composite":
+        return False
+    from sdk.utils.helpers import template_runs_code
+
+    return template_runs_code(eval_template)
+
+
 def _log_and_deduct_cost_for_external_eval(
     config: ExternalEvalConfig,
     is_futureagi_eval: bool,
@@ -93,12 +117,16 @@ def _log_and_deduct_cost_for_external_eval(
     template_for_billing = (
         eval_template if eval_template is not None else config.eval_template
     )
-    api_call_type = _get_api_call_type(
-        config.model,
-        template=template_for_billing,
-        runtime_config=config.config,
-        mappings=config.mapping,
-    )
+    # The limit is checked, and the row logged, under the type the run is billed as.
+    if _is_code_check(template_for_billing):
+        api_call_type = APICallTypeChoices.CODE_EVALUATOR.value
+    else:
+        api_call_type = _get_api_call_type(
+            config.model,
+            template=template_for_billing,
+            runtime_config=config.config,
+            mappings=config.mapping,
+        )
 
     # Pre-check: enforce free tier limits
     try:
@@ -109,6 +137,7 @@ def _log_and_deduct_cost_for_external_eval(
     if check_usage is not None:
         usage_check = check_usage(str(config.organization.id), api_call_type)
         if not usage_check.allowed:
+            record_usage_limit_denial(config.organization.id, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
     api_call_log_row = None
@@ -156,6 +185,7 @@ def _emit_external_eval_usage(
     *,
     eval_template=None,
     api_call_type: str | None = None,
+    evaluator=None,
 ):
     """Emit the usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
@@ -173,6 +203,9 @@ def _emit_external_eval_usage(
         config.eval_template,
         config.config,
     )
+    # A code check asks no model, so the model named beside it does not count.
+    if _is_code_check(template_for_keys):
+        resolved_api_call_type = APICallTypeChoices.CODE_EVALUATOR.value
 
     # Dual-write: emit usage event for new billing system
     try:
@@ -196,15 +229,27 @@ def _emit_external_eval_usage(
                 UsageEvent(
                     org_id=str(config.organization.id),
                     event_type=resolved_api_call_type,
-                    properties={
-                        "source": "tracer",
-                        "source_id": str(config.id),
-                        **token_usage_properties(log_config.get("token_usage", {})),
-                    },
+                    **own_key_fee_event(
+                        evaluator,
+                        {
+                            "source": "tracer",
+                            "source_id": str(config.id),
+                            "workspace_id": str(
+                                getattr(config, "workspace_id", None) or ""
+                            ),
+                            **token_usage_properties(log_config.get("token_usage", {})),
+                        },
+                    ),
+                    **usage_event_id_kwargs(
+                        activity_event_id(
+                            scheduled_activity(), "external_eval", config.id
+                        )
+                    ),
                 )
             )
     except Exception:
-        pass  # Metering failure must not break the action
+        # Metering failure must not break the action
+        logger.warning("external_eval_usage_event_failed", exc_info=True)
 
 
 def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:
@@ -228,7 +273,10 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     _validate_external_platform_destination(config)
 
     from model_hub.models.evals_metric import CompositeEvalChild
-    from model_hub.utils.composite_execution import execute_composite_children_sync
+    from model_hub.utils.composite_execution import (
+        execute_composite_children_sync,
+        incomplete_composite_reason,
+    )
 
     parent = config.eval_template
     child_links = list(
@@ -283,6 +331,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         model=config.model,
         source="external_composite",
         prepared_children=prepared_children,
+        usage_step=activity_step(scheduled_activity(), "external_composite", config.id),
     )
 
     value = (
@@ -301,6 +350,10 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     }
     config.save(update_fields=["eval_results", "updated_at"])
 
+    incomplete = incomplete_composite_reason(parent, outcome)
+    if incomplete is not None:
+        # Fails the run: the score of the other children is never sent.
+        raise ValueError(incomplete)
     _send_eval_result(config, value, reason)
 
 
@@ -451,17 +504,22 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
                 config,
                 eval_template=eval_template,
                 api_call_type=reconciled_type,
+                evaluator=eval_instance,
             )
     if jev:
         try:
             _emit_jev_usage(
                 eval_instance,
                 org_id=str(config.organization.id),
-                run_id=(
+                run_id=activity_event_id(
+                    scheduled_activity(), "external_eval", config.id
+                )
+                or (
                     str(api_call_log_row.log_id)
                     if api_call_log_row is not None
                     else str(config.id)
                 ),
+                workspace_id=getattr(config, "workspace_id", None),
             )
         except Exception:
             # Metering failure must not break the action, but a successful
@@ -527,11 +585,20 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
     creds = config.get_decrypted_credentials() or {}
+    processed_value = _process_results_langfuse(value)
     host = creds.get("langfuse_host")
     allow_private = validate_langfuse_host(host, allow_unresolvable=True)
+    mounts: dict[str, httpx.HTTPTransport] | None = None
+    proxy = model_endpoint_proxy(str(host))
+    if proxy is not None:
+        # The operator's proxy connects and looks the name up itself, so an
+        # install that refuses private hosts must resolve the name here first.
+        validate_langfuse_host(host, allow_unresolvable=allow_private)
+        mounts = {str(host): httpx.HTTPTransport(verify=tls_verify(), proxy=proxy)}
     http_client = pinned_client(
         allow_private=allow_private,
         follow_redirects=False,
+        mounts=mounts,
     )
     try:
         langfuse = Langfuse(
@@ -548,7 +615,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
         trace_id=str(creds.get("trace_id")),
         observation_id=str(creds.get("span_id")),
         name=config.name,
-        value=_process_results_langfuse(value),
+        value=processed_value,
         comment=reason,
     )
 
@@ -559,14 +626,35 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
 
 
 def _process_results_langfuse(value):
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, dict):
+        score = value.get("score")
+        if isinstance(score, int | float) and not isinstance(score, bool):
+            return float(score)
+        choice = value.get("choice")
+        if isinstance(choice, str) and choice.strip():
+            return choice.strip()
+        choices = value.get("choices")
+        if isinstance(choices, list):
+            joined = ", ".join(str(v).strip() for v in choices if v is not None).strip()
+            if joined:
+                return joined
+        raise ValueError("Cannot convert eval result dict to a Langfuse score.")
     if isinstance(value, list):
-        return ", ".join(value)
-    elif isinstance(value, str):
-        if value == "Passed":
+        joined = ", ".join(str(v).strip() for v in value if v is not None).strip()
+        if not joined:
+            raise ValueError("Cannot send an empty list as a Langfuse score.")
+        return joined
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned == "Passed":
             return 1
-        elif value == "Failed":
+        if cleaned == "Failed":
             return 0
-    elif isinstance(value, int | float):
+        if not cleaned or cleaned.upper() == "N/A":
+            raise ValueError(f"Unscorable eval result for Langfuse: {value!r}")
+        return cleaned
+    if isinstance(value, int | float):
         return float(value)
-    else:
-        raise ValueError(f"Invalid value type: {type(value)}")
+    raise ValueError(f"Invalid value type: {type(value)}")

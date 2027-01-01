@@ -107,3 +107,8 @@ class AgentccCustomPropertySchemaSerializer(serializers.ModelSerializer):
             return validate_safe_agentcc_name(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc))
+
+
+class AgentccCustomPropertySchemaListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccCustomPropertySchemaSerializer(many=True)

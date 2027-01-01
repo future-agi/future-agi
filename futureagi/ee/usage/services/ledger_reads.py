@@ -1,7 +1,9 @@
 """billing-ledger-read-v1 payloads for balance, entries, usage and invoices.
 
-Served from Postgres and the gateway's credits-v1 admin GET (balance only);
-nothing here calls Stripe (RA6). The views (``ee/usage/views/ledger_read.py``)
+Served from Postgres and the gateway's credits-v1 admin GET (balance only).
+Invoices come from where the billing page reads them, the private billing code
+(``_issued_invoices``); nothing here calls Stripe itself (RA6).
+The views (``ee/usage/views/ledger_read.py``)
 own authentication and roles; these functions take the caller's org (and
 workspace) and the query parameters, and raise ``LedgerQueryError`` with the
 contract's error code for a bad query.
@@ -9,6 +11,8 @@ contract's error code for a bad query.
 Phase-2a scope: ``amount_source`` is always ``ledger`` (managed spend and the
 wallet); the ``legacy_estimate`` rows of legacy-path platform usage come with
 phase 2b. Caps, alerts, admission, the rate card and statements are not built.
+What a reader would expect and this phase does not hold is named in the answer
+(``not_included``): an empty list or a total of 0 must not read as "nothing".
 """
 
 from __future__ import annotations
@@ -25,8 +29,13 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
 
+import structlog
+from django.db import DatabaseError
 from django.db.models import Q
+from django.urls import Resolver404, resolve
 from django.utils import timezone
+
+logger = structlog.get_logger(__name__)
 
 ENTRY_PARAMS = frozenset(
     {
@@ -70,6 +79,47 @@ class LedgerQueryError(Exception):
 
 def error_body(code: str, message: str) -> dict[str, Any]:
     return {"error": {"code": code, "message": message[:500] or code}}
+
+
+# --- what is not here ----------------------------------------------------------
+
+
+def _not_included(what: str, read: str) -> dict[str, Any]:
+    """``read`` is the address that has it, or None where this server has none."""
+    try:
+        resolve(read)
+    except Resolver404:
+        return {"what": what, "read": None}
+    return {"what": what, "read": read}
+
+
+def usage_not_included(org, params, *, now: datetime | None = None) -> list[dict]:
+    """Platform usage is booked in the ledger only from the org's cutover on."""
+    from ee.usage.models.managed_credits import ManagedCreditAccount
+    from ee.usage.services.managed_credits import billing_profile_for_account
+
+    start, _end = _month_bounds(_period(params.get("period"), now or timezone.now()))
+    account = ManagedCreditAccount.objects.filter(organization=org).first()
+    profile = billing_profile_for_account(account, org_id=org.pk)
+    cutover = profile["cutover_at"]
+    if profile["billing_path"] == "ledger" and cutover and cutover <= start:
+        return []
+    return [_not_included("platform_usage", "/usage/v2/usage-overview/")]
+
+
+def invoices_not_included(org, shown, *, is_whole: bool) -> list[dict]:
+    """``shown`` are the invoice ids the ledger can give, ``is_whole`` is what
+    ``_issued_invoices`` says. The billing page also lists months for which the payment
+    provider has no invoice."""
+    from ee.usage.models.usage import Invoice
+
+    months = Invoice.objects.filter(organization=org, deleted=False)
+    if is_whole and all(
+        invoice_id in shown
+        for invoice_id in months.values_list("stripe_invoice_id", flat=True)
+    ):
+        return []
+    return [_not_included("invoices", "/usage/v2/invoices/")]
 
 
 # --- formatting ----------------------------------------------------------------
@@ -619,10 +669,52 @@ def usage_payload(org, params, *, workspace_id=None, now: datetime | None = None
         "estimate": now < end + timedelta(hours=6),
         "rows": out_rows,
         "totals": {"amount_micros": total_amount, "funded": totals},
+        "not_included": usage_not_included(org, params, now=now),
     }
 
 
 # --- invoices ------------------------------------------------------------------
+
+
+def _issued_invoices(org, mode: str) -> tuple[list, bool]:
+    """Unsaved ``BillingInvoiceMirror`` rows of the invoices at the payment provider,
+    and whether the billing page's list has nothing else. Not so when the provider does
+    not answer, when there are card payments for credits, which have no invoice, and in
+    a build without the private billing code."""
+    from ee.usage.models.billing_ledger import BillingInvoiceMirror
+    from ee.usage.services.stripe_records import StripeRecordError, invoice_values
+
+    try:
+        from ee.cloud.billing.stripe_service import StripeService
+
+        read = StripeService.invoices_for_ledger
+    except (ImportError, AttributeError):
+        return [], False
+    try:
+        found, is_whole = read(str(org.pk))
+    except DatabaseError:
+        raise
+    except Exception:
+        logger.exception("ledger_invoices_not_read", org_id=str(org.pk))
+        return [], False
+    rows = []
+    for values in found:
+        values = dict(values)
+        try:
+            if values.pop("currency") != "usd":
+                raise StripeRecordError("the ledger states amounts in usd only")
+            checked = invoice_values(**values)
+        except StripeRecordError as exc:
+            logger.warning(
+                "ledger_invoice_left_out",
+                org_id=str(org.pk),
+                invoice_id=values.get("stripe_invoice_id"),
+                reason=str(exc),
+            )
+            is_whole = False
+            continue
+        rows.append(BillingInvoiceMirror(organization=org, mode=mode, **checked))
+    return rows, is_whole
 
 
 def invoices_page(org, params, *, mode: str) -> dict[str, Any]:
@@ -630,20 +722,39 @@ def invoices_page(org, params, *, mode: str) -> dict[str, Any]:
 
     _check_params(params, INVOICE_PARAMS)
     limit = _limit(params, 25, 100)
-    qs = BillingInvoiceMirror.objects.filter(organization=org, mode=mode)
+    kinds = None
     if "kind" in params:
         kinds = [k for k in params["kind"].split(",") if k]
         if not kinds or set(kinds) - {"usage", "plan", "topup", "one_off", "legacy"}:
             raise LedgerQueryError("invalid_query", "kind takes invoice kinds")
-        qs = qs.filter(kind__in=kinds)
-    qs = qs.order_by("-stripe_created_at", "-stripe_invoice_id")
+    after = None
     if params.get("cursor"):
-        when, invoice_id = decode_cursor(params["cursor"], params)
-        qs = qs.filter(
-            Q(stripe_created_at__lt=when)
-            | Q(stripe_created_at=when, stripe_invoice_id__lt=invoice_id)
+        after = decode_cursor(params["cursor"], params)
+        if after[0].tzinfo is None or not isinstance(after[1], str):
+            raise LedgerQueryError("invalid_cursor", "the cursor cannot be read")
+
+    issued, is_whole = _issued_invoices(org, mode)
+    known = {
+        r.stripe_invoice_id: r
+        for r in (
+            *BillingInvoiceMirror.objects.filter(organization=org, mode=mode),
+            *issued,
         )
-    rows = list(qs[: limit + 1])
+    }
+
+    def place(r):
+        return r.stripe_created_at, r.stripe_invoice_id
+
+    rows = sorted(
+        (
+            r
+            for r in known.values()
+            if (kinds is None or r.kind in kinds)
+            and (after is None or place(r) < after)
+        ),
+        key=place,
+        reverse=True,
+    )
     more = len(rows) > limit
     rows = rows[:limit]
 
@@ -682,4 +793,5 @@ def invoices_page(org, params, *, mode: str) -> dict[str, Any]:
             if more
             else None
         ),
+        "not_included": invoices_not_included(org, known, is_whole=is_whole),
     }

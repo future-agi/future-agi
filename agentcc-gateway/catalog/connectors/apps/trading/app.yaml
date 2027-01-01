@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: trading
+version: 1.0.0
+name: CoinRobot.AI - AI Trading Automation
+description: Build, backtest and trade crypto & stocks with AI. Community strategies. Your own account or vault.
+vendor:
+  name: CoinRobot.AI - AI Trading Automation
+  domains:
+  - coinrobot.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://coinrobot.ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://coinrobot.ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -42,6 +42,7 @@ from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from accounts.webauthn_input import WebAuthnCredentialField
 from saml2_auth.oauth_state import cookie_secure
 from tfc.utils.api_contracts import validated_request
 
@@ -71,7 +72,7 @@ class StepUpPasskeyOptionsRequestSerializer(_ReasonSerializer):
 
 
 class StepUpPasskeyVerifyRequestSerializer(_ReasonSerializer):
-    credential = serializers.JSONField()
+    credential = WebAuthnCredentialField()
     session_id = serializers.CharField(max_length=64)
 
 
@@ -99,6 +100,15 @@ class StepUpStatusResponseSerializer(serializers.Serializer):
     stepped_up_until = serializers.DateTimeField(allow_null=True)
     window_seconds = serializers.IntegerField()
     methods = StepUpMethodsSerializer()
+    sign_in_provider = serializers.ChoiceField(
+        choices=step_up.SIGN_IN_PROVIDERS,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The social provider this session was signed in with; null for any "
+            "other sign-in."
+        ),
+    )
 
 
 class StepUpErrorResponseSerializer(serializers.Serializer):
@@ -452,6 +462,7 @@ class StepUpStatusView(_StepUpView):
                 "stepped_up_until": until.isoformat() if until else None,
                 "window_seconds": step_up.window_seconds(),
                 "methods": step_up.available_methods(request.user),
+                "sign_in_provider": step_up.sign_in_provider(token_id, request.user.pk),
             }
         )
         response["Cache-Control"] = "no-store"

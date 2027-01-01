@@ -9,6 +9,7 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 import { paths } from "src/routes/paths";
 
 import axios, { endpoints } from "src/utils/axios";
+import { markAuthMethodPending } from "src/auth/last-auth-method";
 import { useMutation } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
@@ -61,6 +62,9 @@ export default function SSOLogin() {
     onSuccess: (data) => {
       const redirectUrl = getSsoRedirectUrl(data);
       if (redirectUrl) {
+        // This page can be opened directly, without the log in page's button
+        // that marks the sign-in as started.
+        markAuthMethodPending("sso");
         setRedirecting(true);
         window.location.assign(redirectUrl);
         return;

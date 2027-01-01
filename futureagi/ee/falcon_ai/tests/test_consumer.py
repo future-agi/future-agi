@@ -15,6 +15,7 @@ import json
 import logging
 import time
 import uuid
+from datetime import UTC, datetime
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -381,6 +382,21 @@ class TestFalconAIConsumer:
         assert call_args["message_id"] == msg_id
 
     @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
+    async def test_feedback_taken_back_is_stored_as_empty(self, mock_update):
+        """The page sends null for a vote taken back; the column allows no null."""
+        mock_update.return_value = True
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+
+        msg_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {"type": "feedback", "message_id": msg_id, "feedback": None}
+        )
+        mock_update.assert_awaited_once_with(msg_id, "")
+        assert consumer.send_json.call_args[0][0]["type"] == "feedback_updated"
+
+    @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
     async def test_feedback_message_not_found(self, mock_update):
         """Should error when message not found for feedback."""
         mock_update.return_value = False
@@ -502,6 +518,119 @@ class TestFalconAIConsumer:
         assert event.properties["gateway_cost_usd"] == "0.02"
         assert event.properties["raw_cost_usd"] == "0.02"
         assert event.properties["pricing_source"] == "gateway"
+        assert event.properties["workspace_id"] == ""
+
+        mock_emit.reset_mock()
+        consumer.workspace = SimpleNamespace(id="ws-falcon")
+        consumer._emit_chat_usage(
+            input_tokens=100,
+            output_tokens=40,
+            model_used="turing_small",
+            conversation_id="conv-123",
+            gateway_cost_usd=0.02,
+        )
+        assert mock_emit.call_args.args[0].properties["workspace_id"] == "ws-falcon"
+
+    @pytest.mark.parametrize(
+        ("model", "gateway_cost", "held", "expected"),
+        [
+            ("gemini-3.7-flash", 0.02, True, 0.01),
+            ("gemini-3.7-flash", 0.02, False, 0.02),
+            ("turing_small", 0.02, True, 0.02),
+            # No gateway cost: 1M input tokens at the price of the catalogue.
+            ("gemini-3.7-flash", 0, True, 0.75),
+            ("gemini-3.7-flash", 0, False, 1.5),
+        ],
+    )
+    async def test_emit_chat_usage_keeps_the_held_price(
+        self, settings, monkeypatch, model, gateway_cost, held, expected
+    ):
+        """Gemini 3.7 Flash costs twice as much from 1 January 2027;
+        PLATFORM_AI_PRICES_AT keeps the price of a chat turn."""
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        settings.PLATFORM_AI_PRICES_AT = (
+            datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+        )
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+        )
+        consumer = _make_consumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            credits = config.get.return_value.calculate_ai_credits
+            credits.return_value = 3
+            consumer._emit_chat_usage(1_000_000, 0, model, "conv-123", gateway_cost)
+
+        credits.assert_called_once_with(pytest.approx(expected))
+        properties = emit.call_args.args[0].properties
+        assert float(properties["raw_cost_usd"]) == pytest.approx(expected)
+        assert float(properties["gateway_cost_usd"]) == gateway_cost
+
+    async def test_a_root_cause_turn_is_charged_the_cost_it_reports(
+        self, settings, monkeypatch
+    ):
+        """Its cost comes from ``call_llm_raw``, which has held the price
+        already: the turn charges that figure as it is."""
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+        )
+        consumer = _make_consumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            credits = config.get.return_value.calculate_ai_credits
+            credits.return_value = 3
+            consumer._emit_chat_usage_from_cost(0.02, "gemini-3.7-flash", "conv-123")
+
+        credits.assert_called_once_with(0.02)
+        assert emit.call_args.args[0].properties["raw_cost_usd"] == "0.02"
+        assert emit.call_args.args[0].properties["workspace_id"] == ""
+
+        emit.reset_mock()
+        consumer.workspace = SimpleNamespace(id="ws-falcon-cost")
+        with (
+            patch("ee.falcon_ai.consumers.emit", emit),
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            config.get.return_value.calculate_ai_credits.return_value = 3
+            consumer._emit_chat_usage_from_cost(0.02, "gemini-3.7-flash", "conv-123")
+        assert emit.call_args.args[0].properties["workspace_id"] == "ws-falcon-cost"
+
+    @pytest.mark.parametrize("month", [1, 2])
+    @pytest.mark.parametrize(("gateway_cost", "expected"), [(0.02, 0.02), (0, 0.0)])
+    async def test_emit_chat_usage_of_a_model_that_leaves_per_character_pricing(
+        self, settings, monkeypatch, month, gateway_cost, expected
+    ):
+        """Held at a date when it priced by the character, a chat turn is
+        charged as it was then, before and after its token prices begin."""
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda: datetime(2027, month, 2, tzinfo=UTC)
+        )
+        consumer = _make_consumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            config.get.return_value.calculate_ai_credits.return_value = 3
+            consumer._emit_chat_usage(
+                1_000_000, 0, "gemini-2.5-pro", "conv-123", gateway_cost
+            )
+
+        properties = emit.call_args.args[0].properties
+        assert float(properties["raw_cost_usd"]) == pytest.approx(expected)
 
     @patch("ee.falcon_ai.consumers.check_usage")
     @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")

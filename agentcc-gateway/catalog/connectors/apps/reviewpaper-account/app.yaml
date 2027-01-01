@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: reviewpaper-account
+version: 1.0.0
+name: reviewpaper.ai (signed in)
+description: Simulated peer reviews of your own paper in a venue's review form, plus venue forms and deadlines.
+vendor:
+  name: reviewpaper.ai (signed in)
+  domains:
+  - reviewpaper.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://reviewpaper.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://reviewpaper.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

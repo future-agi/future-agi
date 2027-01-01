@@ -435,6 +435,7 @@ def _upload_items(
                 for finding in rejected
                 if finding.get("source") == group["source"]
             ],
+            retain_nested=True,
         )
         roots = [bundle["root"] for bundle in bundles]
         rejected.extend(

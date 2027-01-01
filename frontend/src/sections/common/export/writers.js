@@ -2,7 +2,8 @@
 // results Download…, and any later export (selection, SDK parity). Pure:
 // rows in, file text or bytes out; nothing here reads the page or the API.
 //
-//   toCsv(rows, columns, {contextLine})   RFC 4180 (CRLF, quotes doubled)
+//   toCsv(rows, columns, {contextLine, escapeFormulas})
+//                                         RFC 4180 (CRLF, quotes doubled)
 //   toJson({meta, rows})                  one JSON document
 //   toJsonl(rows)                         one JSON object per line
 //   toParquet(rows, columns)              Parquet 1.0: one row group,
@@ -44,18 +45,36 @@ export function cellText(value) {
 // formula triggers (=, +, -, @, \t, \r, including after leading whitespace).
 const FORMULA_TRIGGER_RE = /^[\t\r]|^\s*[=+\-@]/;
 
+// Whole texts that start with a trigger but cannot call a function or refer to
+// another file or program. A spreadsheet may still calculate a few of them when
+// it opens the file, such as +1-415-555-0100. The same four as _PLAIN_TEXT_RE in
+// futureagi/tfc/services/csv_export.py.
+const PLAIN_TEXT_RES = [
+  // One number: -0.5, +4915, 1e-3, -1,234.50, -5%; or only a sign, as in a "-"
+  // that stands for an empty value.
+  /^ *(?:[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?%?|[-+])\s*$/,
+  // A phone number: +1 (415) 555-0100.
+  /^\+[0-9][0-9 ().-]*$/,
+  // A name: @cf/meta/llama-3.1-8b, @support.
+  /^@[A-Za-z0-9._/:-]+$/,
+  // A list item or a remark, "- too long", without a character a function call,
+  // an external link or an embedded formula needs.
+  /^- [^(|!=]*$/,
+];
+
 export function sanitizeCsvFormula(value, text = cellText(value)) {
   if (!text) return text;
-  // Pure numeric primitives (e.g. -42, -0.5) are safe numeric literals; string
-  // cells starting with formula triggers or leading whitespace + trigger must
-  // be neutralized with a leading single quote.
+  // Pure numeric primitives (e.g. -42, -0.5) are safe numeric literals, and the
+  // plain texts above stay as they are; other string cells starting with formula
+  // triggers or leading whitespace + trigger must be neutralized with a leading
+  // single quote.
   if (typeof value === "number" && Number.isFinite(value)) return text;
-  if (FORMULA_TRIGGER_RE.test(text)) return `'${text}`;
-  return text;
+  if (!FORMULA_TRIGGER_RE.test(text)) return text;
+  return PLAIN_TEXT_RES.some((re) => re.test(text)) ? text : `'${text}`;
 }
 
-const csvField = (value) => {
-  const s = sanitizeCsvFormula(value, cellText(value));
+const csvField = (value, escapeFormulas) => {
+  const s = escapeFormulas ? sanitizeCsvFormula(value) : cellText(value);
   return /[",\r\n]/.test(s) || /^\s|\s$/.test(s)
     ? `"${s.replace(/"/g, '""')}"`
     : s;
@@ -65,18 +84,27 @@ const csvField = (value) => {
  * RFC 4180 CSV: a header line, then one line per row, CRLF line breaks, a
  * field quoted when it holds a comma, a quote, a line break or edge spaces.
  * `contextLine` (off by default) adds one `# …` line before the header.
+ * `escapeFormulas` (on by default) puts an apostrophe before a text that a
+ * spreadsheet would run as a formula, except the plain texts of PLAIN_TEXT_RES;
+ * off, every value is written as it is.
  * @param {object[]} rows
  * @param {(ExportColumn|string)[]} columns
- * @param {{contextLine?: string}} [opts]
+ * @param {{contextLine?: string, escapeFormulas?: boolean}} [opts]
  */
-export function toCsv(rows, columns, { contextLine } = {}) {
+export function toCsv(
+  rows,
+  columns,
+  { contextLine, escapeFormulas = true } = {},
+) {
   const cols = asColumns(columns);
   const lines = [];
   if (contextLine)
     lines.push(`# ${String(contextLine).replace(/[\r\n]+/g, " ")}`);
-  lines.push(cols.map((c) => csvField(c.label)).join(","));
+  lines.push(cols.map((c) => csvField(c.label, escapeFormulas)).join(","));
   (rows ?? []).forEach((row) =>
-    lines.push(cols.map((c) => csvField(row?.[c.key])).join(",")),
+    lines.push(
+      cols.map((c) => csvField(row?.[c.key], escapeFormulas)).join(","),
+    ),
   );
   return `${lines.join("\r\n")}\r\n`;
 }

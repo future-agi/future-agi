@@ -2,10 +2,37 @@ package normalization
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 )
+
+// Prepare reports the exact protobuf growth of the Langfuse mapping, once.
+func TestPrepareReturnsTheBytesTheLangfuseMappingAdds(t *testing.T) {
+	size := func(td ptrace.Traces) int64 { return int64((&ptrace.ProtoMarshaler{}).TracesSize(td)) }
+	td := ptrace.NewTraces()
+	spans := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans()
+	spans.AppendEmpty().Attributes().PutStr("input.value", "plain span")
+	before := size(td)
+	if added := Prepare(td); added != 0 || size(td) != before {
+		t.Fatalf("a span of another source: added=%d, size %d to %d", added, before, size(td))
+	}
+
+	attrs := spans.AppendEmpty().Attributes()
+	attrs.PutStr("langfuse.observation.type", "generation")
+	attrs.PutStr("langfuse.observation.input", strings.Repeat("q", 40_000))
+	attrs.PutStr("langfuse.observation.output", strings.Repeat("a", 20_000))
+	before = size(td)
+	added := Prepare(td)
+	if added < 60_000 || size(td)-before != added {
+		t.Fatalf("added=%d, size %d to %d", added, before, size(td))
+	}
+	if again := Prepare(td); again != 0 {
+		t.Fatalf("a second pass added %d bytes", again)
+	}
+}
 
 // langfuseAttrs builds span attributes from alternating keys and values.
 func langfuseAttrs(kv ...any) map[string]any {

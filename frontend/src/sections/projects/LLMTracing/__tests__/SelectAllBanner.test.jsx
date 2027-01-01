@@ -4,7 +4,9 @@ import { render, screen } from "src/utils/test-utils";
 import SelectAllBanner from "../SelectAllBanner";
 import {
   getCurrentPageInfo,
+  getCurrentPageSelectedNodes,
   pageSelectedCount,
+  pageSelectedRowIds,
 } from "../selectAllBannerHelpers";
 
 describe("pageSelectedCount", () => {
@@ -36,6 +38,61 @@ describe("pageSelectedCount", () => {
     });
 
     expect(count).toBe(2);
+  });
+
+  it("returns ordered selected row IDs for the current page", () => {
+    expect(
+      pageSelectedRowIds({
+        pageRows: ["t1", "t2", "t3", "t4"],
+        toggled: ["t2", "other-page-1"],
+        selectAll: true,
+      }),
+    ).toEqual(["t1", "t3", "t4"]);
+
+    expect(
+      pageSelectedRowIds({
+        pageRows: ["t1", "t2", "t3"],
+        toggled: ["t1", "t3", "other-page-9"],
+        selectAll: false,
+      }),
+    ).toEqual(["t1", "t3"]);
+  });
+});
+
+describe("getCurrentPageSelectedNodes", () => {
+  it("returns only selected non-stub nodes on the active page", () => {
+    const allNodes = Array.from({ length: 50 }, (_, idx) => ({
+      id: `row-${idx}`,
+      data: { trace_id: `row-${idx}` },
+      stub: idx === 24,
+    }));
+    const api = {
+      getDisplayedRowCount: () => 50,
+      paginationGetCurrentPage: () => 0,
+      paginationGetPageSize: () => 25,
+      getDisplayedRowAtIndex: (idx) => allNodes[idx],
+      getSelectedNodes: () => allNodes,
+    };
+
+    const selected = getCurrentPageSelectedNodes(api, {
+      toggled: ["row-2", "row-30"],
+      selectAll: true,
+    });
+
+    expect(selected.map((n) => n.id)).toHaveLength(23);
+    expect(selected.some((n) => n.id === "row-2")).toBe(false);
+    expect(selected.some((n) => n.id === "row-24")).toBe(false);
+    expect(selected.some((n) => n.id === "row-25")).toBe(false);
+  });
+
+  it("falls back to getSelectedNodes when getDisplayedRowAtIndex is unavailable", () => {
+    const fallbackNodes = [{ id: "row-0", data: { trace_id: "row-0" } }];
+    const selected = getCurrentPageSelectedNodes(
+      { getSelectedNodes: () => fallbackNodes },
+      { toggled: [], selectAll: true },
+    );
+
+    expect(selected).toEqual(fallbackNodes);
   });
 });
 
@@ -109,6 +166,24 @@ describe("SelectAllBanner", () => {
         name: "Select all 42 traces matching your filter",
       }),
     ).toBeInTheDocument();
+  });
+
+  // Traces, Spans, Sessions: the header checkbox selects every matching row,
+  // and Move to dataset or the annotation queue act on all of them.
+  it("says that every page is selected and offers no second select-all", () => {
+    render(
+      <SelectAllBanner
+        {...defaultProps}
+        everyPageSelected
+        totalMatching={67}
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "All matching traces are selected, on every page, except rows you untick.",
+    );
+    expect(screen.queryByText(/on this page selected/)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("labels a lower bound without presenting it as the exact total", () => {

@@ -1,15 +1,18 @@
 import ErrorState from "src/components/error-state";
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography, useTheme } from "@mui/material";
+import { Box, Button, Stack } from "@mui/material";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { format, parseISO } from "date-fns";
+import { Link as RouterLink } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import EvalStatusIndicator from "src/components/eval/EvalStatusIndicator";
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import { EVAL_STATUS, getEvalNonScoreStatus } from "src/utils/evalStatus";
+import { EVAL_STATUS } from "src/utils/evalStatus";
 import ContentSkeleton from "src/components/content-skeleton";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
+import { Press } from "./reader/ReaderParts";
+import { dateOf, dayOf, clock } from "./reader/words";
+import { readSessionEval } from "./sessionEvalRead";
 
 // The tab checks again on its own while a result can still arrive: while the
 // list is empty (a new result takes a few seconds to reach the read store) and
@@ -22,211 +25,103 @@ const IN_FLIGHT_POLL_LIMIT = 120;
 const PASS_LABELS = ["Passed", "Pass"];
 const FAIL_LABELS = ["Failed", "Fail"];
 
-// Eval output is JSON text such as {"score": 1, "choice": "Pass"}; older rows
-// can hold the same dict written with single quotes.
-const readOutput = (value) => {
-  if (value && typeof value === "object") return value;
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text.startsWith("{") && !text.startsWith("[")) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    try {
-      return JSON.parse(text.replace(/'/g, '"'));
-    } catch {
-      return null;
-    }
-  }
-};
-
-const choiceText = (value) => {
-  if (Array.isArray(value)) {
-    const parts = value
-      .map((part) =>
-        part && typeof part === "object" ? choiceText(part) : String(part),
-      )
-      .filter(Boolean);
-    return parts.length ? parts.join(", ") : null;
-  }
-  if (!value || typeof value !== "object") return null;
-  const choice = value.choice ?? value.choices;
-  if (Array.isArray(choice)) return choiceText(choice);
-  return typeof choice === "string" && choice ? choice : null;
-};
-
-const hasValue = (value) => value != null && value !== "";
-
-// Score, readable result and lifecycle of one row. A direct score wins;
-// otherwise the score and choice come from the eval's JSON output, the same
-// way the task Logs table reads span evals.
-const readSessionEval = (item) => {
-  const detail = item.detail || {};
-  const resultOutput = readOutput(item.result);
-  const output = readOutput(detail.output_str) ?? resultOutput;
-  const outputScore =
-    output && typeof output.score === "number" ? output.score : null;
-  const score = item.score ?? outputScore;
-  const label =
-    choiceText(output) ?? (resultOutput ? null : item.result || null);
-  const errored = item.status === "error" || item.eval_status === "errored";
-  const settled =
-    errored ||
-    score != null ||
-    Boolean(label) ||
-    Boolean(item.reason) ||
-    [
-      detail.output_bool,
-      detail.output_float,
-      detail.output_str,
-      detail.error_message,
-    ].some(hasValue);
-  // The API names queued, running and skipped rows when it knows; a row with
-  // no score, result, reason or error has not been scored yet.
-  const lifecycle =
-    getEvalNonScoreStatus(item.eval_status || item.status) ||
-    (settled ? null : EVAL_STATUS.PENDING);
-  return { score, label, errored, lifecycle };
-};
-
 const isInFlight = (item) => {
   const { lifecycle } = readSessionEval(item);
   return lifecycle === EVAL_STATUS.PENDING || lifecycle === EVAL_STATUS.RUNNING;
 };
 
-const ScoreChip = ({ value }) => {
-  if (value == null) {
-    return (
-      <Typography variant="caption" color="text.disabled">
-        —
-      </Typography>
-    );
-  }
-  if (typeof value === "number") {
-    // Same bands as before the design system: 0.7 and up passes, below 0.3 fails.
-    return (
-      <StatusBadge
-        role={value >= 0.7 ? "success" : value >= 0.3 ? "warning" : "danger"}
-        label={value.toFixed(2)}
-        variant="badge"
-        dot={false}
-        size="sm"
-      />
-    );
-  }
-  return (
-    <Typography variant="body2" sx={{ fontVariantNumeric: "tabular-nums" }}>
-      {String(value)}
-    </Typography>
-  );
-};
-ScoreChip.propTypes = { value: PropTypes.any };
-
-const StatusChip = ({ lifecycle, errored, result, skippedReason }) => {
-  // Not-yet-completed evals (pending/running/skipped) render a loading /
-  // queued / skipped indicator instead of a terminal result chip.
-  if (lifecycle) {
-    return (
-      <EvalStatusIndicator status={lifecycle} skippedReason={skippedReason} />
-    );
-  }
-  if (errored) {
-    return <EvalStatusIndicator status="errored" />;
-  }
-  if (PASS_LABELS.includes(result)) {
-    return <StatusBadge status="passed" label={result} />;
-  }
-  if (FAIL_LABELS.includes(result)) {
-    return <StatusBadge status="failed" label={result} />;
-  }
-  return result ? (
-    <Typography variant="body2" color="text.secondary">
-      {result}
-    </Typography>
-  ) : (
-    <Typography variant="body2" color="text.disabled">
-      —
-    </Typography>
-  );
-};
-StatusChip.propTypes = {
-  lifecycle: PropTypes.string,
-  errored: PropTypes.bool,
-  result: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  skippedReason: PropTypes.string,
+// Same bands as before the design system: 0.7 and up passes, below 0.3 fails.
+const bandOf = (score) => {
+  if (score >= 0.7) return "success";
+  return score >= 0.3 ? "warning" : "danger";
 };
 
-const Row = ({ item }) => {
-  const theme = useTheme();
+/** What one eval said: its score, its choice, or why there is neither. */
+function Result({ item }) {
   const { score, label, errored, lifecycle } = readSessionEval(item);
-  const created = item.created_at
-    ? format(parseISO(item.created_at), "dd/MM/yyyy HH:mm")
-    : "—";
-  return (
-    <Box
-      sx={{
-        display: "grid",
-        gridTemplateColumns: "1.5fr 1fr 1fr 2fr 1fr",
-        alignItems: "center",
-        gap: 1.5,
-        px: 1.5,
-        py: 1.25,
-        borderBottom: `1px solid ${theme.palette.divider}`,
-      }}
-    >
-      <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>
-        {item.eval_name || "—"}
-      </Typography>
-      <ScoreChip value={score} />
-      <StatusChip
-        lifecycle={lifecycle}
-        errored={errored}
-        result={label}
+  // Not finished (pending, running, skipped), or failed: that is the result.
+  if (lifecycle || errored) {
+    return (
+      <EvalStatusIndicator
+        status={lifecycle || "errored"}
         skippedReason={item.skipped_reason || item.reason}
       />
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-        title={item.reason}
-      >
-        {item.reason || "—"}
-      </Typography>
-      <Typography variant="caption" color="text.secondary">
-        {created}
-      </Typography>
-    </Box>
+    );
+  }
+  let said = null;
+  if (PASS_LABELS.includes(label)) {
+    said = <StatusBadge status="passed" label={label} size="sm" />;
+  } else if (FAIL_LABELS.includes(label)) {
+    said = <StatusBadge status="failed" label={label} size="sm" />;
+  } else if (label) said = <span>{label}</span>;
+  if (score === null && !said) return <span className="dim">No score</span>;
+  // The score of an answer to a question only says which answer it is, so in
+  // green or red it would judge what the question does not.
+  if (item.asked && said) return said;
+  return (
+    <>
+      {typeof score === "number" && (
+        <StatusBadge
+          role={bandOf(score)}
+          label={score.toFixed(2)}
+          variant="badge"
+          dot={false}
+          size="sm"
+        />
+      )}
+      {score !== null && typeof score !== "number" && (
+        <span>{String(score)}</span>
+      )}
+      {said}
+    </>
   );
-};
+}
+Result.propTypes = { item: PropTypes.object.isRequired };
+
+function Row({ item }) {
+  const at = dateOf(item.created_at);
+  const model = item.model || item.detail?.model;
+  const about = [at && `${dayOf(at)}, ${clock(at)}`, model].filter(Boolean);
+  return (
+    <li>
+      <b>{item.eval_name || "Eval"}</b>
+      <span className="said">
+        <Result item={item} />
+      </span>
+      {item.reason && (
+        <p className="er" dir="auto">
+          {item.reason}
+        </p>
+      )}
+      {about.length > 0 && (
+        <p className="evat">{about.join("\u00a0\u00b7 ")}</p>
+      )}
+    </li>
+  );
+}
 Row.propTypes = { item: PropTypes.object.isRequired };
 
-const SessionEvalsList = ({ sessionId, pollIntervalMs = POLL_MS }) => {
-  const theme = useTheme();
+/** The evals of whole sessions, a hundred a page. The list, the tab's number
+ * once they are read, and the AI's reading share them; only the list that is
+ * open checks again by itself. */
+export function useSessionEvals(
+  sessionId,
+  { enabled = true, pollIntervalMs = null } = {},
+) {
   // Data updates already counted when checking began for the current session.
   const pollStart = React.useRef({ queryHash: null, updates: 0 });
-  const {
-    data,
-    isLoading,
-    isError,
-    error,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetchNextPageError,
-    refetch,
-  } = useInfiniteQuery({
+  return useInfiniteQuery({
     queryKey: ["sessionEvalLogs", sessionId],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
+    // With its signal: a read of a session that somebody has gone on from is
+    // taken back, and does not stand in the way of the next one's.
+    queryFn: ({ pageParam, signal }) =>
       axios
         // page is 0-indexed on the backend (offset = page * page_size); the
         // response shape is { total, page, page_size, items }.
         .get(endpoints.project.getSessionEvalLogs(sessionId), {
           params: { page: pageParam, page_size: 100 },
+          signal,
         })
         .then((res) => res.data?.result || { items: [], total: 0 }),
     getNextPageParam: (lastPage, pages) => {
@@ -238,10 +133,12 @@ const SessionEvalsList = ({ sessionId, pollIntervalMs = POLL_MS }) => {
         ? lastPage.page + 1
         : undefined;
     },
-    enabled: Boolean(sessionId),
+    enabled: Boolean(sessionId) && enabled,
+    // The tab says what failed.
+    meta: { errorHandled: true },
     refetchInterval: (query) => {
       const { state } = query;
-      if (state.status !== "success") return false;
+      if (pollIntervalMs === null || state.status !== "success") return false;
       if (pollStart.current.queryHash !== query.queryHash) {
         pollStart.current = {
           queryHash: query.queryHash,
@@ -257,6 +154,64 @@ const SessionEvalsList = ({ sessionId, pollIntervalMs = POLL_MS }) => {
       return checks < limit ? pollIntervalMs : false;
     },
   });
+}
+
+/** The evals of single turns, which came with the words. */
+function SingleTurns({ turns, onGo }) {
+  return (
+    <>
+      <h3 className="evh">Single turns</h3>
+      <ol className="evs">
+        {turns.map((turn) => (
+          <li key={turn.index}>
+            <p>
+              <Press className="ref" onClick={() => onGo?.(turn.index)}>
+                {`Turn ${turn.index + 1}`}
+              </Press>
+            </p>
+            {turn.evals.map((one) => (
+              <p className="en" key={one.name}>
+                <b>{one.name}</b>
+                <span className="dim">{one.result}</span>
+              </p>
+            ))}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+SingleTurns.propTypes = {
+  turns: PropTypes.array.isRequired,
+  onGo: PropTypes.func,
+};
+
+/**
+ * `turns`: the loaded turns of the conversation, for the evals of single
+ * ones; `onGo(index)` leads to one. `newTask`: where a task is set up.
+ */
+const SessionEvalsList = ({
+  sessionId,
+  pollIntervalMs = POLL_MS,
+  turns = [],
+  onGo,
+  newTask,
+}) => {
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    refetch,
+  } = useSessionEvals(sessionId, { pollIntervalMs });
+  const single = turns.filter((turn) => turn.evals.length > 0);
+  const singleTurns = single.length > 0 && (
+    <SingleTurns turns={single} onGo={onGo} />
+  );
 
   if (isLoading) {
     return (
@@ -269,68 +224,54 @@ const SessionEvalsList = ({ sessionId, pollIntervalMs = POLL_MS }) => {
   // A failed background check keeps the rows already on screen.
   if (isError && !isFetchNextPageError && !data) {
     return (
-      <ErrorState
-        title="Failed to load session evals"
-        detail={actionErrorMessage(error, {
-          fallback: "Couldn't load evals for this session.",
-        })}
-        onRetry={() => refetch()}
-        sx={{ height: "auto", flexGrow: 0 }}
-      />
+      <>
+        <ErrorState
+          title="Failed to load session evals"
+          detail={actionErrorMessage(error, {
+            fallback: "Couldn't load evals for this session.",
+          })}
+          onRetry={() => refetch()}
+          sx={{ height: "auto", flexGrow: 0 }}
+        />
+        {singleTurns}
+      </>
     );
   }
 
   const items = data?.pages.flatMap((page) => page.items) || [];
-
-  if (items.length === 0) {
-    return (
-      <Stack alignItems="center" spacing={1} sx={{ py: 4, px: 2 }}>
-        <Typography variant="body2" color="text.secondary">
-          No session-level evaluations yet.
-        </Typography>
-        <Typography variant="caption" color="text.secondary" textAlign="center">
-          Configure a task with row type{" "}
-          <Box component="span" sx={{ fontWeight: 600 }}>
-            Sessions
-          </Box>{" "}
-          to evaluate this session.
-        </Typography>
-      </Stack>
-    );
-  }
-
   return (
-    <Box>
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: "1.5fr 1fr 1fr 2fr 1fr",
-          gap: 1.5,
-          px: 1.5,
-          py: 1,
-          backgroundColor: theme.palette.background.default,
-          borderBottom: `1px solid ${theme.palette.divider}`,
-        }}
-      >
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          Eval
-        </Typography>
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          Score
-        </Typography>
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          Result
-        </Typography>
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          Reason
-        </Typography>
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          When
-        </Typography>
-      </Box>
-      {items.map((item) => (
-        <Row key={item.id} item={item} />
-      ))}
+    <>
+      {items.length > 0 && singleTurns && (
+        <h3 className="evh">Whole session</h3>
+      )}
+      {items.length > 0 && (
+        <ol className="evs">
+          {items.map((item) => (
+            <Row key={item.id} item={item} />
+          ))}
+        </ol>
+      )}
+      {items.length === 0 && (
+        <div className="gone">
+          <p className="lead">No evals of this session yet</p>
+          <p>
+            {"Set up a task with row type "}
+            <b>Sessions</b>
+            {" to evaluate whole sessions."}
+          </p>
+          {newTask && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="medium"
+              component={RouterLink}
+              to={newTask}
+            >
+              New task
+            </Button>
+          )}
+        </div>
+      )}
       {hasNextPage && (
         <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
           {isFetchNextPageError && (
@@ -354,13 +295,17 @@ const SessionEvalsList = ({ sessionId, pollIntervalMs = POLL_MS }) => {
           </Button>
         </Stack>
       )}
-    </Box>
+      {singleTurns}
+    </>
   );
 };
 
 SessionEvalsList.propTypes = {
   sessionId: PropTypes.string,
   pollIntervalMs: PropTypes.number,
+  turns: PropTypes.array,
+  onGo: PropTypes.func,
+  newTask: PropTypes.string,
 };
 
 export default SessionEvalsList;

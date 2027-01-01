@@ -5,13 +5,15 @@ from rest_framework import serializers
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.filters import JsonObjectQueryParamField, StrictInputSerializer
 from tracer.serializers.observation_span import SpanObserveListQuerySerializer
-from tracer.serializers.trace import TraceObserveListQuerySerializer
-from tracer.serializers.trace_session import TraceSessionListQuerySerializer
+from tracer.serializers.topics_assignments import (
+    TraceObserveListTopicQuerySerializer,
+    TraceSessionListTopicQuerySerializer,
+)
 
 QUERY_SERIALIZERS = {
-    "traces": TraceObserveListQuerySerializer,
+    "traces": TraceObserveListTopicQuerySerializer,
     "spans": SpanObserveListQuerySerializer,
-    "sessions": TraceSessionListQuerySerializer,
+    "sessions": TraceSessionListTopicQuerySerializer,
 }
 
 
@@ -30,7 +32,12 @@ def validate_export_query(row_type, options, project_id):
         data={**options, "project_id": str(project_id)}
     )
     serializer.is_valid(raise_exception=True)
-    return serializer.validated_data
+    validated = serializer.validated_data
+    if row_type == "sessions":
+        # TODO: session exports ignore custom attribute columns until the
+        # export catalog offers them (the bounded CSV export does the same).
+        validated["attribute_keys"] = []
+    return validated
 
 
 # Stable row keys not represented by the display-column configuration. Pinned to
@@ -59,6 +66,7 @@ def get_export_columns(row_type, project_id, validated_query=None):
         get_default_project_session_config,
         get_default_span_config,
         get_default_trace_config,
+        get_session_annotation_labels_for_project,
         update_column_config_based_on_eval_config,
         update_span_column_config_based_on_annotations,
     )
@@ -71,15 +79,11 @@ def get_export_columns(row_type, project_id, validated_query=None):
         )
         # A saved display configuration may omit standard exported row keys.
         columns = [*(saved or []), *get_default_project_session_config()]
-        from model_hub.models.develop_annotations import AnnotationsLabels
-
         columns = [
             *columns,
             *[
                 {"id": str(label.id), "name": label.name}
-                for label in AnnotationsLabels.objects.filter(
-                    project_id=project_id, deleted=False
-                )
+                for label in get_session_annotation_labels_for_project(project_id)
                 if str(label.id) not in {column["id"] for column in columns}
             ],
         ]
@@ -99,7 +103,9 @@ def get_export_columns(row_type, project_id, validated_query=None):
             count_mode=True,
         )
         columns = update_span_column_config_based_on_annotations(
-            columns, get_annotation_labels_for_project(project_id)
+            columns,
+            get_annotation_labels_for_project(project_id),
+            project_id=project_id,
         )
     columns = [
         *columns,
@@ -119,6 +125,8 @@ def get_export_columns(row_type, project_id, validated_query=None):
             ],
         ]
         columns = [*columns, *[{"id": key, "name": key} for key in attribute_keys]]
+    # TODO: sessions accept attribute_keys but validate_export_query drops
+    # them; the export catalog does not offer them as columns yet.
     # Keep display labels and ordering while eliminating overlapping schema keys.
     catalog: dict[str, dict[str, Any]] = {}
     for column in columns:
@@ -158,13 +166,14 @@ class ExportOptionsSerializer(StrictInputSerializer):
 
 class ExportColumnsQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
-    row_type = serializers.ChoiceField(choices=BulkExportJob.ROW_TYPES)
+    row_type = serializers.ChoiceField(choices=BulkExportJob.ROW_TYPES, required=False)
     filters = JsonObjectQueryParamField(required=False, default=dict)
 
     def validate(self, attrs):
-        attrs["filters"] = validate_export_query(
-            attrs["row_type"], attrs["filters"], attrs["project_id"]
-        )
+        if attrs.get("row_type"):
+            attrs["filters"] = validate_export_query(
+                attrs["row_type"], attrs["filters"], attrs["project_id"]
+            )
         return attrs
 
 
@@ -206,3 +215,20 @@ class BulkExportStatusSerializer(serializers.ModelSerializer):
             "download_url",
         ]
         read_only_fields = fields
+
+
+class BulkExportColumnSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class BulkExportListResponseSerializer(serializers.Serializer):
+    # A query with row_type answers the column catalog in "fields"; any other
+    # query answers the caller's recent exports in "jobs". Never both.
+    jobs = BulkExportStatusSerializer(many=True, required=False)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # As a class attribute, "fields" would shadow DRF's Serializer.fields.
+        fields["fields"] = BulkExportColumnSerializer(many=True, required=False)
+        return fields

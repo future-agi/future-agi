@@ -51,6 +51,7 @@ from agent_playground.services.engine.node_runner import (
 )
 from agent_playground.services.engine.output_sink import register_sink
 from agent_playground.services.engine.output_sinks.cell_sink import CellOutputSink
+from tfc.temporal.testing import temporal_test_server_options  # noqa: F401
 
 # =============================================================================
 # LLM Prompt Mock Runner (for agent graph execution)

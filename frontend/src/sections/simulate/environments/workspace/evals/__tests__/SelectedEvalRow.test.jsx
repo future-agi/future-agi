@@ -37,3 +37,19 @@ describe("SelectedEvalRow recording warning", () => {
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
   });
 });
+
+describe("SelectedEvalRow required mark", () => {
+  it("shows the shared badge only on a required eval", () => {
+    const entry = selectedEntry(NO_MISSELLING, "cfg-1");
+    const { rerender } = render(
+      <SelectedEvalRow item={{ ...entry, required: true }} />,
+    );
+    expect(screen.getByTestId("required-eval-marker")).toHaveTextContent(
+      "Required",
+    );
+
+    rerender(<SelectedEvalRow item={{ ...entry, required: false }} />);
+    expect(screen.queryByTestId("required-eval-marker")).toBeNull();
+    expect(screen.queryByTestId("optional-eval-marker")).toBeNull();
+  });
+});

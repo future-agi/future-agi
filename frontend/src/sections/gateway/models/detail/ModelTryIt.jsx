@@ -16,6 +16,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Fade,
   FormControlLabel,
   MenuItem,
   Slider,
@@ -23,6 +24,7 @@ import {
   Tab,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -32,6 +34,8 @@ import {
   streamGatewayTest,
   testsUnavailable,
 } from "../../components/gateway-test-request";
+import { GATEWAY_VIEWER_TRY_REASON } from "../../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../../hooks/useGatewayReadOnly";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../../components/frame/fieldRow";
 import {
@@ -77,10 +81,12 @@ const STARTER_PROMPTS = [
   },
 ];
 
+const TEMPERATURE_RESTING_POSITION = 1;
+
 export const createTryState = () => ({
   prompt: "",
   system: "You are a concise, expert AI engineering assistant.",
-  temperature: 0.7,
+  temperature: null,
   maxTokens: 1024,
   toolsEnabled: false,
   compareEnabled: false,
@@ -177,6 +183,7 @@ async function streamModelResponse({
   const startedAt = performance.now();
   let firstTokenAt = null;
   let content = "";
+  let thinking = "";
   let actualModel = modelId;
   let usage = null;
   const toolCallsMap = new Map();
@@ -214,6 +221,7 @@ async function streamModelResponse({
       streaming,
       model: actualModel,
       content,
+      thinking,
       toolCalls: [...toolCallsMap.entries()]
         .sort(([a], [b]) => a - b)
         .map(([, tc]) => tc),
@@ -300,6 +308,11 @@ async function streamModelResponse({
               ? data.delta
               : null;
         let touched = false;
+        if (typeof data?.reasoning === "string" && data.reasoning) {
+          if (!firstTokenAt) firstTokenAt = performance.now();
+          thinking += data.reasoning;
+          touched = true;
+        }
         if (piece) {
           if (!firstTokenAt) firstTokenAt = performance.now();
           content += piece;
@@ -438,6 +451,27 @@ TelemetryBar.propTypes = {
   outputPerM: PropTypes.number,
 };
 
+// The seconds show that a silent model is being waited for, not a stuck page.
+function WaitingText({ thinking }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <Typography
+      typography="s2"
+      color="text.secondary"
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+    >
+      {thinking ? "The model is thinking" : "Waiting for the model"}… {seconds}{" "}
+      s
+    </Typography>
+  );
+}
+
+WaitingText.propTypes = { thinking: PropTypes.bool };
+
 function ResponsePane({
   modelId,
   modelName,
@@ -516,6 +550,14 @@ function ResponsePane({
         </Box>
       </Box>
 
+      {/* Above the scrolled text, so that a long answer does not hide it. What
+          arrived before the error stays. */}
+      {run?.error && (
+        <Alert severity="error" sx={{ mx: 2, mt: 2 }}>
+          {run.error}
+        </Alert>
+      )}
+
       {/* Body */}
       <Box sx={{ p: 2, flex: 1, overflowY: "auto", maxHeight: 420 }}>
         {!run ? (
@@ -534,10 +576,31 @@ function ResponsePane({
               live response.
             </Typography>
           </Box>
-        ) : run.error ? (
-          <Alert severity="error">{run.error}</Alert>
         ) : (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            {run.thinking && (
+              <Box component="details" data-testid="try-thinking">
+                <Typography
+                  component="summary"
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ cursor: "pointer" }}
+                >
+                  Thinking
+                </Typography>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{
+                    mt: 0.75,
+                    whiteSpace: "pre-wrap",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {run.thinking}
+                </Typography>
+              </Box>
+            )}
             {run.content ? (
               <Typography
                 typography="s1"
@@ -563,9 +626,7 @@ function ResponsePane({
                 )}
               </Typography>
             ) : run.streaming ? (
-              <Typography typography="s2" color="text.secondary">
-                Connecting to Gateway & waiting for first token…
-              </Typography>
+              <WaitingText thinking={Boolean(run.thinking)} />
             ) : null}
 
             {Array.isArray(run.toolCalls) && run.toolCalls.length > 0 && (
@@ -779,7 +840,8 @@ function ViewApiModal({
                   },
                 ],
                 stream: true,
-                params: { temperature, max_tokens: maxTokens },
+                temperature,
+                max_tokens: maxTokens,
               });
               onClose();
             }}
@@ -882,6 +944,8 @@ export default function ModelTryIt({
 
   useEffect(() => () => controllersRef.current.forEach((c) => c.abort()), []);
 
+  // The server refuses a Viewer's test call.
+  const readOnly = useGatewayReadOnly();
   const executePrompt = useCallback(
     async (promptText, overrideOpts = {}) => {
       const text = String(promptText ?? current.prompt).trim();
@@ -890,7 +954,7 @@ export default function ModelTryIt({
       setLastPrompt(text);
 
       const playgroundOff = testsUnavailable(delegatedPlaygroundAvailable);
-      if (playgroundOff) return;
+      if (playgroundOff || readOnly) return;
       const useCompare =
         overrideOpts.compareEnabled !== undefined
           ? overrideOpts.compareEnabled
@@ -956,6 +1020,7 @@ export default function ModelTryIt({
       current.toolsEnabled,
       delegatedPlaygroundAvailable,
       gatewayId,
+      readOnly,
       row.id,
       setState,
       stopAll,
@@ -967,6 +1032,16 @@ export default function ModelTryIt({
     executePrompt(starter.prompt, { toolsEnabled: starter.tools });
   };
 
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const temperatureInputRef = useRef(null);
+  const resetTemperature = () => {
+    patch({ temperature: null });
+    temperatureInputRef.current?.focus();
+  };
+  const temperatureChosen = current.temperature != null;
+  const temperatureText = temperatureChosen
+    ? current.temperature.toFixed(2)
+    : "Default";
   const playgroundDisabled = testsUnavailable(delegatedPlaygroundAvailable);
   const primaryInM = resolveModelRatePerMillion(row, "input");
   const primaryOutM = resolveModelRatePerMillion(row, "output");
@@ -995,6 +1070,9 @@ export default function ModelTryIt({
           Delegated playground testing is unavailable on this deployment. Use
           the API tab to call this model directly with your gateway key.
         </Alert>
+      )}
+      {readOnly && !playgroundDisabled && (
+        <Alert severity="info">{GATEWAY_VIEWER_TRY_REASON}</Alert>
       )}
       {/* Top Toolbar: Compare Toggle + Controls + View API */}
       <Box
@@ -1125,16 +1203,43 @@ export default function ModelTryIt({
                 >
                   Temperature
                 </Typography>
-                <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
-                  {Number(current.temperature ?? 0.7).toFixed(2)}
-                </Typography>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  <Fade
+                    in={temperatureChosen}
+                    timeout={reduceMotion ? 0 : undefined}
+                  >
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      aria-label="Reset temperature"
+                      onClick={resetTemperature}
+                      sx={{
+                        my: -1,
+                        minWidth: 0,
+                        px: 0.75,
+                        typography: "s3",
+                        zIndex: 1,
+                      }}
+                    >
+                      Reset
+                    </Button>
+                  </Fade>
+                  <Typography typography="s3" sx={{ fontFamily: GATEWAY_MONO }}>
+                    {temperatureText}
+                  </Typography>
+                </Box>
               </Box>
               <Slider
                 size="small"
                 min={0}
                 max={2}
                 step={0.05}
-                value={Number(current.temperature ?? 0.7)}
+                aria-label="Temperature"
+                aria-valuetext={temperatureText}
+                slotProps={{ input: { ref: temperatureInputRef } }}
+                track={temperatureChosen ? "normal" : false}
+                value={current.temperature ?? TEMPERATURE_RESTING_POSITION}
                 onChange={(_, v) => patch({ temperature: v })}
               />
             </Box>
@@ -1179,7 +1284,7 @@ export default function ModelTryIt({
             label={starter.label}
             size="small"
             variant="outlined"
-            disabled={isRunning}
+            disabled={isRunning || readOnly}
             onClick={() => handleStarterClick(starter)}
             data-testid={`starter-pill-${starter.id}`}
             sx={{ cursor: "pointer" }}
@@ -1236,6 +1341,7 @@ export default function ModelTryIt({
             {current.toolsEnabled
               ? `Tools attached: ${SAMPLE_WEATHER_TOOL.function.name} · Live Gateway SSE`
               : "Live streaming via Future AGI AI Gateway"}
+            {" \u00b7 Streamed answers are never cached"}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {(primaryRun || compareRun) && !isRunning && (
@@ -1260,8 +1366,11 @@ export default function ModelTryIt({
                 </Button>
               </>
             )}
+            {/* Two buttons, not one that changes its type: a click on Stop would
+                end as a click on Stream live and send the request again. */}
             {isRunning ? (
               <Button
+                key="stop"
                 type="button"
                 size="small"
                 variant="outlined"
@@ -1273,12 +1382,16 @@ export default function ModelTryIt({
               </Button>
             ) : (
               <Button
+                key="run"
                 type="submit"
                 size="small"
                 variant="contained"
                 color="primary"
                 disabled={
-                  !current.prompt.trim() || playgroundDisabled || !gatewayId
+                  !current.prompt.trim() ||
+                  playgroundDisabled ||
+                  readOnly ||
+                  !gatewayId
                 }
                 data-testid="try-run-btn"
                 sx={{ px: 2.5 }}

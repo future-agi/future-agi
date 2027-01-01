@@ -248,7 +248,7 @@ def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
 
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -376,7 +376,7 @@ def test_connector_catalog_server_cards_carry_trusted_annotations(
     }
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -728,12 +728,87 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
     result = resp.data["result"]
     assert result.get("status") != "coming_soon"
     assert result.get("unavailable_reason") is None
-    assert result["default_provider"] == "futureagi-rest"
-    parts = result["providers"][0]["auth"]["credentialParts"]
+    expected_default = (
+        "rovo-mcp" if app_id in {"jira", "confluence"} else "futureagi-rest"
+    )
+    assert result["default_provider"] == expected_default
+    rest_provider = next(
+        provider
+        for provider in result["providers"]
+        if provider["id"] == "futureagi-rest"
+    )
+    parts = rest_provider["auth"]["credentialParts"]
     assert any(
         part.get("kind") == "host_selector" and part.get("label") == tenant_label
         for part in parts
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "app_id",
+    [
+        "activecampaign",
+        "adyen",
+        "auth0",
+        "brave-search",
+        "clockify",
+        "confluence",
+        "discord",
+        "elasticsearch",
+        "ghost-cms",
+        "jira",
+        "line",
+        "mailgun",
+        "mailjet",
+        "metabase",
+        "okta",
+        "openai",
+        "printify",
+        "sendgrid",
+        "serper",
+        "shipengine",
+        "shopify",
+        "twilio",
+        "woocommerce",
+    ],
+)
+def test_shipped_bundle_holds_rest_apps_when_no_runtime_is_set(monkeypatch, app_id):
+    """deploy/env-reference.toml: without AGENTCC_CONNECTORS_RUNTIME_URL the
+    catalog shows these apps as not available, with no other setting."""
+    for name in (
+        "AGENTCC_CONNECTOR_CATALOG_PATH",
+        "AGENTCC_CONNECTORS_RUNTIME_URL",
+        "AGENTCC_REST_CONNECTORS_RUNTIME_URL",
+        "AGENTCC_REST_RUNTIME_CONFIGURED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    org = SimpleNamespace(id="org-shipped-no-runtime")
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        detail = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        listed = ConnectorCatalogListView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/?q={app_id}&limit=200", org=org)
+        )
+    assert detail.status_code == 200
+    assert listed.status_code == 200
+    by_id = {app["id"]: app for app in listed.data["results"]}
+    for app in (detail.data["result"], by_id[app_id]):
+        if app_id in {"jira", "confluence"}:
+            assert app.get("status") != "coming_soon"
+            assert app.get("unavailable_reason") is None
+            assert app["default_provider"] == "rovo-mcp"
+        else:
+            assert app["status"] == "coming_soon"
+            assert app["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
+            assert app["default_provider"] is None
 
 
 @pytest.mark.unit
@@ -854,7 +929,7 @@ def test_connector_catalog_idle_server_without_error_stays_connected(
 
     with (
         patch(
-            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=_FakeQS(),
         ),
         patch(
@@ -1042,6 +1117,122 @@ def test_managed_connector_catalog_emits_per_provider_credential_and_readiness(
 
 
 @pytest.mark.unit
+def test_catalog_list_attaches_credential_card_for_non_managed_providers(
+    tmp_path, monkeypatch
+):
+    """Connectors list and detail routes attach effective credential cards for
+    non-managed providers (both alongside managed providers and on non-managed
+    apps) without mutating cached entries."""
+    bundle_file = tmp_path / "catalog-non-managed-cred.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "1.0.0",
+                "apps": [
+                    {
+                        "id": "stripe-api",
+                        "name": "Stripe API",
+                        "category": "payments",
+                        "tier": "verified",
+                    },
+                    {
+                        "id": "linear-oauth",
+                        "name": "Linear",
+                        "category": "productivity",
+                        "tier": "verified",
+                    },
+                    {
+                        "id": "public-docs",
+                        "name": "Public Docs",
+                        "category": "developer-tools",
+                        "tier": "listed",
+                    },
+                ],
+                "providers": [
+                    {
+                        "id": "official",
+                        "app": "stripe-api",
+                        "kind": "vendor_remote",
+                        "auth": {
+                            "kind": "api_key",
+                            "credentialParts": [
+                                {
+                                    "in": "header",
+                                    "name": "Authorization",
+                                    "prefix": "Bearer ",
+                                    "secret": True,
+                                    "label": "Stripe Secret Key",
+                                }
+                            ],
+                        },
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.stripe.com/mcp",
+                        },
+                    },
+                    {
+                        "id": "official",
+                        "app": "linear-oauth",
+                        "kind": "vendor_remote",
+                        "auth": {"kind": "mcp_oauth"},
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://mcp.linear.app/mcp",
+                        },
+                    },
+                    {
+                        "id": "official",
+                        "app": "public-docs",
+                        "kind": "vendor_remote",
+                        "auth": {"kind": "none"},
+                        "transport": {
+                            "kind": "http",
+                            "url": "https://docs.example.com/mcp",
+                        },
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-cred-card")
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog._org_catalog_servers_by_app",
+            return_value={},
+        ),
+        patch("agentcc.views.connector_catalog._connected_app_ids", return_value=set()),
+    ):
+        list_resp = ConnectorCatalogListView.as_view()(
+            _make_request("/agentcc/connectors/catalog/", org=org)
+        )
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/stripe-api/", org=org),
+            app_id="stripe-api",
+        )
+
+    assert list_resp.status_code == 200
+    assert detail_resp.status_code == 200
+    by_id = {app["id"]: app for app in list_resp.data["results"]}
+
+    stripe_cred = by_id["stripe-api"]["providers"][0]["credential"]
+    assert stripe_cred["mode"] == "shared"
+    assert stripe_cred["kind"] == "bearer"
+    assert stripe_cred["label"] == "Stripe Secret Key"
+    assert stripe_cred["in"] == "header"
+    assert detail_resp.data["result"]["providers"][0]["credential"] == stripe_cred
+
+    linear_cred = by_id["linear-oauth"]["providers"][0]["credential"]
+    assert linear_cred["mode"] == "per_user"
+    assert linear_cred["kind"] == "oauth"
+
+    public_cred = by_id["public-docs"]["providers"][0]["credential"]
+    assert public_cred["mode"] == "none"
+
+
+@pytest.mark.unit
 def test_org_catalog_servers_by_app_with_stubbed_live_status():
     """Verify healthy, unhealthy, dropped-shared, missing, and failed-status cards.
 
@@ -1112,7 +1303,7 @@ def test_org_catalog_servers_by_app_with_stubbed_live_status():
     def cards(client):
         with (
             patch(
-                "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+                "agentcc.views.connector_catalog.AgentccOrgConfig.no_workspace_objects.filter",
                 return_value=_FakeQS(),
             ),
             patch(

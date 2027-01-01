@@ -229,6 +229,7 @@ class TestRunClusterRcaPersistsThroughTheWorker:
 
         with (
             patch.object(_fb, "_resolve_cluster", _resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             # run_agent imports the class from the agent module at call time,
             # so the stand-in has to be patched there, not on the bridge.
             patch(
@@ -539,11 +540,14 @@ class TestRunWhoseAccessEndedStoresNothing:
                 running["release"].set()
                 assert await running["check"] is False
 
-        def bill(organization, cost_usd, *, source_id=None, stopped=False):
+        def bill(
+            organization, cost_usd, *, source_id=None, stopped=False, workspace_id=None
+        ):
             billed.append((cost_usd, stopped))
 
         with (
             patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", bill),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
@@ -730,11 +734,14 @@ class TestEachStepWaitsForItsCheck:
         def resolve(*args, **kwargs):
             return str(cluster.id), str(cluster.project_id), 12
 
-        def bill(organization, cost_usd, *, source_id=None, stopped=False):
+        def bill(
+            organization, cost_usd, *, source_id=None, stopped=False, workspace_id=None
+        ):
             billed.append((cost_usd, stopped))
 
         with (
             patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", bill),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
@@ -814,6 +821,7 @@ class TestWorkerUsageEvent:
         expected = {
             "source": "falcon_ai",
             "source_id": "synthetic-conversation",
+            "workspace_id": "",
             "model_used": "cluster-rca",
             "raw_cost_usd": "0.25",
             "pricing_source": "gateway_header",
@@ -821,6 +829,15 @@ class TestWorkerUsageEvent:
         if stopped:
             expected["stopped"] = "true"
         assert event.properties == expected
+
+    def test_usage_event_names_workspace_when_given(self):
+        emit, _config = self._bill(
+            0.25, source_id="synthetic-conversation", workspace_id="ws-123"
+        )
+
+        emit.assert_called_once()
+        event = emit.call_args[0][0]
+        assert event.properties["workspace_id"] == "ws-123"
 
     def test_no_spend_is_not_billed(self):
         emit, _config = self._bill(0.0, stopped=True)
@@ -1260,7 +1277,9 @@ class TestHeldTerminalStepThroughTheConsumer:
         async def send_callback(frame):
             frames.append(frame)
 
-        def bill(organization, cost_usd, *, source_id=None, stopped=False):
+        def bill(
+            organization, cost_usd, *, source_id=None, stopped=False, workspace_id=None
+        ):
             from_worker = threading.current_thread() is running.get("worker")
             billed.append((cost_usd, stopped, from_worker))
 
@@ -1295,6 +1314,7 @@ class TestHeldTerminalStepThroughTheConsumer:
 
         with (
             patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", bill),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
@@ -1430,7 +1450,9 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         async def analyse(**kwargs):
             return await _fb.run_cluster_rca(
                 tool_context=_NS(
-                    organization=consumer.organization, workspace=consumer.workspace
+                    user=consumer.user,
+                    organization=consumer.organization,
+                    workspace=consumer.workspace,
                 ),
                 context_info={
                     "entity_type": "error_cluster",
@@ -1570,7 +1592,11 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         assert turn.posted == []
         assert turn.answers == []
         assert turn.statuses[-1] == "cancelled"
-        details = {"source_id": str(turn.conversation.id), "stopped": True}
+        details = {
+            "source_id": str(turn.conversation.id),
+            "stopped": True,
+            "workspace_id": consumer.workspace.id,
+        }
         assert turn.worker_bills == [(0.25, details)]
 
     @pytest.mark.django_db(transaction=True)
@@ -1844,7 +1870,11 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         assert turn.posted == []
         assert turn.answers == []
         assert turn.statuses[-1] == "cancelled"
-        details = {"source_id": str(turn.conversation.id), "stopped": True}
+        details = {
+            "source_id": str(turn.conversation.id),
+            "stopped": True,
+            "workspace_id": consumer.workspace.id,
+        }
         assert turn.worker_bills == [(0.25, details)]
 
     @pytest.mark.django_db(transaction=True)
@@ -1884,7 +1914,11 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         cluster.refresh_from_db()
         assert cluster.rca_synthesis == NEW_DIAGNOSIS
         assert turn.posted == [str(cluster.id)]
-        details = {"source_id": str(turn.conversation.id), "stopped": False}
+        details = {
+            "source_id": str(turn.conversation.id),
+            "stopped": False,
+            "workspace_id": consumer.workspace.id,
+        }
         assert turn.worker_bills == [(0.25, details)]
         if close == "closes":
             assert turn.delivered[-1] == "done"
@@ -2011,6 +2045,7 @@ class TestClusterAnalysisTurnThroughTheConsumer:
                 "_resolve_cluster",
                 lambda *a, **kw: (str(cluster.id), str(cluster.project_id), 12),
             ),
+            patch.object(_fb, "_can_write_cluster", return_value=True),
             patch.object(_fb, "_bill_cost_from_thread", lambda *a, **kw: None),
             patch(
                 "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",

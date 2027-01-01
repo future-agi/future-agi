@@ -15,6 +15,7 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiment_schedules import ExperimentSchedule
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.services import experiment_schedules as svc
+from model_hub.tests.test_native_run_binding import make_native_world
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -62,8 +63,11 @@ def _exp(name, org, ws, user):
 
 
 @pytest.fixture
-def experiment(organization, workspace, user):
-    return _exp("Nightly", organization, workspace, user)
+def experiment(organization, workspace, user, prompt_version):
+    """An experiment that records its runs, as New experiment creates it."""
+    return make_native_world(organization, workspace, user, prompt_version)[
+        "experiment"
+    ]
 
 
 def _ws_headers(user, org, ws, org_role, org_lvl, ws_role, ws_lvl, tag):
@@ -265,6 +269,29 @@ def test_invalid_schedule_bodies_are_refused(auth_client, experiment, override):
 def test_ten_recipients_are_accepted(auth_client, experiment):
     emails = [f"u{i}@example.com" for i in range(10)]
     assert _put(auth_client, experiment, notification_emails=emails).status_code == 200
+
+
+def test_the_regression_mail_opens_the_experiment(settings, mailoutbox):
+    settings.FRONTEND_BASE_URL = "https://app.example.com"
+    svc.send_alert_email(
+        ["owner@example.com"],
+        {
+            "experiment_id": "E1",
+            "experiment_name": "Refunds",
+            "run_id": "R1",
+            "threshold": 1,
+            "regressed": 3,
+            "improved": 0,
+            "unchanged": 4,
+            "not_comparable": 0,
+        },
+    )
+    [message] = mailoutbox
+    html, _mime = message.alternatives[0]
+    # The web route is develop/experiment/:experimentId/data under /dashboard.
+    assert 'href="https://app.example.com/dashboard/develop/experiment/E1/data"' in html
+    assert "Open experiment" in html
+    assert "/dashboard/alerts" not in html
 
 
 def test_schedule_slot_and_dst_math():

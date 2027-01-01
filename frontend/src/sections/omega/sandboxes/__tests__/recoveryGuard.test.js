@@ -107,6 +107,19 @@ describe("Recovery model guard", () => {
     ).toEqual(fallback);
   });
 
+  it("BS-RESOLVER-FROZEN rejects a Sign in action for a failure that a sign-in does not cure", () => {
+    const signedOut = resolveRecovery(failureEvidence(c3, "signed-out"), admin);
+    expect(
+      guardRecovery(failureEvidence(c3, "network"), admin, (input, viewer) => {
+        const model = resolveRecovery(input, viewer);
+        return {
+          ...model,
+          check: { ...model.check, secondary: signedOut.check.secondary },
+        };
+      }),
+    ).toEqual(fallback);
+  });
+
   it("BS-RESOLVER-FROZEN rejects the model from a retired workspace or generation", () => {
     const prior = evidence(c1);
     const resolve = () => resolveRecovery(prior, admin);

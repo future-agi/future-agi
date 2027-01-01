@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: architecture-cad
+version: 1.0.0
+name: MNKI Architecture & CAD Studio
+description: AI architectural rendering, 3D building sandbox, sun studies, LightLab, CAD/DXF & client decks.
+vendor:
+  name: MNKI Architecture & CAD Studio
+  domains:
+  - mnki.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mnki.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mnki.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

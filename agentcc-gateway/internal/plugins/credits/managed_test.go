@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
@@ -115,11 +116,12 @@ func TestReserveHoldsTheWorstCaseEstimate(t *testing.T) {
 	if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
 		t.Fatal(res.Error)
 	}
-	// (10 × 3 + 1000 × 15) micros × 1.05 = 15,781.5, rounded up.
-	if a := g.account(t); a.HeldMicros != 15_782 || rc.Billing.HoldMicros != 15_782 || !rc.Billing.Reserved {
-		t.Fatalf("held %d (rc %d, reserved %v), want 15782", a.HeldMicros, rc.Billing.HoldMicros, rc.Billing.Reserved)
+	// (625 × 3 + 1000 × 15) micros × 1.05 = 17,718.75, rounded up. The prompt
+	// counts 11 bytes of text, 86 of the other JSON and 528 for the template.
+	if a := g.account(t); a.HeldMicros != 17_719 || rc.Billing.HoldMicros != 17_719 || !rc.Billing.Reserved {
+		t.Fatalf("held %d (rc %d, reserved %v), want 17719", a.HeldMicros, rc.Billing.HoldMicros, rc.Billing.Reserved)
 	}
-	if rc.Billing.CreditsRemainingMicros == nil || *rc.Billing.CreditsRemainingMicros != 1_000_000-15_782 {
+	if rc.Billing.CreditsRemainingMicros == nil || *rc.Billing.CreditsRemainingMicros != 1_000_000-17_719 {
 		t.Fatalf("credits remaining = %v", rc.Billing.CreditsRemainingMicros)
 	}
 }
@@ -134,9 +136,9 @@ func TestReserveUsesTheHighestEndpointCard(t *testing.T) {
 		{ID: "e2", UpstreamProvider: "two", Price: models.PriceCard{Prompt: 2e-6, Completion: 2e-6}},
 	}
 	g.plugin.ProcessRequest(context.Background(), rc)
-	// (10 + 1000) × 3 micros × 1.05 = 3,181.5, rounded up.
-	if a := g.account(t); a.HeldMicros != 3_182 {
-		t.Fatalf("held %d, want 3182 at the highest card (price 3)", a.HeldMicros)
+	// (625 + 1000) × 3 micros × 1.05 = 5,118.75, rounded up.
+	if a := g.account(t); a.HeldMicros != 5_119 {
+		t.Fatalf("held %d, want 5119 at the highest card (price 3)", a.HeldMicros)
 	}
 	if rc.Billing.ReservePrice == nil || *rc.Billing.ReservePrice != rc.Billing.EndpointSet[1].Price {
 		t.Fatalf("ReservePrice = %+v, want the price-3 card", rc.Billing.ReservePrice)
@@ -237,7 +239,7 @@ func TestSettleBilledAmountOnce(t *testing.T) {
 	}
 	rec := out[0]
 	if rec["kind"] != "spend" || rec["request_id"] != "req-1" || rec["generation_id"] != "req-1" || rec["api_key_id"] != "key-1" ||
-		rec["billed_micros"] != "5670" || rec["hold_micros"] != "1607" || rec["cost_source"] != "provider_reported" ||
+		rec["billed_micros"] != "5670" || rec["hold_micros"] != "3541" || rec["cost_source"] != "provider_reported" ||
 		rec["model"] != "anthropic/claude-sonnet-5.5" || rec["provider"] != "openrouter" {
 		t.Fatalf("spend record = %v", rec)
 	}
@@ -289,35 +291,65 @@ func (l ctxCheckingLedger) Void(ctx context.Context, org, holdID string, rec bil
 }
 
 func TestFinalizerVoidsOnTimeout(t *testing.T) {
+	// Fake time advances only when the request blocks waiting for its deadline.
+	synctest.Test(t, testFinalizerVoidsOnTimeout)
+}
+
+func testFinalizerVoidsOnTimeout(t *testing.T) {
 	g := newManagedGateway(t, 1_000_000)
 	g.plugin.SetOrgLedger(NewOrgLedger(ctxCheckingLedger{g.mem}), true)
-	rc := managedRequest("req-1", 100)
-	defer rc.Release()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	defer cancel()
-	g.plugin.ProcessRequest(ctx, rc)
-	<-ctx.Done() // the request timed out; its handler exits without post-plugins
-	rc.RunFinalizers()
-	if a := g.account(t); a.HeldMicros != 0 {
-		t.Fatalf("held %d after the timeout, want the hold voided", a.HeldMicros)
+	checkHold := func(ctx context.Context, rc *models.RequestContext) {
+		t.Helper()
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("%s ended before the hold check: %v", rc.RequestID, err)
+		}
+		held := g.account(t).HeldMicros
+		if !rc.Billing.Reserved || held <= 0 || held != rc.Billing.HoldMicros {
+			t.Fatalf("%s before timeout: held %d (rc %d, reserved %v)", rc.RequestID, held, rc.Billing.HoldMicros, rc.Billing.Reserved)
+		}
 	}
 
-	// Through the pipeline: a request that times out before its provider
-	// call runs the post-plugins, which void the hold.
+	rc := managedRequest("req-1", 100)
+	defer rc.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if res := g.plugin.ProcessRequest(ctx, rc); res.Error != nil {
+		t.Fatal(res.Error)
+	}
+	checkHold(ctx, rc)
+	<-ctx.Done() // the request timed out; its handler exits without post-plugins
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("request ended with %v, want deadline exceeded", ctx.Err())
+	}
+	rc.RunFinalizers()
+	if a := g.account(t); a.HeldMicros != 0 || a.SpentMicros != 0 {
+		t.Fatalf("account after timeout = %+v, want the hold voided", a)
+	}
+	if out := g.mem.Outbox(testOrg); len(out) != 1 || out[0]["request_id"] != "req-1" || out[0]["kind"] != billing.KindVoid {
+		t.Fatalf("outbox = %v, want one void for req-1", out)
+	}
+
+	// Through the pipeline, the post-plugins void the hold when the provider times out.
 	engine := pipeline.NewEngine(g.plugin)
 	rc2 := managedRequest("req-2", 100)
 	defer rc2.Release()
-	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Millisecond)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
 	defer cancel2()
-	err := engine.Process(ctx2, rc2, func(ctx context.Context, _ *models.RequestContext) error {
+	providerCalled := false
+	err := engine.Process(ctx2, rc2, func(ctx context.Context, rc *models.RequestContext) error {
+		providerCalled = true
+		checkHold(ctx, rc)
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	if err == nil {
-		t.Fatal("the provider call did not time out")
+	if !providerCalled {
+		t.Fatal("the pipeline skipped the provider call")
 	}
-	if a := g.account(t); a.HeldMicros != 0 {
-		t.Fatalf("held %d after a timed-out provider call", a.HeldMicros)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("provider call returned %v, want deadline exceeded", err)
+	}
+	if a := g.account(t); a.HeldMicros != 0 || a.SpentMicros != 0 {
+		t.Fatalf("account after provider timeout = %+v, want the hold voided", a)
 	}
 	if out := g.mem.Outbox(testOrg); len(out) != 2 || out[1]["request_id"] != "req-2" || out[1]["kind"] != billing.KindVoid {
 		t.Fatalf("outbox = %v", out)
@@ -390,17 +422,17 @@ func TestDefaultOutputIsTheSmallerOfModelMaxAndConfig(t *testing.T) {
 	defer rc.Release()
 	rc.Request.MaxTokens = nil
 	g.plugin.ProcessRequest(context.Background(), rc)
-	// (10 × 3 + 2000 × 15) × 1.05 = 31,531.5 → 31,532: the model's 2000 under the default 4096.
-	if a := g.account(t); a.HeldMicros != 31_532 {
-		t.Fatalf("held %d, want 31532", a.HeldMicros)
+	// (607 × 3 + 2000 × 15) × 1.05 = 33,412.05 → 33,413: the model's 2000 under the default 4096.
+	if a := g.account(t); a.HeldMicros != 33_413 {
+		t.Fatalf("held %d, want 33413", a.HeldMicros)
 	}
 	g.plugin.SetOrgMaxTokens(func(string) int { return 500 })
 	rc2 := managedRequest("req-2", 0)
 	defer rc2.Release()
 	rc2.Request.MaxTokens = nil
 	g.plugin.ProcessRequest(context.Background(), rc2)
-	// (10 × 3 + 500 × 15) × 1.05 = 7,906.5 → 7,907: the org's estimate wins.
-	if a := g.account(t); a.HeldMicros != 31_532+7_907 {
+	// (607 × 3 + 500 × 15) × 1.05 = 9,787.05 → 9,788: the org's estimate wins.
+	if a := g.account(t); a.HeldMicros != 33_413+9_788 {
 		t.Fatalf("held %d, want the org's 500-token estimate on top", a.HeldMicros)
 	}
 }
@@ -419,11 +451,13 @@ func TestReserveAddForFallbackHops(t *testing.T) {
 	if ok, err := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); !ok || err != nil {
 		t.Fatalf("managed hop: %v %v", ok, err)
 	}
+	rc.Billing.LastAddPending = false // it is sent
 	if ok, _ := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); !ok {
 		t.Fatal("second managed hop refused")
 	}
-	if a := g.account(t); a.HeldMicros != 2*15_782 || rc.Billing.HoldMicros != 2*15_782 {
-		t.Fatalf("held %d (rc %d), want two hop holds on the request's hold", a.HeldMicros, rc.Billing.HoldMicros)
+	// The hop that ended keeps its estimate, the one that runs has its bound.
+	if a, want := g.account(t), int64(15_782+17_719); a.HeldMicros != want || rc.Billing.HoldMicros != want {
+		t.Fatalf("held %d (rc %d), want two hop holds of %d on the request's hold", a.HeldMicros, rc.Billing.HoldMicros, want)
 	}
 	rc.Request.MaxTokens = ptr(100_000)
 	if ok, err := g.plugin.ReserveAdd(rc, "openrouter", "anthropic/claude-sonnet-5.5"); ok || err != nil {
@@ -481,7 +515,7 @@ func TestFailedSettleIsNeverVoided(t *testing.T) {
 	if out := g.mem.Outbox(testOrg); len(out) != 0 {
 		t.Fatalf("outbox = %v, want no void after a failed settle", out)
 	}
-	if a := g.account(t); a.HeldMicros != 1_607 {
+	if a := g.account(t); a.HeldMicros != 3_541 {
 		t.Fatalf("held %d, want the hold left to expire", a.HeldMicros)
 	}
 }
@@ -497,7 +531,7 @@ func TestZeroHoldTTLKeepsTheDefault(t *testing.T) {
 	g.plugin.ProcessRequest(context.Background(), rc)
 	// A zero TTL would let the next RESERVE sweep this hold at once.
 	g.ledger.Reserve(context.Background(), testOrg, "next", 1, time.Minute, billing.ReserveNew)
-	if a := g.account(t); a.HeldMicros != 1_607+1 {
+	if a := g.account(t); a.HeldMicros != 3_541+1 {
 		t.Fatalf("held %d, want the first hold still held", a.HeldMicros)
 	}
 }

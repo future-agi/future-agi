@@ -5,6 +5,8 @@ import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import ObserveHeader from "../ObserveHeader";
+import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 import {
   FOCUS_LIST_REFRESH_MIN_GAP_MS,
   OBSERVE_LIST_REFRESH_EVENT,
@@ -64,7 +66,14 @@ vi.mock("src/api/project/project-detail", () => ({
   }),
 }));
 vi.mock("../LLMTracing/common", () => ({
+  PROJECT_SWITCHER_LIMIT: 50,
   useProjectList: () => ({ data: [], isLoading: false }),
+  useProjectSwitcherPage: () => ({
+    data: { projects: [] },
+    isLoading: false,
+    isFetching: false,
+    isPlaceholderData: false,
+  }),
   DOC_LINKS: {
     llmTracing: "https://example.test/tracing",
     sessions: "https://example.test/sessions",
@@ -74,18 +83,30 @@ vi.mock("../LLMTracing/common", () => ({
 vi.mock("../LLMTracing/states", () => ({
   resetTraceGridStore: vi.fn(),
   resetSpanGridStore: vi.fn(),
+  useLLMTracingStore: {
+    getState: () => ({
+      resetStates: vi.fn(),
+      initUrlState_traceDetailDrawerOpen: vi.fn(),
+      initUrlState_spanDetailDrawerOpen: vi.fn(),
+    }),
+  },
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {
     project: {
       getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
+      getSpansForObserveExport:
+        "/tracer/observation-span/get_spans_export_data/",
       projectSessionListExport:
         "/tracer/trace-session/get_trace_session_export_data/",
     },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-testid={icon} />,
 }));
@@ -103,6 +124,10 @@ vi.mock("../SharedComponents", () => {
   MockObserveIconButton.propTypes = { children: PropTypes.node };
   return { ObserveIconButton: MockObserveIconButton };
 });
+// The Automation rules button has its own test (ObserveHeader.automation-rules).
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: false, canDelete: false }),
+}));
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
 vi.mock("../../project-detail/ConfigureProject", () => ({
@@ -315,6 +340,64 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(listRefresh).toHaveBeenCalledOnce();
     expect(aggregationRefresh).not.toHaveBeenCalled();
     expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
+  });
+
+  it("skips auto refresh while hidden and refreshes once on visible", () => {
+    vi.useFakeTimers();
+    h.getStorage.mockReturnValue(true);
+    const ownVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    const setVisibilityState = (state) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: state,
+      });
+    };
+    const events = [];
+    const listRefresh = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+
+    try {
+      setVisibilityState("hidden");
+      const view = render(
+        <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />,
+      );
+
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(events).toHaveLength(0);
+
+      setVisibilityState("visible");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(1);
+      expect(events[0]).toEqual({ observeId: "project-1" });
+
+      setVisibilityState("hidden");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(1);
+
+      setVisibilityState("visible");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(2);
+
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(events).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(events).toHaveLength(3);
+
+      view.unmount();
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      act(() => vi.advanceTimersByTime(20_000));
+      expect(events).toHaveLength(3);
+    } finally {
+      window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+      if (ownVisibility) {
+        Object.defineProperty(document, "visibilityState", ownVisibility);
+      } else {
+        delete document.visibilityState;
+      }
+    }
   });
 
   it("turns auto refresh off when an explicit paginator leaves page one", () => {
@@ -619,6 +702,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
     async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
       h.pathname = pathname;
+      h.projectDetail = { source: "simulator" };
       axios.get.mockResolvedValueOnce({
         data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
       });
@@ -667,7 +751,79 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     },
   );
 
+  // The Trace page's toolbar exports every row; a voice project's has none.
+  it.each([
+    ["traces", 0],
+    ["simulator", 1],
+  ])("on the Trace page of a %s project offers %i export", (source, count) => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { source };
+    renderHeader();
+    expect(
+      screen.queryAllByRole("button", { name: "Export CSV (bounded)" }),
+    ).toHaveLength(count);
+  });
+
+  it("exports the calls of a voice project also while Spans is pressed", async () => {
+    // LLMTracingView keeps the call list open there, whatever the tab.
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { id: "project-1", name: "Calls", source: "simulator" };
+    const filterTrace = [
+      {
+        column_id: "status",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "ERROR",
+        },
+      },
+    ];
+    axios.get.mockResolvedValueOnce({ data: "trace_id\nt1\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:calls");
+    URL.revokeObjectURL = vi.fn();
+    const names = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function click() {
+        names.push(this.getAttribute("download"));
+      });
+
+    try {
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          refreshData={vi.fn()}
+          selectedTab="spans"
+          filterTrace={filterTrace}
+          filterSpan={[]}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() => expect(names).toEqual(["Calls_traces.csv"]));
+      expect(axios.get).toHaveBeenCalledWith(
+        "/tracer/trace/get_trace_export_data/",
+        {
+          params: {
+            project_id: "project-1",
+            filters: JSON.stringify(filterTrace),
+          },
+          responseType: "text",
+        },
+      );
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      h.projectDetail = { source: "traces" };
+    }
+  });
+
   it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.projectDetail = { source: "simulator" };
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
     const urlFilters = [
       {
@@ -722,6 +878,82 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     }
   });
 
+  it.each([
+    [
+      "Sessions",
+      undefined,
+      "/dashboard/observe/project-1/sessions",
+      "/tracer/trace-session/get_trace_session_export_data/",
+      true,
+    ],
+    [
+      "LLM Tracing",
+      "trace",
+      "/dashboard/observe/project-1/llm-tracing",
+      "/tracer/trace/get_trace_export_data/",
+      true,
+    ],
+    [
+      "LLM Tracing",
+      "spans",
+      "/dashboard/observe/project-1/llm-tracing",
+      "/tracer/observation-span/get_spans_export_data/",
+      false,
+    ],
+  ])(
+    "the %s (%s) export sends the address's topic only where its list takes one",
+    async (text, selectedTab, pathname, expectedEndpoint, sendsTopic) => {
+      h.pathname = pathname;
+      // On LLM Tracing the header offers this export for a voice project's calls
+      // and for the Spans tab of any other project.
+      h.projectDetail = {
+        source: selectedTab === "spans" ? "traces" : "simulator",
+      };
+      window.history.replaceState(
+        {},
+        "",
+        `${pathname}?topic=${encodeURIComponent("want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e")}`,
+      );
+      const topic = topicParamOf(window.location.search);
+      expect(topic).toBeTruthy();
+      axios.get.mockResolvedValueOnce({ data: "id\n1\n" });
+      const origCreate = URL.createObjectURL;
+      const origRevoke = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn(() => "blob:topic");
+      URL.revokeObjectURL = vi.fn();
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+
+      try {
+        render(
+          <ObserveHeader
+            text={text}
+            selectedTab={selectedTab}
+            refreshData={vi.fn()}
+          />,
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Export CSV (bounded)" }),
+        );
+        await waitFor(() =>
+          expect(axios.get).toHaveBeenCalledWith(expectedEndpoint, {
+            params: {
+              project_id: "project-1",
+              ...(sendsTopic && { topic }),
+            },
+            responseType: "text",
+          }),
+        );
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreate;
+        URL.revokeObjectURL = origRevoke;
+        window.history.replaceState({}, "", "/");
+      }
+    },
+  );
+
   it("keeps the Users export control hidden", () => {
     h.pathname = "/dashboard/observe/project-1/users";
     render(<ObserveHeader text="Users" refreshData={vi.fn()} />);
@@ -758,5 +990,230 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(
       screen.getByRole("link", { name: /Agent:\s*Billing Bot/i }),
     ).toHaveAttribute("href", "/dashboard/agents/connected/agent-42");
+  });
+
+  it("exports spans from get_spans_export_data with span filters and _spans.csv filename on Spans tab", async () => {
+    axios.get.mockResolvedValueOnce({ data: "span_id,name\ns-1,llm\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:spans");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const setAttrSpy = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
+
+    try {
+      h.projectDetail = {
+        id: "project-1",
+        name: "billing-prod",
+        source: "traces",
+      };
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          selectedTab="spans"
+          filterSpan={[
+            {
+              column_id: "observation_type",
+              filter_config: {
+                filter_type: "text",
+                filter_op: "equals",
+                filter_value: "llm",
+              },
+            },
+          ]}
+          refreshData={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(
+          "/tracer/observation-span/get_spans_export_data/",
+          expect.objectContaining({
+            responseType: "text",
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify([
+                {
+                  column_id: "observation_type",
+                  filter_config: {
+                    filter_type: "text",
+                    filter_op: "equals",
+                    filter_value: "llm",
+                  },
+                },
+              ]),
+            },
+          }),
+        ),
+      );
+      expect(setAttrSpy).toHaveBeenCalledWith(
+        "download",
+        "billing-prod_spans.csv",
+      );
+    } finally {
+      setAttrSpy.mockRestore();
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  describe("bounded CSV export scope from the header config", () => {
+    const errorsFilter = {
+      column_id: "status",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "ERROR",
+      },
+    };
+    const nonAnnotatedFilter = {
+      column_id: "has_annotation",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: false,
+      },
+    };
+    const hasEvalFilter = {
+      column_id: "has_eval",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+      },
+    };
+    const chipFilter = {
+      column_id: "model",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "gpt-4o",
+      },
+    };
+
+    const exportWithHeaderConfig = async ({
+      props = {},
+      headerConfig,
+      viewConfig = null,
+    }) => {
+      // On LLM Tracing the header offers this export for a voice project's calls
+      // and for the Spans tab of any other project.
+      h.projectDetail = {
+        source: headerConfig.selectedTab === "spans" ? "traces" : "simulator",
+      };
+      axios.get.mockResolvedValueOnce({ data: "id\n1\n" });
+      const origCreate = URL.createObjectURL;
+      const origRevoke = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn(() => "blob:header-scope");
+      URL.revokeObjectURL = vi.fn();
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+      try {
+        render(
+          <ObserveHeaderContext.Provider
+            value={{
+              headerConfig,
+              setHeaderConfig: vi.fn(),
+              activeViewConfig: null,
+              setActiveViewConfig: vi.fn(),
+              registerGetViewConfig: vi.fn(),
+              getViewConfig: () => viewConfig,
+              registerGetViewRevision: vi.fn(),
+              getViewRevision: () => null,
+            }}
+          >
+            <ObserveHeader
+              text="LLM Tracing"
+              refreshData={vi.fn()}
+              {...props}
+            />
+          </ObserveHeaderContext.Provider>,
+        );
+        fireEvent.click(
+          screen.getByRole("button", { name: "Export CSV (bounded)" }),
+        );
+        await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+        expect(axios.get).toHaveBeenCalledTimes(1);
+        return axios.get.mock.calls[0];
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreate;
+        URL.revokeObjectURL = origRevoke;
+      }
+    };
+
+    it("sends the Display toggle filters from the header's trace scope", async () => {
+      const toggleFilters = [hasEvalFilter, errorsFilter, nonAnnotatedFilter];
+      const [endpoint, options] = await exportWithHeaderConfig({
+        headerConfig: { selectedTab: "trace", filterTrace: toggleFilters },
+      });
+
+      expect(endpoint).toBe("/tracer/trace/get_trace_export_data/");
+      expect(options).toEqual({
+        params: {
+          project_id: "project-1",
+          filters: JSON.stringify(toggleFilters),
+        },
+        responseType: "text",
+      });
+    });
+
+    it.each([
+      [
+        "the Spans tab",
+        "LLM Tracing",
+        "/dashboard/observe/project-1/llm-tracing",
+        { selectedTab: "spans", filterSpan: [errorsFilter] },
+        "/tracer/observation-span/get_spans_export_data/",
+      ],
+      [
+        "Sessions",
+        "Sessions",
+        "/dashboard/observe/project-1/sessions",
+        { filterSession: [errorsFilter] },
+        "/tracer/trace-session/get_trace_session_export_data/",
+      ],
+    ])(
+      "sends the header's list scope for %s",
+      async (_label, text, pathname, headerConfig, expectedEndpoint) => {
+        h.pathname = pathname;
+        const [endpoint, options] = await exportWithHeaderConfig({
+          props: { text },
+          headerConfig,
+        });
+
+        expect(endpoint).toBe(expectedEndpoint);
+        expect(options).toEqual({
+          params: {
+            project_id: "project-1",
+            filters: JSON.stringify([errorsFilter]),
+          },
+          responseType: "text",
+        });
+      },
+    );
+
+    it("does not send a view's extra filter chip twice", async () => {
+      const [, options] = await exportWithHeaderConfig({
+        headerConfig: {
+          selectedTab: "trace",
+          filterTrace: [chipFilter, errorsFilter],
+        },
+        viewConfig: { filters: [], extra_filters: [chipFilter] },
+      });
+
+      expect(JSON.parse(options.params.filters)).toEqual([
+        chipFilter,
+        errorsFilter,
+      ]);
+    });
   });
 });

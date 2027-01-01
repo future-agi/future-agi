@@ -1056,6 +1056,18 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
 // Usage runs completed without an execution error, regardless of verdict.
 const NO_COMPLETED_RUNS_MESSAGE = "No completed evaluation runs in this period";
 
+const PRESET_PERIOD_MS = {
+  "30m": 30 * 60 * 1000,
+  "1h": 60 * 60 * 1000,
+  "6h": 6 * 60 * 60 * 1000,
+  "1d": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+  "90d": 90 * 24 * 60 * 60 * 1000,
+  "180d": 180 * 24 * 60 * 60 * 1000,
+  "365d": 365 * 24 * 60 * 60 * 1000,
+};
+
 // ── Main ──
 const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
   const theme = useTheme();
@@ -1064,6 +1076,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
 
   const [dateOption, setDateOption] = useState(DATE_OPTION.THIRTY_DAYS);
   const [dateFilter, setDateFilter] = useState(null);
+  const [pinnedPresetRange, setPinnedPresetRange] = useState(null);
   const [page, setPage] = useState(0);
   // Default to 50 per page — tasks typically have many runs and 25 felt
   // too narrow once users started exploring all-time data.
@@ -1099,6 +1112,8 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
     evalId: apiEvalId,
     dateRange: explicitDateRange,
   });
+  const logsDateRange =
+    explicitDateRange || (page > 0 ? pinnedPresetRange : undefined);
   const {
     data: logsData,
     isLoading: logsLoading,
@@ -1110,17 +1125,37 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
     pageSize,
     period,
     evalId: apiEvalId,
-    dateRange: explicitDateRange,
+    dateRange: logsDateRange,
   });
+
+  useEffect(() => {
+    if (
+      typeof logsData?.current_page === "number" &&
+      logsData.current_page >= 1 &&
+      logsData.current_page - 1 !== page
+    ) {
+      setPage(logsData.current_page - 1);
+      if (logsData.current_page === 1) {
+        setPinnedPresetRange(null);
+      }
+    }
+  }, [logsData?.current_page, page]);
 
   const stats = chartData?.stats || {};
   const chart = chartData?.chart || [];
   const evalsList = chartData?.evals || [];
   const logItems = logsData?.results || [];
-  const totalLogs = logsData?.count || 0;
-  const logsCountIsLowerBound = !!logsData?.count_is_lower_bound;
   const summaryIsSampled = !!stats.runs_period_is_lower_bound;
   const lowerBoundSuffix = summaryIsSampled ? "+" : "";
+  // The table's read counts only up to the row after its page. The chart's
+  // read of the same period and evaluation counted every run, unless sampled.
+  const summaryHasTotal =
+    !!logsData?.count_is_lower_bound &&
+    !summaryIsSampled &&
+    stats.runs_period >= logsData.count;
+  const totalLogs = summaryHasTotal ? stats.runs_period : logsData?.count || 0;
+  const logsCountIsLowerBound =
+    !!logsData?.count_is_lower_bound && !summaryHasTotal;
   const hasMoreLogs = !!logsData?.has_more;
   const pageLimitReached = !!logsData?.page_limit_reached;
   // The server flags only its last allowed page, so the runs browsed up to
@@ -1331,6 +1366,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
               dateOption={dateOption}
               setDateOption={(opt) => {
                 setDateOption(opt);
+                setPinnedPresetRange(null);
                 setPage(0);
                 closeDetail();
               }}
@@ -1338,6 +1374,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 // The custom range feeds the API query, so editing it while on
                 // page N can land past the end of the new result set.
                 setDateFilter(range);
+                setPinnedPresetRange(null);
                 setPage(0);
                 closeDetail();
               }}
@@ -1349,6 +1386,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 value={evalIdFilter}
                 onChange={(e) => {
                   setEvalIdFilter(e.target.value);
+                  setPinnedPresetRange(null);
                   setPage(0);
                   closeDetail();
                 }}
@@ -1562,7 +1600,18 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
               }}
             >
               {QUERY_FAILED_RETRY_MESSAGE}
-              <Button size="small" onClick={() => retryLogs()}>
+              <Button
+                size="small"
+                onClick={() => {
+                  if (page > 0) {
+                    setPinnedPresetRange(null);
+                    setPage(0);
+                    closeDetail();
+                  } else {
+                    retryLogs();
+                  }
+                }}
+              >
                 Retry
               </Button>
             </Box>
@@ -1573,11 +1622,28 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
               pageSize={pageSize}
               total={paginationTotal}
               onPageChange={(p) => {
+                if (p === 0) {
+                  setPinnedPresetRange(null);
+                } else if (!explicitDateRange && !pinnedPresetRange) {
+                  const newestTs = Date.parse(
+                    logsData?.results?.[0]?.created_at || "",
+                  );
+                  const endMs = Number.isFinite(newestTs)
+                    ? newestTs + 1
+                    : Date.now();
+                  const spanMs =
+                    PRESET_PERIOD_MS[period] || PRESET_PERIOD_MS["30d"];
+                  setPinnedPresetRange([
+                    new Date(endMs - spanMs).toISOString(),
+                    new Date(endMs).toISOString(),
+                  ]);
+                }
                 setPage(p);
                 closeDetail();
               }}
               onPageSizeChange={(s) => {
                 setPageSize(s);
+                setPinnedPresetRange(null);
                 setPage(0);
                 closeDetail();
               }}

@@ -15,6 +15,7 @@ import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveBoundary from "../LiveBoundary";
+import LiveSettings from "../LiveSettings";
 import TopicRowMenu from "../../TopicRowMenu";
 import { readLiveTopics } from "../liveApi";
 
@@ -28,6 +29,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: state.get, put: state.put, post: state.post },
+  readQuery: vi.fn(),
 }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => state.canWrite,
@@ -52,7 +54,8 @@ vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
@@ -203,7 +206,8 @@ describe("Topics first visit", () => {
     expect(await screen.findByText("Saved report data")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Set up live Topics" }));
     fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
-    expect(await screen.findByText(/4 credits \/ 1,000/)).toBeVisible();
+    // 4 of the server's credits of $0.01.
+    expect(await screen.findByText(/\$0\.04 \/ 1,000/)).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Preview sample" }),
     ).toBeDisabled();
@@ -211,6 +215,41 @@ describe("Topics first visit", () => {
       screen.getByRole("button", { name: "Turn on Topics" }),
     ).toBeDisabled();
     expect(state.post).not.toHaveBeenCalled();
+  });
+  // The server reads a preview's sample as the saved settings say: unsaved,
+  // a sample confirmed as AI-assisted was read without the model.
+  it("saves what is on screen before it asks for a sample", async () => {
+    const calls = [];
+    state.put.mockImplementation((url, body) => {
+      calls.push(["put", body.reading_mode, body.redact_pii]);
+      state.config = { ...state.config, ...body, project_id: "one" };
+      return ok(state.config);
+    });
+    state.post.mockImplementation((url) => {
+      calls.push(["post", url]);
+      return ok({ preview_id: "preview-1" });
+    });
+    state.reports = [{ unit: "sessions", lens: "usage" }];
+    setup("/?lens=usage");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up live Topics" }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /use AI credits/ }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Preview sample" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview sample" }));
+    await waitFor(() =>
+      expect(calls).toEqual([
+        ["put", "model", true],
+        ["post", "/tracer/topics/setup/preview/"],
+      ]),
+    );
   });
   it("does not enable when the backend ignores the requested mode", async () => {
     state.put.mockImplementation(() =>
@@ -391,6 +430,42 @@ describe("Live Topics workspace", () => {
       throw new Error("Unexpected eager request " + path);
     });
   };
+  // The last batch was read without a model (none answered), while the saved
+  // choice is AI-assisted: saving another setting must not turn that off.
+  it("keeps the saved reading choice when the last sessions were read basic", async () => {
+    serveLive({ reading_mode: "basic", basic_only: false });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <LiveSettings projectId="one" config={state.config} onClose={vi.fn()} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("radio", { name: "AI-assisted" }),
+    ).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Quiet time (minutes)"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /may charge for model calls/ }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Save settings" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() =>
+      expect(state.put).toHaveBeenCalledWith(
+        "/tracer/topics/config/",
+        expect.objectContaining({ reading_mode: "model", readiness_s: 300 }),
+      ),
+    );
+  });
   const ready = () =>
     screen.findByRole(
       "button",
@@ -461,7 +536,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     expect(screen.getByTestId("topics-status")).toHaveTextContent(
-      /^508 sessions$/,
+      /^508 sessions · 692 not read$/,
     );
     expect(screen.getByTestId("topics-status")).toHaveAccessibleDescription(
       /^Live: 508 of 1,200 sessions this week counted\. Counts update about every 10 minutes; new topics are proposed once a night and wait for your review\. · .*Basic/,
@@ -470,6 +545,18 @@ describe("Live Topics workspace", () => {
     gone("Refresh topics");
     gone("Topics settings");
     gone("Review suggestions");
+  });
+  it("says that a model adds topics at night by itself", async () => {
+    serveLive({
+      reading_mode: "model",
+      lenses: [{ id: "want", name: "What users want" }],
+    });
+    setup();
+    expect(
+      await screen.findByTestId("topics-status", {}, { timeout: 8000 }),
+    ).toHaveAccessibleDescription(
+      /every 10 minutes; at night topics are added while many sessions are in none, and a single group that grows waits for your review\. · /,
+    );
   });
   it("shortens a large session count", async () => {
     serveLive({
@@ -616,6 +703,25 @@ describe("Live Topics workspace", () => {
     ).not.toHaveLength(0);
     expect(screen.queryByRole("region", { name: "Edit topics" })).toBeNull();
   });
+  it("says that turning Topics off does not remove what was sorted", async () => {
+    serveLive();
+    setup();
+    await ready();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    const drawer = await screen.findByRole("dialog", {
+      name: "Topics settings",
+    });
+    fireEvent.click(
+      within(drawer).getByRole("checkbox", { name: "Topics for this project" }),
+    );
+    expect(
+      within(drawer).getByText(
+        /Nothing more is read; what was sorted is kept\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(state.post).not.toHaveBeenCalled();
+  });
   it("leaves Settings out of a viewer's ⋯ menu", async () => {
     state.canWrite = false;
     serveLive();
@@ -634,7 +740,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     expect(screen.getByTestId("topics-status")).toHaveTextContent(
-      /^Paused · 508 sessions$/,
+      /^Paused · 508 sessions · 692 not read$/,
     );
     expect(screen.getByText(/Sorting paused/)).toBeVisible();
     openMenu();

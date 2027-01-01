@@ -1,0 +1,92 @@
+schema: connector-manifest/v1#provider
+app: mesharc
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://mcp.mesharc.dev/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your MeshArc account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://mesharc.dev/mcp
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://api.mesharc.dev/.well-known/oauth-authorization-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-MeshArc-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "page.changed"
+      description: "A monitored page changed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-MeshArc-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+    - event: "crawl.completed"
+      description: "A crawl finished."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-MeshArc-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://mesharc.dev/docs/api", fetchedAt: 2026-12-31 }

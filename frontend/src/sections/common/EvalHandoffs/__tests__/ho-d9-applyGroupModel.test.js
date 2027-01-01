@@ -162,4 +162,18 @@ describe("HO D9 · apply a group", () => {
     // No versions: nothing pinned.
     expect(pickerAddOf(tpl, []).versionPinLabel).toBeUndefined();
   });
+
+  it("names the inputs a member's own code reads", () => {
+    const code = "def evaluate(output, expected, **kwargs):\n    return 1";
+    expect(
+      pickerAddOf({
+        id: "t2",
+        name: "exact_match",
+        eval_type: "code",
+        owner: "user",
+        required_keys: [],
+        config: { code, language: "python", required_keys: [] },
+      }).requiredKeys,
+    ).toEqual(["output", "expected"]);
+  });
 });

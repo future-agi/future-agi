@@ -2,6 +2,8 @@ import _string
 import ast
 import base64
 import json
+import math
+import os
 import re
 import string
 import time
@@ -17,11 +19,17 @@ from typing import Any, NamedTuple
 import chevron
 import chevron.tokenizer
 import litellm
+import openai
 import structlog
 import yaml
 from chevron.tokenizer import tokenize as chevron_tokenize
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import close_old_connections, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    close_old_connections,
+    transaction,
+)
 from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
@@ -42,6 +50,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Organization
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentic_eval.core.utils.jinja_utils import (
     SpacedPlaceholderPositionError,
     SpacedPlaceholderUnclassifiableError,
@@ -50,7 +59,10 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -60,10 +72,13 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_pricing,
-    scheduled_rates,
+    price_changes,
 )
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
+)
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.factory import (
+    repeats_refused_calls,
 )
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import (
@@ -119,6 +134,7 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
 from model_hub.services.run_prompt_ownership import (
@@ -284,7 +300,7 @@ def _request_run_prompter_queryset(request):
 
 _CATALOGUE_BY_NAME = {
     model["model_name"]: model
-    for model in AVAILABLE_MODELS
+    for model in (*RETIRED_MODELS, *AVAILABLE_MODELS)
     if isinstance(model, dict) and isinstance(model.get("model_name"), str)
 }
 
@@ -303,9 +319,9 @@ def _display_pricing(model: dict) -> Any:
     entry = _CATALOGUE_BY_NAME.get(name)
     if entry is None or not pricing or pricing != entry.get("pricing"):
         return pricing
-    # Only a scheduled name's price changes with the date; for the rest the
+    # Few names have a price that changes with the date; for the rest the
     # catalogue's pricing is already in force, so the list skips the lookup.
-    if scheduled_rates(name) is None:
+    if not price_changes(name):
         return pricing
     return get_model_pricing(name)
 
@@ -365,7 +381,7 @@ class _DisallowedProviderKeyFields(Exception):
 # Re-export for backward compatibility - prefer importing from column_utils directly
 
 
-class ApiKeyViewSet(viewsets.ModelViewSet):
+class ApiKeyViewSet(RefusesSupportWritesMixin, viewsets.ModelViewSet):
     serializer_class = ApiKeySerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -952,12 +968,46 @@ class PromptPreparationError(ValueError):
 
 
 _MUSTACHE_NOT_FOUND = object()
+# A list index has at most 9 digits; a name is followed by at most 32 of them.
+_MUSTACHE_MAX_INDEX_DIGITS = 9
+_MUSTACHE_MAX_INDEXES = 32
+
+
+def _mustache_indexed_value(value: dict, name: str) -> Any:
+    """``lines[0]`` or ``grid[0][1]`` of a dict: its list there, else not found.
+
+    The indexes are taken off the end one by one, so the time a name takes
+    does not grow faster than its length.
+    """
+    indexes: list[int] = []
+    while name.endswith("]"):
+        head, _, index = name[:-1].rpartition("[")
+        if not (
+            head
+            and len(index) <= _MUSTACHE_MAX_INDEX_DIGITS
+            and index.isascii()
+            and index.isdigit()
+        ):
+            break
+        if len(indexes) == _MUSTACHE_MAX_INDEXES:
+            return _MUSTACHE_NOT_FOUND
+        indexes.append(int(index))
+        name = head
+    if not indexes or name not in value:
+        return _MUSTACHE_NOT_FOUND
+    found = value[name]
+    for position in reversed(indexes):
+        if not isinstance(found, list) or position >= len(found):
+            return _MUSTACHE_NOT_FOUND
+        found = found[position]
+    return found
 
 
 def _mustache_lookup(key: str, scopes: list[Any]) -> Any:
     """The value of a Mustache key over data only, or ``_MUSTACHE_NOT_FOUND``.
 
-    Dict keys and list indexes only; attributes of a value are never read.
+    Dict keys and list indexes only, an index written as ``lines.0`` or
+    ``lines[0]``; attributes of a value are never read.
     "." is the current scope. Each scope is tried in turn, as in chevron.
     """
     if key == ".":
@@ -971,6 +1021,10 @@ def _mustache_lookup(key: str, scopes: list[Any]) -> Any:
                 isinstance(value, list) and child.isdigit() and int(child) < len(value)
             ):
                 value = value[int(child)]
+            elif isinstance(value, dict):
+                value = _mustache_indexed_value(value, child)
+                if value is _MUSTACHE_NOT_FOUND:
+                    break
             else:
                 break
         else:
@@ -1731,14 +1785,16 @@ def populate_placeholders(
 ):
     """Fill a prompt's placeholders with this row's values.
 
-    With ``strict`` (the default), a placeholder the template prints that has
-    no value in this row (a missing or deleted column, a column whose value
-    could not be read, a missing key) raises
-    ``UnresolvedPromptPlaceholdersError`` and the prompt is not sent. Only
-    the template is checked, so text inside a value that looks like a
-    placeholder stays literal. A column the template does not use never
-    blocks the row. ``strict=False`` keeps the best-effort rendering for
-    callers that only display the prompt.
+    A placeholder that has no value in this row (a missing or deleted column,
+    a missing key, an index past the end of a list) renders as empty text in
+    Mustache. Jinja and f-string templates refuse it; in Jinja, ``| default``
+    or a condition makes a value optional.
+
+    With ``strict`` (the default), a prompt that could not be prepared, or
+    whose column values could not be read from the database, raises instead of
+    being returned with its placeholders in it, and text inside a value that
+    looks like a placeholder is kept as written. ``strict=False`` keeps the
+    best-effort rendering for callers that only display the prompt.
     """
     literal_speech_media = []
     try:
@@ -1854,6 +1910,10 @@ def populate_placeholders(
                     sanitized_col_id = sanitize_uuid_for_jinja(column_id)
                     context[sanitized_col_id] = cell_value
             except Exception as e:
+                if strict and isinstance(e, (DatabaseError, InterfaceError)):
+                    # The row may have a value: do not send a blank in its place.
+                    logger.exception("prompt_column_read_failed")
+                    raise PromptPreparationError() from None
                 logger.exception(
                     f"Error processing column {column_id} ({column.name if 'column' in locals() else 'unknown'}): {e}"
                 )
@@ -2223,11 +2283,11 @@ def process_text_with_media(
         if effective_format == "jinja":
             effective_format = TEMPLATE_FORMAT_JINJA2
         try:
+            # In Mustache, a placeholder without a value renders as empty text.
             processed_text = render_template(
                 part.text,
                 context,
                 template_format=effective_format,
-                strict=strict,
                 escape_mustache=escape_mustache,
                 literal_speech=literal_speech,
             )
@@ -2236,6 +2296,15 @@ def process_text_with_media(
                 _literal_speech_media_message(model_name, [read.column])
             ) from None
         except PromptRenderLimitError:
+            if strict and effective_format in (None, "", TEMPLATE_FORMAT_JINJA2):
+                # The bounded Jinja render reports a missing value as a size
+                # limit. Name the value instead.
+                render_template(
+                    part.text,
+                    context,
+                    template_format=effective_format,
+                    strict=True,
+                )
             raise
         except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
             if literal_speech:
@@ -2248,8 +2317,8 @@ def process_text_with_media(
             raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         # The template's own {{<column id>}} placeholders were sanitized before
-        # rendering, and a strict render already refused any without a value,
-        # so in strict mode such text came from a value and is kept as written.
+        # rendering, so such text came from a value. Strict mode keeps it as
+        # written.
         if not strict and re.search(uuid_pattern, processed_text, re.IGNORECASE):
             logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
@@ -3131,7 +3200,8 @@ class RunPrompts:
                     run_prompt_config=self.run_prompt_model.run_prompt_config,
                     workspace_id=(
                         self.run_prompt_model.dataset.workspace.id
-                        if self.run_prompt_model.dataset
+                        if self.run_prompt_model
+                        and self.run_prompt_model.dataset
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
@@ -3269,6 +3339,14 @@ class RunPrompts:
             )
             usage_event_id = str(event_key or uuid.uuid4())
 
+            # Read here: the callback runs after the commit and should not query.
+            usage_workspace_id = getattr(self.run_prompt_model, "workspace_id", None)
+            if not usage_workspace_id:
+                try:
+                    usage_workspace_id = self.run_prompt_model.dataset.workspace_id
+                except Exception:  # noqa: BLE001 - a saved row must not fail on this
+                    usage_workspace_id = None
+
             def emit_usage():
                 try:
                     try:
@@ -3285,6 +3363,7 @@ class RunPrompts:
                             properties={
                                 "source": "dataset_run_prompt",
                                 "source_id": str(self.run_prompt_id),
+                                "workspace_id": str(usage_workspace_id or ""),
                             },
                         )
                     )
@@ -3304,7 +3383,10 @@ class RunPrompts:
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
-            dataset=self.run_prompt_model.dataset, column=column, deleted=False
+            dataset=self.run_prompt_model.dataset,
+            column=column,
+            deleted=False,
+            row__deleted=False,
         ).all()
 
         for cell in cells:
@@ -3481,17 +3563,64 @@ class AddRunPromptColumnView(APIView):
             return self._gm.internal_server_error_response(error_message)
 
 
-PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = 50.0
-PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS = 25.0
+PREVIEW_RUN_PROMPT_DEFAULT_TIMEOUT_SECONDS = 280.0
+
+
+def _preview_total_timeout(value: str | None) -> float:
+    """Seconds one preview request may take: a positive number, else the default."""
+    try:
+        seconds = float(value or 0)
+    except ValueError:
+        return PREVIEW_RUN_PROMPT_DEFAULT_TIMEOUT_SECONDS
+    if math.isfinite(seconds) and seconds > 0:
+        return seconds
+    return PREVIEW_RUN_PROMPT_DEFAULT_TIMEOUT_SECONDS
+
+
+# All rows of one preview share this time, and one row of a chat model may use
+# all of it. Image and speech models keep the time and the repeats of their own
+# handler; no further row starts once the time is used. Behind a proxy with a
+# shorter request limit, set the variable just under that limit.
+PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS = _preview_total_timeout(
+    os.getenv("PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS")
+)
 PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS = 1.0
+# Waits before a chat row the provider turned away at once is sent again.
+PREVIEW_RUN_PROMPT_RETRY_WAITS_SECONDS = (1.0, 2.0)
 PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
     "Error: Preview timed out before this row could complete. "
-    "Try testing fewer rows or a faster model."
+    "Try testing fewer rows or a faster model. Running the column waits longer."
 )
 
 
 def _preview_monotonic() -> float:
     return time.monotonic()
+
+
+def _preview_sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _is_short_provider_refusal(error: BaseException) -> bool:
+    """Whether the provider answered with a rate limit or a server error.
+
+    A call that used up its time is never one.
+    """
+    refused = False
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, (openai.APITimeoutError, TimeoutError)):
+            return False
+        if isinstance(current, openai.APIStatusError) and current.status_code in (
+            429,
+            500,
+            502,
+            503,
+            504,
+        ):
+            refused = True
+        current = current.__cause__
+    return refused
 
 
 class PreviewRunPromptColumnView(APIView):
@@ -3584,6 +3713,9 @@ class PreviewRunPromptColumnView(APIView):
 
             responses: list[Any] = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
+            handler_repeats = repeats_refused_calls(
+                config.get("model", ""), config.get("output_format", "string")
+            )
             preview_deadline = (
                 _preview_monotonic() + PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
             )
@@ -3600,9 +3732,8 @@ class PreviewRunPromptColumnView(APIView):
                         [PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE] * remaining_rows
                     )
                     break
-                row_timeout = min(
-                    PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS, remaining_seconds
-                )
+                row_timeout = remaining_seconds
+                failed_at: float | None = None
                 try:
                     output_format = config.get("output_format", "string")
                     messages = populate_placeholders(
@@ -3619,25 +3750,47 @@ class PreviewRunPromptColumnView(APIView):
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)
 
-                    run_prompt = RunPrompt(
-                        model=config.get("model", ""),
-                        organization_id=organization_id,
-                        messages=messages,
-                        temperature=config.get("temperature"),
-                        frequency_penalty=config.get("frequency_penalty"),
-                        presence_penalty=config.get("presence_penalty"),
-                        max_tokens=config.get("max_tokens"),
-                        top_p=config.get("top_p"),
-                        response_format=rf,
-                        tool_choice=config.get("tool_choice"),
-                        tools=tools_config,
-                        output_format=config.get("output_format", "string"),
-                        run_prompt_config=config.get("run_prompt_config"),
-                        workspace_id=workspace_id,
-                        timeout=row_timeout,
-                        num_retries=0,
-                    )
-                    response, value_infos = run_prompt.litellm_response()
+                    for retry_wait in (*PREVIEW_RUN_PROMPT_RETRY_WAITS_SECONDS, None):
+                        failed_at = None
+                        run_prompt = RunPrompt(
+                            model=config.get("model", ""),
+                            organization_id=organization_id,
+                            messages=messages,
+                            temperature=config.get("temperature"),
+                            frequency_penalty=config.get("frequency_penalty"),
+                            presence_penalty=config.get("presence_penalty"),
+                            max_tokens=config.get("max_tokens"),
+                            top_p=config.get("top_p"),
+                            response_format=rf,
+                            tool_choice=config.get("tool_choice"),
+                            tools=tools_config,
+                            output_format=config.get("output_format", "string"),
+                            run_prompt_config=config.get("run_prompt_config"),
+                            workspace_id=workspace_id,
+                            timeout=row_timeout,
+                            num_retries=0,
+                        )
+                        try:
+                            response, value_infos = run_prompt.litellm_response()
+                            break
+                        except Exception as refusal:
+                            # Retried here, not by the client: the client would
+                            # give every try the full time again.
+                            if (
+                                retry_wait is None
+                                or handler_repeats
+                                or not _is_short_provider_refusal(refusal)
+                            ):
+                                raise
+                            failed_at = _preview_monotonic()
+                            next_timeout = preview_deadline - failed_at - retry_wait
+                            if (
+                                next_timeout
+                                < PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS
+                            ):
+                                raise
+                            row_timeout = next_timeout
+                            _preview_sleep(retry_wait)
 
                     # Check if showReasoningProcess is enabled to include thinking content
                     run_prompt_config = config.get("run_prompt_config", {})
@@ -3670,7 +3823,16 @@ class PreviewRunPromptColumnView(APIView):
                     )
                     break
                 except Exception as e:
-                    responses.append(str(e))
+                    # The handlers reword a provider's timeout, so go by the clock.
+                    ended_at = (
+                        failed_at if failed_at is not None else _preview_monotonic()
+                    )
+                    row_seconds = remaining_seconds - (preview_deadline - ended_at)
+                    responses.append(
+                        PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE
+                        if row_seconds >= row_timeout
+                        else str(e)
+                    )
                     value_infos = {"metadata": {"usage": {}, "cost": {}}}
             return self._gm.success_response(
                 {
@@ -3774,7 +3936,7 @@ class EditRunPromptColumnView(APIView):
                     unfinished_rows(column, run_prompter) if scope != "all" else []
                 )
                 if scope == "all":
-                    Cell.objects.filter(column=column).update(
+                    Cell.objects.filter(column=column, row__deleted=False).update(
                         value="",
                         value_infos=json.dumps({}),
                         status=CellStatus.RUNNING.value,
@@ -3871,43 +4033,46 @@ class EditRunPromptColumnView(APIView):
                         ),
                     )
 
-                # Store run_prompter id for triggering workflow after transaction
                 run_prompter_id = str(run_prompter.id)
 
-            if row_ids is not None and not row_ids:
-                return self._gm.success_response("No rows need rerunning")
+                if row_ids is not None and not row_ids:
+                    return self._gm.success_response("No rows need rerunning")
 
-            # Directly trigger the Temporal workflow after transaction commits
-            from model_hub.tasks.run_prompt import process_prompts_single
+                # Start the job before the commit: its worker waits for this
+                # transaction (process_editing_prompt), and a job that cannot be
+                # started leaves the prompt and its answers as they were.
+                from model_hub.tasks.run_prompt import process_prompts_single
 
-            try:
-                result = process_prompts_single.apply_async(
-                    args=(
-                        {
-                            "type": "editing",
-                            "prompt_id": run_prompter_id,
-                            "revision": run_prompter.updated_at.isoformat(),
-                            # The selected rows are persisted on the prompt.
-                            **({"scope": scope} if row_ids is not None else {}),
-                        },
+                try:
+                    result = process_prompts_single.apply_async(
+                        args=(
+                            {
+                                "type": "editing",
+                                "prompt_id": run_prompter_id,
+                                "revision": run_prompter.updated_at.isoformat(),
+                                # The selected rows are persisted on the prompt.
+                                **({"scope": scope} if row_ids is not None else {}),
+                            },
+                        ),
+                        dispatch_timeout_seconds=10,
                     )
-                )
-                logger.info(
-                    "run_prompt_edit_workflow_started",
-                    run_prompt_id=run_prompter_id,
-                    workflow_id=str(result.id) if result else "None",
-                )
-            except Exception as e:
-                logger.exception(
-                    "run_prompt_edit_workflow_start_failed",
-                    run_prompt_id=run_prompter_id,
-                    error=str(e),
-                )
-                # Dispatch may have succeeded before the response failed. Leave
-                # this revision visible to its worker or the recovery sweep.
-                return self._gm.internal_server_error_response(
-                    "Failed to start run prompt workflow"
-                )
+                    logger.info(
+                        "run_prompt_edit_workflow_started",
+                        run_prompt_id=run_prompter_id,
+                        workflow_id=str(result.id) if result else "None",
+                    )
+                except Exception as e:
+                    logger.exception(
+                        "run_prompt_edit_workflow_start_failed",
+                        run_prompt_id=run_prompter_id,
+                        error=str(e),
+                    )
+                    # If it did start before the error, its revision never
+                    # exists and the worker skips it.
+                    transaction.set_rollback(True)
+                    return self._gm.internal_server_error_response(
+                        "Failed to start run prompt workflow"
+                    )
 
             return self._gm.success_response("Run prompt column updated successfully")
 
@@ -4266,13 +4431,21 @@ class LiteLLMModelListView(APIView):
             workspace_id=getattr(workspace, "id", None),
         )
 
+        # The rows the model manager lists and runs in this workspace: its own
+        # and the organization's rows saved without a workspace.
+        custom_models = (
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
         valid_providers.update(
-            CustomAIModel.objects.filter(organization=organization).values_list(
+            custom_models.filter(organization=organization).values_list(
                 "provider", flat=True
             )
         )
 
-        workspace = getattr(request, "workspace", None)
         workspace_id = getattr(workspace, "id", None)
 
         from model_hub.services.gateway_provider_keys import (
@@ -4384,6 +4557,10 @@ class LiteLLMModelListView(APIView):
         # Pre-compute provider checks
         json_provider_set = set(PROVIDERS_WITH_JSON)
 
+        from agentic_eval.core.utils.reasoning_capabilities import (
+            get_model_reasoning_capabilities,
+        )
+
         for model in available_models:
             if model is None:
                 continue
@@ -4401,6 +4578,11 @@ class LiteLLMModelListView(APIView):
             # Simplified key_type determination
             key_type = model.get("mode") if model.get("mode") else "text"
 
+            supports_reasoning, reasoning_levels = get_model_reasoning_capabilities(
+                model["model_name"],
+                provider=provider,
+                mode=model.get("mode"),
+            )
             # Use dict comprehension for model data
             model_data = {
                 "model_name": model["model_name"],
@@ -4414,6 +4596,8 @@ class LiteLLMModelListView(APIView):
                 "latency": model.get("latency"),
                 "pricing": _display_pricing(model),
                 "type": key_type,
+                "supports_reasoning": supports_reasoning,
+                "reasoning_levels": reasoning_levels,
             }
             response_data.append(model_data)
 
@@ -4475,7 +4659,12 @@ class LiteLLMModelVoicesView(APIView):
                 ),
                 None,
             )
+            if model_info is None:
+                model_info = model_manager.find_hidden_model(model_name)
 
+            if not model_info:
+                # A saved speech prompt may name a model the picker hides.
+                model_info = model_manager.find_hidden_model(model_name)
             if not model_info:
                 return self._gm.not_found(f"Model '{model_name}' not found")
 
@@ -4630,22 +4819,24 @@ class RunPromptForRowsView(APIView):
             run_prompt = None
             if selected_all_rows:
                 run_prompt = RunPrompter.objects.get(id=run_prompt_ids[0])
-                if row_ids and len(row_ids) > 0:
-                    row_ids = list(
+                # The rows the unfiltered grid shows, minus the unticked ones.
+                row_ids = list(
+                    shown_rows(
                         Row.objects.filter(dataset=run_prompt.dataset, deleted=False)
-                        .exclude(id__in=row_ids)
-                        .values_list("id", flat=True)
                     )
-                else:
-                    row_ids = list(
-                        Row.objects.filter(
-                            dataset=run_prompt.dataset, deleted=False
-                        ).values_list("id", flat=True)
-                    )
-            revisions = queue_prompt_rows(run_prompt_ids, row_ids)
-            run_all_prompts_task.apply_async(
-                args=(run_prompt_ids, row_ids), kwargs={"revisions": revisions}
-            )
+                    .exclude(id__in=row_ids or [])
+                    .values_list("id", flat=True)
+                )
+            # One unit: a job that cannot be started leaves the answers in place.
+            with transaction.atomic():
+                revisions = queue_prompt_rows(run_prompt_ids, row_ids)
+                # The prompts hold the rows (queued_row_ids). Sent along as well,
+                # a large selection would not fit in one job.
+                run_all_prompts_task.apply_async(
+                    args=(run_prompt_ids, []),
+                    kwargs={"revisions": revisions},
+                    dispatch_timeout_seconds=10,
+                )
             return self._gm.success_response(
                 {"success": "Run prompts queued for processing."}
             )
@@ -4658,8 +4849,6 @@ class RunPromptForRowsView(APIView):
 @temporal_activity(time_limit=4 * 3600, queue="tasks_l", max_retries=5, retry_delay=60)
 def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
     """Run selected rows through the same lease/ownership path as full runs."""
-    from django.utils.dateparse import parse_datetime
-
     from model_hub.tasks.run_prompt import process_editing_prompt
 
     # Compatibility for activities queued before revisions were included.
@@ -4678,15 +4867,9 @@ def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
             }
         revisions = queue_prompt_rows(run_prompt_ids, row_ids, **legacy_request)
     for run_prompt_id in run_prompt_ids:
+        # This job can start before the request that queued it commits. The
+        # revision is compared under the prompt's lock, which waits for that; a
+        # prompt that was changed since, or never committed, is skipped there.
         revision = revisions.get(str(run_prompt_id))
-        revision_at = parse_datetime(revision) if revision else None
-        if (
-            revision_at is None
-            or not RunPrompter.objects.filter(
-                id=run_prompt_id,
-                status=StatusType.RUNNING.value,
-                updated_at=revision_at,
-            ).exists()
-        ):
-            continue
-        process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)
+        if revision:
+            process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)

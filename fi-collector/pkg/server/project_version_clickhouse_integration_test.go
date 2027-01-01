@@ -47,7 +47,7 @@ func projectVersionSpan(name string, spanID byte, stamp string) ptrace.Traces {
 // stamp lands in the rows, an unversioned (observe) resource leaves them NULL,
 // and the producer's own project_version_id is never promoted.
 func TestClickHouseProjectVersionLandsInSpansAndTracesRows(t *testing.T) {
-	e := requireLiveTrajectoryEnv(t)
+	e := requireLiveClickHouseEnv(t)
 	db := "pv_it_" + e.suffix
 	observedDatabases(t, e.origin, db)
 	tracesDDL, _, found := strings.Cut(observedDDL(t, "schema", "015_traces_and_trace_dict.sql"), ";")

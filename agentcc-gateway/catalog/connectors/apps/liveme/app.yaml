@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: liveme
+version: 1.0.0
+name: liveme.dev
+description: 'Free liveme.dev hosting from your AI: deploy, starters, site audit, logs, domains, email, DB.'
+vendor:
+  name: liveme.dev
+  domains:
+  - liveme.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://liveme.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://liveme.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -24,7 +24,7 @@ func TestProviderSaturationMetrics(t *testing.T) {
 	if err := l.Acquire(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	defer l.Release()
+	defer l.Release(context.Background())
 	if err := l.Acquire(context.Background()); err == nil {
 		t.Fatal("a full entry gave a second slot")
 	}

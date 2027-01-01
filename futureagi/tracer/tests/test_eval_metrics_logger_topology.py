@@ -178,13 +178,18 @@ def test_choice_percentages_divide_by_completed_rows(settings, logger_table):
 
     settings.CH25_EVAL_LOGGER_TABLE = logger_table
     completed = eval_completed_predicate(logger_table)
+    answered = (
+        f"{completed} AND (notEmpty(JSONExtract(output_str_list, 'Array(String)')) "
+        "OR output_str IN (%(choice_0)s, %(choice_1)s))"
+    )
 
     query, _ = _raw_builder("CHOICES").build()
     normalized = " ".join(query.split())
 
-    assert normalized.count(f"countIf({completed} AND (has(") == 2
+    assert f"countIf({answered}) AS answered_count" in normalized
+    assert normalized.count(f"countIf({answered} AND (has(") == 2
     for index in range(2):
-        divided = f"/ greatest(countIf({completed}), 1) AS `choice_{index}`"
+        divided = f"/ nullIf(answered_count, 0) AS `choice_{index}`"
         assert divided in normalized
 
 
@@ -347,6 +352,32 @@ def test_v1_default_hourly_sql_and_binds(output_type, value_sql):
         "start_date": START,
         "end_date": END,
     }
+
+
+@pytest.mark.unit
+def test_v2_pass_fail_graph_plots_the_failed_rate_when_failed_is_selected():
+    default_query, default_params = EvalMetricsQueryBuilderV2(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", PASS_FAIL
+    ).build()
+    failed_query, failed_params = EvalMetricsQueryBuilderV2(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", PASS_FAIL, pass_fail_value=False
+    ).build()
+
+    assert "output_bool = 0" in failed_query
+    assert "output_bool = 1" not in failed_query
+    assert failed_query == default_query.replace("output_bool = 1", "output_bool = 0")
+    assert failed_params == default_params
+
+
+@pytest.mark.unit
+def test_v1_hourly_pass_fail_graph_counts_failures_when_failed_is_selected():
+    query, params = EvalMetricsQueryBuilder(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", PASS_FAIL, pass_fail_value=False
+    ).build()
+
+    assert "(sum(bool_fail) * 100.0)" in query
+    assert "sum(bool_pass) + sum(bool_fail)" in query
+    assert "pass_fail_value" not in params
 
 
 @pytest.mark.unit

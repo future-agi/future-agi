@@ -1,10 +1,11 @@
 """Dashboard API endpoints for MCP configuration."""
 
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
@@ -24,7 +25,20 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
 
-class MCPConfigView(APIView):
+class MCPConfigurationAPIView(APIView):
+    """Base of the configuration views: a support session may read, not write."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+
+class MCPConfigView(MCPConfigurationAPIView):
     """Get or update MCP connection configuration."""
 
     permission_classes = [IsAuthenticated]
@@ -114,7 +128,7 @@ class MCPConfigView(APIView):
         )
 
 
-class MCPToolGroupsView(APIView):
+class MCPToolGroupsView(MCPConfigurationAPIView):
     """Get or update tool group configuration."""
 
     permission_classes = [IsAuthenticated]

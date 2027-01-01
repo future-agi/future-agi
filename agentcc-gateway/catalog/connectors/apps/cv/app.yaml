@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cv
+version: 1.0.0
+name: Hùng Nguyễn CV
+description: Ask about Hùng Nguyễn's work as a Technical PM and Flutter lead, or send him a message.
+vendor:
+  name: Hùng Nguyễn CV
+  domains:
+  - hungnm.dev
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://hungnm.dev/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hungnm.dev/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

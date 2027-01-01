@@ -7,7 +7,6 @@ import {
   captureUiReviewScreenshot,
   configureLiveViewViewport,
   FakeGuestScript,
-  getIssueJobBaselineRun,
   installLiveViewRoutes,
   LIVE_VIEW_COPY,
   LiveAgentConnector,
@@ -105,30 +104,26 @@ test(
       const runIssueResponse = await runIssuePromise;
       expect(runIssueResponse.status()).toBeLessThan(300);
 
-      // Step 2: Resolve the real baseline reproduce run + AgentFixRun created by Run Epoch.
-      let baselineInfo: ReturnType<typeof getIssueJobBaselineRun> | null = null;
-      await expect
-        .poll(
-          () => {
-            baselineInfo = getIssueJobBaselineRun(issueJobId);
-            return Boolean(
-              baselineInfo.runTestId && baselineInfo.testExecutionId && baselineInfo.fixRunId,
-            );
-          },
-          { timeout: 30_000, intervals: [500, 1_000] },
-        )
-        .toBe(true);
-      if (!baselineInfo) {
-        throw new Error(`Expected baseline reproduce run for issue job ${issueJobId}`);
-      }
+      const { epoch } = (await runIssueResponse.json()) as { epoch: { id: string } };
+      const realFixRunId = epoch.id;
 
-      const resolvedBaseline: ReturnType<typeof getIssueJobBaselineRun> = baselineInfo;
-      const realRunTestId = resolvedBaseline.runTestId as string;
-      const realExecId = resolvedBaseline.testExecutionId as string;
-      const realFixRunId = resolvedBaseline.fixRunId as string;
-      const expectedEpochPath =
-        resolvedBaseline.epochUrl ??
-        `/dashboard/simulate/environments/${realEnvId}/improvements/${realFixRunId}`;
+      // Step 2: Read the baseline reproduce run from the route the Epoch page reads. It takes about a
+      // second; a look-up through a shell in the backend took 40 on CI, and the run, which the live
+      // page must meet while it is active, was over by then.
+      const readBaseline = async () =>
+        (
+          await actor.api.get<{ baseline_run: { id: string; run_id: string } | null }>(
+            `/simulate/api/agent-fix-runs/${realFixRunId}/`,
+          )
+        ).baseline_run;
+      await expect
+        .poll(async () => Boolean((await readBaseline())?.run_id), {
+          timeout: 30_000,
+          intervals: [500, 1_000],
+        })
+        .toBe(true);
+      const { id: realExecId, run_id: realRunTestId } = (await readBaseline())!;
+      const expectedEpochPath = `/dashboard/simulate/environments/${realEnvId}/improvements/${realFixRunId}`;
 
       const monitor = attachSnapshotSampleMonitor(page, realExecId);
       try {

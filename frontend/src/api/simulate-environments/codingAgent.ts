@@ -100,7 +100,7 @@ export function codingAgentSetup(setupUrl: string): string {
     "Use the Future AGI MCP server (recommended) or the `fagi` CLI. Skip this if your coding agent is already connected.",
     "",
     `1. **MCP server (Claude Code plugin / Cursor / Codex):** connect the Future AGI MCP server using the steps at ${setupUrl}, then call the \`submit_epoch_attempt\` MCP tool to submit each fix version (each version becomes a candidate, up to ${OUTSIDE_ATTEMPTS_MAX}).`,
-    "2. **Or use the CLI:** install `npm install -g @future-agi/cli` (or use `npx @future-agi/cli` in place of `fagi`), sign in with `fagi auth login`, and submit with `fagi epoch submit`.",
+    "2. **Or use the CLI:** install `npm install -g @future-agi/cli` (or use `npx -p @future-agi/cli fagi` in place of `fagi`), sign in with `fagi auth login`, and submit with `fagi epoch submit`.",
   ].join("\n");
 }
 
@@ -116,8 +116,11 @@ export const attemptVerdictKey = (fixId: string | undefined) =>
 
 export async function getAttemptVerdict(
   fixId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<AgentFixAttemptVerdictApi> {
-  const res = await axios.get(endpoints.agentFixRuns.verdict(fixId));
+  const res = await axios.get(endpoints.agentFixRuns.verdict(fixId), {
+    signal,
+  });
   return res.data;
 }
 
@@ -157,7 +160,7 @@ export function useAttemptVerdict(
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: attemptVerdictKey(fixId),
     // Only enabled with an id (an outside attempt is a stored Epoch).
-    queryFn: () => getAttemptVerdict(fixId as string),
+    queryFn: ({ signal }) => getAttemptVerdict(fixId as string, { signal }),
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,

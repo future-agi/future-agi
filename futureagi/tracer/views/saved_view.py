@@ -88,7 +88,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 workspace=self.request.workspace,
                 created_by=self.request.user,
                 visibility="personal",
-            )
+            ).exclude(tab_type=SavedView.DATASET_LIST_TAB)
             if tab_type:
                 queryset = queryset.filter(tab_type=tab_type)
             return queryset.select_related(
@@ -125,15 +125,15 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             instance.created_by_id is not None
             and instance.created_by_id == self.request.user.id
         )
+        role = self._workspace_roles[instance.workspace_id]
+        can_write = role in RolePermissions.WRITE_ACCESS_ROLES
+        # A view shared with the project is maintained by everyone who can
+        # write to the workspace; a personal view only by its owner.
+        can_change = can_write and (owner or instance.visibility == "project")
         return {
             "is_owner": owner,
-            "can_edit": owner,
-            "can_delete": owner
-            or (
-                instance.visibility == "project"
-                and self._workspace_roles[instance.workspace_id]
-                in RolePermissions.ADMIN_ROLES
-            ),
+            "can_edit": can_change,
+            "can_delete": can_change,
         }
 
     def get_serializer_context(self):
@@ -164,6 +164,20 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             },
             code="revision_conflict",
         )
+
+    @staticmethod
+    def _effective_order(stored, views):
+        ids = [str(view.id) for view in views]
+        present = set(ids)
+        effective = list(dict.fromkeys(pk for pk in stored if pk in present))
+        seen = set(effective)
+        effective.extend(pk for pk in ids if pk not in seen)
+        return effective
+
+    @staticmethod
+    def _merge_order(current, requested):
+        moved, slots = set(requested), iter(requested)
+        return [next(slots) if pk in moved else pk for pk in current]
 
     def _order_bucket(self, project_id, tab_type):
         return {
@@ -222,9 +236,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             views = list(queryset.order_by("position", "created_at"))
             by_id = {str(view.id): view for view in views}
             stored = order.order if order else []
-            effective = list(dict.fromkeys(pk for pk in stored if pk in by_id))
-            seen = set(effective)
-            effective.extend(str(view.id) for view in views if str(view.id) not in seen)
+            effective = self._effective_order(stored, views)
             serializer = SavedViewListSerializer(
                 [by_id[pk] for pk in effective],
                 many=True,
@@ -299,10 +311,12 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             else:
                 # Workspace-scoped saved views are personal-only (no project to share against)
                 data["visibility"] = "personal"
-                if (data.get("config") or {}).get("display_template") is not None:
-                    return self._gm.bad_request(
-                        "Custom display templates are only supported on project-scoped saved trace views."
-                    )
+            if (data.get("config") or {}).get("display_template") is not None and (
+                project is None or data.get("tab_type") != "traces"
+            ):
+                return self._gm.bad_request(
+                    "Custom display templates are only supported on project-scoped saved trace views."
+                )
 
             scope_qs = SavedView.scoped(
                 request.user,
@@ -365,7 +379,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if not self._mutation_policy(instance)["can_edit"]:
                     return self._gm.forbidden_response(
-                        "Only the owner can change this view."
+                        "You need write access to this workspace to change this view."
                     )
                 if "expected_revision" in request.data:
                     try:
@@ -393,9 +407,8 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 data.pop("expected_revision", None)
                 if instance.project_id is None and data.get("visibility") == "project":
                     data["visibility"] = "personal"
-                if (
-                    instance.project_id is None
-                    and (data.get("config") or {}).get("display_template") is not None
+                if (data.get("config") or {}).get("display_template") is not None and (
+                    instance.project_id is None or instance.tab_type != "traces"
                 ):
                     return self._gm.bad_request(
                         "Custom display templates are only supported on project-scoped saved trace views."
@@ -475,7 +488,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if not self._mutation_policy(instance)["can_delete"]:
                     return self._gm.forbidden_response(
-                        "Only the owner can change this view."
+                        "You need write access to this workspace to change this view."
                     )
                 if "expected_revision" in request.query_params:
                     serializer = SavedViewDeleteQuerySerializer(
@@ -670,8 +683,15 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                     and (record.revision if record else 0) != expected_revision
                 ):
                     return self._conflict(self._order_data(record))
+                ordered_views = list(accessible.order_by("position", "created_at"))
+                merged = self._merge_order(
+                    self._effective_order(
+                        record.order if record else [], ordered_views
+                    ),
+                    requested,
+                )
                 if record:
-                    record.order = requested
+                    record.order = merged
                     record.revision += 1
                     record.save()
                 else:
@@ -680,7 +700,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                         # concurrent first write wins the unique constraint.
                         with transaction.atomic():
                             record = SavedViewTabOrder.objects.create(
-                                **bucket, order=requested
+                                **bucket, order=merged
                             )
                     except IntegrityError:
                         current = SavedViewTabOrder.objects.select_for_update().get(
@@ -688,7 +708,10 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                         )
                         if expected_revision is not None:
                             return self._conflict(self._order_data(current))
-                        current.order = requested
+                        current.order = self._merge_order(
+                            self._effective_order(current.order, ordered_views),
+                            requested,
+                        )
                         current.revision += 1
                         current.save()
                         record = current

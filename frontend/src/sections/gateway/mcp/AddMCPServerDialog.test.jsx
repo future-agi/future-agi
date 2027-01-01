@@ -57,13 +57,17 @@ describe("AddMCPServerDialog", () => {
       gatewayId: "default",
       serverId: "github",
       config: { transport: "http", url: "http://mcp:8080" },
+      addOnly: true,
     });
   });
 
   it("does not offer a stdio transport", () => {
     render(<AddMCPServerDialog open onClose={vi.fn()} gatewayId="default" />);
 
-    expect(screen.queryByLabelText(/Transport/)).toBeNull();
+    expect(screen.getByLabelText(/Transport/)).toHaveTextContent(
+      "Streamable HTTP",
+    );
+    expect(screen.queryByText(/stdio/i)).toBeNull();
     expect(screen.queryByLabelText(/Command/)).toBeNull();
   });
 

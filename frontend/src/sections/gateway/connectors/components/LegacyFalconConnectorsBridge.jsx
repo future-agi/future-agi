@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useMemo, useState } from "react";
+import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
@@ -30,6 +31,9 @@ const LEGACY_CONNECTOR_ALLOWED_ROLES = [
   "workspace_member",
 ];
 
+// The organization roles that may add a Chat connector.
+const CONNECTOR_ADD_ROLES = ["Owner", "Admin"];
+
 function canManageLegacyConnectors(auth) {
   const orgRole = auth?.user?.organization_role;
   const workspaceRole = auth?.role;
@@ -39,7 +43,7 @@ function canManageLegacyConnectors(auth) {
   );
 }
 
-function LegacyFalconConnectorsBridgeContent() {
+function LegacyFalconConnectorsBridgeContent({ canAdd }) {
   const [expanded, setExpanded] = useState(false);
 
   const { data } = useQuery({
@@ -57,11 +61,17 @@ function LegacyFalconConnectorsBridgeContent() {
     );
   }, [data]);
 
-  if (legacyOnlyConnectors.length === 0) {
+  const count = legacyOnlyConnectors.length;
+  // A Chat connector needs nothing from the gateway, so the first one can be
+  // added here whether MCP is on there or off. A server that refuses Chat's
+  // list (no licence for Chat) refuses a new connector as well.
+  const offerFirst =
+    Boolean(data) && !data.legacyFailed && count === 0 && canAdd;
+
+  if (count === 0 && !offerFirst) {
     return null;
   }
 
-  const count = legacyOnlyConnectors.length;
   const previewNames = legacyOnlyConnectors
     .slice(0, 3)
     .map((c) => c.name || c.id)
@@ -72,6 +82,19 @@ function LegacyFalconConnectorsBridgeContent() {
     previewNames && extraCount > 0
       ? `${previewNames} (+${extraCount} more)`
       : previewNames;
+  const copy = offerFirst
+    ? {
+        open: "Add a Chat connector",
+        close: "Hide Chat connectors",
+        title: "Connect an MCP server to Chat",
+        body: "Add an MCP server that only Chat uses. It applies to this workspace.",
+      }
+    : {
+        open: "Manage Chat connectors",
+        close: "Hide Chat connectors",
+        title: count === 1 ? "1 Chat connector" : `${count} Chat connectors`,
+        body: `${nameSummary ? `${nameSummary}. ` : ""}Only Chat uses these connectors. They are not in the Gateway catalog. Open the manager to edit, authenticate, test, or remove them.`,
+      };
 
   return (
     <Box
@@ -88,21 +111,12 @@ function LegacyFalconConnectorsBridgeContent() {
             size="small"
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? "Hide legacy connectors" : "Manage legacy connectors"}
+            {expanded ? copy.close : copy.open}
           </Button>
         }
       >
-        <AlertTitle>
-          {count === 1
-            ? "1 legacy Falcon connector found"
-            : `${count} legacy Falcon connectors found`}
-        </AlertTitle>
-        <Typography variant="body2">
-          {nameSummary ? `${nameSummary}: ` : ""}
-          These connectors exist only in legacy Falcon MCP settings and are not
-          yet in the Gateway catalog. Open the legacy manager below to edit,
-          authenticate, test, or remove them.
-        </Typography>
+        <AlertTitle>{copy.title}</AlertTitle>
+        <Typography variant="body2">{copy.body}</Typography>
       </Alert>
 
       <Collapse in={expanded} unmountOnExit>
@@ -126,7 +140,7 @@ function LegacyFalconConnectorsBridgeContent() {
               >
                 <CircularProgress size={20} />
                 <Typography variant="body2" color="text.secondary">
-                  Loading legacy connectors...
+                  Loading Chat connectors...
                 </Typography>
               </Stack>
             }
@@ -138,6 +152,10 @@ function LegacyFalconConnectorsBridgeContent() {
     </Box>
   );
 }
+
+LegacyFalconConnectorsBridgeContent.propTypes = {
+  canAdd: PropTypes.bool.isRequired,
+};
 
 export default function LegacyFalconConnectorsBridge() {
   const auth = useAuthContext();
@@ -155,5 +173,9 @@ export default function LegacyFalconConnectorsBridge() {
     return null;
   }
 
-  return <LegacyFalconConnectorsBridgeContent />;
+  return (
+    <LegacyFalconConnectorsBridgeContent
+      canAdd={CONNECTOR_ADD_ROLES.includes(auth?.user?.organization_role)}
+    />
+  );
 }

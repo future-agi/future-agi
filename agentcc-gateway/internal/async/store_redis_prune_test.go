@@ -21,23 +21,24 @@ func TestRedisStore_AllIndexBoundedAcrossTTLCyclesWithoutCount(t *testing.T) {
 
 	const cycles = 4
 	const perCycle = 10
+	const ttl = 250 * time.Millisecond
 	for cycle := 0; cycle < cycles; cycle++ {
-		now := time.Now()
 		for i := 0; i < perCycle; i++ {
+			now := time.Now()
 			job := &Job{
 				ID:           fmt.Sprintf("job-c%d-%d", cycle, i),
 				Status:       StatusCompleted,
 				EndpointType: "chat.completions",
 				CreatedAt:    now,
-				TTL:          35 * time.Millisecond,
-				ExpiresAt:    now.Add(35 * time.Millisecond),
+				TTL:          ttl,
+				ExpiresAt:    now.Add(ttl),
 			}
 			if err := store.PutErr(job); err != nil {
 				t.Fatalf("PutErr cycle %d/%d: %v", cycle, i, err)
 			}
 		}
 		if cycle < cycles-1 {
-			time.Sleep(60 * time.Millisecond)
+			time.Sleep(500 * time.Millisecond)
 		}
 	}
 

@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -101,6 +103,7 @@ func controlPlaneTestCatalog() *manifest.Catalog {
 
 	ghApp := &manifest.App{
 		ID:     "github",
+		Name:   "GitHub",
 		Vendor: manifest.Vendor{Domains: []string{"github.com", "docs.github.com"}},
 		Providers: []*manifest.Provider{
 			{App: "github", ID: "remote-pat", Version: "1.2.0", Triggers: &manifest.Triggers{Events: []manifest.TriggerEvent{ghEv}}},
@@ -108,6 +111,7 @@ func controlPlaneTestCatalog() *manifest.Catalog {
 	}
 	gmailApp := &manifest.App{
 		ID:     "gmail",
+		Name:   "Gmail",
 		Vendor: manifest.Vendor{Domains: []string{"google.com", "developers.google.com"}},
 		Providers: []*manifest.Provider{
 			{App: "gmail", ID: "futureagi-rest", Version: "2.0.0", Triggers: &manifest.Triggers{Events: []manifest.TriggerEvent{gmailEv}}},
@@ -383,8 +387,8 @@ func TestControlPlaneResolveResolveEndpointSigningKeyAndTenancy(t *testing.T) {
 	if vendor.Scheme != "hmac-sha256" || vendor.Header != "X-Hub-Signature-256" || vendor.Prefix != "sha256=" || vendor.IdentitySource != "github-headers" {
 		t.Fatalf("unexpected vendor descriptor: %+v", vendor)
 	}
-	if len(vendorKey) != 32 {
-		t.Fatalf("vendorKey len=%d, want 32", len(vendorKey))
+	if len(vendorKey) != 64 {
+		t.Fatalf("vendorKey len=%d, want the 64 characters a person can paste", len(vendorKey))
 	}
 	if bytes.Contains(vendorKey, []byte("upstream-pat")) {
 		t.Fatal("vendor key leaked upstream MCP credential")
@@ -764,4 +768,179 @@ type pollAdapterFunc func(context.Context, PollTarget, string) (PollBatch, error
 
 func (f pollAdapterFunc) Poll(ctx context.Context, target PollTarget, cursor string) (PollBatch, error) {
 	return f(ctx, target, cursor)
+}
+
+// Until the settings of the organizations are loaded, one that is missing is
+// unknown: its events wait, and nobody is told that a trigger does not exist.
+func TestControlPlaneWaitsForTheSettings(t *testing.T) {
+	cp, tenants, _, _, adminToken, _ := controlPlaneFixture(t)
+	ctx := context.Background()
+	scope := Scope{Org: "org-b", Agent: "agent-1"}
+	b, err := cp.Resolve(ctx, scope, "gh-shared", "push", "sub-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, complete := false, false
+	cp.tenantsLoaded = func() (bool, bool) { return loaded, complete }
+	check := func(want int) {
+		t.Helper()
+		_, resolve := cp.Resolve(ctx, scope, "gh-shared", "push", "sub-1")
+		_, _, _, endpoint := cp.ResolveEndpoint(ctx, b.Endpoint.ID)
+		_, key := cp.SigningKey(ctx, b)
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+adminToken)
+		_, admin := cp.AdminScope(ctx, r, scope.Org, scope.Agent, "")
+		for name, err := range map[string]error{"resolve": resolve, "endpoint": endpoint, "key": key, "admin": admin} {
+			var e *Error
+			if want == 200 && err != nil || want != 200 && (!errors.As(err, &e) || e.Status != want) {
+				t.Errorf("%s: %v, want %d", name, err, want)
+			}
+		}
+	}
+	cfg := tenants.Get("org-b")
+	if err := tenants.Delete("org-b"); err != nil {
+		t.Fatal(err)
+	}
+	check(503)
+	if orgs, err := cp.Organizations(ctx); err == nil {
+		t.Fatalf("work begins before the settings are loaded: %v", orgs)
+	}
+	// Loaded, but the settings of some organization could not be built.
+	loaded = true
+	check(503)
+	if orgs, err := cp.Organizations(ctx); err != nil || !slices.Contains(orgs, "org-b") {
+		t.Fatalf("orgs=%v %v", orgs, err)
+	}
+	complete = true
+	check(404)
+	if err := tenants.Set("org-b", cfg); err != nil {
+		t.Fatal(err)
+	}
+	check(200)
+	tenants.SuspendUnbuilt([]string{"org-b"}, nil, tenants.Generation())
+	check(503)
+}
+
+func TestControlPlaneListsTheConnectedAppsOfAnOrg(t *testing.T) {
+	cp, tenants, idx, _, _, trigAdminToken := controlPlaneFixture(t)
+	admin := httptest.NewRequest(http.MethodGet, "/", nil)
+	if _, err := cp.ConnectedApps(context.Background(), admin, "org-a"); !errors.Is(err, notFound) {
+		t.Fatalf("without the admin credential: %v", err)
+	}
+	admin.Header.Set("Authorization", "Bearer "+trigAdminToken)
+	list := func(org string) string {
+		t.Helper()
+		apps, err := cp.ConnectedApps(context.Background(), admin, org)
+		if err != nil {
+			t.Fatalf("%s: %v", org, err)
+		}
+		raw, err := json.Marshal(apps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	const (
+		push = `{"connectorId":"gh-shared","title":"GitHub","events":[{"event":"push","description":"Push to repository branch.","delivery":"webhook"}]}`
+		mail = `{"connectorId":"gmail-shared","title":"Gmail","events":[{"event":"new_email","description":"New email message arrived.","delivery":"poll"}]}`
+	)
+	// The personal connection of org-a is not there, and org-b sees only its own.
+	if got := list("org-a"); got != "["+push+","+mail+"]" {
+		t.Fatalf("org-a: %s", got)
+	}
+	if got := list("org-b"); got != "["+push+"]" {
+		t.Fatalf("org-b: %s", got)
+	}
+	if len(idx.orgs) != 0 || len(idx.endpoints) != 0 {
+		t.Fatalf("a list wrote to the index: %v %v", idx.orgs, idx.endpoints)
+	}
+
+	set := func(change func(*tenant.MCPOrgConfig)) {
+		t.Helper()
+		cfg := *tenants.Get("org-a")
+		mcp := *cfg.MCP
+		mcp.Servers = maps.Clone(mcp.Servers)
+		change(&mcp)
+		cfg.MCP = &mcp
+		if err := tenants.Set("org-a", &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(func(m *tenant.MCPOrgConfig) {
+		off := false
+		hub, gmail := *m.Servers["gh-shared"], *m.Servers["gmail-shared"]
+		hub.Enabled = &off
+		signedOut := *gmail.Credential
+		signedOut.State = "reconnect_required"
+		gmail.Credential = &signedOut
+		m.Servers["gh-shared"], m.Servers["gmail-shared"] = &hub, &gmail
+		m.Servers["own"] = &tenant.MCPServerOrgConfig{URL: "https://tools.example.com/mcp"}
+	})
+	if got := list("org-a"); got != "[]" {
+		t.Fatalf("switched off, signed out and without events: %s", got)
+	}
+	// An org without any app has an empty list: no settings of apps, the empty ones
+	// from before its first connection, all switched off, or not known here at all.
+	set(func(m *tenant.MCPOrgConfig) { m.Enabled = false })
+	for org, settings := range map[string]string{"org-none": `{}`, "org-empty": `{"mcp":{}}`} {
+		var cfg tenant.OrgConfig
+		if err := json.Unmarshal([]byte(settings), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := tenants.Set(org, &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, org := range []string{"org-a", "org-none", "org-empty", "org-c"} {
+		if got := list(org); got != "[]" {
+			t.Fatalf("%s without any app: %s", org, got)
+		}
+	}
+	for _, org := range []string{"", "org/a"} {
+		if apps, err := cp.ConnectedApps(context.Background(), admin, org); !errors.Is(err, notFound) || apps != nil {
+			t.Fatalf("%q: %v %v", org, apps, err)
+		}
+	}
+	cp.tenantsLoaded = func() (bool, bool) { return true, false }
+	if _, err := cp.ConnectedApps(context.Background(), admin, "org-c"); !errors.Is(err, unavailable) {
+		t.Fatalf("an org that may only be unread is said to have no apps: %v", err)
+	}
+}
+
+// A connection that is switched off is another answer than one that is not there,
+// for the events that are kept; for everybody else both are a 404.
+func TestControlPlaneTellsAConnectionThatIsOff(t *testing.T) {
+	cp, tenants, _, _, _, _ := controlPlaneFixture(t)
+	resolve := func(connector string) (off bool) {
+		t.Helper()
+		_, err := cp.Resolve(context.Background(), Scope{Org: "org-a", Agent: "agent-a"}, connector, "push", "sub-1")
+		var e *Error
+		if !errors.As(err, &e) || e.Status != 404 || e.Code != "trigger_not_found" {
+			t.Fatalf("%s: %v", connector, err)
+		}
+		return errors.Is(err, switchedOff)
+	}
+	if resolve("nonexistent") {
+		t.Fatal("a connection that is not there is said to be switched off")
+	}
+	cfg := *tenants.Get("org-a")
+	mcp := *cfg.MCP
+	mcp.Servers = maps.Clone(mcp.Servers)
+	server := *mcp.Servers["gh-shared"]
+	off := false
+	server.Enabled = &off
+	mcp.Servers["gh-shared"], cfg.MCP = &server, &mcp
+	if err := tenants.Set("org-a", &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !resolve("gh-shared") {
+		t.Fatal("a connection that is switched off is said to be gone")
+	}
+	mcp.Enabled = false
+	if err := tenants.Set("org-a", &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !resolve("gh-shared") {
+		t.Fatal("with all connections switched off, one is said to be gone")
+	}
 }

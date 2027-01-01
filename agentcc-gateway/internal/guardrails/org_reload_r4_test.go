@@ -183,6 +183,9 @@ func TestOrgReloadRealtimeDigestCoversSettingsAndThresholds(t *testing.T) {
 		{"its key's blocking check's threshold", func(cfg *tenant.OrgConfig) {
 			cfg.Guardrails.KeyPolicies[0].Checks["guard"].ConfidenceThreshold = 0.5
 		}},
+		{"its key's blocking check to redact", func(cfg *tenant.OrgConfig) {
+			cfg.Guardrails.KeyPolicies[0].Checks["guard"].Action = "redact"
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRebuildFactory("", "", 0)

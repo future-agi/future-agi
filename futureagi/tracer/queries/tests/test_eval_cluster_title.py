@@ -22,7 +22,8 @@ REASONING = (
     "The verdict is Fail because the speech has an unnatural, robotic "
     "rhythm and pacing throughout the call."
 )
-_PATCH = "ee.agenthub.trace_scanner.eval_cluster_title.generate_eval_cluster_meta"
+# The boundary keeps its own reference from the moment it is imported.
+_PATCH = "tracer.ee_boundary._generate_eval_cluster_meta"
 
 
 def test_uses_full_meta_when_available():
@@ -65,6 +66,19 @@ def test_falls_back_when_meta_raises():
         m = _eval_cluster_meta("prosody_and_intonation", REASONING)
     assert m.title == _extract_title(REASONING)
     assert m.fix_layer is None and m.severity is None
+
+
+def test_an_answer_without_a_reason_is_named_by_its_eval():
+    """An evaluator that gives no rationale says its answer alone, which is no
+    title for a list of issues."""
+    said = 'Jev chose "No" (probability 0.85)'
+    with patch(_PATCH, return_value=None):
+        m = _eval_cluster_meta("Write a DB migration: handled right", said)
+        nameless = _eval_cluster_meta("", said)
+        long = _eval_cluster_meta("x" * 300, said)
+    assert m.title == "Write a DB migration: handled right · No"
+    assert nameless.title == _extract_title(said)
+    assert long.title.endswith(" · No") and len(long.title) <= 200
 
 
 def test_oss_safety_no_ee_module_no_crash():

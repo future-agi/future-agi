@@ -156,7 +156,6 @@ def test_exact_graph_anchor_partition_accepts_one_positive_typed_map_leaf(
     [
         ("model", "equals", "gpt-4o-2024-11-20"),
         ("model", "in", ["gpt-4o-2024-11-20", "gpt-5-mini"]),
-        ("status", "equals", "ERROR"),
         ("provider", "equals", "openai"),
     ],
 )
@@ -195,6 +194,7 @@ def test_exact_graph_anchor_partition_accepts_one_positive_direct_scalar_leaf(
             value={"tier": "gold"},
         ),
         _system_filter(column_id="trace_name", value="root-only"),
+        _system_filter(column_id="status", value="ERROR"),
     ],
 )
 def test_exact_graph_anchor_partition_rejects_non_authoritative_leaf_shapes(

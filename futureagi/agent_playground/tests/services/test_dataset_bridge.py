@@ -14,6 +14,7 @@ from agent_playground.models.choices import (
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
 from agent_playground.services.dataset_bridge import (
+    build_input_payload,
     commit_draft_prompt_versions,
     execute_rows,
     sync_dataset_columns,
@@ -236,6 +237,57 @@ class TestExecuteRows:
         for col in dataset_columns:
             assert col.name in payload
             assert payload[col.name] == f"value for {col.name}"
+
+    @pytest.mark.parametrize(
+        "value,port_fields,expected",
+        [
+            (None, {}, None),
+            ("", {}, None),
+            (" \n\t", {}, None),
+            ("  Paris ", {}, "  Paris "),
+            ("0", {}, "0"),
+            # Blank text is a value where the input can do without one.
+            ("", {"required": False}, ""),
+            ("", {"default_value": "Rome"}, ""),
+        ],
+    )
+    def test_cleared_cell_of_a_required_input_is_sent_as_never_filled(
+        self,
+        graph_version,
+        dynamic_node,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+        value,
+        port_fields,
+        expected,
+    ):
+        """Only the cleared cell changes; the row's other input is kept."""
+        row, (cell, _) = dataset_row_with_cells
+        Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="input_text",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+            **port_fields,
+        )
+        Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="context",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+        cell.value = value
+        cell.save()
+
+        with patch(self.START_EXEC_PATH, return_value="run") as mock_start:
+            execute_rows(graph_version, dataset)
+
+        payload = {"input_text": expected, "context": "value for context"}
+        assert mock_start.call_args[1]["input_payload"] == payload
+        assert build_input_payload(graph_version, row) == payload
 
     def test_with_rows_passes_requested_task_queue(
         self,

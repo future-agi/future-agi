@@ -593,6 +593,7 @@ describe("known Sentry protocol URL fields", () => {
     ["/auth/jwt/verify/id/example", true],
     ["/%61uth/jwt/verify/%2f/example", false],
     ["/shared/example", false],
+    ["/review/example", false],
   ])(
     "blocks every segment after visiting %s (at init: %s) until reload",
     async (path, atInit) => {
@@ -979,6 +980,11 @@ describe("one-time values and personal text in error-report URLs", () => {
     [`/sos?access=${code}&refresh=${code}&keep=1`, "/sos?keep=1"],
     [`/sos?code=${code}&keep=1`, "/sos?keep=1"],
     [`https://app.invalid/SOS/?refresh=${code}`, "https://app.invalid/SOS/"],
+    // signin-unlock
+    [
+      `https://app.invalid/auth/jwt/unlock-account?token=${code}&keep=1`,
+      "https://app.invalid/auth/jwt/unlock-account?keep=1",
+    ],
     // mcp-authorization, also under a path prefix
     [
       `/mcp/authorize?request_id=${code}&code=${code}&state=${code}&scope=read`,
@@ -1166,6 +1172,11 @@ describe("one-time values and personal text in error-report URLs", () => {
     [
       `https://api.invalid/tracer/shared/${code}/traces/t1/`,
       "https://api.invalid/tracer/shared/[redacted]/traces/t1/",
+    ],
+    [`/review/${code}`, "/review/[redacted]"],
+    [
+      `https://api.invalid/model-hub/review-links/${code}/items/i1/`,
+      "https://api.invalid/model-hub/review-links/[redacted]/items/i1/",
     ],
     // Under a path prefix.
     [

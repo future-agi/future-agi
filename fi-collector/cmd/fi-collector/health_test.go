@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -11,12 +12,12 @@ import (
 	"runtime/debug"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/ingestbench"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 )
 
 type routingStub struct{ snapshot auth.RoutingSnapshot }
@@ -118,6 +119,53 @@ func TestHealthDegradedOnLostRowsKeepsStatusCode(t *testing.T) {
 	}
 }
 
+func TestHealthSnapshotKeepsLostDeadLetterBatchesReady(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+
+	dlPath := t.TempDir() + "/dead.jsonl"
+	writer, err := chwriter.New(chwriter.Config{
+		URL:            upstream.URL,
+		MaxRetries:     1,
+		InitialBackoff: time.Nanosecond,
+		MaxBackoff:     time.Nanosecond,
+		DeadLetterFile: dlPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := os.Mkdir(dlPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const lostBatches = 101
+	for i := 0; i < lostBatches; i++ {
+		if err := writer.Insert(context.Background(), []map[string]any{{"id": i}}); err == nil {
+			t.Fatalf("Insert(%d) succeeded, want failed dead-letter write", i)
+		}
+	}
+	stats := writer.Snapshot()
+	metrics := writer.MetricsSnapshot()
+	if metrics.BatchesFailed != lostBatches || stats.DeadLetterWriteFailures != lostBatches {
+		t.Fatalf("metrics snapshot = %+v, stats = %+v, want %d failed and lost dead-letter batches", metrics, stats, lostBatches)
+	}
+	if health := writer.HealthSnapshot(); health.BatchesFailed != 0 {
+		t.Fatalf("health snapshot counted lost dead-letter batches: %+v", health)
+	}
+	if code, status := healthStatus(writer.HealthSnapshot()); code != http.StatusOK || status != "ok" {
+		t.Fatalf("health status = %d %q, want 200 ok", code, status)
+	}
+
+	rec := httptest.NewRecorder()
+	newAdminMux(writer, nil, nil, nil, "").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthz = %d, want 200", rec.Code)
+	}
+}
+
 type usageStub auth.UsageSnapshot
 
 func (u usageStub) UsageSnapshot() auth.UsageSnapshot { return auth.UsageSnapshot(u) }
@@ -131,7 +179,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	defer writer.Close()
 	srv := server.New(server.Config{BatchMaxRows: 17}, writer, nil, nil, nil)
 	rec := httptest.NewRecorder()
-	adminHandler(writer, nil, srv, usageStub{Queued: 1, Written: 2, Failed: 3, Dropped: 4}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	adminHandler(writer, nil, srv, usageStub{Queued: 1, Kept: 5, Written: 2, Failed: 3, Dropped: 4}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz = %d", rec.Code)
 	}
@@ -159,7 +207,7 @@ func TestAdminHealthReportsBuildAndAdmissionLimits(t *testing.T) {
 	if body.Status != "ok" || body.Limits.MaxPendingRows != 0 || body.Limits.BatchMaxRows != 17 || body.Limits.BatchMaxAgeMS != 5000 || body.Limits.MaxHTTPBodyBytes != 16<<20 {
 		t.Fatalf("limits not reported as in force: %s", rec.Body.String())
 	}
-	for key, want := range map[string]uint64{"queued": 1, "written": 2, "failed": 3, "dropped": 4} {
+	for key, want := range map[string]uint64{"queued": 1, "kept": 5, "written": 2, "failed": 3, "dropped": 4} {
 		if n := body.Usage[key]; n != want {
 			t.Errorf("usage.%s = %d, want %d", key, n, want)
 		}
@@ -228,89 +276,5 @@ func TestAdminHealthFeedsTheBenchmarkBacklogSampler(t *testing.T) {
 	if info.Error != "" || info.Limits == nil || info.Limits.MaxPendingRows != 0 || info.Limits.AdmissionModel != "byte-leases-v1" || info.Limits.IngestBudgetBytes != 77<<20 || len(info.Ingest) == 0 || info.Writer == nil ||
 		info.Writer.InsertSettings != "async_insert=1&wait_for_async_insert=0" || info.Writer.MaxRetries != 5 || !info.Writer.DeadLetter {
 		t.Fatalf("benchmark could not read the production limits and writer policy: %+v %+v", info, info.Writer)
-	}
-}
-
-// TestAdminHealthTrajectorySectionOnlyWhenWired: with the trajectory store
-// off, /healthz has no "trajectory" key (the dev body). Wired, the section
-// carries the store's counters, the process start that keys a delta between
-// two scrapes, the Go runtime's mapped memory and the dead-letter file's size
-// (never its path).
-func TestAdminHealthTrajectorySectionOnlyWhenWired(t *testing.T) {
-	dl := t.TempDir() + "/dl.jsonl"
-	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: dl})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	get := func(srv *server.Server) map[string]any {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		adminHandler(writer, nil, srv, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-		var body map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(rec.Body.Bytes(), []byte("dl.jsonl")) {
-			t.Fatalf("dead-letter path leaked: %s", rec.Body.String())
-		}
-		return body
-	}
-
-	if _, present := get(server.New(server.Config{}, writer, nil, nil, nil))["trajectory"]; present {
-		t.Fatal("dedup off: /healthz must not carry a trajectory section")
-	}
-
-	cfg := trajectory.Config{Mode: trajectory.ModeOn}
-	wired := server.New(server.Config{}, writer, nil, nil, nil, server.WithTrajectory(cfg, trajectory.NewSeenStoreFor(cfg, nil)))
-	section, ok := get(wired)["trajectory"].(map[string]any)
-	if !ok {
-		t.Fatal("dedup on: /healthz must carry the trajectory section")
-	}
-	stats, _ := section["stats"].(map[string]any)
-	if stats["mode"] != "on" || stats["gate"] != "absent" || stats["extracted_spans"] != float64(0) {
-		t.Fatalf("stats = %v", stats)
-	}
-	if _, ok := stats["inline_fallback_spans"].(map[string]any)["items_failed"]; !ok {
-		t.Fatalf("fallback reasons missing: %v", stats)
-	}
-	seen, ok := stats["seen"].(map[string]any)
-	if !ok || seen["redis_ops"] != float64(0) {
-		t.Fatalf("seen stats = %v", stats["seen"])
-	}
-	// The seen counters are an operator contract (dashboards and the canary
-	// report read them by name): a dropped or renamed JSON tag must fail here.
-	seenKeys := make([]string, 0, len(seen))
-	for k := range seen {
-		seenKeys = append(seenKeys, k)
-	}
-	slices.Sort(seenKeys)
-	wantSeenKeys := []string{
-		"budget_skips",
-		"epoch_unavailable",
-		"instance_mem_stops",
-		"invalid_committers",
-		"mem_probe_errors",
-		"redis_errors",
-		"redis_ops",
-	}
-	if !slices.Equal(seenKeys, wantSeenKeys) {
-		t.Fatalf("seen stats keys = %v, want %v", seenKeys, wantSeenKeys)
-	}
-	if start, _ := section["process_start_unix"].(float64); start <= 0 {
-		t.Fatalf("process start missing: %v", section)
-	}
-	if mapped, _ := section["go_memory_total_bytes"].(float64); mapped <= 0 {
-		t.Fatalf("mapped memory missing: %v", section)
-	}
-	if section["dead_letter_bytes"] != float64(0) {
-		t.Fatalf("no dead-letter file yet: %v", section["dead_letter_bytes"])
-	}
-	if err := os.WriteFile(dl, []byte("{\"id\":1}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	section = get(wired)["trajectory"].(map[string]any)
-	if section["dead_letter_bytes"] != float64(9) {
-		t.Fatalf("dead-letter bytes = %v, want 9", section["dead_letter_bytes"])
 	}
 }

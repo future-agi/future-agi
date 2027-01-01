@@ -6,7 +6,7 @@ criteria: Validates CSV syntax and uniform column counts across all non-empty ro
 eval_tags:
 - Format
 - Deterministic
-visible_ui: false
+visible_ui: true
 permissions:
   allow_edit: false
   allow_copy: true

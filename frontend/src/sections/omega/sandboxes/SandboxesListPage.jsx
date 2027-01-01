@@ -20,6 +20,12 @@ import { useNavigate } from "react-router-dom";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { RouterLink } from "src/routes/components";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -70,19 +76,23 @@ import {
 } from "./lib/links";
 import {
   capReason,
+  createRefusalText,
   isSandboxesOff,
   SANDBOXES_UNAVAILABLE,
 } from "./lib/offerCopy";
 import { guardRecovery } from "./lib/recoveryGuard";
 import { createRecoveryRead } from "./lib/recoveryRead";
+import { runningLimitOf } from "./lib/runningLimit";
 import { useMayEditSandboxSettings } from "./lib/settingsRole";
 import { absentInstallAnswer } from "./lib/useListRecovery";
+import { usePlanPath } from "./lib/usePlanPath";
 import ListRecoveryOff, { GuardedRecoveryPanel } from "./list/ListRecoveryOff";
 import {
   STATE_FILTERS,
   availableLabelFilters,
   filterSandboxes,
 } from "./list/listView";
+import RunningLine from "./list/RunningLine";
 import SandboxesTable, { useCardLayout } from "./list/SandboxesTable";
 import SandboxesToolbar from "./list/SandboxesToolbar";
 
@@ -204,7 +214,20 @@ NewButton.propTypes = {
   describedBy: PropTypes.string,
 };
 
-function AtCapNotice({ max, canEdit, onSettings }) {
+// A server's own limit is nobody's to change from here.
+const LIMIT_WHO = {
+  workspace: " A workspace admin can review the limit in Settings.",
+  plan: " An owner or admin can change the plan.",
+  server: "",
+};
+
+function AtCapNotice({ limit, reason, canEdit, mayOnlyLook, onSettings }) {
+  const planPath = usePlanPath();
+  const canChange = {
+    workspace: canEdit,
+    plan: planPath !== null,
+    server: false,
+  }[limit.by];
   return (
     <Alert
       severity="info"
@@ -212,7 +235,17 @@ function AtCapNotice({ max, canEdit, onSettings }) {
       sx={{ mb: 2 }}
       data-testid="sandboxes-at-cap"
       action={
-        canEdit ? (
+        !canChange ? null : limit.by === "plan" ? (
+          <Button
+            size="small"
+            color="inherit"
+            component={RouterLink}
+            href={planPath}
+            data-testid="sandboxes-at-cap-plans"
+          >
+            See plans
+          </Button>
+        ) : (
           <Button
             size="small"
             color="inherit"
@@ -221,31 +254,25 @@ function AtCapNotice({ max, canEdit, onSettings }) {
           >
             Change the limit
           </Button>
-        ) : null
+        )
       }
     >
-      {capReason(max)}
-      {canEdit ? "" : " A workspace admin can review the limit in Settings."}
+      {reason}
+      {canChange || canEdit || mayOnlyLook ? "" : LIMIT_WHO[limit.by]}
     </Alert>
   );
 }
 
 AtCapNotice.propTypes = {
-  max: PropTypes.number.isRequired,
+  limit: PropTypes.shape({
+    max: PropTypes.number.isRequired,
+    by: PropTypes.string.isRequired,
+  }).isRequired,
+  reason: PropTypes.string.isRequired,
   canEdit: PropTypes.bool,
+  mayOnlyLook: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
 };
-
-/**
- * "You can see 1 running sandbox. This workspace can run 10 at once. Agent
- * runs (1) don't count." A member sees only their own sandboxes, so the count
- * says "you can see", never "this workspace has".
- */
-function activeCountLine(active, max, runningRuns) {
-  const line = `You can see ${active} running sandbox${active === 1 ? "" : "es"}. This workspace can run ${max} at once.`;
-  if (runningRuns === 0) return line;
-  return `${line} Agent runs (${runningRuns}) don't count.`;
-}
 
 /**
  * The list with its toolbar: search, state chips, Sort by for the cards and
@@ -576,8 +603,9 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     !failedSettingsJoin &&
     !requiresSettings(answer?.caps?.createRefusal);
   // Filter for display, but never turn malformed rows into a verified count.
-  const { visibleActiveCount, maxActiveSandboxes: max } = recoveryCapFor(data);
+  const { visibleActiveCount } = recoveryCapFor(data);
   const listKnown = visibleActiveCount !== null;
+  const limit = runningLimitOf(caps);
   // Deployment-off copy belongs to the guarded panel, never the legacy banner.
   // A usable list can show the generic network notice, even with wire facts.
   // This marker does not authorize recovery copy or a server-supplied reason.
@@ -630,7 +658,21 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const runningRuns = sandboxes.filter(
     (s) => s.origin === "agent_run" && s.state === "active",
   ).length;
-  const atCap = listKnown && max !== null && visibleActiveCount >= max;
+  // A member's list holds only their own sandboxes; the server says how many
+  // run in all. An older one does not, and then what can be seen decides.
+  const running = Number.isSafeInteger(caps?.activeSandboxes)
+    ? Math.max(caps.activeSandboxes, visibleActiveCount ?? 0)
+    : visibleActiveCount;
+  const atCap = listKnown && limit !== null && running >= limit.max;
+  const mayOnlyLook = refusal?.field === "role";
+  const atCapReason = atCap
+    ? capReason(limit, {
+        own: visibleActiveCount,
+        others: running - visibleActiveCount,
+        isAdmin: Boolean(caps?.settings?.canEdit),
+        roleText: mayOnlyLook ? createRefusalText(refusal) : "",
+      })
+    : "";
   const explicitCanCreate =
     caps?.canCreate === true && !off && marker === null && !atCap && formUsable;
   const canCreate =
@@ -649,7 +691,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     : recovery.fallback || off
       ? [ENTRY_REASON_ID, recovery.model?.createReason ?? CREATE_UNCONFIRMED]
       : atCap
-        ? [CAP_REASON_ID, capReason(max)]
+        ? [CAP_REASON_ID, atCapReason]
         : visibleCheck && recovery.model?.createReason
           ? [ENTRY_REASON_ID, recovery.model.createReason]
           : hasBannerReason
@@ -794,14 +836,13 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       title="Sandboxes"
       description={DESCRIPTION}
       meta={
-        !off && listKnown && max !== null && sandboxes.length > 0 ? (
-          <Typography
-            typography="s2"
-            color="text.secondary"
-            data-testid="sandboxes-active-count"
-          >
-            {activeCountLine(active, caps.maxActiveSandboxes, runningRuns)}
-          </Typography>
+        !off && listKnown && (limit || sandboxes.length > 0) ? (
+          <RunningLine
+            active={sandboxes.length > 0 ? active : null}
+            runs={runningRuns}
+            limit={limit}
+            running={running}
+          />
         ) : null
       }
       action={
@@ -852,17 +893,29 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           sx={{ mb: 2 }}
           data-testid="sandboxes-stale-banner"
           action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => list.refetch()}
-              data-testid="sandboxes-stale-retry"
-            >
-              Retry
-            </Button>
+            list.error?.signInExpired ? (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => window.location.reload()}
+              >
+                {SIGN_IN_EXPIRED_ACTION}
+              </Button>
+            ) : (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => list.refetch()}
+                data-testid="sandboxes-stale-retry"
+              >
+                Retry
+              </Button>
+            )
           }
         >
-          Could not refresh sandboxes. Showing the last loaded list.
+          {list.error?.signInExpired
+            ? `${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`
+            : "Could not refresh sandboxes. Showing the last loaded list."}
         </Alert>
       )}
       {hasBannerReason && (
@@ -892,8 +945,10 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       )}
       {!off && atCap && (
         <AtCapNotice
-          max={caps.maxActiveSandboxes}
+          limit={limit}
+          reason={atCapReason}
           canEdit={Boolean(caps.settings?.canEdit)}
+          mayOnlyLook={mayOnlyLook}
           onSettings={() => navigate(SETTINGS_PATH)}
         />
       )}

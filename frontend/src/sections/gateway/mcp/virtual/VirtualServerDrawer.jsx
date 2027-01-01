@@ -40,6 +40,7 @@ import { SavedButNotAppliedError } from "../../providers/hooks/useGatewayConfig"
 import ToolLimitsFields from "./ToolLimitsFields";
 import ToolInventoryNotice from "./ToolInventoryNotice";
 import ApprovalPolicyFields from "./ApprovalPolicyFields";
+import { approvalStoreMissing } from "../approvals/approvalStore";
 import { keyPrefixLabel } from "../../keys/key-format";
 import { useMCPStatus } from "../hooks/useMCPConfig";
 import { useMCPWriteHold } from "../hooks/useMCPReleaseFeatures";
@@ -55,7 +56,7 @@ function Field({ title, note, children }) {
 }
 
 Field.propTypes = {
-  title: PropTypes.string.isRequired,
+  title: PropTypes.node.isRequired,
   note: PropTypes.node,
   children: PropTypes.node,
 };
@@ -72,6 +73,7 @@ function ListInput({
   return (
     <Autocomplete
       multiple
+      disableCloseOnSelect
       disabled={disabled}
       freeSolo={!getOptionLabel}
       size="small"
@@ -144,6 +146,8 @@ export default function VirtualServerDrawer({
   const isNew = !slug;
   const [form, setForm] = useState(() => formFromEntry(entry, slug || ""));
   const [slugTouched, setSlugTouched] = useState(false);
+  const [slugLeft, setSlugLeft] = useState(false);
+  const [createPressed, setCreatePressed] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const patch = useMCPConfigPatch(gatewayId);
@@ -153,6 +157,8 @@ export default function VirtualServerDrawer({
     if (!open) return;
     setForm(formFromEntry(entry, slug || ""));
     setSlugTouched(false);
+    setSlugLeft(false);
+    setCreatePressed(false);
     setError("");
   }, [open, entry, slug]);
 
@@ -169,6 +175,9 @@ export default function VirtualServerDrawer({
   const slugProblem = isNew ? slugError(form.slug, takenSlugs) : "";
   const membersProblem =
     form.members.length === 0 ? "Choose at least one server." : "";
+  const shownSlugProblem =
+    slugTouched || slugLeft || createPressed ? slugProblem : "";
+  const shownMembersProblem = !isNew || createPressed ? membersProblem : "";
 
   // Stored members that are not one of the org's servers today (removed, or
   // an account member) stay listed so a save does not drop them silently,
@@ -185,11 +194,17 @@ export default function VirtualServerDrawer({
   );
 
   // A connector's server joins only its own virtual server, the one whose
-  // slug is the server's id: the API refuses a save that adds it to another.
+  // slug is the server's id, and the organization default, which gets its
+  // approvals and denied tools: the API refuses a save that adds it to another.
   // One saved here before stays checked until unchecked, then cannot return.
   const memberNote = (id, checked) => {
     const { server } = parseMember(id);
-    if (!connectorIds.includes(server) || server === form.slug) return "";
+    if (
+      !connectorIds.includes(server) ||
+      server === form.slug ||
+      form.defaultForOrg
+    )
+      return "";
     return checked
       ? `Only ${server}'s own virtual server should include it. Uncheck it to remove it.`
       : `Connector: only its own virtual server (${server}) can include it.`;
@@ -279,6 +294,7 @@ export default function VirtualServerDrawer({
     form.slug && !slugProblem ? mcpEndpoint(baseUrl, form.slug) : null;
 
   const save = async () => {
+    setCreatePressed(true);
     if (
       !canEdit ||
       slugProblem ||
@@ -342,8 +358,8 @@ export default function VirtualServerDrawer({
 
   const canSave =
     canEdit &&
-    !slugProblem &&
-    !membersProblem &&
+    !shownSlugProblem &&
+    !shownMembersProblem &&
     !form.limitsError &&
     !(approvalsEnabled && form.approvalError) &&
     !patch.isPending &&
@@ -378,10 +394,12 @@ export default function VirtualServerDrawer({
               setSlugTouched(true);
               set("slug")(event.target.value);
             }}
+            onBlur={() => setSlugLeft(true)}
             disabled={!canEdit || !isNew}
-            error={Boolean(slugProblem)}
+            required={isNew}
+            error={Boolean(shownSlugProblem)}
             helperText={
-              slugProblem ||
+              shownSlugProblem ||
               (isNew
                 ? "Part of the endpoint URL. It cannot change once created."
                 : "The slug and id of a virtual server never change.")
@@ -410,8 +428,23 @@ export default function VirtualServerDrawer({
         </Box>
 
         <Field
-          title="Servers"
-          note={membersProblem || "Tools come from these servers."}
+          title={
+            <>
+              Servers
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
+            </>
+          }
+          note={
+            shownMembersProblem ? (
+              <Box component="span" role="alert" color="error.main">
+                {shownMembersProblem}
+              </Box>
+            ) : (
+              membersProblem || "Tools come from these servers."
+            )
+          }
         >
           {memberChoices.length === 0 ? (
             <Typography typography="s2" color="text.secondary">
@@ -590,6 +623,7 @@ export default function VirtualServerDrawer({
           <ApprovalPolicyFields
             policy={entry?.approval}
             disabled={!canEdit || patch.isPending}
+            storeMissing={approvalStoreMissing(status)}
             toolsPreview={inventory.known ? approvalPreview : undefined}
             onChange={(approvalPatch, approvalError) =>
               setForm((prev) => ({ ...prev, approvalPatch, approvalError }))
@@ -708,7 +742,11 @@ export default function VirtualServerDrawer({
         onConfirm={remove}
         title="Delete virtual server?"
         showClose
-        message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.`}
+        message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.${
+          connectorIds.includes(slug)
+            ? ` ${slug}'s tools leave /mcp too, because its approvals and denied tools are stored only here.`
+            : ""
+        }`}
         confirmLabel="Delete virtual server"
         confirmColor="error"
         isLoading={patch.isPending}

@@ -1,5 +1,7 @@
 """Sync-log reads must use the same membership boundary as connections."""
 
+from datetime import timedelta
+
 import pytest
 from django.utils import timezone
 from rest_framework.request import Request
@@ -141,3 +143,47 @@ def test_error_notification_uses_active_membership_and_safe_history(
     assert send.call_count == 1
     assert send.call_args.args[3] == receivers
     assert "synthetic-private-notification-value" not in str(send.call_args.args[2])
+
+
+@pytest.mark.django_db
+def test_sync_logs_pagination_is_stable_across_tied_started_at(
+    auth_client, organization, integration_connection
+):
+    """Offset pages across 25 SyncLog rows (including ties on started_at) return
+    25 distinct ids in deterministic order with total_count == 25."""
+    set_workspace_context(organization=organization)
+    base = timezone.now()
+    created = []
+    for idx in range(25):
+        # Create several ties on started_at to exercise the -id tie-breaker.
+        bucket = idx // 5
+        log = SyncLog.objects.create(
+            connection=integration_connection,
+            started_at=base - timedelta(minutes=bucket),
+            status="failed" if idx == 24 else "success",
+            error_message="oldest error" if idx == 24 else None,
+        )
+        created.append(log)
+
+    seen_ids: list[str] = []
+    pages: list[list[dict]] = []
+    for page_number in range(3):
+        resp = auth_client.get(
+            "/integrations/sync-logs/",
+            {
+                "connection_id": str(integration_connection.id),
+                "page_number": page_number,
+                "page_size": 10,
+            },
+        )
+        assert resp.status_code == 200
+        result = resp.data.get("result", resp.data)
+        assert result["metadata"]["total_count"] == 25
+        page_logs = result["sync_logs"]
+        pages.append(page_logs)
+        seen_ids.extend(entry["id"] for entry in page_logs)
+
+    assert [len(p) for p in pages] == [10, 10, 5]
+    assert len(set(seen_ids)) == 25
+    expected_oldest = {str(log.id) for log in created[20:25]}
+    assert {entry["id"] for entry in pages[2]} == expected_oldest

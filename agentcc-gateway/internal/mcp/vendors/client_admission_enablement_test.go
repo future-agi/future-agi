@@ -150,3 +150,64 @@ func TestSharedKeyAppNeedsItsConnectionEnabled(t *testing.T) {
 		t.Fatalf("a changed binding: reason %q, want binding_changed", r)
 	}
 }
+
+
+func TestNoAuthRESTAppAdmissionRequiresEnablementAndBinding(t *testing.T) {
+	makeCat := func(enabled bool) (*manifest.Catalog, *manifest.Provider) {
+		p := &manifest.Provider{
+			App:       "arxiv",
+			ID:        "futureagi-rest",
+			Version:   "1.0.0",
+			Kind:      manifest.KindREST,
+			Publisher: "futureagi",
+			Auth:      manifest.Auth{Kind: manifest.AuthNone},
+		}
+		if enabled {
+			p.XGateway = &manifest.ProviderXGateway{
+				ConnectionEnablement: &manifest.ConnectionEnablementDeclaration{
+					SchemaVersion: 1,
+					Enabled:       true,
+					Operations:    []string{"connect", "list_tools", "invoke"},
+				},
+			}
+		}
+		return &manifest.Catalog{Apps: []*manifest.App{{ID: "arxiv", Providers: []*manifest.Provider{p}}}}, p
+	}
+	baseReq := func(p *manifest.Provider) mcp.ClientAdmissionRequest {
+		return mcp.ClientAdmissionRequest{
+			OrgID:          "org-a",
+			ServerID:       "arxiv",
+			CatalogRef:     "arxiv/futureagi-rest@" + p.Version,
+			URL:            apiKeyRuntime + "/arxiv/mcp",
+			CredentialMode: "none",
+		}
+	}
+
+	catOn, pOn := makeCat(true)
+	gateOn, err := NewClientAdmission(catOn, apiKeyRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := reasonOf(gateOn.AdmitClient(baseReq(pOn)).Denial); r != "" {
+		t.Fatalf("enabled no_auth app refused: %q", r)
+	}
+	badURL := baseReq(pOn)
+	badURL.URL = apiKeyRuntime + "/other/mcp"
+	if r := reasonOf(gateOn.AdmitClient(badURL).Denial); r != "endpoint_unavailable" {
+		t.Fatalf("wrong URL reason = %q, want endpoint_unavailable", r)
+	}
+	badPosture := baseReq(pOn)
+	badPosture.CredentialMode = "per_user"
+	if r := reasonOf(gateOn.AdmitClient(badPosture).Denial); r != "posture_unavailable" {
+		t.Fatalf("per_user posture reason = %q, want posture_unavailable", r)
+	}
+
+	catOff, pOff := makeCat(false)
+	gateOff, err := NewClientAdmission(catOff, apiKeyRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := reasonOf(gateOff.AdmitClient(baseReq(pOff)).Denial); r != "connection_disabled" {
+		t.Fatalf("disabled no_auth app reason = %q, want connection_disabled", r)
+	}
+}

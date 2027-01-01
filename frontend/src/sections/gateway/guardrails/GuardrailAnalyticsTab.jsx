@@ -25,6 +25,9 @@ import {
   localTimeTooltip,
   zoneNote,
 } from "../utils/timeZone";
+import { countAxisLabel } from "../analytics/axisLabels";
+import { formatPercent } from "../utils/formatters";
+import { hasPositivePoint, isolatedPointMarkers } from "../utils/chartMarkers";
 
 const RANGES = [
   // Labelled as the Analytics page's ranges (analytics/analyticsRange.js).
@@ -83,7 +86,7 @@ const RULE_COLUMNS = [
   {
     field: "share",
     headerName: "Share of matches",
-    valueFormatter: ({ value }) => `${value.toFixed(1)}%`,
+    valueFormatter: ({ value }) => formatPercent(value),
     minWidth: 160,
     flex: 0,
     width: 190,
@@ -136,6 +139,16 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
     () => (Array.isArray(trends.data?.series) ? trends.data.series : []),
     [trends.data],
   );
+  const chartSeries = useMemo(
+    () => [
+      {
+        name: "Matches",
+        data: series.map((point) => Number(point.trigger_count) || 0),
+      },
+    ],
+    [series],
+  );
+  const rulesMatched = rows.some((row) => row.triggers > 0);
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, trends.data);
   const chartOptions = useMemo(
@@ -158,6 +171,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
         min: 0,
         forceNiceScale: true,
         labels: {
+          formatter: (val) => countAxisLabel(val),
           style: {
             colors: theme.palette.text.secondary,
             fontSize: `${theme.typography.s3?.fontSize ?? 11}px`,
@@ -168,6 +182,11 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
       fill: { type: "solid", opacity: 0.08 },
       dataLabels: { enabled: false },
       colors: [theme.palette.primary.main],
+      markers: isolatedPointMarkers(
+        chartSeries,
+        [theme.palette.primary.main],
+        theme.palette.background.paper,
+      ),
       tooltip: {
         theme: theme.palette.mode,
         x: localTimeTooltip({ day, utc }),
@@ -175,7 +194,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
       grid: { borderColor: theme.palette.divider, strokeDashArray: 3 },
       legend: { show: false },
     }),
-    [series, theme, day, utc],
+    [series, chartSeries, theme, day, utc],
   );
 
   const hasHistory =
@@ -283,17 +302,21 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
               >
                 The trend could not be loaded.
               </Alert>
+            ) : series.length === 0 ||
+              (!rulesMatched && !hasPositivePoint(chartSeries)) ? (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                sx={{ py: 4, textAlign: "center" }}
+              >
+                {rulesMatched
+                  ? "The matches below have no history over time."
+                  : "No matches in this window."}
+              </Typography>
             ) : (
               <Chart
                 options={chartOptions}
-                series={[
-                  {
-                    name: "Matches",
-                    data: series.map((point) =>
-                      Number(point.trigger_count || 0),
-                    ),
-                  },
-                ]}
+                series={chartSeries}
                 type="area"
                 height={240}
               />
@@ -344,6 +367,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
               emptyState={{
                 icon: "guardrails",
                 title: "No rule matched in this window",
+                description: "Rules appear here when a request matches one.",
               }}
             />
           )}

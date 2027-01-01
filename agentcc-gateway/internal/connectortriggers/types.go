@@ -33,6 +33,9 @@ type VerifiedEvent struct {
 	Envelope     []byte
 	DigestReplay bool
 	StickyReplay bool
+	// Challenge is set instead of all others when the vendor only asks, signed,
+	// whether this address is ours. It wants the value back and is no event.
+	Challenge string
 }
 
 type Error struct {
@@ -48,5 +51,7 @@ func validID(s string) bool {
 // AttemptResult is transport acceptance, not agent completion or a stored receipt.
 type AttemptResult struct {
 	Delivered, Retry bool
-	Code, RunID      string
+	// Soon narrows Retry to the quick attempts: waiting for hours does not help.
+	Soon        bool
+	Code, RunID string
 }

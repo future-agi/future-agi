@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: vasecreator
+version: 1.0.0
+name: Vase Creator
+description: Design clay pots for 3D printing with a person, live. Free, no account.
+vendor:
+  name: Vase Creator
+  domains:
+  - vasecreator.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://vasecreator.com/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://vasecreator.com/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
