@@ -239638,6 +239638,11 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "recorded_target": {
+                    "title": "Recorded target",
+                    "type": "object",
+                    "x-nullable": true
+                },
                 "source": {
                     "title": "Source",
                     "type": "object",
@@ -239645,6 +239650,12 @@
                 },
                 "output_column_id": {
                     "title": "Output column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "native_variant_id": {
+                    "title": "Native variant id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
