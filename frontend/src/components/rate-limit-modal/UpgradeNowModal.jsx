@@ -28,6 +28,7 @@ import { useNavigate } from "react-router";
 import logger from "src/utils/logger";
 import { formatFeatures } from "src/utils/planFormatters";
 import { usePlansAndAddons } from "src/hooks/use-plans-and-addons";
+import { ENTERPRISE_SALES_URL } from "src/sections/settings/PricingV3/salesPlan";
 
 const PLAN_TYPES = {
   FREE: "free",
@@ -93,9 +94,6 @@ function PlanCard({
 
   const handleContactSales = () => {
     trackEvent(Events.contactSalesClicked);
-    window.open(
-      "https://meetings.hubspot.com/salil-kolhe/help-futureagi-app?uuid=3b9c0e31-9f37-4d63-ad15-88190748204a",
-    );
   };
 
   const handleUpgradeClick = async () => {
@@ -267,6 +265,10 @@ function PlanCard({
           variant="contained"
           fullWidth
           color="primary"
+          component="a"
+          href={ENTERPRISE_SALES_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           onClick={handleContactSales}
           sx={{
             mt: 3,
