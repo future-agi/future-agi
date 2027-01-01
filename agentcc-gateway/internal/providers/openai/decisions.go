@@ -11,10 +11,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// decisionsVendor names OpenAI in decision errors.
+// decisionsVendor names OpenAI in decision errors; managedDecisionVendor names
+// managed decision calls without exposing the underlying gateway vendor.
 const (
 	decisionsVendor       = "OpenAI"
-	vercelDecisionsVendor = "Vercel"
+	managedDecisionVendor = "Decision model"
 )
 
 // IsVercelAPI reports whether p is configured for Vercel AI Gateway (either by
@@ -39,13 +40,13 @@ func (p *Provider) vercelSystemOneEndpoint() string {
 // errors never surface as customer BYOK key or customer credit errors.
 func (p *Provider) VercelSystemOne(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, models.ErrGatewayTimeout(vercelDecisionsVendor + " request timed out")
+		return nil, models.ErrGatewayTimeout(managedDecisionVendor + " request timed out")
 	}
 	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.vercelSystemOneEndpoint(), bytes.NewReader(req.Body))
 	if err != nil {
-		return nil, models.ErrInternal("vercel: could not create systemone request")
+		return nil, models.ErrInternal("decision model: could not create systemone request")
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
@@ -57,37 +58,40 @@ func (p *Provider) VercelSystemOne(ctx context.Context, req *models.DecisionRequ
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return nil, models.DecisionTransportError(ctx, err, vercelDecisionsVendor)
+		return nil, models.DecisionTransportError(ctx, err, managedDecisionVendor)
 	}
 	defer resp.Body.Close()
 
 	data, err := answer.Read(ctx, resp, models.MaxDecisionResponseBytes+1)
 	if err != nil {
 		if errors.Is(err, answer.ErrTooManyEntries) {
-			return nil, models.DecisionInvalidResponse(vercelDecisionsVendor)
+			return nil, models.DecisionInvalidResponse(managedDecisionVendor)
 		}
-		return nil, models.DecisionTransportError(ctx, err, vercelDecisionsVendor)
+		return nil, models.DecisionTransportError(ctx, err, managedDecisionVendor)
 	}
 	if resp.StatusCode != http.StatusOK {
 		if p.isManagedVercel() && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusForbidden) {
 			return nil, managedVercelBillingUnavailable(resp.StatusCode, resp.Header.Get("Retry-After"))
 		}
-		fallbackMsg := vercelDecisionsVendor + " rejected the request."
+		fallbackMsg := managedDecisionVendor + " rejected the request."
 		message := req.UpstreamErrorMessage(resp.StatusCode, data, p.apiKey, fallbackMsg)
-		apiErr := models.DecisionUpstreamError(vercelDecisionsVendor, resp.StatusCode, resp.Header, message)
+		if strings.Contains(strings.ToLower(message), "vercel") {
+			message = fallbackMsg
+		}
+		apiErr := models.DecisionUpstreamError(managedDecisionVendor, resp.StatusCode, resp.Header, message)
 		if resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusGatewayTimeout {
 			apiErr.ProviderRejected = true
 		}
 		return nil, apiErr
 	}
 	if len(data) > models.MaxDecisionResponseBytes {
-		return nil, models.DecisionInvalidResponse(vercelDecisionsVendor)
+		return nil, models.DecisionInvalidResponse(managedDecisionVendor)
 	}
 	var parsed *models.DecisionResponse
 	var ok bool
 	answer.InTurn(ctx, len(data), func() { parsed, ok = models.ParseDecisionResponse(data) })
 	if !ok {
-		return nil, models.DecisionInvalidResponse(vercelDecisionsVendor)
+		return nil, models.DecisionInvalidResponse(managedDecisionVendor)
 	}
 	return parsed, nil
 }

@@ -102,6 +102,25 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
     rerender(
       <DecisionCallPanel
         decision={{
+          model: "typesafe-ai/jev-1.14.0",
+          provider: "decision_model",
+          format: "systemone",
+          route: "/v1/systemone",
+          billing_mode: "managed",
+          usage: { input_tokens: 120, output_tokens: 0 },
+          cost_usd: 0.000005,
+          price_key: "decision:jev-1.14.0",
+          input_per_mtok: 0.042,
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("Billed to your Future AGI credits"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <DecisionCallPanel
+        decision={{
           model: "typesafe/jev-1.14.0",
           provider: "typesafe",
           provider_name: "TypeSafe",
@@ -147,13 +166,13 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
     ).toHaveTextContent("Add your Perplexity key in Settings > AI Providers");
   });
 
-  it("normalizes exact gateway Vercel managed Jev listing without duplicates and prefers BYOK when present", () => {
-    const vercelListing = {
+  it("normalizes white-labeled gateway managed Jev listing without duplicates and prefers BYOK when present", () => {
+    const managedListing = {
       object: "list",
       data: [
         {
           id: "typesafe-ai/jev",
-          provider: "vercel",
+          provider: "decision_model",
           format: "systemone",
           credential_mode: "managed",
           payer: "future_agi_credits",
@@ -161,7 +180,7 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
         },
         {
           id: "typesafe-ai/jev-1.13.0",
-          provider: "vercel",
+          provider: "decision_model",
           format: "systemone",
           credential_mode: "managed",
           payer: "future_agi_credits",
@@ -169,7 +188,7 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
         },
         {
           id: "typesafe-ai/jev-1.14.0",
-          provider: "vercel",
+          provider: "decision_model",
           format: "systemone",
           credential_mode: "managed",
           payer: "future_agi_credits",
@@ -177,7 +196,7 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
         },
       ],
     };
-    const rows = pickerRowsOf(vercelListing);
+    const rows = pickerRowsOf(managedListing);
     const jevRows = rows.filter((r) => r.provider === "typesafe");
     expect(jevRows.map((r) => r.id)).toEqual([
       "typesafe/jev-1.13.0",
@@ -191,6 +210,26 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
         payer: "future_agi_credits",
         keyHint: "Runs on Future AGI credits",
       });
+    });
+
+    // Legacy rolling-deploy compatibility when credential_mode is omitted.
+    const fallbackRows = pickerRowsOf({
+      object: "list",
+      data: [
+        {
+          id: "typesafe-ai/jev",
+          provider: "decision_model",
+          format: "systemone",
+        },
+      ],
+    });
+    expect(
+      fallbackRows.find((r) => r.id === "typesafe/jev-latest"),
+    ).toMatchObject({
+      ready: true,
+      credential_mode: "managed",
+      payer: "future_agi_credits",
+      keyHint: "Runs on Future AGI credits",
     });
 
     state.value = { rows, isLoading: false, isError: false, refetch: vi.fn() };
@@ -209,7 +248,7 @@ describe("DecisionCallPanel names the eval-path code of a key refusal", () => {
     const mixedRows = pickerRowsOf({
       object: "list",
       data: [
-        ...vercelListing.data,
+        ...managedListing.data,
         {
           id: "typesafe/jev-latest",
           provider: "typesafe",
