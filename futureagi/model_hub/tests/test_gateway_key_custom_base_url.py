@@ -44,7 +44,10 @@ from model_hub.services.gateway_provider_keys import (
     lookup_gateway_provider_credential,
     lookup_gateway_vendor_key,
 )
-from model_hub.utils.prompt_generate_llm import _lookup_org_byok_key
+from model_hub.utils.prompt_generate_llm import (
+    PromptGenerateCredentialsError,
+    resolve_prompt_generate_llm_config,
+)
 from tfc.middleware.workspace_context import clear_workspace_context
 
 pytestmark = pytest.mark.django_db
@@ -470,12 +473,29 @@ def test_jev_reports_no_key_for_a_custom_typesafe_host(org):
         _get_typesafe_api_key(org.id)
 
 
-def test_prompt_generation_skips_a_key_for_a_custom_host(org):
+def test_prompt_generation_never_uses_customer_gateway_keys(org, monkeypatch):
+    from django.conf import settings
+
+    monkeypatch.delattr(settings, "AGENTCC_INTERNAL_API_KEY", raising=False)
+    for var in (
+        "AGENTCC_INTERNAL_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "PROMPT_GENERATE_MODEL",
+        "PROMPT_GENERATE_PROVIDER",
+        "BEDROCK_SONNET_ARN",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
     save_gateway_key(org, "openai", f"https://{HOST}")
     save_gateway_key(org, "anthropic", "https://api.anthropic.com", key="vendor-key")
 
-    assert _lookup_org_byok_key("openai", org.id) is None
-    assert _lookup_org_byok_key("anthropic", org.id) == "vendor-key"
+    with pytest.raises(PromptGenerateCredentialsError):
+        resolve_prompt_generate_llm_config(
+            default_model_name="", organization_id=org.id
+        )
 
 
 def test_speech_handlers_refuse_a_key_for_a_custom_host(org):

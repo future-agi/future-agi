@@ -6,7 +6,7 @@ import structlog
 
 from accounts.models import User
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
-from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.llm.llm import LLM, VertexCredentialsMissingError
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.types import (
     PromptGenerateLLMResponse,
@@ -231,15 +231,20 @@ async def _get_llm_response_async(
 
 
 class PromptGenerator:
-    _config = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
+    _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        self.llm = LLM(
-            model_name=self._config.model_name,
-            temperature=self._config.temperature,
-            max_tokens=self._config.max_tokens,
-            provider=self._config.provider,
-        )
+        try:
+            self.llm = LLM(
+                model_name=self._config.model_name,
+                temperature=self._config.temperature,
+                max_tokens=self._config.max_tokens,
+                provider=self._config.provider,
+            )
+        except VertexCredentialsMissingError:
+            # Self-hosted deployments without gateway or Vertex credentials
+            # attach their deployment fallback in configure_prompt_generator_llm().
+            self.llm = None
         self.organization_id = None
 
     def generate_prompt(self, payload, call_log_row) -> dict[str, Any]:
@@ -1742,15 +1747,18 @@ class PromptGenerator:
 
 
 class PromptSuggestionGenerator:
-    _config = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
+    _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        self.llm = LLM(
-            model_name=self._config.model_name,
-            temperature=self._config.temperature,
-            max_tokens=self._config.max_tokens,
-            provider=self._config.provider,
-        )
+        try:
+            self.llm = LLM(
+                model_name=self._config.model_name,
+                temperature=self._config.temperature,
+                max_tokens=self._config.max_tokens,
+                provider=self._config.provider,
+            )
+        except VertexCredentialsMissingError:
+            self.llm = None
 
     def _prompt_suggestion(self, payload):
         prompt = payload.get("prompt")

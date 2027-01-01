@@ -1420,6 +1420,251 @@ class LLM:
                     await asyncio.sleep(self.GATEWAY_RETRY_BACKOFF[attempt])
         return None
 
+    async def _try_gateway_stream_async(
+        self,
+        payload: dict,
+        *,
+        direct_job=None,
+        ws_manager=None,
+        current_activity: str | None = None,
+    ) -> Any | None:
+        """Stream an internal platform completion through the AgentCC gateway.
+
+        Returns the final streamed text when ``direct_job`` is active (after
+        ``direct_metering.consume_stream`` has emitted all WebSocket frames and
+        recorded exact usage), the open async stream when ``direct_job`` is
+        ``None``, or ``None`` if the gateway cannot open the stream and the
+        caller may fall back to direct provider streaming.
+        """
+        if getattr(self, "api_key", None):
+            return None
+        if not getattr(self, "_async_gateway_client", None):
+            return None
+
+        stream_payload = dict(payload)
+        if "messages" in stream_payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            stream_payload["messages"] = sanitize_judge_messages(
+                stream_payload["messages"]
+            )
+        stream_payload["stream"] = True
+        stream_payload["stream_options"] = {"include_usage": True}
+
+        extra_headers = {}
+        if getattr(self, "org_id", None):
+            extra_headers["X-Org-Id"] = self.org_id
+        kwargs = self._build_gateway_request_kwargs(
+            payload=stream_payload,
+            extra_headers=extra_headers or None,
+        )
+
+        from agentcc.services.platform_key import is_org_rule_refusal
+
+        if direct_job is not None:
+            stream_started = False
+
+            async def _consume_gateway_stream(call, stream):
+                nonlocal stream_started
+                stream_started = True
+                return await direct_metering.consume_stream(
+                    self, ws_manager, current_activity or "", call, stream
+                )
+
+            try:
+                return await direct_metering.dispatch(
+                    direct_job,
+                    kwargs,
+                    self._async_gateway_client.chat.completions.create,
+                    consume=_consume_gateway_stream,
+                    **kwargs,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as gw_err:
+                if stream_started or is_org_rule_refusal(gw_err):
+                    raise
+                logger.warning(
+                    "async_gateway_stream_failed",
+                    error=gw_err.__class__.__name__,
+                    model=stream_payload.get("model", self.model_name),
+                )
+                return None
+
+        try:
+            return await self._async_gateway_client.chat.completions.create(**kwargs)
+        except asyncio.CancelledError:
+            raise
+        except Exception as gw_err:
+            if is_org_rule_refusal(gw_err):
+                raise
+            logger.warning(
+                "async_gateway_stream_failed",
+                error=str(gw_err),
+                model=stream_payload.get("model", self.model_name),
+            )
+            return None
+
+    async def _consume_ws_stream_async(
+        self,
+        response: Any,
+        *,
+        ws_manager: Any,
+        type: str | None,
+        uuid: str | None,
+        current_activity: str | None,
+    ) -> str:
+        """Consume an async OpenAI-compatible stream and forward chunks to ``ws_manager``."""
+        import inspect
+
+        response_content = ""
+        chunk_pos = 0
+        chunk = None
+        usage_chunk = None
+
+        try:
+            # Send started message
+            if type in ("improve_id", "improve_prompt"):
+                await ws_manager.send_improve_prompt_activity_message(
+                    improve_id=uuid or "",
+                    current_activity=current_activity or "",
+                    status="started",
+                )
+            elif type in ("generation_id", "generate_prompt"):
+                await ws_manager.send_generate_prompt_activity_message(
+                    generation_id=uuid or "",
+                    current_activity=current_activity or "",
+                    status="started",
+                )
+            else:
+                message = {
+                    "type": type,
+                    "uuid": uuid,
+                    "chunk": "",
+                    "streaming_status": "started",
+                    "current_activity": current_activity,
+                }
+                await ws_manager._send_to_channel(message)
+
+            # Stream chunks
+            i = 0
+            async for chunk in response:
+                try:
+                    if getattr(chunk, "usage", None) is not None:
+                        usage_chunk = chunk
+                    if chunk.choices and chunk.choices[0].delta:
+                        if chunk.choices[0].delta.content:
+                            chunk_message = chunk.choices[0].delta.content
+                            if chunk_message:
+                                response_content += chunk_message
+                                chunk_pos = i
+
+                                # Check if streaming is stopped
+                                if type in ("improve_id", "improve_prompt"):
+                                    if await ws_manager.is_improve_prompt_stopped(
+                                        uuid or ""
+                                    ):
+                                        await ws_manager.send_improve_prompt_activity_message(
+                                            improve_id=uuid or "",
+                                            current_activity=current_activity or "",
+                                            status="stopped",
+                                            chunk=response_content,
+                                            chunk_pos=chunk_pos,
+                                        )
+                                        return response_content
+                                elif type in ("generation_id", "generate_prompt"):
+                                    if await ws_manager.is_generate_prompt_stopped(
+                                        uuid or ""
+                                    ):
+                                        await ws_manager.send_generate_prompt_activity_message(
+                                            generation_id=uuid or "",
+                                            current_activity=current_activity or "",
+                                            status="stopped",
+                                            chunk=response_content,
+                                            chunk_pos=chunk_pos,
+                                        )
+                                        return response_content
+
+                                # Send chunk via ws_manager
+                                if type in ("improve_id", "improve_prompt"):
+                                    await (
+                                        ws_manager.send_improve_prompt_activity_message(
+                                            improve_id=uuid or "",
+                                            current_activity=current_activity or "",
+                                            status="running",
+                                            chunk=chunk_message,
+                                            chunk_pos=chunk_pos,
+                                        )
+                                    )
+                                elif type in ("generation_id", "generate_prompt"):
+                                    await ws_manager.send_generate_prompt_activity_message(
+                                        generation_id=uuid or "",
+                                        current_activity=current_activity or "",
+                                        status="running",
+                                        chunk=chunk_message,
+                                        chunk_pos=chunk_pos,
+                                    )
+                                else:
+                                    message = {
+                                        "type": type,
+                                        "uuid": uuid,
+                                        "chunk": chunk_message,
+                                        "chunk_pos": str(chunk_pos),
+                                        "streaming_status": "running",
+                                        "current_activity": current_activity,
+                                    }
+                                    await ws_manager._send_to_channel(message)
+                except Exception as e:
+                    logger.exception(f"An error occurred during streaming: {str(e)}")
+                    raise e
+                finally:
+                    i += 1
+        finally:
+            close = getattr(response, "aclose", None) or getattr(
+                response, "close", None
+            )
+            if close is not None:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+
+        empty_verdict = self.is_judge and is_blank(response_content)
+        status = "error" if empty_verdict else "completed"
+        if type in ("improve_id", "improve_prompt"):
+            await ws_manager.send_improve_prompt_activity_message(
+                improve_id=uuid or "",
+                current_activity=current_activity or "",
+                status=status,
+                chunk=response_content,
+                chunk_pos=chunk_pos,
+            )
+        elif type in ("generation_id", "generate_prompt"):
+            await ws_manager.send_generate_prompt_activity_message(
+                generation_id=uuid or "",
+                current_activity=current_activity or "",
+                status=status,
+                chunk=response_content,
+                chunk_pos=chunk_pos,
+            )
+        else:
+            message = {
+                "type": type,
+                "uuid": uuid,
+                "chunk": response_content,
+                "streaming_status": status,
+                "current_activity": current_activity,
+            }
+            await ws_manager._send_to_channel(message)
+        if empty_verdict:
+            raise EmptyCompletionError()
+        if chunk is None:
+            return ""
+
+        self._record_call(usage_chunk or chunk, cost_response=None)
+        return response_content or ""
+
     async def _try_managed_ai_completion_async(
         self, payload: dict, tools: list | None = None
     ) -> Any | None:
@@ -2188,6 +2433,27 @@ class LLM:
                                 raise ValueError("Empty response from model")
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
+                    elif not getattr(self, "api_key", None) and getattr(
+                        self, "_async_gateway_client", None
+                    ):
+                        gw_stream = await self._try_gateway_stream_async(
+                            payload,
+                            direct_job=direct_job,
+                            ws_manager=ws_manager,
+                            current_activity=current_activity,
+                        )
+                        if gw_stream is not None:
+                            if direct_job is not None:
+                                if not isinstance(gw_stream, str):
+                                    raise ValueError("Prompt stream returned no text")
+                                return gw_stream
+                            return await self._consume_ws_stream_async(
+                                gw_stream,
+                                ws_manager=ws_manager,
+                                type=type,
+                                uuid=uuid,
+                                current_activity=current_activity,
+                            )
 
                     self._require_vertex_credentials()
                     if streaming and ws_manager:
@@ -2234,151 +2500,13 @@ class LLM:
                             raise ValueError("Prompt stream returned no text")
                         return response
                     if streaming and ws_manager:
-                        response_content = ""
-                        chunk_pos = 0
-
-                        # Send started message
-                        if type in ("improve_id", "improve_prompt"):
-                            await ws_manager.send_improve_prompt_activity_message(
-                                improve_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status="started",
-                            )
-                        elif type in ("generation_id", "generate_prompt"):
-                            await ws_manager.send_generate_prompt_activity_message(
-                                generation_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status="started",
-                            )
-                        else:
-                            message = {
-                                "type": type,
-                                "uuid": uuid,
-                                "chunk": "",
-                                "streaming_status": "started",
-                                "current_activity": current_activity,
-                            }
-                            await ws_manager._send_to_channel(message)
-
-                        # Stream chunks
-                        i = 0
-                        chunk = None
-                        async for chunk in response:
-                            try:
-                                if chunk.choices and chunk.choices[0].delta:
-                                    if chunk.choices[0].delta.content:
-                                        chunk_message = chunk.choices[0].delta.content
-                                        if chunk_message:
-                                            response_content += chunk_message
-                                            chunk_pos = i
-
-                                            # Check if streaming is stopped (for improve_prompt)
-                                            if type in ("improve_id", "improve_prompt"):
-                                                if await ws_manager.is_improve_prompt_stopped(
-                                                    uuid or ""
-                                                ):
-                                                    await ws_manager.send_improve_prompt_activity_message(
-                                                        improve_id=uuid or "",
-                                                        current_activity=current_activity
-                                                        or "",
-                                                        status="stopped",
-                                                        chunk=response_content,
-                                                        chunk_pos=chunk_pos,
-                                                    )
-                                                    return response_content
-                                            elif type in (
-                                                "generation_id",
-                                                "generate_prompt",
-                                            ):
-                                                if await ws_manager.is_generate_prompt_stopped(
-                                                    uuid or ""
-                                                ):
-                                                    await ws_manager.send_generate_prompt_activity_message(
-                                                        generation_id=uuid or "",
-                                                        current_activity=current_activity
-                                                        or "",
-                                                        status="stopped",
-                                                        chunk=response_content,
-                                                        chunk_pos=chunk_pos,
-                                                    )
-                                                    return response_content
-
-                                            # Send chunk via ws_manager
-                                            if type in ("improve_id", "improve_prompt"):
-                                                await ws_manager.send_improve_prompt_activity_message(
-                                                    improve_id=uuid or "",
-                                                    current_activity=current_activity
-                                                    or "",
-                                                    status="running",
-                                                    chunk=chunk_message,
-                                                    chunk_pos=chunk_pos,
-                                                )
-                                            elif type in (
-                                                "generation_id",
-                                                "generate_prompt",
-                                            ):
-                                                await ws_manager.send_generate_prompt_activity_message(
-                                                    generation_id=uuid or "",
-                                                    current_activity=current_activity
-                                                    or "",
-                                                    status="running",
-                                                    chunk=chunk_message,
-                                                    chunk_pos=chunk_pos,
-                                                )
-                                            else:
-                                                message = {
-                                                    "type": type,
-                                                    "uuid": uuid,
-                                                    "chunk": chunk_message,
-                                                    "chunk_pos": str(chunk_pos),
-                                                    "streaming_status": "running",
-                                                    "current_activity": current_activity,
-                                                }
-                                                await ws_manager._send_to_channel(
-                                                    message
-                                                )
-                            except Exception as e:
-                                logger.exception(
-                                    f"An error occurred during streaming: {str(e)}"
-                                )
-                                raise e
-                            finally:
-                                i += 1
-
-                        empty_verdict = self.is_judge and is_blank(response_content)
-                        status = "error" if empty_verdict else "completed"
-                        if type in ("improve_id", "improve_prompt"):
-                            await ws_manager.send_improve_prompt_activity_message(
-                                improve_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status=status,
-                                chunk=response_content,
-                                chunk_pos=chunk_pos,
-                            )
-                        elif type in ("generation_id", "generate_prompt"):
-                            await ws_manager.send_generate_prompt_activity_message(
-                                generation_id=uuid or "",
-                                current_activity=current_activity or "",
-                                status=status,
-                                chunk=response_content,
-                                chunk_pos=chunk_pos,
-                            )
-                        else:
-                            message = {
-                                "type": type,
-                                "uuid": uuid,
-                                "chunk": response_content,
-                                "streaming_status": status,
-                                "current_activity": current_activity,
-                            }
-                            await ws_manager._send_to_channel(message)
-                        if empty_verdict:
-                            raise EmptyCompletionError()
-                        if chunk is None:
-                            return ""
-
-                        self._record_call(chunk, cost_response=None)
-                        return response_content or ""
+                        return await self._consume_ws_stream_async(
+                            response,
+                            ws_manager=ws_manager,
+                            type=type,
+                            uuid=uuid,
+                            current_activity=current_activity,
+                        )
 
                     self._validate_judge_choice(response)
                     self._record_call(response)
