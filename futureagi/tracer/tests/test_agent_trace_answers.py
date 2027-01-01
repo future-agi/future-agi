@@ -454,11 +454,11 @@ def test_an_empty_answer_says_what_was_searched(agent, stored):
     )
     assert answer["table"] == []
     assert answer["metadata"]["searched_from"] == start.isoformat()[:19] + ".000Z"
-    assert "list_spans" in answer["metadata"]["note"]
+    assert "start_time" in answer["metadata"]["note"]
 
 
-def test_a_step_that_failed_inside_a_good_trace_is_found_with_list_spans(agent, stored):
-    """The status of a trace is the one of its first span; the guide says so."""
+def test_a_failed_step_makes_the_trace_an_error_and_list_spans_finds_it(agent, stored):
+    """Any failed step makes the trace ERROR, whatever its first span says."""
     trace_id, start = str(uuid.uuid4()), stored["now"] - timedelta(minutes=30)
     root = _span(stored["project"], trace_id, start, cost=2.0)
     step = _span(
@@ -477,7 +477,11 @@ def test_a_step_that_failed_inside_a_good_trace_is_found_with_list_spans(agent, 
 
     failed = [_filter("status", "equals", "ERROR")]
     found = _all_ids(agent, "search_traces", project_id=project, filters=failed)
-    assert found == {stored["failed"]}
+    assert found == {stored["failed"], trace_id}
+    good = [_filter("status", "equals", "OK")]
+    assert trace_id not in _all_ids(
+        agent, "search_traces", project_id=project, filters=good
+    )
     since = _filter(
         "start_time", "greater_than", _iso(start - timedelta(minutes=1)), "datetime"
     )

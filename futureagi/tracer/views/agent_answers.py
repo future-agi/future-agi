@@ -558,7 +558,7 @@ def list_page(
     }
     if window and all(window):
         metadata["searched_from"], metadata["searched_to"] = map(_iso, window)
-    note = _empty_page_note(rows, metadata, query, grain)
+    note = _empty_page_note(rows, metadata, query)
     if note:
         metadata["note"] = note
     used = {key: name for key, name in names.items() if any(key in r for r in rows)}
@@ -610,7 +610,6 @@ def _empty_page_note(
     rows: list[dict[str, Any]],
     metadata: dict[str, Any],
     query: dict[str, Any],
-    grain: str,
 ) -> str | None:
     if rows:
         return None
@@ -627,13 +626,6 @@ def _empty_page_note(
         note += (
             f" Check the spelling of {', '.join(attributes)} with "
             "list_trace_properties."
-        )
-    if grain == TRACE and any(
-        item["column_id"] == "status" for item in query.get("filters") or []
-    ):
-        note += (
-            " A trace has the status of its first span: list_spans with this filter "
-            "also finds a failed step inside a trace that ended OK."
         )
     return note
 

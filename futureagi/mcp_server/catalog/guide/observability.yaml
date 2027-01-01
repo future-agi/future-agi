@@ -47,8 +47,8 @@ search_traces:
       [{"column_id":"customer.tier","filter_config":{"col_type":"SPAN_ATTRIBUTE","filter_type":"text","filter_op":"equals","filter_value":"gold"}}]
       Times are ISO 8601, UTC without an offset; "24h" or "yesterday" is refused. Without a start_time filter
       the last 30 days are searched. For older traces use between: less_than alone still starts 30 days ago.
-      Columns of the whole run: status (OK, ERROR, UNSET; that of the first step, so also ask list_spans for
-      failed steps), latency_ms, cost, total_tokens, prompt_tokens, completion_tokens, trace_name, trace_id,
+      Columns of the whole run: status (OK, UNSET, or ERROR when any step failed; list_spans finds
+      the step), latency_ms, cost, total_tokens, prompt_tokens, completion_tokens, trace_name, trace_id,
       user_id, session_id. Columns that match when any step matches: span_name, observation_type (llm, tool,
       agent, retriever), model, provider, input_output (literal text, no patterns; use contains). Eval score: column_id is
       the eval ID, col_type EVAL_METRIC, a number from 0 to 100, or text Passed or Failed. Tags: filter_type
