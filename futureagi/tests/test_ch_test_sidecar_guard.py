@@ -287,6 +287,62 @@ def test_a_local_port_issues_no_identity_statement(recording_clients):
     ]
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["teardown", "test_failure"])
+def test_owned_database_resets_cached_clickhouse_clients(
+    recording_clients, monkeypatch, fails
+):
+    """Dropping the owned database clears every cached product CH client."""
+    from tracer.services.clickhouse.v2 import (
+        curated_writer,
+        end_user_dict_reader,
+        query_service,
+        saved_tags_writer,
+        trace_session_dict_reader,
+        trace_writer,
+    )
+    from tracer.services.clickhouse.v2.property_catalog import connection
+
+    closed = []
+
+    class _CachedClient:
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(query_service, "_client", _CachedClient())
+    monkeypatch.setattr(trace_session_dict_reader, "_client", _CachedClient())
+    monkeypatch.setattr(end_user_dict_reader, "_client", _CachedClient())
+    monkeypatch.setattr(trace_writer, "_client", _CachedClient())
+    monkeypatch.setattr(curated_writer, "_client", _CachedClient())
+    monkeypatch.setattr(
+        saved_tags_writer, "_client_cache", {"client": _CachedClient()}
+    )
+    monkeypatch.setattr(connection, "_client", _CachedClient())
+    monkeypatch.setattr(connection, "_client_config", object())
+    recording_clients()
+
+    if fails:
+        with pytest.raises(RuntimeError, match="boom"):
+            with _ch_test_owned_database(
+                "test_guard_", environ={"CH25_NATIVE_PORT": "39000"}
+            ):
+                raise RuntimeError("boom")
+    else:
+        with _ch_test_owned_database(
+            "test_guard_", environ={"CH25_NATIVE_PORT": "39000"}
+        ):
+            pass
+
+    assert query_service._client is None
+    assert trace_session_dict_reader._client is None
+    assert end_user_dict_reader._client is None
+    assert trace_writer._client is None
+    assert curated_writer._client is None
+    assert saved_tags_writer._client_cache == {}
+    assert connection._client is None
+    assert connection._client_config is None
+    assert len(closed) == 7
+
+
 def test_client_options_pass_through(recording_clients):
     clients = recording_clients()
     environ = {"CH_NATIVE_PORT": "39000", "CH_USERNAME": "lane", "CH_PASSWORD": "pw"}

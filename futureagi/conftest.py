@@ -593,6 +593,33 @@ def _ch_test_native_client(**kwargs) -> Iterator:
         client.disconnect()
 
 
+def _reset_cached_clickhouse_clients() -> None:
+    """Clear every product ClickHouse client cached for this process.
+
+    A client opened while a test pointed it at its own database still targets
+    that database after the test drops it. Resetting every cache makes the
+    next test open a fresh client on the restored configuration.
+    """
+
+    from tracer.services.clickhouse.v2 import (
+        curated_writer,
+        end_user_dict_reader,
+        query_service,
+        saved_tags_writer,
+        trace_session_dict_reader,
+        trace_writer,
+    )
+    from tracer.services.clickhouse.v2.property_catalog import connection
+
+    query_service.reset_v2_query_client()
+    trace_session_dict_reader._reset_client()
+    end_user_dict_reader._reset_client()
+    trace_writer._reset_client()
+    curated_writer._reset_client()
+    saved_tags_writer._reset_client()
+    connection.reset_property_catalog_read_client()
+
+
 @contextmanager
 def _ch_test_owned_database(
     prefix: str, *, environ: Mapping[str, str] = os.environ
@@ -605,7 +632,10 @@ def _ch_test_owned_database(
         try:
             yield database
         finally:
-            admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+            try:
+                admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+            finally:
+                _reset_cached_clickhouse_clients()
 
 
 def _open_ch_test_http_client(
