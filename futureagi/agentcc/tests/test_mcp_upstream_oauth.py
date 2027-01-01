@@ -26,6 +26,7 @@ from agentcc.models.mcp_upstream_oauth import (
 )
 from agentcc.services import gateway_client, mcp_safe_fetch
 from agentcc.services import mcp_upstream_oauth as connect
+from agentcc.services import mcp_upstream_tokens as upstream_tokens
 from agentcc.services.credential_manager import decrypt_token
 from agentcc.tests.mcp_upstream_oauth_helpers import (
     ADMIN_TOKEN,
@@ -112,6 +113,49 @@ def _connect(client, vendor, browser=None, *, iss=ISSUER):
 
 def _query(url):
     return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+
+
+def test_quickbooks_realm_id_callback_metadata_is_stored(
+    auth_client, vendor, config, user, purges, monkeypatch
+):
+    # Make discovery and the callback use a real Intuit authorization-server host.
+    import agentcc.tests.mcp_upstream_oauth_helpers as helpers
+
+    monkeypatch.setattr(helpers, "ISSUER", "https://appcenter.intuit.com")
+    vendor.issuer = helpers.ISSUER
+    url, name, cookie = _started(auth_client)
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    code, state = vendor.authorize(url)
+    response = _callback(
+        browser,
+        code=code,
+        state=state,
+        iss="https://appcenter.intuit.com",
+        realmId="123456789",
+    )
+    assert response.status_code == 200, response.content
+    credential = _user_rows(config.organization, user).first()
+    assert credential is not None
+    assert credential.oauth_metadata == {"realmId": "123456789"}
+    served = upstream_tokens._served(credential, "ok", credential.token_expires_at)
+    assert served.metadata == {"realmId": "123456789"}
+
+    # A lookalike issuer is rejected before callback metadata can be captured.
+    url, name, cookie = _started(auth_client)
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    code, state = vendor.authorize(url)
+    evil = _callback(
+        browser,
+        code=code,
+        state=state,
+        iss="https://intuit.com.evil.example",
+        realmId="987654321",
+    )
+    assert evil.status_code == 400, evil.content
+    credential.refresh_from_db()
+    assert credential.oauth_metadata == {"realmId": "123456789"}
 
 
 def _user_rows(org, user):

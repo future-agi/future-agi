@@ -1070,6 +1070,8 @@ def _declared_oauth2_discovery(
         if isinstance(raw_scopes, list)
         else ()
     )
+    app_id = str(provider.get("app") or "")
+    extra_params = connector_k2.oauth_authorize_params(app_id, extra_params, scopes)
     parts = urlsplit(authorize)
     issuer = f"{parts.scheme}://{parts.netloc}"
     client_auth = (

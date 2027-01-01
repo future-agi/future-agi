@@ -2088,5 +2088,11 @@ def test_discord_oauth_signs_in_with_the_platform_client_else_keeps_the_bot_toke
     assert connector_k2.DECLARED_PILOTS == {
         "discord": "oauth",
         "linkedin": "futureagi-rest",
+        "outreach": "futureagi-rest",
+        "quickbooks": "futureagi-rest",
+        "reddit": "futureagi-rest",
+        "salesloft": "futureagi-rest",
         "spotify": "futureagi-rest",
+        "zoho-crm": "futureagi-rest",
+        "zoho-desk": "futureagi-rest",
     }

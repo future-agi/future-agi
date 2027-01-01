@@ -137,6 +137,7 @@ from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
 from agentcc.services.mcp_credentials import SERVER_ID, origin_of
+from agentcc.services.mcp_shared_oauth import _is_intuit_issuer
 from agentcc.services.mcp_user_credential_lifecycle import lock_identity
 from agentcc.services.org_config_writer import lock_org
 
@@ -2358,6 +2359,9 @@ def _complete_consumed(row, params, cookies, name, part):
     code = params.get("code")
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
+    row._callback_metadata = (
+        oauth_callback_metadata(params) if _is_intuit_issuer(row.issuer) else {}
+    )
     org, user = row.organization, row.user
     if hosted:
         return _complete_end_user(row, code, done)
@@ -2622,6 +2626,11 @@ def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": (
+            dict(getattr(row, "_callback_metadata", {}) or {})
+            if _is_intuit_issuer(row.issuer)
+            else {}
+        ),
         "origin": row.origin,
     }
     with transaction.atomic():
@@ -2774,6 +2783,19 @@ def _client_error(response) -> str | None:
     return None
 
 
+def oauth_callback_metadata(params) -> dict[str, str]:
+    """Capture non-secret OAuth callback metadata used by provider paths."""
+    if not isinstance(params, Mapping):
+        return {}
+    realm = params.get("realmId")
+    if not isinstance(realm, str):
+        return {}
+    realm = realm.strip()
+    if not realm or len(realm) > 128 or not realm.isascii() or not realm.isalnum():
+        return {}
+    return {"realmId": realm}
+
+
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
     """The tokens of a 200 token response (RFC 6749 5.1), sealed; None for
     anything else. Never raises. The token type is Bearer, or with
@@ -2830,6 +2852,7 @@ def _store_tokens(
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": dict(getattr(row, "_callback_metadata", {}) or {}),
         "origin": row.origin,
     }
     with transaction.atomic():

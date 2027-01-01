@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "salesloft"
-version: "1.0.1"
+version: "1.1.0"
 name: "Salesloft"
 description: "Manage Salesloft people, cadences, cadence memberships, and call activities via Salesloft REST."
 vendor:
@@ -18,8 +18,7 @@ tags:
 docsUrl: "https://developers.salesloft.com/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.salesloft.com/docs/api/"

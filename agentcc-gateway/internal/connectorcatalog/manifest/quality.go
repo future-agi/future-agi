@@ -46,6 +46,12 @@ var handCuratedDocsSpecAllowlist = map[string]bool{
 	"shopify/futureagi-rest":      true,
 	"twilio/futureagi-rest":       true,
 	"woocommerce/futureagi-rest":  true,
+	"outreach/futureagi-rest":     true,
+	"quickbooks/futureagi-rest":   true,
+	"reddit/futureagi-rest":       true,
+	"salesloft/futureagi-rest":    true,
+	"zoho-crm/futureagi-rest":     true,
+	"zoho-desk/futureagi-rest":    true,
 }
 
 // IsHandCuratedDocsSpecAllowed reports whether appID/providerID is one of the

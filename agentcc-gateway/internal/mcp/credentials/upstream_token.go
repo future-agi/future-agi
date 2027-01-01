@@ -160,12 +160,13 @@ type sharedTokenRequest struct {
 
 // tokenAnswer holds both answer shapes: Success, or Refusal (error set).
 type tokenAnswer struct {
-	AccessToken       string `json:"access_token"`
-	TokenType         string `json:"token_type"`
-	ExpiresAt         string `json:"expires_at"`
-	CredentialVersion int    `json:"credential_version"`
-	Error             string `json:"error"`
-	ConnectHint       string `json:"connect_hint"`
+	AccessToken       string            `json:"access_token"`
+	TokenType         string            `json:"token_type"`
+	ExpiresAt         string            `json:"expires_at"`
+	CredentialVersion int               `json:"credential_version"`
+	Metadata          map[string]string `json:"metadata"`
+	Error             string            `json:"error"`
+	ConnectHint       string            `json:"connect_hint"`
 }
 
 // Fetch asks Django for k's current token: a user's, or for the org's
@@ -239,7 +240,7 @@ func decodeTokenAnswer(raw []byte) (Token, error) {
 	if err != nil {
 		return Token{}, fmt.Errorf("%w: expires_at is not an RFC 3339 time", ErrTokenChannel)
 	}
-	return Token{AccessToken: a.AccessToken, ExpiresAt: exp, CredentialVersion: a.CredentialVersion}, nil
+	return Token{AccessToken: a.AccessToken, ExpiresAt: exp, CredentialVersion: a.CredentialVersion, Metadata: a.Metadata}, nil
 }
 
 // decodeHold reads an HTTP 409 answer. Microsoft's hold (error

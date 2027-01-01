@@ -214,6 +214,17 @@ def authorize_params(
     return tuple(params)
 
 
+def oauth_authorize_params(
+    app_id: str,
+    params: tuple[tuple[str, str], ...],
+    scopes: tuple[str, ...] | list[str],
+) -> tuple[tuple[str, str], ...]:
+    """Apply vendor-specific scope encoding to a validated authorize query."""
+    if app_id in {"zoho-crm", "zoho-desk"} and len(scopes) > 1:
+        return (*params, ("scope", ",".join(scopes)))
+    return params
+
+
 def pilot(
     entry: Mapping[str, object], *, provider: Mapping[str, object] | None = None
 ) -> Pilot | None:
@@ -253,6 +264,7 @@ def pilot(
     scopes_list = raw_scopes if isinstance(raw_scopes, list) else []
     if params is None or not all(isinstance(s, str) and s for s in scopes_list):
         return None
+    params = oauth_authorize_params(app_id, params, scopes_list)
     assert authorize is not None and token is not None
     parts = urlsplit(authorize)
     group = oauth2.get("clientGroup")
@@ -354,7 +366,13 @@ PROVIDER_ID = "futureagi-rest"
 DECLARED_PILOTS = {
     "discord": "oauth",
     "linkedin": "futureagi-rest",
+    "outreach": "futureagi-rest",
+    "quickbooks": "futureagi-rest",
+    "reddit": "futureagi-rest",
+    "salesloft": "futureagi-rest",
     "spotify": "futureagi-rest",
+    "zoho-crm": "futureagi-rest",
+    "zoho-desk": "futureagi-rest",
 }
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code

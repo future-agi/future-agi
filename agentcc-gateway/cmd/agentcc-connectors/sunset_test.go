@@ -42,11 +42,11 @@ func TestSunsetAppsServeTheirConnections(t *testing.T) {
 	var health struct{ Apps []string }
 	err = json.NewDecoder(resp.Body).Decode(&health)
 	resp.Body.Close()
-	if err != nil || !slices.Contains(health.Apps, "google-drive") || slices.Contains(health.Apps, "quickbooks") {
+	if err != nil || !slices.Contains(health.Apps, "google-drive") || slices.Contains(health.Apps, "aws-s3") {
 		t.Errorf("/healthz lists %v, %v; want the active apps only", health.Apps, err)
 	}
 
-	for app, tool := range map[string]string{"google-drive": "", "quickbooks": "get_company_info", "aws-s3": "", "no-such-app": ""} {
+	for app, tool := range map[string]string{"google-drive": "", "aws-s3": "", "no-such-app": ""} {
 		req, _ := http.NewRequest(http.MethodPost, base+"/"+app+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
 		req.Header.Set("Authorization", "Bearer "+testToken)
 		req.Header.Set("Content-Type", "application/json")

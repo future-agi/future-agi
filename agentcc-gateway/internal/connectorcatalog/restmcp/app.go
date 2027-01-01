@@ -461,7 +461,7 @@ func compileToolWithSelector(a *manifest.App, mt manifest.Tool, retry retryPolic
 		if in == nil {
 			return nil, fmt.Errorf("operation.path names {%s}, which is not an input", name)
 		}
-		if !contains(schema.required, name) && in.constVal == nil {
+		if !contains(schema.required, name) && in.constVal == nil && !(a.ID == "quickbooks" && name == "realmId") {
 			return nil, fmt.Errorf("path input %s is not required", name)
 		}
 		if strings.HasPrefix(m[1], "+") {

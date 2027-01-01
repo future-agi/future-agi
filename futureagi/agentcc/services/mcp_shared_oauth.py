@@ -24,6 +24,8 @@ Only an Owner or Admin starts, completes or ends the org's sign-in
 which no read returns.
 """
 
+from urllib.parse import urlparse
+
 import structlog
 from django.db import transaction
 from django.utils import timezone
@@ -50,6 +52,15 @@ SHARED = "shared"
 USER = "user"
 MODES = (USER, SHARED)
 KIND = "oauth"
+
+
+def _is_intuit_issuer(issuer: str) -> bool:
+    """Accept Intuit issuer subdomains without accepting lookalike hosts."""
+    try:
+        host = urlparse(issuer).hostname
+    except ValueError:
+        return False
+    return bool(host) and (host == "intuit.com" or host.endswith(".intuit.com"))
 
 
 class ServerChanged(Exception):
@@ -204,6 +215,11 @@ def _token_fields(state, tokens):
         "oauth_resource": state.resource,
         "oauth_org_only": state.org_only,
         "scopes": list(tokens.scopes or state.scopes),
+        "oauth_metadata": (
+            dict(getattr(state, "_callback_metadata", {}) or {})
+            if _is_intuit_issuer(state.issuer)
+            else {}
+        ),
         "origin": state.origin,
     }
 
