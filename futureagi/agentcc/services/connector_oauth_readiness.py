@@ -49,6 +49,9 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "google-drive",
         "google-sheets",
         "google-slides",
+        "linkedin",
+        "spotify",
+        "youtube",
         "gcp-gcs",
         "gcp-pubsub",
         "google-admin",
@@ -96,6 +99,7 @@ K2_PILOT_APPS = frozenset(
         "microsoft-sharepoint",
         "microsoft-teams",
         "microsoft-todo",
+        "youtube",
     }
 )
 

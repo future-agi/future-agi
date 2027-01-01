@@ -53,6 +53,7 @@ class Pilot:
     revocation_url: str
     scopes: tuple[str, ...]
     authorize_params: tuple[tuple[str, str], ...]
+    pkce: bool = True
 
 
 def _allow_insecure_runtime_url() -> bool:
@@ -258,6 +259,9 @@ def pilot(
     client_group = group if isinstance(group, str) and group else app_id
     if clients.is_excluded_oauth_name(client_group):
         return None
+    pkce = oauth2.get("pkce", True)
+    if type(pkce) is not bool:
+        return None
     return Pilot(
         app_id=app_id,
         client_group=client_group,
@@ -267,6 +271,7 @@ def pilot(
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes_list),
         authorize_params=params,
+        pkce=pkce,
     )
 
 
@@ -320,6 +325,7 @@ PILOT_GROUPS = {
     "google-forms": "google",
     "gcp-gcs": "google",
     "gcp-pubsub": "google",
+    "youtube": "google",
     "microsoft_teams": "microsoft",
     "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
@@ -345,7 +351,11 @@ PROVIDER_ID = "futureagi-rest"
 # each person in with the OAuth their record declares: app id to provider id.
 # The gateway pins the same pairs (declaredOAuthPilots in
 # internal/mcp/vendors/served_set.go) and refuses any other.
-DECLARED_PILOTS = {"discord": "oauth"}
+DECLARED_PILOTS = {
+    "discord": "oauth",
+    "linkedin": "futureagi-rest",
+    "spotify": "futureagi-rest",
+}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"
@@ -369,13 +379,9 @@ def pilot_provider(entry) -> bool:
     if not isinstance(record, Mapping):
         return False
     app, provider = record.get("app"), record.get("id")
-    if provider == PROVIDER_ID:
-        return app in PILOT_GROUPS
-    return (
-        isinstance(app, str)
-        and provider is not None
-        and DECLARED_PILOTS.get(app) == provider
-    )
+    if provider == PROVIDER_ID and app in PILOT_GROUPS:
+        return True
+    return provider is not None and DECLARED_PILOTS.get(app) == provider
 
 
 # The pilot apps that may be served with FutureAGI's platform client.
@@ -597,5 +603,6 @@ def sign_in(org, server_id: str, entry):
         resource="",
         scopes=declared.scopes,
         authorize_params=declared.authorize_params,
+        pkce=getattr(declared, "pkce", True),
     )
     return found, chosen
