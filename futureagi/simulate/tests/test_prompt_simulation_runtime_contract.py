@@ -227,3 +227,47 @@ class TestPromptSimulationScenariosWorkspaceScope:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         }
+
+    @pytest.mark.parametrize(
+        ("query", "field"),
+        [
+            ("limit=abc", "limit"),
+            ("limit=", "limit"),
+            ("limit=0", "limit"),
+            ("limit=-1", "limit"),
+            ("page=abc", "page"),
+            ("page=", "page"),
+            ("page=0", "page"),
+            ("page=-1", "page"),
+        ],
+    )
+    def test_prompt_simulations_scenarios_rejects_invalid_paging(
+        self, auth_client, query, field
+    ):
+        response = auth_client.get(
+            f"/simulate/prompt-simulations/scenarios/?{query}"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert field in response.json()["details"]
+
+    def test_prompt_simulations_scenarios_accepts_valid_paging(
+        self, auth_client, scenario
+    ):
+        response = auth_client.get(
+            "/simulate/prompt-simulations/scenarios/?limit=1&page=1"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["page"] == 1
+        assert result["limit"] == 1
+        assert len(result["results"]) == 1
+
+    def test_prompt_simulations_scenarios_defaults(self, auth_client, scenario):
+        response = auth_client.get("/simulate/prompt-simulations/scenarios/")
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["page"] == 1
+        assert result["limit"] == 20

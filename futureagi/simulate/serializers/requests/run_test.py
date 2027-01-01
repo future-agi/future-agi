@@ -77,6 +77,14 @@ class PromptSimulationListQuerySerializer(StrictInputSerializer):
     )
 
 
+class PromptSimulationScenariosQuerySerializer(StrictInputSerializer):
+    """Validates GET prompt-simulation scenarios list query parameters."""
+
+    search = serializers.CharField(required=False, allow_blank=True, default="")
+    page = serializers.IntegerField(required=False, default=1, min_value=1)
+    limit = serializers.IntegerField(required=False, default=20, min_value=1)
+
+
 class CreateRunTestSerializer(StrictInputSerializer):
     """Serializer for creating a new RunTest"""
 

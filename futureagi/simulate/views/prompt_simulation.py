@@ -32,6 +32,7 @@ from simulate.serializers.requests.run_test import (
     CreatePromptSimulationRequestSerializer,
     CreatePromptSimulationSerializer,
     PromptSimulationListQuerySerializer,
+    PromptSimulationScenariosQuerySerializer,
 )
 from simulate.serializers.run_test import (
     RunTestSerializer,
@@ -757,9 +758,11 @@ class PromptSimulationScenariosView(APIView):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=PromptSimulationScenariosQuerySerializer,
         responses={
             200: PromptSimulationScenariosResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
@@ -779,10 +782,11 @@ class PromptSimulationScenariosView(APIView):
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
 
-            # Get query parameters
-            search_query = request.query_params.get("search", "").strip()
-            limit = int(request.query_params.get("limit", 20))
-            page = int(request.query_params.get("page", 1))
+            # Get validated query parameters
+            query_data = request.validated_query_data
+            search_query = (query_data.get("search") or "").strip()
+            limit = query_data["limit"]
+            page = query_data["page"]
 
             # Get scenarios
             scenarios = limit_to_readable_workspace(
