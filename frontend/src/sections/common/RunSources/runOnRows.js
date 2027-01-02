@@ -199,13 +199,13 @@ function nonCollidingInputPlaceholder(columns) {
  */
 export function inferDatasetInputColumn(columns) {
   const list = columns ?? [];
+  const explicit = list.find((c) => nameOf(c) && norm(c?.role) === "input");
+  if (explicit) return nameOf(explicit);
   return (
-    list.find((c) => nameOf(c) && norm(c?.role) === "input")?.name ??
     inputColumnFor(
       "input",
       list.filter((c) => !EXCLUDED_INPUT_ROLE.test(String(c?.role ?? "").trim())),
-    )?.column ??
-    null
+    )?.column ?? null
   );
 }
 
@@ -220,12 +220,11 @@ export function inferDatasetInputColumn(columns) {
 export function pickFallbackInputColumn(columns) {
   const list = (columns ?? []).filter((c) => nameOf(c));
   if (!list.length) return undefined;
-  return (
-    list.find((c) => norm(c?.role) === "input")?.name ??
+  const pick =
+    list.find((c) => norm(c?.role) === "input") ??
     list.find(
       (c) => INPUT_HINT_COLUMN.test(nameOf(c)) && !isExcludedInputColumn(c),
-    )?.name ??
-    list.find((c) => !isExcludedInputColumn(c))?.name ??
-    nonCollidingInputPlaceholder(list)
-  );
+    ) ??
+    list.find((c) => !isExcludedInputColumn(c));
+  return pick ? nameOf(pick) : nonCollidingInputPlaceholder(list);
 }

@@ -15,6 +15,8 @@ import { availabilityOfReport } from "../runSourceAvailability";
 import SourcePicker from "../SourcePicker";
 import HarnessPaths from "../recipe/HarnessPaths";
 import * as ScriptBlockMod from "../ScriptBlock";
+import * as CopyButtonMod from "src/sections/common/ux/CopyButton";
+import StartItBlock from "src/sections/develop-detail/Experiment/StartItBlock";
 import { catalogEntry } from "../catalog";
 
 const h = vi.hoisted(() => ({ availability: null }));
@@ -299,5 +301,42 @@ describe("Agent harness", () => {
       dlSpy.mockRestore();
       cleanup();
     }
+  });
+
+  it("StartItBlock never falls back to an excluded input column in Review", () => {
+    const copySpy = vi
+      .spyOn(CopyButtonMod, "copyText")
+      .mockResolvedValue(true);
+    const cards = [
+      {
+        r4: {
+          kind: "harness",
+          entryId: "claude_code",
+          runName: "Claude Code",
+          mode: "local",
+          limits: { tries: 1 },
+          reserved: { experimentId: "exp-1", runId: "run-1" },
+          config: { harness: { id: "claude_code" } },
+        },
+      },
+    ];
+    const runs = [{ letter: "A", configIndex: 0, name: "Claude Code" }];
+    render(
+      <StartItBlock
+        cards={cards}
+        runs={runs}
+        ordinal={1}
+        ctx={{
+          datasetId: "ds-1",
+          datasetName: "RefOnly",
+          inputColumn: null,
+          columns: [{ name: "input", role: "expected" }],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("start-it-copy-script"));
+    const [copied] = copySpy.mock.calls.at(-1);
+    expect(copied).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+    expect(copied).not.toContain('INPUT_COLUMN = "input"');
   });
 });

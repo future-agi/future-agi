@@ -175,5 +175,9 @@ describe("pickFallbackInputColumn", () => {
         { name: "prompt_text" },
       ]),
     ).toBe("prompt_text");
+    expect(pickFallbackInputColumn(["prompt_text"])).toBe("prompt_text");
+    expect(pickFallbackInputColumn(["expected_output"])).toBe(
+      PLACEHOLDER_INPUT_COLUMN,
+    );
   });
 });
