@@ -226,8 +226,8 @@ action the Viewer tried), as on the other harness routes.
 
 - **Single-user.** Session state is one module-level global with one process
   lock; two concurrent users would move each other's session between turns.
-  v0 ships as-is; multi-user needs a harness server change (open question with
-  Karthik/Rishav). Design the FE so the open-session assumption is isolated.
+  Multi-user support requires a harness server change. Isolate the
+  open-session assumption in the frontend.
 - No workspace/project scoping — the harness is a single shared instance per
   stack. Scoping arrives with a later iteration.
 - No pagination anywhere; `world` rows cap at 200 per table.

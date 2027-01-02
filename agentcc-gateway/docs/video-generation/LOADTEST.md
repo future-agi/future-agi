@@ -6,10 +6,10 @@ production capacity promise.
 
 ## Reproduce
 
-From `agentcc-gateway/`, with the local `th8088-redis` container available:
+From `agentcc-gateway/`, with the local `video-redis` container available:
 
 ```sh
-export GOCACHE="$TMPDIR/th8088-gocache" TEST_REDIS_ADDR=127.0.0.1:36381
+export GOCACHE="$TMPDIR/video-gocache" TEST_REDIS_ADDR=127.0.0.1:36381
 go run ./cmd/loadtest -scenario video -video-jobs 1000 -c 16 -video-timeout 10m
 ```
 
@@ -135,7 +135,7 @@ gauge refresh issued 1,001 client commands and took 1.397065 seconds over
 ## Harness validation
 
 ```sh
-export GOCACHE="$TMPDIR/th8088-gocache" TEST_REDIS_ADDR=127.0.0.1:36381
+export GOCACHE="$TMPDIR/video-gocache" TEST_REDIS_ADDR=127.0.0.1:36381
 go test -race -count=1 ./cmd/loadtest
 ```
 

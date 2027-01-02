@@ -3,12 +3,9 @@
 **Date:** 2026-08-25 · **Status:** four claim classes, marked per section —
 FROZEN (matches a frozen source contract — build strictly) · VERIFIED
 (checked against v0/the codebase) · UNCONFIRMED (an existing surface that
-probably carries this — Azain to confirm) · PROPOSED (a shape this doc
-invents — Azain owns the final paths/field names).
-**Owners:** Khushal (vocabularies, this doc) · Azain (platform ingestion +
-read endpoints — everything marked PROPOSED/UNCONFIRMED needs his
-confirmation) · Nosang (consumer).
-**Updated:** 2026-12-04 (LV-03 / B28 reconciliation) — Reconciled drifted
+probably carries this) · PROPOSED (a shape that needs confirmation from
+the platform API maintainers).
+**Updated:** 2026-12-04 — Reconciled drifted
 vocabularies against production `dev` (`FailureDomain` includes `artifact`,
 `parallelism_degraded.reason` has 5 members, Channel 1 accepts 10 baseline +
 6 v1.4 live-view event types) and cross-referenced the frozen live-view
@@ -73,7 +70,7 @@ and whether prior-attempt receipts are retained at all is part of Q1.
 The frontend talks ONLY to the Django backend; it never reaches the gateway
 or sandbox.
 
-**Where results live — THE open question for Azain (Q1).** Scenario
+**Where results live (Q1).** Scenario
 pre-allocation is settled: the guest's provision/begin calls create the same
 `RunTest` + execution rows today's voice simulations use, and never a second
 `RunTest` (outbound-channels §auth). What is NOT settled is whether receipt
@@ -84,9 +81,8 @@ the same question, whether the receipt's `scenario_id` is the
 `call_execution_id` that `begin`'s batch pre-allocates per scenario (the
 id `/simulate/call-executions/<id>/` keys on; note the split — one TEST
 execution per run, one CALL execution per scenario). If write-back lands, the existing run-detail
-UI is the results view with no new read work; if not, Azain must define a
-results read endpoint. Until he answers, build result components against
-the receipt shape below (mock data) — it is correct either way.
+UI can display the results directly. Otherwise, the platform needs a
+results read endpoint. Both approaches use the receipt shape below.
 
 ## Vocabularies (FROZEN — safe to build against today)
 
@@ -236,8 +232,8 @@ on budget refusal — show "transcript unavailable", never an error state.
 - **Receipts are the truth for per-scenario results.** Event-carried counts
   (`terminal.scenario_counts`) are advisory — fine for a live ticker,
   reconciled against receipts once terminal. The poll payload's
-  `scenario_counts` should be receipt-derived (authoritative) — confirm
-  with Azain (Q2). A scenario has no row until its receipt lands
+  `scenario_counts` should be receipt-derived (authoritative, pending Q2).
+  A scenario has no row until its receipt lands
   (receipts are emitted only at final status) — mid-run, show
   `scenario_total` minus the resolved sum as pending (both from the poll
   payload).
@@ -307,9 +303,8 @@ full wire shape is outbound-channels.md §Channel 2):
 - `world_index` is an internal placement detail — at most a debug tooltip,
   never a primary UI element.
 - **Scenario display identity for V1 is `scenario_key`** — a stable opaque
-  id (today's generator emits slugs, but the format is Karthik's to pin) —
-  render as-is; don't transform it. A human title field, if any, arrives
-  with Karthik's scenario contract (in review) — do not block on it.
+  id. Render it as supplied. The generator currently emits slugs, and the
+  scenario contract may add a human-readable title.
 
 ## Hosted job inventory
 
@@ -342,9 +337,9 @@ run-test/execution views — the ones today's simulation UI consumes
 `testRuns.js`; routes under `runTests` / `testExecutions` in
 `frontend/src/utils/axios.js`). Whether hosted receipts actually land
 there is Q1; treat "reuse run-detail UI" as the likely-but-unconfirmed
-path until Azain answers.
+path until the platform confirms receipt storage.
 
-### PROPOSED — paths and field names need Azain
+### PROPOSED — paths and field names await platform confirmation
 
 The field VALUES in these shapes mirror the frozen vocabularies above and
 will not drift; the paths, field names, and envelope are proposals.
@@ -383,31 +378,7 @@ carries a `result` key, so branch on the boolean `status`, never on
   platform serves these to the browser is Q3 — playback UI is mock-fed
   until answered.
 
-## Build order
-
-Today, mock-fed (nothing blocks these):
-
-1. Enums/types for the six closed vocabularies (stages, statuses, domains,
-   event types, kinds, levels).
-2. Job progress component: skip-tolerant stage stepper + terminal states +
-   `failure.stage`-aware failure banner — from a mocked poll payload.
-3. Scenario result list: 4-way status rendering (incl. the
-   skipped/errored honesty rule), sub-goals, evaluations-as-secondary,
-   retry chip from `scenario_attempt` — from mocked receipts (correct
-   regardless of how Azain lands ingestion); plus the evidence-partial
-   banner, driven by `evidence_partial`/`reason` from the same mocked
-   poll payload as item 2.
-
-Blocked on Azain: 4. Results drill-in: extend the existing run-detail views as the LIKELY
-surface (Q1), with the mp4 player, mapping the four recording kinds
-onto the authoring player's track labels (hosted has no `track` param
-— four separate artifacts by kind). 5. Wire the poll endpoint, timeline, and artifact-byte serving (Q2/Q3)
-when they land.
-
-(How the frontend obtains a `job_id` to poll at all — job submission and
-job list — is Q0, undefined today.)
-
-## Open questions (Q0–Q4 — all Azain)
+## Open API questions (Q0–Q4)
 
 0. How does the frontend obtain a `job_id` — what are the job submission
    and job list surfaces? (Not defined anywhere yet; this doc deliberately

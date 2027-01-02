@@ -1,6 +1,6 @@
-# TH-8088 implementation pins (Rick, 2026-10-02)
+# Video generation implementation decisions
 
-Decisions taken by Rick after the docs stage (docs-writer card t_6f8f2351 notes N1–N10) and the first Codex pass. These bind every implementation batch; they refine the architecture, they do not reopen it.
+These decisions refine the architecture as of 2026-10-02.
 
 | # | Topic | Pin |
 |---|---|---|

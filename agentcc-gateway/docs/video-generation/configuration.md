@@ -1,6 +1,6 @@
 # Video generation configuration
 
-The `video:` block in `config.yaml` as designed in the TH-8088 architecture
+The `video:` block in `config.yaml` as designed in the video generation architecture
 (§11) and implementation plan (P1-01). Status: **as designed, not yet
 verified against a running build**. Key names below are the architecture's;
 the implementation pins them and this page is corrected if a name changes.
@@ -292,7 +292,7 @@ block, so their final names are pinned at implementation:
 ```yaml
 redis:
   enabled: true
-  address: "redis.internal:6379"
+  address: "redis.example.com:6379"
   password: "${REDIS_PASSWORD}"
 
 video:

@@ -1,6 +1,6 @@
 # Video generation API reference
 
-Contract for `/v1/videos` as designed in the TH-8088 architecture (API
+Contract for `/v1/videos` as designed in the video generation architecture (API
 surface §4, job record §5, state machine §6, lifecycle §7). Status of this
 page: **as designed, not yet verified against a running build**. Where the
 current scaffold at dev `ce6af27` behaves differently, the difference is

@@ -1,7 +1,6 @@
-# TH-8088 Phase 1 pre-review checklist
+# Video generation review checklist
 
-Date: 2026-10-03. Base: `dev` at `ce6af27`; Batch 4 starts at
-`b784df355` on `feat/TH-8088-gateway-video-generation`.
+Review date 2026-10-03. Base revision `ce6af27`.
 
 All required final checks below passed. The known A2A full-server race remains
 a separate exception; this is not a claim that the entire repository is race-free.
@@ -10,7 +9,7 @@ Commands run from `agentcc-gateway/` with the following environment for every
 Go invocation, including commands launched by Make or Python:
 
 ```sh
-export GOCACHE="$TMPDIR/th8088-gocache" TEST_REDIS_ADDR=127.0.0.1:36381
+export GOCACHE="$TMPDIR/video-gocache" TEST_REDIS_ADDR=127.0.0.1:36381
 ```
 
 Output blocks contain actual command output. Silent checks print a wrapper
@@ -332,10 +331,9 @@ recorded broad-server race run ended with:
 FAIL github.com/futureagi/agentcc-gateway/internal/server 2.573s
 ```
 
-That is historical output from [BATCH3-NOTES.md](BATCH3-NOTES.md), not a
-reproduction in this batch. The broad server race command was not rerun; A2A
-and `internal/server/server_test.go` have no diff. The requested video/provider
-race gate above passes. Fixing A2A is outside this brief.
+The output above comes from the earlier run. This review did not repeat
+the broad server race command. A2A and `internal/server/server_test.go`
+were unchanged. The video and provider race checks above passed.
 
 ## Final whitespace, scope and credential checks — PASS
 
@@ -364,5 +362,4 @@ changed. `go.mod`, `go.sum`, A2A, the existing server test, and generated
 contracts are unchanged. No in-tree build cache or temporary load artifact
 directories remain. The load namespace was empty after cleanup. No real
 provider calls, credentials, pushes or generated admin-contract edits were
-used. The load result is in [LOADTEST.md](LOADTEST.md); commit handoff is in
-[BATCH4-NOTES.md](BATCH4-NOTES.md).
+used. See [the load test results](LOADTEST.md).
