@@ -162,3 +162,29 @@ func TestWebhook_ActionContinueBlockOverride(t *testing.T) {
 		}
 	})
 }
+
+func TestWebhook_LegacyChatBackwardsCompat(t *testing.T) {
+	// P1-12: Chat WebhookGuardrail.Check must remain backwards-compatible with
+	// legacy webhooks that emit unknown action tags (e.g. "allow") alongside
+	// pass:true, while CheckMCP strictly enforces continue|block|override.
+	for _, body := range []string{
+		`{"pass":true,"action":"allow","message":"legacy ok"}`,
+		`{"pass":true,"action":"custom_legacy_tag","score":0.1}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}))
+		g := newGuard("legacy-chat", map[string]interface{}{"url": srv.URL})
+		res := g.Check(context.Background(), makeInput("hello"))
+		if !res.Pass || res.RealtimeErr != nil {
+			srv.Close()
+			t.Fatalf("chat Check(%s) = %+v, want pass with nil RealtimeErr", body, res)
+		}
+		if _, err := g.CheckMCP(context.Background(), MCPHookPayload{Event: "before_execute", Tool: "t"}); err == nil {
+			srv.Close()
+			t.Fatalf("CheckMCP(%s) unexpectedly succeeded; want strict action validation error", body)
+		}
+		srv.Close()
+	}
+}

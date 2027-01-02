@@ -13,11 +13,14 @@ import (
 
 const (
 	defaultTaintTTL      = 2 * time.Hour
-	defaultMaxMemoryRuns = 10000
+	defaultMaxTotalRuns  = 10000
+	defaultMaxRunsPerOrg = 1024
 	maxSourcesPerRun     = 32
 )
 
-// TaintSource describes one event that tainted a run.
+var errTaintCapacityExceeded = errors.New("mcp flow taint store capacity exceeded")
+
+// TaintSource describes one event that tainted a run or session scope.
 type TaintSource struct {
 	Tool   string    `json:"tool"`
 	Server string    `json:"server,omitempty"`
@@ -25,30 +28,34 @@ type TaintSource struct {
 	At     time.Time `json:"at"`
 }
 
-// TaintState is the persisted taint record for a single (org, run).
+// TaintState is the persisted taint record for a single (org, scope).
 type TaintState struct {
 	Tainted   bool          `json:"tainted"`
 	Sources   []TaintSource `json:"sources,omitempty"`
 	UpdatedAt time.Time     `json:"updated_at"`
 }
 
-// TaintStore tracks per-run taint state across tool calls.
+// TaintStore tracks per-run/session/principal taint state across tool calls.
 type TaintStore interface {
-	Get(ctx context.Context, orgID, runID string) (TaintState, error)
-	AddSource(ctx context.Context, orgID, runID string, src TaintSource) (TaintState, error)
+	Get(ctx context.Context, orgID, scopeID string) (TaintState, error)
+	AddSource(ctx context.Context, orgID, scopeID string, src TaintSource) (TaintState, error)
 }
 
-// MemoryTaintStore is a bounded, TTL-expiring in-memory TaintStore used when
-// Redis is not configured.
+// MemoryTaintStore is a bounded, per-org isolated, TTL-expiring in-memory
+// TaintStore. It fails closed with errTaintCapacityExceeded rather than
+// evicting another org's active taint records.
 type MemoryTaintStore struct {
-	mu      sync.RWMutex
-	entries map[string]memTaintEntry
-	ttl     time.Duration
-	maxRuns int
-	now     func() time.Time
+	mu        sync.RWMutex
+	entries   map[string]memTaintEntry
+	orgCounts map[string]int
+	ttl       time.Duration
+	maxRuns   int
+	maxPerOrg int
+	now       func() time.Time
 }
 
 type memTaintEntry struct {
+	orgID     string
 	state     TaintState
 	expiresAt time.Time
 }
@@ -62,23 +69,25 @@ func NewMemoryTaintStore(ttl time.Duration, now func() time.Time) *MemoryTaintSt
 		now = time.Now
 	}
 	return &MemoryTaintStore{
-		entries: make(map[string]memTaintEntry),
-		ttl:     ttl,
-		maxRuns: defaultMaxMemoryRuns,
-		now:     now,
+		entries:   make(map[string]memTaintEntry),
+		orgCounts: make(map[string]int),
+		ttl:       ttl,
+		maxRuns:   defaultMaxTotalRuns,
+		maxPerOrg: defaultMaxRunsPerOrg,
+		now:       now,
 	}
 }
 
-func memKey(orgID, runID string) string { return orgID + "\x00" + runID }
+func memKey(orgID, scopeID string) string { return orgID + "\x00" + scopeID }
 
-// Get returns the current taint state for (orgID, runID).
-func (m *MemoryTaintStore) Get(_ context.Context, orgID, runID string) (TaintState, error) {
-	if orgID == "" || runID == "" {
+// Get returns the current taint state for (orgID, scopeID).
+func (m *MemoryTaintStore) Get(_ context.Context, orgID, scopeID string) (TaintState, error) {
+	if orgID == "" || scopeID == "" {
 		return TaintState{}, nil
 	}
 	now := m.now()
 	m.mu.RLock()
-	entry, ok := m.entries[memKey(orgID, runID)]
+	entry, ok := m.entries[memKey(orgID, scopeID)]
 	m.mu.RUnlock()
 	if !ok || now.After(entry.expiresAt) {
 		return TaintState{}, nil
@@ -86,47 +95,67 @@ func (m *MemoryTaintStore) Get(_ context.Context, orgID, runID string) (TaintSta
 	return cloneTaintState(entry.state), nil
 }
 
-// AddSource marks (orgID, runID) tainted and appends src (up to maxSourcesPerRun).
-func (m *MemoryTaintStore) AddSource(_ context.Context, orgID, runID string, src TaintSource) (TaintState, error) {
-	if orgID == "" || runID == "" {
+// AddSource marks (orgID, scopeID) tainted and appends src (up to maxSourcesPerRun).
+func (m *MemoryTaintStore) AddSource(_ context.Context, orgID, scopeID string, src TaintSource) (TaintState, error) {
+	if orgID == "" || scopeID == "" {
 		return TaintState{}, nil
 	}
 	now := m.now()
 	if src.At.IsZero() {
 		src.At = now
 	}
-	key := memKey(orgID, runID)
+	key := memKey(orgID, scopeID)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if len(m.entries) >= m.maxRuns {
-		for k, e := range m.entries {
-			if now.After(e.expiresAt) {
-				delete(m.entries, k)
-			}
-		}
-		if len(m.entries) >= m.maxRuns {
-			for k := range m.entries {
-				delete(m.entries, k)
-				break
-			}
-		}
+	entry, ok := m.entries[key]
+	if ok && now.After(entry.expiresAt) {
+		delete(m.entries, key)
+		m.decrementOrgLocked(entry.orgID)
+		ok = false
 	}
 
 	var cur TaintState
-	if entry, ok := m.entries[key]; ok && !now.After(entry.expiresAt) {
+	if ok {
 		cur = cloneTaintState(entry.state)
+	} else {
+		if m.orgCounts[orgID] >= m.maxPerOrg || len(m.entries) >= m.maxRuns {
+			m.pruneExpiredLocked(now)
+		}
+		if m.orgCounts[orgID] >= m.maxPerOrg || len(m.entries) >= m.maxRuns {
+			return TaintState{}, errTaintCapacityExceeded
+		}
+		m.orgCounts[orgID]++
 	}
+
 	cur = appendTaintSource(cur, src, now)
 	m.entries[key] = memTaintEntry{
+		orgID:     orgID,
 		state:     cur,
 		expiresAt: now.Add(m.ttl),
 	}
 	return cloneTaintState(cur), nil
 }
 
-// RedisTaintStore persists per-run taint state in Redis under a hash-tagged
+func (m *MemoryTaintStore) pruneExpiredLocked(now time.Time) {
+	for k, e := range m.entries {
+		if now.After(e.expiresAt) {
+			delete(m.entries, k)
+			m.decrementOrgLocked(e.orgID)
+		}
+	}
+}
+
+func (m *MemoryTaintStore) decrementOrgLocked(orgID string) {
+	if m.orgCounts[orgID] <= 1 {
+		delete(m.orgCounts, orgID)
+	} else {
+		m.orgCounts[orgID]--
+	}
+}
+
+// RedisTaintStore persists per-scope taint state in Redis under a hash-tagged
 // key so multi-replica gateways enforce taint consistently.
 type RedisTaintStore struct {
 	client *redisstate.Client
@@ -152,19 +181,19 @@ func NewRedisTaintStore(client *redisstate.Client, prefix string, ttl time.Durat
 	}
 }
 
-func (r *RedisTaintStore) key(orgID, runID string) string {
-	return r.prefix + "mcp:v1:taint:{" + orgID + "}:" + runID
+func (r *RedisTaintStore) key(orgID, scopeID string) string {
+	return r.prefix + "mcp:v1:taint:{" + orgID + "}:" + scopeID
 }
 
-// Get loads the run's taint state from Redis.
-func (r *RedisTaintStore) Get(ctx context.Context, orgID, runID string) (TaintState, error) {
-	if orgID == "" || runID == "" {
+// Get loads the scope's taint state from Redis.
+func (r *RedisTaintStore) Get(ctx context.Context, orgID, scopeID string) (TaintState, error) {
+	if orgID == "" || scopeID == "" {
 		return TaintState{}, nil
 	}
 	var raw []byte
 	var found bool
 	err := r.client.Run(func(rdb redis.UniversalClient) error {
-		val, err := rdb.Get(ctx, r.key(orgID, runID)).Bytes()
+		val, err := rdb.Get(ctx, r.key(orgID, scopeID)).Bytes()
 		if errors.Is(err, redis.Nil) {
 			return nil
 		}
@@ -188,16 +217,16 @@ func (r *RedisTaintStore) Get(ctx context.Context, orgID, runID string) (TaintSt
 	return state, nil
 }
 
-// AddSource merges src into the run's Redis taint state and refreshes its TTL.
-func (r *RedisTaintStore) AddSource(ctx context.Context, orgID, runID string, src TaintSource) (TaintState, error) {
-	if orgID == "" || runID == "" {
+// AddSource merges src into the scope's Redis taint state and refreshes its TTL.
+func (r *RedisTaintStore) AddSource(ctx context.Context, orgID, scopeID string, src TaintSource) (TaintState, error) {
+	if orgID == "" || scopeID == "" {
 		return TaintState{}, nil
 	}
 	now := r.now()
 	if src.At.IsZero() {
 		src.At = now
 	}
-	cur, err := r.Get(ctx, orgID, runID)
+	cur, err := r.Get(ctx, orgID, scopeID)
 	if err != nil {
 		return TaintState{}, err
 	}
@@ -207,7 +236,7 @@ func (r *RedisTaintStore) AddSource(ctx context.Context, orgID, runID string, sr
 		return TaintState{}, err
 	}
 	err = r.client.Run(func(rdb redis.UniversalClient) error {
-		return rdb.Set(ctx, r.key(orgID, runID), encoded, r.ttl).Err()
+		return rdb.Set(ctx, r.key(orgID, scopeID), encoded, r.ttl).Err()
 	})
 	if err != nil {
 		return TaintState{}, err

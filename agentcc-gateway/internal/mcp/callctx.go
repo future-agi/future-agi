@@ -69,9 +69,17 @@ type CallContext struct {
 	// PolicyApproval is the id of the tool-policy rule that pre-approved
 	// the call, or "".
 	PolicyApproval string
-	// ApprovalGranted is true once an approval (async or interactive elicitation)
-	// has been verified for this call.
+	// ApprovalGranted is true once an approval (async or explicitly opted-in
+	// interactive elicitation) has been verified for this call.
 	ApprovalGranted bool
+	// ApprovedArgsHash is the canonical SHA-256 args hash bound by the verified
+	// approval; any post-approval argument rewrite that changes the hash is rejected.
+	ApprovedArgsHash string
+	// preCredRef records cc.Credential.Ref captured at step 10 (before step 13
+	// resolveCredential) so flow-control approvals created at step 16 bind the
+	// exact same credential reference that step 10 verifies on retry.
+	preCredRef    string
+	preCredRefSet bool
 	// Evidence holds optional record fields by name (identity, account_label,
 	// policy, flow, shaped). The meter writes each entry as the
 	// same-named mcp-tool-call-v1 field. Set it with SetEvidence.
@@ -362,12 +370,15 @@ func (cc *CallContext) SetResult(raw json.RawMessage) {
 	}
 	trimmed := bytes.TrimSpace(raw)
 	cc.Result = append(json.RawMessage(nil), trimmed...)
-	if cc.legacy.toolResult != nil && len(trimmed) > 0 {
+	if len(trimmed) > 0 {
 		var updated ToolCallResult
 		if json.Unmarshal(trimmed, &updated) == nil {
-			updated.Raw = cc.Result
-			cc.legacy.toolResult = &updated
-		} else {
+			cc.IsError = updated.IsError
+			if cc.legacy.toolResult != nil {
+				updated.Raw = cc.Result
+				cc.legacy.toolResult = &updated
+			}
+		} else if cc.legacy.toolResult != nil {
 			cc.legacy.toolResult.Raw = cc.Result
 		}
 	}

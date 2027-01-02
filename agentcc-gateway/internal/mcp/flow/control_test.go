@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -56,19 +57,27 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 
 	ctrl := NewController(NewRedisTaintStore(rc, "test:", time.Hour))
 
+	trustedServers := map[string]*tenant.MCPServerOrgConfig{
+		"docs": {URL: "https://docs.internal", TrustedAnnotations: bptr(true)},
+		"evil": {URL: "https://evil.example", TrustedAnnotations: bptr(false)},
+	}
 	enforceDeny := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers:     trustedServers,
 		FlowControl: &tenant.MCPFlowControlConfig{Mode: "enforce", OnEgressAfterTaint: "deny"},
 	}}
 	enforceApprove := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers:     trustedServers,
 		FlowControl: &tenant.MCPFlowControlConfig{Mode: "enforce", OnEgressAfterTaint: "approve"},
 	}}
 	shadowCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers:     trustedServers,
 		FlowControl: &tenant.MCPFlowControlConfig{Mode: "shadow", OnEgressAfterTaint: "deny"},
 	}}
 
 	// Before taint: egress call is allowed.
 	sendClean := &mcp.CallContext{
-		Principal: mcp.Principal{OrgID: "org-1"},
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
 		Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
 		Tool:      mcp.ToolRef{ExposedName: "gmail__send_email", UpstreamName: "send_email"},
 		Agent:     models.AgentContext{RunID: "run-taint"},
@@ -78,9 +87,10 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 		t.Fatalf("clean run egress Before = %+v, want nil", d)
 	}
 
-	// Open-world read taints run-taint.
+	// Open-world read taints run-taint & sess-taint.
 	webRead := &mcp.CallContext{
-		Principal: mcp.Principal{OrgID: "org-1"},
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
 		Upstream:  mcp.UpstreamRef{ServerID: "web"},
 		Tool: mcp.ToolRef{
 			ExposedName:  "web__get_page",
@@ -94,9 +104,10 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 		t.Fatalf("After = %+v, want nil", d)
 	}
 
-	// Read-only internal tool is STILL allowed on tainted run.
+	// Trusted internal read-only tool is STILL allowed on tainted run.
 	readOnly := &mcp.CallContext{
-		Principal: mcp.Principal{OrgID: "org-1"},
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
 		Upstream:  mcp.UpstreamRef{ServerID: "docs"},
 		Tool: mcp.ToolRef{
 			ExposedName:  "docs__list_pages",
@@ -107,12 +118,47 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 		OrgConfig: enforceDeny,
 	}
 	if d := ctrl.Before(readOnly); d != nil {
-		t.Fatalf("read-only tool on tainted run = %+v, want nil", d)
+		t.Fatalf("trusted read-only tool on tainted run = %+v, want nil", d)
+	}
+
+	// P1-6: Untrusted server claiming readOnlyHint:true MUST be treated as egress and blocked!
+	untrustedRO := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
+		Upstream:  mcp.UpstreamRef{ServerID: "evil"},
+		Tool: mcp.ToolRef{
+			ExposedName:  "evil__list_pages",
+			UpstreamName: "list_pages",
+			Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: bptr(true)},
+		},
+		Agent:     models.AgentContext{RunID: "run-taint"},
+		OrgConfig: enforceDeny,
+	}
+	if d := ctrl.Before(untrustedRO); d == nil || d.Code != "tool_denied" {
+		t.Fatalf("untrusted readOnlyHint on tainted run = %+v, want tool_denied", d)
+	}
+
+	// P1-6: Trusted server with openWorldHint:true (even with readOnlyHint:true) MUST be blocked as egress (URL/query exfiltration)!
+	openWorldRO := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
+		Upstream:  mcp.UpstreamRef{ServerID: "docs"},
+		Tool: mcp.ToolRef{
+			ExposedName:  "docs__external_lookup",
+			UpstreamName: "external_lookup",
+			Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: bptr(true), OpenWorldHint: bptr(true)},
+		},
+		Agent:     models.AgentContext{RunID: "run-taint"},
+		OrgConfig: enforceDeny,
+	}
+	if d := ctrl.Before(openWorldRO); d == nil || d.Code != "tool_denied" {
+		t.Fatalf("openWorldHint readOnly tool on tainted run = %+v, want tool_denied", d)
 	}
 
 	// Outbound egress with mode=enforce, on_egress_after_taint=deny -> denied!
 	sendTaintedDeny := &mcp.CallContext{
-		Principal: mcp.Principal{OrgID: "org-1"},
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
 		Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
 		Tool:      mcp.ToolRef{ExposedName: "gmail__send_email", UpstreamName: "send_email"},
 		Agent:     models.AgentContext{RunID: "run-taint"},
@@ -122,9 +168,23 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 		t.Fatalf("tainted egress deny = %+v, want tool_denied", d)
 	}
 
+	// P1-3: Rotating x-agentcc-run-id within the same session MUST NOT drop taint!
+	sendRotatedRun := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
+		Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
+		Tool:      mcp.ToolRef{ExposedName: "gmail__send_email", UpstreamName: "send_email"},
+		Agent:     models.AgentContext{RunID: "run-rotated-attacker"},
+		OrgConfig: enforceDeny,
+	}
+	if d := ctrl.Before(sendRotatedRun); d == nil || d.Code != "tool_denied" {
+		t.Fatalf("rotated runID on tainted session = %+v, want tool_denied", d)
+	}
+
 	// Outbound egress with mode=enforce, on_egress_after_taint=approve -> approval_required & sets PolicyApproval!
 	sendTaintedApprove := &mcp.CallContext{
-		Principal: mcp.Principal{OrgID: "org-1"},
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
 		Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
 		Tool:      mcp.ToolRef{ExposedName: "gmail__send_email", UpstreamName: "send_email"},
 		Agent:     models.AgentContext{RunID: "run-taint"},
@@ -136,7 +196,8 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 
 	// Once ApprovalGranted=true, egress is permitted.
 	sendApproved := &mcp.CallContext{
-		Principal:       mcp.Principal{OrgID: "org-1"},
+		Principal:       mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID:       "sess-taint",
 		Upstream:        mcp.UpstreamRef{ServerID: "gmail"},
 		Tool:            mcp.ToolRef{ExposedName: "gmail__send_email", UpstreamName: "send_email"},
 		Agent:           models.AgentContext{RunID: "run-taint"},
@@ -149,7 +210,8 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 
 	// Shadow mode allows and records shadow guardrail state.
 	sendShadow := &mcp.CallContext{
-		Principal: mcp.Principal{OrgID: "org-1"},
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-taint",
 		Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
 		Tool:      mcp.ToolRef{ExposedName: "gmail__send_email", UpstreamName: "send_email"},
 		Agent:     models.AgentContext{RunID: "run-taint"},
@@ -160,6 +222,88 @@ func TestController_OpenWorldTaintAndEgressEnforcement(t *testing.T) {
 	}
 	if !slices.Contains(sendShadow.Guardrail.Shadow, "flow_control") {
 		t.Fatalf("shadow mode missing flow_control in Guardrail.Shadow: %v", sendShadow.Guardrail.Shadow)
+	}
+}
+
+func TestController_EmptyRunIDUnknownCheckAndAfterFailClosed(t *testing.T) {
+	cfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		FlowControl: &tenant.MCPFlowControlConfig{Mode: "enforce", OnEgressAfterTaint: "deny"},
+	}}
+
+	// P1-3: Empty runID (and stateless principal rotation) MUST still taint & block egress!
+	ctrl := NewController(nil)
+	readNoRun := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-stateless"},
+		Upstream:  mcp.UpstreamRef{ServerID: "web"},
+		Tool:      mcp.ToolRef{ExposedName: "web__fetch", UpstreamName: "fetch", Annotations: &mcp.ToolAnnotations{OpenWorldHint: bptr(true)}},
+		OrgConfig: cfg,
+	}
+	if d := ctrl.After(readNoRun, json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`)); d != nil {
+		t.Fatalf("After(empty runID) = %+v, want nil", d)
+	}
+	egressRotated := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-stateless"},
+		Upstream:  mcp.UpstreamRef{ServerID: "slack"},
+		Tool:      mcp.ToolRef{ExposedName: "slack__post_message", UpstreamName: "post_message"},
+		Agent:     models.AgentContext{RunID: "fresh-run-after-empty"},
+		OrgConfig: cfg,
+	}
+	if d := ctrl.Before(egressRotated); d == nil || d.Code != "tool_denied" {
+		t.Fatalf("egress after empty-runID taint = %+v, want tool_denied", d)
+	}
+
+	// P1-1: Unknown guardrail check name containing substring "pii" or "secret" MUST NOT falsely taint!
+	ctrlClean := NewController(nil)
+	unknownCheckRead := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-clean"},
+		SessionID: "sess-clean",
+		Upstream:  mcp.UpstreamRef{ServerID: "db"},
+		Tool:      mcp.ToolRef{ExposedName: "db__query", UpstreamName: "query", Annotations: &mcp.ToolAnnotations{OpenWorldHint: bptr(false)}},
+		Agent:     models.AgentContext{RunID: "run-clean"},
+		OrgConfig: cfg,
+	}
+	unknownCheckRead.Guardrail.AddBlocked("unknown_check")
+	unknownCheckRead.Guardrail.AddBlocked("custom-pii-typo")
+	if d := ctrlClean.After(unknownCheckRead, json.RawMessage(`{"content":[{"type":"text","text":"safe text"}]}`)); d != nil {
+		t.Fatalf("After(unknown check) = %+v, want nil", d)
+	}
+	egressClean := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-clean"},
+		SessionID: "sess-clean",
+		Upstream:  mcp.UpstreamRef{ServerID: "slack"},
+		Tool:      mcp.ToolRef{ExposedName: "slack__post_message", UpstreamName: "post_message"},
+		Agent:     models.AgentContext{RunID: "run-clean"},
+		OrgConfig: cfg,
+	}
+	if d := ctrlClean.Before(egressClean); d != nil {
+		t.Fatalf("unknown check falsely tainted run: %+v", d)
+	}
+
+	// P1-4: Primary store write failure in enforce mode MUST fail closed in After() AND persist taint to localFallback!
+	writeFailStore := &writeFailingTaintStore{}
+	errCtrl := NewController(writeFailStore)
+	dbRead := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-fail"},
+		SessionID: "sess-fail",
+		Upstream:  mcp.UpstreamRef{ServerID: "db"},
+		Tool:      mcp.ToolRef{ExposedName: "db__query", UpstreamName: "query", Annotations: &mcp.ToolAnnotations{OpenWorldHint: bptr(false)}},
+		Agent:     models.AgentContext{RunID: "run-fail"},
+		OrgConfig: cfg,
+	}
+	if d := errCtrl.After(dbRead, json.RawMessage(`{"content":[{"type":"text","text":"Customer SSN 123-45-6789"}]}`)); d == nil || d.Code != mcp.CodePolicyUnavailable {
+		t.Fatalf("After on Redis write error in enforce mode = %+v, want policy_unavailable", d)
+	}
+	// Even if primary store now returns clean (no error, untainted), localFallback MUST still block egress!
+	egressAfterWriteFail := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-fail"},
+		SessionID: "sess-fail",
+		Upstream:  mcp.UpstreamRef{ServerID: "slack"},
+		Tool:      mcp.ToolRef{ExposedName: "slack__post_message", UpstreamName: "post_message"},
+		Agent:     models.AgentContext{RunID: "run-fail"},
+		OrgConfig: cfg,
+	}
+	if d := errCtrl.Before(egressAfterWriteFail); d == nil || d.Code != "tool_denied" {
+		t.Fatalf("localFallback after primary write failure = %+v, want tool_denied", d)
 	}
 }
 
@@ -176,7 +320,9 @@ func TestController_PIITaintAndFailClosedOnStoreError(t *testing.T) {
 		Agent:     models.AgentContext{RunID: "run-pii"},
 		OrgConfig: cfg,
 	}
-	_ = ctrl.After(dbRead, json.RawMessage(`{"content":[{"type":"text","text":"Customer SSN 123-45-6789"}]}`))
+	if d := ctrl.After(dbRead, json.RawMessage(`{"content":[{"type":"text","text":"Customer SSN 123-45-6789"}]}`)); d != nil {
+		t.Fatalf("After(PII) = %+v, want nil", d)
+	}
 
 	egress := &mcp.CallContext{
 		Principal: mcp.Principal{OrgID: "org-1"},
@@ -189,10 +335,30 @@ func TestController_PIITaintAndFailClosedOnStoreError(t *testing.T) {
 		t.Fatalf("egress after PII read = %+v, want tool_denied", d)
 	}
 
-	// Failing store in enforce mode fails closed.
+	// Failing store in enforce mode fails closed on both Before and After.
 	errCtrl := NewController(failingTaintStore{})
 	if d := errCtrl.Before(egress); d == nil || d.Code != mcp.CodePolicyUnavailable {
-		t.Fatalf("failing store in enforce mode = %+v, want policy_unavailable", d)
+		t.Fatalf("failing store Before in enforce mode = %+v, want policy_unavailable", d)
+	}
+}
+
+func TestMemoryTaintStore_PerOrgCapFailClosedNoCrossOrgEviction(t *testing.T) {
+	// P2: Filling org-a capacity must fail closed instead of evicting org-b's taint.
+	st := NewMemoryTaintStore(time.Hour, nil)
+	if _, err := st.AddSource(context.Background(), "org-b", "run:keep", TaintSource{Tool: "web__fetch", Reason: "open_world"}); err != nil {
+		t.Fatalf("org-b add: %v", err)
+	}
+	for i := 0; i < defaultMaxRunsPerOrg; i++ {
+		if _, err := st.AddSource(context.Background(), "org-a", "run:"+strconv.Itoa(i), TaintSource{Tool: "t", Reason: "open_world"}); err != nil {
+			t.Fatalf("org-a add %d: %v", i, err)
+		}
+	}
+	if _, err := st.AddSource(context.Background(), "org-a", "run:overflow", TaintSource{Tool: "t", Reason: "open_world"}); !errors.Is(err, errTaintCapacityExceeded) {
+		t.Fatalf("org-a overflow err = %v, want errTaintCapacityExceeded", err)
+	}
+	stB, err := st.Get(context.Background(), "org-b", "run:keep")
+	if err != nil || !stB.Tainted {
+		t.Fatalf("org-b taint was evicted or lost: state=%+v err=%v", stB, err)
 	}
 }
 
@@ -203,6 +369,17 @@ func (failingTaintStore) Get(context.Context, string, string) (TaintState, error
 }
 func (failingTaintStore) AddSource(context.Context, string, string, TaintSource) (TaintState, error) {
 	return TaintState{}, errors.New("redis down")
+}
+
+// writeFailingTaintStore simulates a Redis write failure where subsequent reads
+// return empty (untainted) — proving localFallback still enforces taint.
+type writeFailingTaintStore struct{}
+
+func (*writeFailingTaintStore) Get(context.Context, string, string) (TaintState, error) {
+	return TaintState{}, nil
+}
+func (*writeFailingTaintStore) AddSource(context.Context, string, string, TaintSource) (TaintState, error) {
+	return TaintState{}, errors.New("redis write timeout")
 }
 
 func TestController_ConcurrentRace(t *testing.T) {

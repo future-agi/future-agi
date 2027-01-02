@@ -13,16 +13,20 @@ import (
 )
 
 const (
-	maxExprLen   = 4096
-	maxTokens    = 256
-	maxASTDepth  = 32
-	maxEvalSteps = 1024
+	maxExprLen        = 4096
+	maxTokens         = 256
+	maxASTDepth       = 32
+	maxEvalSteps      = 1024
+	maxGlobPatternLen = 512
+	maxGlobInputLen   = 4096
 )
 
 var (
 	errExprTooLong    = errors.New("policy expression exceeds max length")
 	errExprTooComplex = errors.New("policy expression exceeds complexity limit")
 	errExprSyntax     = errors.New("policy expression syntax error")
+	errMissingField   = errors.New("policy expression referenced missing field")
+	errTypeMismatch   = errors.New("policy expression compared incompatible types")
 )
 
 // EvalContext holds the safe, read-only data available to a policy "when"
@@ -71,6 +75,8 @@ func CompileExpr(src string) (*CompiledExpr, error) {
 }
 
 // Eval evaluates the compiled predicate against ctx and returns a boolean.
+// Missing fields, misspelled identifiers, and incomparable types return an
+// explicit error so the policy engine fails closed.
 func (c *CompiledExpr) Eval(ctx EvalContext) (bool, error) {
 	if c == nil || c.root == nil {
 		return true, nil
@@ -83,9 +89,14 @@ func (c *CompiledExpr) Eval(ctx EvalContext) (bool, error) {
 	return toBool(val), nil
 }
 
-// MatchGlob performs linear-time glob matching supporting "*" (any sequence of
-// runes) and "?" (any single rune), with zero backtracking and zero ReDoS risk.
+// MatchGlob performs glob matching supporting "*" (any sequence of runes) and
+// "?" (any single rune) in O(n*m) worst-case time and O(1) extra space, with no
+// exponential backtracking. Pattern and input lengths are capped at
+// maxGlobPatternLen and maxGlobInputLen bytes.
 func MatchGlob(pattern, s string) bool {
+	if len(pattern) > maxGlobPatternLen || len(s) > maxGlobInputLen {
+		return false
+	}
 	pr := []rune(pattern)
 	sr := []rune(s)
 	pi, si := 0, 0
@@ -690,7 +701,7 @@ func (n identNode) eval(s *evalState) (any, error) {
 				return v, nil
 			}
 		}
-		return nil, nil
+		return nil, fmt.Errorf("%w: %s", errMissingField, n.name)
 	}
 }
 
@@ -708,14 +719,21 @@ func (n fieldNode) eval(s *evalState) (any, error) {
 		return nil, err
 	}
 	if n.field == "length" {
-		return valueLength(rv), nil
+		l, ok := valueLength(rv)
+		if !ok {
+			return nil, fmt.Errorf("%w: cannot take length of %T", errTypeMismatch, rv)
+		}
+		return l, nil
 	}
-	switch m := rv.(type) {
-	case map[string]any:
-		return m[n.field], nil
-	default:
-		return nil, nil
+	m, ok := rv.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: cannot access field .%s on %T", errTypeMismatch, n.field, rv)
 	}
+	val, exists := m[n.field]
+	if !exists {
+		return nil, fmt.Errorf("%w: .%s", errMissingField, n.field)
+	}
+	return val, nil
 }
 
 type indexNode struct {
@@ -739,20 +757,25 @@ func (n indexNode) eval(s *evalState) (any, error) {
 	case []any:
 		idx, ok := toNumber(iv)
 		if !ok {
-			return nil, nil
+			return nil, fmt.Errorf("%w: array index must be numeric", errTypeMismatch)
 		}
 		i := int(idx)
 		if i < 0 || i >= len(col) {
-			return nil, nil
+			return nil, fmt.Errorf("%w: index %d out of range", errMissingField, i)
 		}
 		return col[i], nil
 	case map[string]any:
-		if key, ok := iv.(string); ok {
-			return col[key], nil
+		key, ok := iv.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: map key must be string", errTypeMismatch)
 		}
-		return nil, nil
+		val, exists := col[key]
+		if !exists {
+			return nil, fmt.Errorf("%w: [%q]", errMissingField, key)
+		}
+		return val, nil
 	default:
-		return nil, nil
+		return nil, fmt.Errorf("%w: cannot index %T", errTypeMismatch, rv)
 	}
 }
 
@@ -774,7 +797,11 @@ func (n funcCallNode) eval(s *evalState) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return valueLength(v), nil
+		l, ok := valueLength(v)
+		if !ok {
+			return nil, fmt.Errorf("%w: len() unsupported for %T", errTypeMismatch, v)
+		}
+		return l, nil
 	default:
 		return nil, fmt.Errorf("%w: unsupported function %q", errExprSyntax, n.name)
 	}
@@ -809,41 +836,53 @@ func (n methodCallNode) eval(s *evalState) (any, error) {
 		}
 		rs, ok1 := rv.(string)
 		as, ok2 := evalArgs[0].(string)
-		return ok1 && ok2 && strings.HasSuffix(rs, as), nil
+		if !ok1 || !ok2 {
+			return false, fmt.Errorf("%w: endsWith requires string operands", errTypeMismatch)
+		}
+		return strings.HasSuffix(rs, as), nil
 	case "startsWith", "starts_with":
 		if len(evalArgs) != 1 {
 			return false, fmt.Errorf("%w: startsWith requires 1 argument", errExprSyntax)
 		}
 		rs, ok1 := rv.(string)
 		as, ok2 := evalArgs[0].(string)
-		return ok1 && ok2 && strings.HasPrefix(rs, as), nil
+		if !ok1 || !ok2 {
+			return false, fmt.Errorf("%w: startsWith requires string operands", errTypeMismatch)
+		}
+		return strings.HasPrefix(rs, as), nil
 	case "contains", "includes":
 		if len(evalArgs) != 1 {
 			return false, fmt.Errorf("%w: contains requires 1 argument", errExprSyntax)
 		}
-		return evalContains(rv, evalArgs[0]), nil
+		return evalContainsStrict(rv, evalArgs[0])
 	case "matches":
 		if len(evalArgs) != 1 {
 			return false, fmt.Errorf("%w: matches requires 1 argument", errExprSyntax)
 		}
 		rs, ok1 := rv.(string)
 		ps, ok2 := evalArgs[0].(string)
-		return ok1 && ok2 && MatchGlob(ps, rs), nil
+		if !ok1 || !ok2 {
+			return false, fmt.Errorf("%w: matches requires string operands", errTypeMismatch)
+		}
+		return MatchGlob(ps, rs), nil
 	case "toLowerCase", "lower":
-		if rs, ok := rv.(string); ok {
-			return strings.ToLower(rs), nil
+		rs, ok := rv.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: lower requires string receiver", errTypeMismatch)
 		}
-		return "", nil
+		return strings.ToLower(rs), nil
 	case "toUpperCase", "upper":
-		if rs, ok := rv.(string); ok {
-			return strings.ToUpper(rs), nil
+		rs, ok := rv.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: upper requires string receiver", errTypeMismatch)
 		}
-		return "", nil
+		return strings.ToUpper(rs), nil
 	case "trim":
-		if rs, ok := rv.(string); ok {
-			return strings.TrimSpace(rs), nil
+		rs, ok := rv.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: trim requires string receiver", errTypeMismatch)
 		}
-		return "", nil
+		return strings.TrimSpace(rs), nil
 	default:
 		return nil, fmt.Errorf("%w: unsupported method %q", errExprSyntax, n.method)
 	}
@@ -910,14 +949,19 @@ func (n cmpNode) eval(s *evalState) (any, error) {
 	}
 	switch n.op {
 	case "==":
-		return valuesEqual(lv, rv), nil
+		eq, err := valuesEqualStrict(lv, rv)
+		return eq, err
 	case "!=":
-		return !valuesEqual(lv, rv), nil
+		eq, err := valuesEqualStrict(lv, rv)
+		if err != nil {
+			return false, err
+		}
+		return !eq, nil
 	case "<", "<=", ">", ">=":
 		lf, ok1 := toNumber(lv)
 		rf, ok2 := toNumber(rv)
 		if !ok1 || !ok2 {
-			return false, nil
+			return false, fmt.Errorf("%w: operator %s requires numeric operands", errTypeMismatch, n.op)
 		}
 		switch n.op {
 		case "<":
@@ -930,23 +974,32 @@ func (n cmpNode) eval(s *evalState) (any, error) {
 			return lf >= rf, nil
 		}
 	case "in":
-		return evalContains(rv, lv), nil
+		return evalContainsStrict(rv, lv)
 	case "contains":
-		return evalContains(lv, rv), nil
+		return evalContainsStrict(lv, rv)
 	case "startsWith", "starts_with":
 		ls, ok1 := lv.(string)
 		rs, ok2 := rv.(string)
-		return ok1 && ok2 && strings.HasPrefix(ls, rs), nil
+		if !ok1 || !ok2 {
+			return false, fmt.Errorf("%w: startsWith requires string operands", errTypeMismatch)
+		}
+		return strings.HasPrefix(ls, rs), nil
 	case "endsWith", "ends_with":
 		ls, ok1 := lv.(string)
 		rs, ok2 := rv.(string)
-		return ok1 && ok2 && strings.HasSuffix(ls, rs), nil
+		if !ok1 || !ok2 {
+			return false, fmt.Errorf("%w: endsWith requires string operands", errTypeMismatch)
+		}
+		return strings.HasSuffix(ls, rs), nil
 	case "matches":
 		ls, ok1 := lv.(string)
 		rs, ok2 := rv.(string)
-		return ok1 && ok2 && MatchGlob(rs, ls), nil
+		if !ok1 || !ok2 {
+			return false, fmt.Errorf("%w: matches requires string operands", errTypeMismatch)
+		}
+		return MatchGlob(rs, ls), nil
 	}
-	return false, nil
+	return false, fmt.Errorf("%w: unsupported operator %s", errExprSyntax, n.op)
 }
 
 // --- Value helpers ---
@@ -1009,64 +1062,81 @@ func toNumber(v any) (float64, bool) {
 	}
 }
 
-func valuesEqual(a, b any) bool {
+// valuesEqualStrict compares a and b, returning errTypeMismatch when both are
+// non-nil and have incompatible types so rules fail closed instead of silently
+// evaluating false.
+func valuesEqualStrict(a, b any) (bool, error) {
 	if a == nil && b == nil {
-		return true
+		return true, nil
 	}
 	if a == nil || b == nil {
-		return false
+		return false, nil
 	}
 	if af, ok1 := toNumber(a); ok1 {
 		if bf, ok2 := toNumber(b); ok2 {
-			return af == bf
+			return af == bf, nil
 		}
-		return false
+		return false, fmt.Errorf("%w: cannot compare number with %T", errTypeMismatch, b)
 	}
 	switch ax := a.(type) {
 	case string:
 		bx, ok := b.(string)
-		return ok && ax == bx
+		if !ok {
+			return false, fmt.Errorf("%w: cannot compare string with %T", errTypeMismatch, b)
+		}
+		return ax == bx, nil
 	case bool:
 		bx, ok := b.(bool)
-		return ok && ax == bx
+		if !ok {
+			return false, fmt.Errorf("%w: cannot compare bool with %T", errTypeMismatch, b)
+		}
+		return ax == bx, nil
 	default:
-		return false
+		return false, fmt.Errorf("%w: cannot compare %T with %T", errTypeMismatch, a, b)
 	}
 }
 
-func evalContains(container, needle any) bool {
+func valuesEqualLoose(a, b any) bool {
+	eq, err := valuesEqualStrict(a, b)
+	return err == nil && eq
+}
+
+func evalContainsStrict(container, needle any) (bool, error) {
 	switch c := container.(type) {
 	case string:
 		ns, ok := needle.(string)
-		return ok && strings.Contains(c, ns)
+		if !ok {
+			return false, fmt.Errorf("%w: string contains requires string needle", errTypeMismatch)
+		}
+		return strings.Contains(c, ns), nil
 	case []any:
 		for _, item := range c {
-			if valuesEqual(item, needle) {
-				return true
+			if valuesEqualLoose(item, needle) {
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	case map[string]any:
 		ns, ok := needle.(string)
 		if !ok {
-			return false
+			return false, fmt.Errorf("%w: map membership requires string key", errTypeMismatch)
 		}
 		_, exists := c[ns]
-		return exists
+		return exists, nil
 	default:
-		return false
+		return false, fmt.Errorf("%w: contains/in requires string, array, or object container", errTypeMismatch)
 	}
 }
 
-func valueLength(v any) float64 {
+func valueLength(v any) (float64, bool) {
 	switch x := v.(type) {
 	case string:
-		return float64(utf8.RuneCountInString(x))
+		return float64(utf8.RuneCountInString(x)), true
 	case []any:
-		return float64(len(x))
+		return float64(len(x)), true
 	case map[string]any:
-		return float64(len(x))
+		return float64(len(x)), true
 	default:
-		return 0
+		return 0, false
 	}
 }

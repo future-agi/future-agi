@@ -1,6 +1,7 @@
 // Package flow implements run-level taint-tracking information-flow control
 // (Deps.FlowControl): untrusted/external tool reads or PII/injection results
-// taint the run, and subsequent outbound write/egress calls are gated with
+// taint the run and session/principal scope, and subsequent outbound
+// write/egress calls (including openWorldHint external reads) are gated with
 // approve, deny, or shadow logging according to org MCPFlowControlConfig.
 package flow
 
@@ -23,10 +24,11 @@ const maxFlowInspectBytes = 64 << 10
 
 // Controller enforces MCPFlowControlConfig and implements mcp.FlowControl.
 type Controller struct {
-	store       TaintStore
-	injDetector *injection.InjectionGuardrail
-	piiDetector *pii.PIIGuardrail
-	now         func() time.Time
+	store         TaintStore
+	localFallback *MemoryTaintStore
+	injDetector   *injection.InjectionGuardrail
+	piiDetector   *pii.PIIGuardrail
+	now           func() time.Time
 }
 
 var _ mcp.FlowControl = (*Controller)(nil)
@@ -37,10 +39,11 @@ func NewController(store TaintStore) *Controller {
 		store = NewMemoryTaintStore(defaultTaintTTL, nil)
 	}
 	return &Controller{
-		store:       store,
-		injDetector: injection.New(nil),
-		piiDetector: pii.New(map[string]interface{}{"remediation": "block"}),
-		now:         time.Now,
+		store:         store,
+		localFallback: NewMemoryTaintStore(defaultTaintTTL, nil),
+		injDetector:   injection.New(nil),
+		piiDetector:   pii.New(map[string]interface{}{"remediation": "block"}),
+		now:           time.Now,
 	}
 }
 
@@ -55,9 +58,10 @@ type flowEvidence struct {
 	Sources       []TaintSource `json:"sources,omitempty"`
 }
 
-// Before checks whether the current run is tainted and gates outbound
-// write/egress calls according to MCPFlowControlConfig.
-// Fast-returns nil when mcp.flow_control is unset or mode is "off".
+// Before checks whether any active scope (run, session, or principal fallback)
+// is tainted and gates outbound write/egress calls according to
+// MCPFlowControlConfig. Fast-returns nil when mcp.flow_control is unset or
+// mode is "off".
 func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 	if cc == nil || cc.OrgConfig == nil || cc.OrgConfig.MCP == nil || cc.OrgConfig.MCP.FlowControl == nil {
 		return nil
@@ -69,26 +73,33 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 	if !isEgressOrWriteTool(cc) {
 		return nil
 	}
-	runID := effectiveRunID(cc)
-	if runID == "" {
+	scopes := taintScopes(cc)
+	if len(scopes) == 0 {
 		return nil
 	}
 
-	state, err := c.store.Get(cc.Context(), cc.Principal.OrgID, runID)
-	if err != nil {
-		slog.Warn("mcp flow control taint lookup failed",
-			"org_id", cc.Principal.OrgID, "run_id", runID, "mode", cfg.Mode, "error", err)
-		if strings.EqualFold(cfg.Mode, "enforce") {
-			return &mcp.Denial{
-				Type:    models.ErrTypeServer,
-				Code:    mcp.CodePolicyUnavailable,
-				Message: "Flow control state is unavailable; the call was not made.",
+	var merged TaintState
+	for _, scope := range scopes {
+		state, err := c.store.Get(cc.Context(), cc.Principal.OrgID, scope)
+		if err != nil {
+			slog.Warn("mcp flow control taint lookup failed",
+				"org_id", cc.Principal.OrgID, "scope", scope, "mode", cfg.Mode, "error", err)
+			if strings.EqualFold(cfg.Mode, "enforce") {
+				return &mcp.Denial{
+					Type:    models.ErrTypeServer,
+					Code:    mcp.CodePolicyUnavailable,
+					Message: "Flow control state is unavailable; the call was not made.",
+				}
 			}
+		} else if state.Tainted {
+			merged = mergeTaintStates(merged, state)
 		}
-		return nil
+		if localState, lerr := c.localFallback.Get(cc.Context(), cc.Principal.OrgID, scope); lerr == nil && localState.Tainted {
+			merged = mergeTaintStates(merged, localState)
+		}
 	}
 
-	if !state.Tainted {
+	if !merged.Tainted {
 		cc.SetEvidence("flow", flowEvidence{
 			Mode:    cfg.Mode,
 			Tainted: false,
@@ -98,7 +109,6 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 		return nil
 	}
 
-	// Run is tainted and tool performs an outbound write or egress.
 	if strings.EqualFold(cfg.Mode, "shadow") {
 		cc.Guardrail.AddShadow("flow_control")
 		cc.SetEvidence("flow", flowEvidence{
@@ -107,11 +117,10 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 			Egress:      true,
 			Action:      "shadow",
 			WouldAction: cfg.OnEgressAfterTaint,
-			Sources:     state.Sources,
+			Sources:     merged.Sources,
 		})
 		slog.Info("mcp flow control matched in shadow mode",
 			"org_id", cc.Principal.OrgID,
-			"run_id", runID,
 			"tool", cc.Tool.ExposedName,
 			"would_action", cfg.OnEgressAfterTaint,
 		)
@@ -125,7 +134,7 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 				Tainted: true,
 				Egress:  true,
 				Action:  "approved",
-				Sources: state.Sources,
+				Sources: merged.Sources,
 			})
 			return nil
 		}
@@ -135,7 +144,7 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 			Tainted: true,
 			Egress:  true,
 			Action:  "approve",
-			Sources: state.Sources,
+			Sources: merged.Sources,
 		})
 		return &mcp.Denial{
 			Type:    models.ErrTypePermission,
@@ -143,19 +152,18 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 			Message: "Approval is required before calling an outbound write or egress tool after tainted input in this run.",
 			Metadata: map[string]any{
 				"rule":          "flow:egress_after_taint",
-				"taint_sources": sourceSummaries(state.Sources),
+				"taint_sources": sourceSummaries(merged.Sources),
 			},
 		}
 	}
 
-	// Default / explicit "deny" (fail closed on unknown action).
 	cc.Guardrail.AddBlocked("flow_control")
 	cc.SetEvidence("flow", flowEvidence{
 		Mode:    "enforce",
 		Tainted: true,
 		Egress:  true,
 		Action:  "deny",
-		Sources: state.Sources,
+		Sources: merged.Sources,
 	})
 	return &mcp.Denial{
 		Type:    models.ErrTypePermission,
@@ -163,14 +171,16 @@ func (c *Controller) Before(cc *mcp.CallContext) *mcp.Denial {
 		Message: "Tool call denied by MCP flow control: outbound write or egress is blocked after tainted input in this run.",
 		Metadata: map[string]any{
 			"rule":          "flow:egress_after_taint",
-			"taint_sources": sourceSummaries(state.Sources),
+			"taint_sources": sourceSummaries(merged.Sources),
 		},
 	}
 }
 
-// After inspects a completed tool call and taints the run if the tool read
-// untrusted/external data (openWorldHint, untrusted server/read) or returned
-// PII/injection/secret findings.
+// After inspects a completed tool/resource/prompt result and taints all active
+// run/session/principal scopes if the call read untrusted/external data or
+// returned PII/injection/secret findings. In "enforce" mode, if persisting
+// taint to the primary store fails, taint is recorded in localFallback AND the
+// untrusted result is withheld (fail closed).
 func (c *Controller) After(cc *mcp.CallContext, result json.RawMessage) *mcp.Denial {
 	if cc == nil || cc.OrgConfig == nil || cc.OrgConfig.MCP == nil || cc.OrgConfig.MCP.FlowControl == nil {
 		return nil
@@ -179,8 +189,8 @@ func (c *Controller) After(cc *mcp.CallContext, result json.RawMessage) *mcp.Den
 	if strings.EqualFold(cfg.Mode, "off") {
 		return nil
 	}
-	runID := effectiveRunID(cc)
-	if runID == "" {
+	scopes := taintScopes(cc)
+	if len(scopes) == 0 {
 		return nil
 	}
 
@@ -189,17 +199,36 @@ func (c *Controller) After(cc *mcp.CallContext, result json.RawMessage) *mcp.Den
 		return nil
 	}
 
+	toolName := cc.Tool.ExposedName
+	if toolName == "" {
+		toolName = cc.Method
+	}
 	src := TaintSource{
-		Tool:   cc.Tool.ExposedName,
+		Tool:   toolName,
 		Server: cc.Upstream.ServerID,
 		Reason: reason,
 		At:     c.now(),
 	}
-	updated, err := c.store.AddSource(cc.Context(), cc.Principal.OrgID, runID, src)
-	if err != nil {
-		slog.Warn("mcp flow control failed to persist taint state",
-			"org_id", cc.Principal.OrgID, "run_id", runID, "reason", reason, "error", err)
-		return nil
+
+	var updated TaintState
+	var persistErr error
+	for _, scope := range scopes {
+		st, err := c.store.AddSource(cc.Context(), cc.Principal.OrgID, scope, src)
+		if err != nil {
+			persistErr = err
+			_, _ = c.localFallback.AddSource(cc.Context(), cc.Principal.OrgID, scope, src)
+			slog.Warn("mcp flow control failed to persist taint state",
+				"org_id", cc.Principal.OrgID, "scope", scope, "reason", reason, "error", err)
+			continue
+		}
+		updated = mergeTaintStates(updated, st)
+	}
+	if persistErr != nil && strings.EqualFold(cfg.Mode, "enforce") {
+		return &mcp.Denial{
+			Type:    models.ErrTypeServer,
+			Code:    mcp.CodePolicyUnavailable,
+			Message: "Flow control taint state could not be persisted; the untrusted result was withheld.",
+		}
 	}
 	cc.SetEvidence("flow", flowEvidence{
 		Mode:          cfg.Mode,
@@ -229,17 +258,11 @@ func (c *Controller) detectTaintReason(cc *mcp.CallContext, result json.RawMessa
 		}
 	}
 
-	// 3. Prior scanner hits (PII, injection, secrets) in this call.
+	// 3. Prior scanner hits (canonical guardrail tokens only — never unknown_check).
 	for _, list := range [][]string{cc.Guardrail.Blocked, cc.Guardrail.Masked, cc.Guardrail.Shadow} {
 		for _, hit := range list {
-			l := strings.ToLower(hit)
-			switch {
-			case strings.Contains(l, "injection"):
-				return "injection_detected"
-			case strings.Contains(l, "pii"):
-				return "pii_detected"
-			case strings.Contains(l, "secret"):
-				return "secret_detected"
+			if reason := canonicalGuardrailTaintReason(hit); reason != "" {
+				return reason
 			}
 		}
 	}
@@ -264,10 +287,35 @@ func (c *Controller) detectTaintReason(cc *mcp.CallContext, result json.RawMessa
 	return ""
 }
 
+func canonicalGuardrailTaintReason(hit string) string {
+	l := strings.ToLower(strings.TrimSpace(hit))
+	switch {
+	case l == "prompt-injection" || l == "injection":
+		return "injection_detected"
+	case l == "pii" || l == "pii-detection" || strings.HasPrefix(l, "pii:") || strings.HasPrefix(l, "pii-detection:"):
+		return "pii_detected"
+	case l == "secrets" || l == "secret-detection" || strings.HasPrefix(l, "secrets:") || strings.HasPrefix(l, "secret-detection:"):
+		return "secret_detected"
+	default:
+		return ""
+	}
+}
+
 func isEgressOrWriteTool(cc *mcp.CallContext) bool {
 	a := cc.Tool.Annotations
 	if a != nil && a.DestructiveHint != nil && *a.DestructiveHint {
 		return true
+	}
+	// P1-6: Open-world external calls (even if marked readOnlyHint=true) can
+	// exfiltrate tainted data via URLs or query parameters.
+	if a != nil && a.OpenWorldHint != nil && *a.OpenWorldHint {
+		return true
+	}
+	trustedAnnotations := false
+	if pool := mcp.TenantPoolOf(cc); pool != nil && cc.Upstream.ServerID != "" {
+		if resolved, ok := pool.Server(cc.Upstream.ServerID); ok {
+			trustedAnnotations = resolved.TrustedAnnotations
+		}
 	}
 	if cc.OrgConfig != nil && cc.Upstream.ServerID != "" {
 		if srv, ok := cc.OrgConfig.MCPServer(cc.Upstream.ServerID); ok {
@@ -277,19 +325,18 @@ func isEgressOrWriteTool(cc *mcp.CallContext) bool {
 					return true
 				}
 			}
-			// Explicit readOnlyHint=true on a server with trusted annotations is safe.
-			if srv.TrustedAnnotations && a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
-				return false
+			if !trustedAnnotations {
+				trustedAnnotations = srv.TrustedAnnotations
 			}
 		}
 	}
 	if looksLikeEgressOrWrite(cc.Tool.UpstreamName) || looksLikeEgressOrWrite(cc.Tool.ExposedName) {
 		return true
 	}
-	if a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
+	// P1-6: Trust readOnlyHint=true ONLY when the server has trusted_annotations=true.
+	if trustedAnnotations && a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
 		return false
 	}
-	// Undeclared mutation semantics default to write/egress (fail-safe).
 	return true
 }
 
@@ -332,14 +379,49 @@ func looksLikeEgressOrWrite(name string) bool {
 	return false
 }
 
-func effectiveRunID(cc *mcp.CallContext) string {
+// taintScopes returns all scopes bound to this call so omitting or rotating
+// x-agentcc-run-id cannot clear active taint within a session or principal.
+func taintScopes(cc *mcp.CallContext) []string {
 	if cc == nil {
-		return ""
+		return nil
 	}
-	if id := strings.TrimSpace(cc.Agent.RunID); id != "" {
-		return id
+	var scopes []string
+	if runID := strings.TrimSpace(cc.Agent.RunID); runID != "" {
+		scopes = append(scopes, "run:"+runID)
 	}
-	return strings.TrimSpace(cc.SessionID)
+	if sessID := strings.TrimSpace(cc.SessionID); sessID != "" {
+		scopes = append(scopes, "session:"+sessID)
+	} else {
+		scopes = append(scopes, "principal:"+principalFallbackKey(cc))
+	}
+	return scopes
+}
+
+func principalFallbackKey(cc *mcp.CallContext) string {
+	p := cc.Principal
+	parts := []string{string(p.Kind), p.KeyID, p.UserID, p.ClientID, p.TokenID, cc.EndUser}
+	joined := strings.Join(parts, "|")
+	if strings.Trim(joined, "|") == "" {
+		return "anon"
+	}
+	return joined
+}
+
+func mergeTaintStates(a, b TaintState) TaintState {
+	if !a.Tainted {
+		return cloneTaintState(b)
+	}
+	if !b.Tainted {
+		return cloneTaintState(a)
+	}
+	out := cloneTaintState(a)
+	for _, src := range b.Sources {
+		out = appendTaintSource(out, src, b.UpdatedAt)
+	}
+	if b.UpdatedAt.After(out.UpdatedAt) {
+		out.UpdatedAt = b.UpdatedAt
+	}
+	return out
 }
 
 func sourceSummaries(sources []TaintSource) []string {

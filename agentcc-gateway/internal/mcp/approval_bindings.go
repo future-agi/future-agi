@@ -327,7 +327,7 @@ func approvalBinding(cc *CallContext, argsHash string) string {
 		Org, VS, Server, Tool, Account, Revision, Args, Run, Owner string
 		EndUser                                                    string `json:",omitempty"`
 	}{
-		cc.Principal.OrgID, cc.VirtualServer, cc.Upstream.ServerID, cc.Tool.UpstreamName, cc.Credential.Ref, cc.Tool.Revision, argsHash, run, approvalOwner(cc.Principal),
+		cc.Principal.OrgID, cc.VirtualServer, cc.Upstream.ServerID, cc.Tool.UpstreamName, approvalCredentialRef(cc), cc.Tool.Revision, argsHash, run, approvalOwner(cc.Principal),
 		cc.EndUserHeader,
 	})
 	return approvalHash(raw)
@@ -489,4 +489,14 @@ func constInputRefusal(schema, canonical json.RawMessage) *Denial {
 				"; the call was not made. Send "+string(quoted)+" with that value so the approval shows it.")
 	}
 	return nil
+}
+
+func approvalCredentialRef(cc *CallContext) string {
+	if cc == nil {
+		return ""
+	}
+	if cc.preCredRefSet {
+		return cc.preCredRef
+	}
+	return cc.Credential.Ref
 }

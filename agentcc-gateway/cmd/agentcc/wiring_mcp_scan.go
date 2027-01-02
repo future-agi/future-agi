@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/futureagi"
@@ -26,13 +28,24 @@ import (
 )
 
 const (
-	// MetaKeyScanWarning is placed in a tool's _meta when tools/list scanning
+	// metaKeyScanWarning is placed in a tool's _meta when tools/list scanning
 	// flags a suspicious description in warn or shadow mode.
 	metaKeyScanWarning = protocol.GatewayMetaPrefix + "scan_warning"
 
-	// maxScanTextBytes bounds extracted text passed to regex/model scanners.
-	maxScanTextBytes = 512 << 10
+	// Overlapping chunk sizing for full-payload inspection up to 8 MiB
+	// (matching contentpolicy's max payload limit). Anything beyond
+	// maxTotalScanBytes fails closed in enforcing mode rather than silently
+	// truncating.
+	scanChunkBytes    = 256 << 10
+	scanChunkOverlap  = 4 << 10
+	maxTotalScanBytes = 8 << 20
+
+	maxJSONRewriteDepth = 128
+	maxSchemaWalkDepth  = 32
+	maxSchemaStrings    = 2048
 )
+
+var errJSONDepthExceeded = errors.New("JSON nesting depth exceeds scanner limit")
 
 type scannerHolder struct {
 	s mcp.Scanner
@@ -115,7 +128,9 @@ func (s *MCPFirewallScanner) base() mcp.Scanner {
 	return nil
 }
 
-// ScanList scans tools/list descriptions for prompt injection according to
+// ScanList scans tools/list descriptions, titles, inputSchema, and outputSchema
+// (including object-valued description/title properties, enum values, and
+// default strings) for prompt injection according to
 // cc.OrgConfig.MCP.Scanning.Descriptions ("off" | "warn" | "block").
 func (s *MCPFirewallScanner) ScanList(cc *mcp.CallContext, tools []mcp.Tool) []mcp.Tool {
 	if b := s.base(); b != nil {
@@ -132,13 +147,28 @@ func (s *MCPFirewallScanner) ScanList(cc *mcp.CallContext, tools []mcp.Tool) []m
 	ctx := cc.Context()
 	out := make([]mcp.Tool, 0, len(tools))
 	for _, tool := range tools {
-		text := collectToolDescriptionText(tool)
-		if text == "" {
+		text, truncated := collectToolDescriptionText(tool)
+		if text == "" && !truncated {
 			out = append(out, tool)
 			continue
 		}
-		res := s.defaultInjection.Check(ctx, singleTextCheckInput(text))
-		if res == nil || res.Pass {
+		var flagged *guardrails.CheckResult
+		if truncated {
+			flagged = &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool metadata exceeds scanner inspection limit",
+			}
+		} else {
+			for _, chunk := range splitWithOverlap(text, scanChunkBytes, scanChunkOverlap) {
+				res := s.defaultInjection.Check(ctx, singleTextCheckInput(chunk))
+				if res != nil && (res.Err != nil || !res.Pass) {
+					flagged = res
+					break
+				}
+			}
+		}
+		if flagged == nil {
 			out = append(out, tool)
 			continue
 		}
@@ -146,15 +176,14 @@ func (s *MCPFirewallScanner) ScanList(cc *mcp.CallContext, tools []mcp.Tool) []m
 			slog.Warn("mcp tool description blocked by injection scan",
 				"tool", tool.Name,
 				"org_id", cc.Principal.OrgID,
-				"score", res.Score,
+				"score", flagged.Score,
 			)
 			continue
 		}
-		// warn or shadow mode: retain tool and annotate _meta["io.futureagi/scan_warning"].
 		warnPayload, err := json.Marshal(map[string]any{
 			"check":   "prompt-injection",
-			"score":   res.Score,
-			"message": res.Message,
+			"score":   flagged.Score,
+			"message": flagged.Message,
 			"shadow":  cfg.Shadow,
 		})
 		if err == nil {
@@ -229,6 +258,16 @@ func (s *MCPFirewallScanner) runChecks(cc *mcp.CallContext, isPre bool, checkNam
 	return nil
 }
 
+func isPIICheckToken(lower string) bool {
+	return lower == "pii" || lower == "pii-detection" ||
+		strings.HasPrefix(lower, "pii:") || strings.HasPrefix(lower, "pii-detection:")
+}
+
+func isSecretsCheckToken(lower string) bool {
+	return lower == "secrets" || lower == "secret-detection" ||
+		strings.HasPrefix(lower, "secrets:") || strings.HasPrefix(lower, "secret-detection:")
+}
+
 func (s *MCPFirewallScanner) runSingleCheck(
 	cc *mcp.CallContext,
 	isPre bool,
@@ -259,41 +298,34 @@ func (s *MCPFirewallScanner) runSingleCheck(
 		return nil
 	}
 
-	// 2. Prompt injection check.
+	// 2. Prompt injection check (overlapping chunk scan up to 8 MiB, fail-closed past limit).
 	if lower == "prompt-injection" || lower == "injection" {
 		cc.Guardrail.AddChecked(name)
 		inj := s.defaultInjection
 		if orgCheck != nil && len(orgCheck.Config) > 0 {
 			inj = injection.New(orgCheck.Config)
 		}
-		raw := payloadBytes(cc, isPre)
-		text := extractStringsFromJSON(raw, maxScanTextBytes)
-		if text == "" {
-			return nil
-		}
-		res := inj.Check(ctx, singleTextCheckInput(text))
-		if res != nil && (res.Err != nil || !res.Pass) {
-			msg := res.Message
-			if msg == "" {
-				msg = "prompt injection detected"
-			}
-			return recordOrBlock(cc, name, denialCode, msg, shadow)
-		}
-		return nil
+		return s.runChunkedCheck(ctx, cc, isPre, name, denialCode, "prompt injection detected", inj, shadow)
 	}
 
-	// 3. PII check (block OR inline mask/redact/hash).
-	if lower == "pii" || lower == "pii-detection" || strings.HasPrefix(lower, "pii:") {
+	// 3. PII check (block OR inline mask/redact/hash). Accepts pii[:mode] and pii-detection[:mode].
+	if isPIICheckToken(lower) {
 		cc.Guardrail.AddChecked(name)
-		mode := resolvePIIMode(lower, orgCheck)
+		mode, ok := resolvePIIMode(lower, orgCheck)
+		if !ok {
+			return recordOrBlock(cc, "unknown_check", denialCode, fmt.Sprintf("unsupported PII remediation mode in %q", name), shadow)
+		}
 		g := s.piiGuardrail(mode, orgCheck)
 		return s.runPIICheck(ctx, cc, isPre, name, denialCode, mode, g, shadow)
 	}
 
-	// 4. Secrets check (block OR inline redact).
-	if lower == "secrets" || lower == "secret-detection" || strings.HasPrefix(lower, "secrets:") {
+	// 4. Secrets check (block OR inline redact). Accepts secrets[:mode] and secret-detection[:mode].
+	if isSecretsCheckToken(lower) {
 		cc.Guardrail.AddChecked(name)
-		mode := resolveSecretsMode(lower, orgCheck)
+		mode, ok := resolveSecretsMode(lower, orgCheck)
+		if !ok {
+			return recordOrBlock(cc, "unknown_check", denialCode, fmt.Sprintf("unsupported secrets remediation mode in %q", name), shadow)
+		}
 		g := s.secretsGuardrail(mode, orgCheck)
 		return s.runSecretsCheck(ctx, cc, isPre, name, denialCode, mode, g, shadow)
 	}
@@ -316,26 +348,46 @@ func (s *MCPFirewallScanner) runSingleCheck(
 		if s.factory != nil {
 			if g := s.factory(name, orgCheck.Config); g != nil {
 				cc.Guardrail.AddChecked(name)
-				text := extractStringsFromJSON(payloadBytes(cc, isPre), maxScanTextBytes)
-				if text == "" {
-					return nil
-				}
-				res := g.Check(ctx, singleTextCheckInput(text))
-				if res != nil && (res.Err != nil || !res.Pass) {
-					msg := res.Message
-					if msg == "" {
-						msg = fmt.Sprintf("guardrail %q blocked payload", name)
-					}
-					return recordOrBlock(cc, name, denialCode, msg, shadow)
-				}
-				return nil
+				return s.runChunkedCheck(ctx, cc, isPre, name, denialCode, fmt.Sprintf("guardrail %q blocked payload", name), g, shadow)
 			}
 		}
 	}
 
-	// Fail closed on unknown / unconfigured check names.
-	cc.Guardrail.AddChecked(name)
-	return recordOrBlock(cc, name, denialCode, fmt.Sprintf("unknown MCP scan check %q", name), shadow)
+	// Fail closed on unknown / unconfigured check names using a neutral check
+	// tag ("unknown_check") so typos never falsely trigger content-based taint.
+	cc.Guardrail.AddChecked("unknown_check")
+	return recordOrBlock(cc, "unknown_check", denialCode, fmt.Sprintf("unknown MCP scan check %q", name), shadow)
+}
+
+func (s *MCPFirewallScanner) runChunkedCheck(
+	ctx context.Context,
+	cc *mcp.CallContext,
+	isPre bool,
+	name, denialCode, defaultMsg string,
+	g guardrails.Guardrail,
+	shadow bool,
+) *mcp.Denial {
+	chunks, exceeded := extractStringChunksFromJSON(payloadBytes(cc, isPre), scanChunkBytes, scanChunkOverlap, maxTotalScanBytes)
+	if exceeded && !shadow {
+		return recordOrBlock(cc, name, denialCode, "payload exceeds scanner inspection limit", false)
+	}
+	for _, chunk := range chunks {
+		if chunk == "" {
+			continue
+		}
+		res := g.Check(ctx, singleTextCheckInput(chunk))
+		if res != nil && (res.Err != nil || !res.Pass) {
+			msg := res.Message
+			if msg == "" {
+				msg = defaultMsg
+			}
+			return recordOrBlock(cc, name, denialCode, msg, shadow)
+		}
+	}
+	if exceeded {
+		return recordOrBlock(cc, name, denialCode, "payload exceeds scanner inspection limit", shadow)
+	}
+	return nil
 }
 
 func (s *MCPFirewallScanner) runPIICheck(
@@ -351,25 +403,12 @@ func (s *MCPFirewallScanner) runPIICheck(
 		return nil
 	}
 	if mode == "block" {
-		text := extractStringsFromJSON(raw, maxScanTextBytes)
-		if text == "" {
-			return nil
-		}
-		res := g.Check(ctx, singleTextCheckInput(text))
-		if res != nil && (res.Err != nil || !res.Pass) {
-			msg := res.Message
-			if msg == "" {
-				msg = "PII detected in MCP payload"
-			}
-			return recordOrBlock(cc, name, denialCode, msg, shadow)
-		}
-		return nil
+		return s.runChunkedCheck(ctx, cc, isPre, name, denialCode, "PII detected in MCP payload", g, shadow)
 	}
 
-	// Inline mask / redact / hash remediation over JSON string values.
 	var detected bool
 	var checkErr error
-	rewritten, changed, err := rewriteJSONStrings(raw, func(text string) (string, bool) {
+	rewritten, changed, err := rewriteJSONStrings(raw, isPre, func(text string) (string, bool) {
 		if checkErr != nil || strings.TrimSpace(text) == "" {
 			return text, false
 		}
@@ -395,7 +434,7 @@ func (s *MCPFirewallScanner) runPIICheck(
 		return recordOrBlock(cc, name, denialCode, "PII scan failed: "+checkErr.Error(), shadow)
 	}
 	if err != nil {
-		return recordOrBlock(cc, name, denialCode, "PII payload rewrite failed", shadow)
+		return recordOrBlock(cc, name, denialCode, "PII payload rewrite failed: "+err.Error(), shadow)
 	}
 	if !detected {
 		return nil
@@ -426,24 +465,12 @@ func (s *MCPFirewallScanner) runSecretsCheck(
 		return nil
 	}
 	if mode == "block" {
-		text := extractStringsFromJSON(raw, maxScanTextBytes)
-		if text == "" {
-			return nil
-		}
-		res := g.Check(ctx, singleTextCheckInput(text))
-		if res != nil && (res.Err != nil || !res.Pass) {
-			msg := res.Message
-			if msg == "" {
-				msg = "secret detected in MCP payload"
-			}
-			return recordOrBlock(cc, name, denialCode, msg, shadow)
-		}
-		return nil
+		return s.runChunkedCheck(ctx, cc, isPre, name, denialCode, "secret detected in MCP payload", g, shadow)
 	}
 
 	var detected bool
 	var checkErr error
-	rewritten, changed, err := rewriteJSONStrings(raw, func(text string) (string, bool) {
+	rewritten, changed, err := rewriteJSONStrings(raw, isPre, func(text string) (string, bool) {
 		if checkErr != nil || strings.TrimSpace(text) == "" {
 			return text, false
 		}
@@ -470,7 +497,7 @@ func (s *MCPFirewallScanner) runSecretsCheck(
 		return recordOrBlock(cc, name, denialCode, "secret scan failed: "+checkErr.Error(), shadow)
 	}
 	if err != nil {
-		return recordOrBlock(cc, name, denialCode, "secret payload rewrite failed", shadow)
+		return recordOrBlock(cc, name, denialCode, "secret payload rewrite failed: "+err.Error(), shadow)
 	}
 	if !detected {
 		return nil
@@ -497,9 +524,10 @@ func (s *MCPFirewallScanner) runWebhookCheck(
 	shadow bool,
 ) *mcp.Denial {
 	payload := webhook.MCPHookPayload{
-		Event:    eventName,
-		Tool:     cc.Tool.ExposedName,
-		ServerID: cc.Upstream.ServerID,
+		Event:     eventName,
+		Tool:      cc.Tool.ExposedName,
+		ServerID:  cc.Upstream.ServerID,
+		Arguments: cc.Args,
 		Metadata: map[string]string{
 			"org_id":         cc.Principal.OrgID,
 			"auth_key_id":    cc.Principal.KeyID,
@@ -508,10 +536,7 @@ func (s *MCPFirewallScanner) runWebhookCheck(
 			"virtual_server": cc.VirtualServer,
 		},
 	}
-	if isPre {
-		payload.Arguments = cc.Args
-	} else {
-		payload.Arguments = cc.Args
+	if !isPre {
 		payload.Result = cc.Result
 	}
 	verdict, err := wh.CheckMCP(ctx, payload)
@@ -528,25 +553,34 @@ func (s *MCPFirewallScanner) runWebhookCheck(
 		}
 		return recordOrBlock(cc, name, denialCode, msg, shadow)
 	case webhook.ActionOverride:
-		if shadow {
-			cc.Guardrail.AddShadow(name)
-			return nil
-		}
-		if isPre && len(verdict.OverrideArguments) > 0 {
+		if isPre {
+			// Refuse wrong-phase override (override_result during before_execute or missing override_arguments).
+			if len(verdict.OverrideResult) > 0 || len(verdict.OverrideArguments) == 0 {
+				return recordOrBlock(cc, name, denialCode, "webhook override for before_execute must supply only override_arguments", shadow)
+			}
+			if shadow {
+				cc.Guardrail.AddShadow(name)
+				return nil
+			}
 			if err := cc.SetArgs(verdict.OverrideArguments); err != nil {
 				return recordOrBlock(cc, name, denialCode, "webhook override_arguments invalid: "+err.Error(), false)
 			}
 			cc.Guardrail.AddMasked(name)
 			return nil
 		}
-		if !isPre && len(verdict.OverrideResult) > 0 {
-			if err := contentpolicy.Result(verdict.OverrideResult, 0); err != nil {
-				return recordOrBlock(cc, name, denialCode, "webhook override_result invalid", false)
-			}
-			cc.SetResult(verdict.OverrideResult)
-			cc.Guardrail.AddMasked(name)
+		// Refuse wrong-phase override (override_arguments during after_execute or missing override_result).
+		if len(verdict.OverrideArguments) > 0 || len(verdict.OverrideResult) == 0 {
+			return recordOrBlock(cc, name, denialCode, "webhook override for after_execute must supply only override_result", shadow)
+		}
+		if shadow {
+			cc.Guardrail.AddShadow(name)
 			return nil
 		}
+		if err := contentpolicy.Result(verdict.OverrideResult, 0); err != nil {
+			return recordOrBlock(cc, name, denialCode, "webhook override_result invalid", false)
+		}
+		cc.SetResult(verdict.OverrideResult)
+		cc.Guardrail.AddMasked(name)
 		return nil
 	default:
 		return recordOrBlock(cc, name, denialCode, "unexpected webhook action", shadow)
@@ -562,37 +596,47 @@ func (s *MCPFirewallScanner) runFutureAGICheck(
 	fg *futureagi.FutureAGIGuardrail,
 	shadow bool,
 ) *mcp.Denial {
-	var b strings.Builder
-	b.WriteString("MCP tool: ")
-	b.WriteString(cc.Tool.ExposedName)
-	if cc.Upstream.ServerID != "" {
-		b.WriteString(" (server: ")
-		b.WriteString(cc.Upstream.ServerID)
-		b.WriteByte(')')
+	chunks, exceeded := extractStringChunksFromJSON(payloadBytes(cc, isPre), scanChunkBytes, scanChunkOverlap, maxTotalScanBytes)
+	if len(chunks) == 0 {
+		chunks = []string{""}
 	}
-	if cond := customConditionText(cfg); cond != "" {
-		b.WriteString("\nCondition: ")
-		b.WriteString(cond)
-	}
-	if isPre {
-		b.WriteString("\nArguments: ")
-		b.WriteString(boundedString(string(cc.Args), maxScanTextBytes/2))
-	} else {
-		b.WriteString("\nResult: ")
-		b.WriteString(boundedString(extractStringsFromJSON(cc.Result, maxScanTextBytes/2), maxScanTextBytes/2))
-	}
-	inp := singleTextCheckInput(b.String())
-	inp.Metadata = map[string]string{
-		"org_id":      cc.Principal.OrgID,
-		"auth_key_id": cc.Principal.KeyID,
-	}
-	res := fg.Check(ctx, inp)
-	if res != nil && (res.Err != nil || !res.Pass) {
-		msg := res.Message
-		if msg == "" {
-			msg = fmt.Sprintf("custom condition %q blocked call", name)
+	cond := customConditionText(cfg)
+	for _, chunk := range chunks {
+		var b strings.Builder
+		b.WriteString("MCP tool: ")
+		b.WriteString(cc.Tool.ExposedName)
+		if cc.Upstream.ServerID != "" {
+			b.WriteString(" (server: ")
+			b.WriteString(cc.Upstream.ServerID)
+			b.WriteByte(')')
 		}
-		return recordOrBlock(cc, name, denialCode, msg, shadow)
+		if cond != "" {
+			b.WriteString("\nCondition: ")
+			b.WriteString(cond)
+		}
+		if isPre {
+			b.WriteString("\nArguments: ")
+			b.WriteString(chunk)
+		} else {
+			b.WriteString("\nResult: ")
+			b.WriteString(chunk)
+		}
+		inp := singleTextCheckInput(b.String())
+		inp.Metadata = map[string]string{
+			"org_id":      cc.Principal.OrgID,
+			"auth_key_id": cc.Principal.KeyID,
+		}
+		res := fg.Check(ctx, inp)
+		if res != nil && (res.Err != nil || !res.Pass) {
+			msg := res.Message
+			if msg == "" {
+				msg = fmt.Sprintf("custom condition %q blocked call", name)
+			}
+			return recordOrBlock(cc, name, denialCode, msg, shadow)
+		}
+	}
+	if exceeded {
+		return recordOrBlock(cc, name, denialCode, "payload exceeds scanner inspection limit", shadow)
 	}
 	return nil
 }
@@ -642,56 +686,60 @@ func (s *MCPFirewallScanner) secretsGuardrail(mode string, orgCheck *tenant.Guar
 	return s.defaultSecretsBlock
 }
 
-func resolvePIIMode(lower string, orgCheck *tenant.GuardrailCheck) string {
+func resolvePIIMode(lower string, orgCheck *tenant.GuardrailCheck) (string, bool) {
 	if _, suffix, ok := strings.Cut(lower, ":"); ok {
 		switch suffix {
 		case "mask", "redact", "hash", "block":
-			return suffix
+			return suffix, true
+		default:
+			return "", false
 		}
 	}
 	if orgCheck != nil {
 		if v, ok := orgCheck.Config["remediation"].(string); ok {
 			switch strings.ToLower(strings.TrimSpace(v)) {
 			case "mask", "redact", "hash", "block":
-				return strings.ToLower(strings.TrimSpace(v))
+				return strings.ToLower(strings.TrimSpace(v)), true
 			}
 		}
 		switch strings.ToLower(strings.TrimSpace(orgCheck.Action)) {
 		case "mask":
-			return "mask"
+			return "mask", true
 		case "redact":
-			return "redact"
+			return "redact", true
 		case "hash":
-			return "hash"
+			return "hash", true
 		}
 	}
-	return "block"
+	return "block", true
 }
 
-func resolveSecretsMode(lower string, orgCheck *tenant.GuardrailCheck) string {
+func resolveSecretsMode(lower string, orgCheck *tenant.GuardrailCheck) (string, bool) {
 	if _, suffix, ok := strings.Cut(lower, ":"); ok {
 		switch suffix {
 		case "redact", "mask":
-			return "redact"
+			return "redact", true
 		case "block":
-			return "block"
+			return "block", true
+		default:
+			return "", false
 		}
 	}
 	if orgCheck != nil {
 		if v, ok := orgCheck.Config["remediation"].(string); ok {
 			switch strings.ToLower(strings.TrimSpace(v)) {
 			case "redact", "mask":
-				return "redact"
+				return "redact", true
 			case "block":
-				return "block"
+				return "block", true
 			}
 		}
 		switch strings.ToLower(strings.TrimSpace(orgCheck.Action)) {
 		case "mask", "redact":
-			return "redact"
+			return "redact", true
 		}
 	}
-	return "block"
+	return "block", true
 }
 
 func lookupOrgGuardrailCheck(cfg *tenant.OrgConfig, name string) *tenant.GuardrailCheck {
@@ -769,79 +817,163 @@ func extractSingleText(inp *guardrails.CheckInput) string {
 	return string(inp.Request.Messages[0].Content)
 }
 
-func collectToolDescriptionText(t mcp.Tool) string {
+// collectToolDescriptionText extracts tool title, description, and schema text
+// from BOTH inputSchema and outputSchema (recursing even into properties
+// literally named "description" or "title", and capturing enum/default strings).
+func collectToolDescriptionText(t mcp.Tool) (string, bool) {
 	var parts []string
+	truncated := false
 	if strings.TrimSpace(t.Title) != "" {
 		parts = append(parts, t.Title)
 	}
 	if strings.TrimSpace(t.Description) != "" {
 		parts = append(parts, t.Description)
 	}
-	if len(t.InputSchema) > 0 {
+	for _, rawSchema := range []json.RawMessage{t.InputSchema, t.OutputSchema} {
+		if len(bytes.TrimSpace(rawSchema)) == 0 {
+			continue
+		}
 		var schema any
-		if json.Unmarshal(t.InputSchema, &schema) == nil {
-			collectSchemaDescriptions(schema, &parts, 0)
+		if json.Unmarshal(rawSchema, &schema) == nil {
+			collectSchemaMetadata(schema, &parts, &truncated, 0)
 		}
 	}
-	return boundedString(strings.Join(parts, "\n"), maxScanTextBytes)
+	joined := strings.Join(parts, "\n")
+	if len(joined) > maxTotalScanBytes {
+		return joined[:maxTotalScanBytes], true
+	}
+	return joined, truncated
 }
 
-func collectSchemaDescriptions(v any, out *[]string, depth int) {
-	if depth > 16 || len(*out) > 256 {
+func collectSchemaMetadata(v any, out *[]string, truncated *bool, depth int) {
+	if depth > maxSchemaWalkDepth || len(*out) >= maxSchemaStrings {
+		*truncated = true
 		return
 	}
 	switch x := v.(type) {
 	case map[string]any:
 		for k, val := range x {
-			if (k == "description" || k == "title") && val != nil {
-				if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
-					*out = append(*out, s)
+			if val == nil {
+				continue
+			}
+			switch k {
+			case "description", "title", "default", "const":
+				if s, ok := val.(string); ok {
+					if strings.TrimSpace(s) != "" {
+						*out = append(*out, s)
+					}
+				} else {
+					// Recurse when a parameter/property itself is named "description" or "title".
+					collectSchemaMetadata(val, out, truncated, depth+1)
 				}
-			} else {
-				collectSchemaDescriptions(val, out, depth+1)
+			case "enum", "examples":
+				if arr, ok := val.([]any); ok {
+					for _, elem := range arr {
+						if len(*out) >= maxSchemaStrings {
+							*truncated = true
+							return
+						}
+						if s, isStr := elem.(string); isStr && strings.TrimSpace(s) != "" {
+							*out = append(*out, s)
+						} else {
+							collectSchemaMetadata(elem, out, truncated, depth+1)
+						}
+					}
+				} else {
+					collectSchemaMetadata(val, out, truncated, depth+1)
+				}
+			default:
+				collectSchemaMetadata(val, out, truncated, depth+1)
 			}
 		}
 	case []any:
 		for _, item := range x {
-			collectSchemaDescriptions(item, out, depth+1)
+			collectSchemaMetadata(item, out, truncated, depth+1)
 		}
 	}
 }
 
-func extractStringsFromJSON(raw json.RawMessage, limit int) string {
+// extractStringChunksFromJSON extracts all decoded JSON strings up to maxTotal
+// bytes and splits them into overlapping scan windows so payloads past 512 KiB
+// are scanned completely instead of silently truncated.
+func extractStringChunksFromJSON(raw json.RawMessage, chunkSize, overlap, maxTotal int) ([]string, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return ""
+		return nil, false
 	}
+	var all string
+	exceeded := false
 	strs, err := protocol.Strings(trimmed)
 	if err != nil {
-		return boundedString(string(trimmed), limit)
-	}
-	var b strings.Builder
-	for _, s := range strs {
-		if strings.TrimSpace(s) == "" {
-			continue
+		if len(trimmed) > maxTotal {
+			all = string(trimmed[:maxTotal])
+			exceeded = true
+		} else {
+			all = string(trimmed)
 		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		if b.Len()+len(s) > limit {
-			rem := limit - b.Len()
-			if rem > 0 {
-				b.WriteString(s[:rem])
+	} else {
+		var b strings.Builder
+		for _, s := range strs {
+			if strings.TrimSpace(s) == "" {
+				continue
 			}
-			break
+			if b.Len() > 0 {
+				if b.Len()+1 > maxTotal {
+					exceeded = true
+					break
+				}
+				b.WriteByte('\n')
+			}
+			if b.Len()+len(s) > maxTotal {
+				rem := maxTotal - b.Len()
+				if rem > 0 {
+					b.WriteString(s[:rem])
+				}
+				exceeded = true
+				break
+			}
+			b.WriteString(s)
 		}
-		b.WriteString(s)
+		all = b.String()
 	}
-	return b.String()
+	if all == "" {
+		return nil, exceeded
+	}
+	return splitWithOverlap(all, chunkSize, overlap), exceeded
 }
 
-func boundedString(s string, maxBytes int) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		return s
+func splitWithOverlap(s string, chunkSize, overlap int) []string {
+	if chunkSize <= 0 || len(s) <= chunkSize {
+		return []string{s}
 	}
-	return s[:maxBytes]
+	if overlap >= chunkSize {
+		overlap = chunkSize / 4
+	}
+	step := chunkSize - overlap
+	var chunks []string
+	for start := 0; start < len(s); start += step {
+		end := start + chunkSize
+		if end > len(s) {
+			end = len(s)
+		}
+		// Keep valid UTF-8 boundaries.
+		sStart := start
+		for sStart > 0 && sStart < len(s) && !utf8.RuneStart(s[sStart]) {
+			sStart--
+		}
+		sEnd := end
+		for sEnd > sStart && sEnd < len(s) && !utf8.RuneStart(s[sEnd]) {
+			sEnd--
+		}
+		if sEnd <= sStart {
+			sEnd = end
+		}
+		chunks = append(chunks, s[sStart:sEnd])
+		if end == len(s) {
+			break
+		}
+	}
+	return chunks
 }
 
 func decodeArgsMap(raw json.RawMessage) map[string]interface{} {
@@ -872,10 +1004,15 @@ var structuralMCPContentTypes = map[string]bool{
 	"text": true, "image": true, "audio": true, "resource": true, "resource_link": true,
 }
 
+var structuralMCPRoles = map[string]bool{
+	"user": true, "assistant": true, "system": true,
+}
+
 // rewriteJSONStrings walks every string value in raw JSON (preserving numbers
-// and skipping structural MCP enum fields and io.futureagi/* _meta entries) and
-// applies fn. Returns the original raw slice untouched if no string changed.
-func rewriteJSONStrings(raw json.RawMessage, fn func(string) (string, bool)) (json.RawMessage, bool, error) {
+// and failing closed when nesting exceeds maxJSONRewriteDepth) and applies fn.
+// Structural MCP envelope fields are skipped ONLY at their exact MCP result
+// envelope positions (never inside tool arguments).
+func rewriteJSONStrings(raw json.RawMessage, isPre bool, fn func(string) (string, bool)) (json.RawMessage, bool, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var root any
@@ -883,7 +1020,10 @@ func rewriteJSONStrings(raw json.RawMessage, fn func(string) (string, bool)) (js
 		return raw, false, err
 	}
 	changed := false
-	updated := walkRewrite(root, "", false, fn, &changed, 0)
+	updated, err := walkRewrite(root, isPre, nil, fn, &changed, 0)
+	if err != nil {
+		return raw, false, err
+	}
 	if !changed {
 		return raw, false, nil
 	}
@@ -894,41 +1034,77 @@ func rewriteJSONStrings(raw json.RawMessage, fn func(string) (string, bool)) (js
 	return out, true, nil
 }
 
-func walkRewrite(v any, key string, inMeta bool, fn func(string) (string, bool), changed *bool, depth int) any {
-	if depth > 64 {
-		return v
+func isStructuralMCPResultField(path []string, val string) bool {
+	// Top-level _meta["io.futureagi/*"] is gateway-owned metadata.
+	if len(path) >= 2 && path[0] == "_meta" && strings.HasPrefix(path[1], protocol.GatewayMetaPrefix) {
+		return true
+	}
+	// ToolCallResult: content[*].type / content[*].mimeType
+	if len(path) == 3 && path[0] == "content" && path[1] == "[]" {
+		if path[2] == "type" && structuralMCPContentTypes[val] {
+			return true
+		}
+		if path[2] == "mimeType" {
+			return true
+		}
+	}
+	// ReadResourceResult: contents[*].mimeType
+	if len(path) == 3 && path[0] == "contents" && path[1] == "[]" && path[2] == "mimeType" {
+		return true
+	}
+	// GetPromptResult: messages[*].role / messages[*].content.type / messages[*].content.mimeType
+	if len(path) == 3 && path[0] == "messages" && path[1] == "[]" && path[2] == "role" && structuralMCPRoles[val] {
+		return true
+	}
+	if len(path) == 4 && path[0] == "messages" && path[1] == "[]" && path[2] == "content" {
+		if path[3] == "type" && structuralMCPContentTypes[val] {
+			return true
+		}
+		if path[3] == "mimeType" {
+			return true
+		}
+	}
+	return false
+}
+
+func walkRewrite(v any, isPre bool, path []string, fn func(string) (string, bool), changed *bool, depth int) (any, error) {
+	if depth > maxJSONRewriteDepth {
+		return nil, errJSONDepthExceeded
 	}
 	switch x := v.(type) {
 	case string:
-		if key == "type" && structuralMCPContentTypes[x] {
-			return x
-		}
-		if key == "mimeType" || key == "role" {
-			return x
-		}
-		if inMeta && strings.HasPrefix(key, protocol.GatewayMetaPrefix) {
-			return x
+		if !isPre && isStructuralMCPResultField(path, x) {
+			return x, nil
 		}
 		if next, ok := fn(x); ok {
 			*changed = true
-			return next
+			return next, nil
 		}
-		return x
+		return x, nil
 	case map[string]any:
-		isMetaObj := inMeta || key == "_meta"
 		for k, val := range x {
-			if isMetaObj && strings.HasPrefix(k, protocol.GatewayMetaPrefix) {
+			childPath := append(path, k)
+			if !isPre && len(childPath) == 2 && childPath[0] == "_meta" && strings.HasPrefix(k, protocol.GatewayMetaPrefix) {
 				continue
 			}
-			x[k] = walkRewrite(val, k, isMetaObj, fn, changed, depth+1)
+			nextVal, err := walkRewrite(val, isPre, childPath, fn, changed, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			x[k] = nextVal
 		}
-		return x
+		return x, nil
 	case []any:
+		childPath := append(path, "[]")
 		for i, item := range x {
-			x[i] = walkRewrite(item, "", inMeta, fn, changed, depth+1)
+			nextItem, err := walkRewrite(item, isPre, childPath, fn, changed, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			x[i] = nextItem
 		}
-		return x
+		return x, nil
 	default:
-		return v
+		return v, nil
 	}
 }

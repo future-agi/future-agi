@@ -2,17 +2,32 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
 // hookCheckApproval is step 10 of the tools/call chain (chain.go).
 const hookCheckApproval = "checkApproval"
 
-// checkApproval delegates to the shared approval provider, or translates the
-// approval prompt into an in-band MCP 2025 elicitation/create request when the
-// client advertises elicitation capability and a Translator is installed.
-// Approval retries use the ordinary chain: an approval never overrides
+const maxElicitationArgsPreviewBytes = 1024
+
+// InteractiveApprovalTranslator is an optional Translator extension for
+// explicitly opted-in interactive MCP 2025 tool-approval elicitation.
+// By default (AllowsInteractiveApproval() == false), all approvals must go
+// through ApprovalManager so clients can never self-approve held tool calls.
+type InteractiveApprovalTranslator interface {
+	AllowsInteractiveApproval() bool
+	ElicitApproval(cc *CallContext, params json.RawMessage) (resp json.RawMessage, delivered bool, err error)
+}
+
+// checkApproval delegates to the shared approval provider, or—only when
+// interactive elicitation is explicitly enabled—translates the approval prompt
+// into an in-band MCP 2025 elicitation/create request for elicitation-capable
+// clients. Approval retries use the ordinary chain: an approval never overrides
 // visibility, ACLs or quarantine.
 //
 // The admin's Try a tool (principal admin, AdminTestTool) never asks for an
@@ -22,6 +37,10 @@ const hookCheckApproval = "checkApproval"
 // or is created. A policy that cannot be read stays the provider's answer.
 func checkApproval(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookCheckApproval)
+	if !cc.preCredRefSet {
+		cc.preCredRef = cc.Credential.Ref
+		cc.preCredRefSet = true
+	}
 	if cc.Principal.Kind == PrincipalAdmin {
 		if _, required, err := approvalPolicy(cc); err == nil && required {
 			return adminApprovalRequired()
@@ -30,21 +49,18 @@ func checkApproval(s *Server, cc *CallContext) *Denial {
 	return s.checkApprovalWithElicitation(cc)
 }
 
-// checkApprovalWithElicitation attempts interactive MCP 2025 elicitation when
-// the call requires approval, carries no async approval retry ID, the client
-// advertises elicitation capability, and a non-default Translator is wired.
-// If the client declines elicitation or elicitation cannot be delivered, it
-// falls back seamlessly to the async ApprovalManager (approval_required).
+// checkApprovalWithElicitation enforces ApprovalManager by default. Only when
+// the wired Translator explicitly opts in via InteractiveApprovalTranslator,
+// the call carries no async approval retry ID, and the client declares
+// capabilities.elicitation, it validates canonical arguments first and attempts
+// interactive elicitation. Explicit user decline/cancel denies immediately;
+// unavailable delivery falls back to ApprovalManager.
 func (s *Server) checkApprovalWithElicitation(cc *CallContext) *Denial {
 	retry, _ := cc.Context().Value(approvalRetryKey{}).(approvalRetry)
 	if retry.ID == "" && !retry.Invalid && cc.Principal.Kind != PrincipalAdmin {
 		if _, required, err := approvalPolicy(cc); err == nil && required && cc.ClientSupportsElicitation() {
-			tr := s.Deps().Translator
-			if _, isDefault := tr.(declineElicitation); !isDefault && tr != nil {
-				if handled, d := elicitToolApproval(cc, tr); handled {
-					if d == nil {
-						cc.ApprovalGranted = true
-					}
+			if tr, ok := s.Deps().Translator.(InteractiveApprovalTranslator); ok && tr.AllowsInteractiveApproval() {
+				if handled, d := s.elicitToolApproval(cc, tr); handled {
 					return d
 				}
 			}
@@ -53,22 +69,51 @@ func (s *Server) checkApprovalWithElicitation(cc *CallContext) *Denial {
 	d := s.Deps().Approvals.Check(cc)
 	if d == nil && retry.ID != "" {
 		cc.ApprovalGranted = true
+		cc.ApprovedArgsHash = cc.ArgsHash
 	}
 	return d
 }
 
-// elicitToolApproval sends an MCP 2025 elicitation/create request to the
-// client asking the user to approve or reject the tool call.
-// Returns (true, nil) when approved, (true, denial) when explicitly rejected or
-// cancelled, and (false, nil) when declined or unavailable so the caller falls
-// back to the async approval workflow.
-func elicitToolApproval(cc *CallContext, tr Translator) (bool, *Denial) {
+// elicitToolApproval validates canonical arguments and sends an MCP 2025
+// elicitation/create request displaying tool + redacted arguments.
+// Returns (true, nil) when approved (after persisting audit record if
+// ApprovalManager is wired), (true, denial) on validation error or explicit
+// user rejection/decline/cancel, and (false, nil) only when interactive
+// delivery is unavailable so the caller falls back to ApprovalManager.
+func (s *Server) elicitToolApproval(cc *CallContext, tr InteractiveApprovalTranslator) (bool, *Denial) {
+	if !validApprovalPrincipal(cc.Principal) || cc.VirtualServer == "" {
+		logUnchecked(cc, "approval", missingIdentity(cc))
+		return true, approvalUnavailable()
+	}
+	if d := admitEndUserHeader(cc); d != nil {
+		return true, d
+	}
+	canonical, err := CanonicalApprovalBytes(cc.Args)
+	if errors.Is(err, ErrApprovalDuplicateKey) {
+		return true, rpcDenial(ErrCodeInvalidParams, "invalid_arguments",
+			"The arguments name a member twice; the call was not made. Send each member once.")
+	}
+	if err != nil {
+		return true, approvalMismatch("", "Approval arguments are not a valid object.")
+	}
+	if cc.legacy.tool != nil {
+		if d := constInputRefusal(cc.legacy.tool.Tool.InputSchema, canonical); d != nil {
+			return true, d
+		}
+	}
+	argsHash := approvalHash(canonical)
+	cc.ArgsHash = argsHash
+	if err := cc.SetArgs(canonical); err != nil {
+		return true, approvalMismatch("", "Approval arguments are not a valid object.")
+	}
+
 	ruleLabel := cc.PolicyApproval
 	if ruleLabel == "" {
 		ruleLabel = "virtual_server_approval"
 	}
-	msg := fmt.Sprintf("Approve execution of MCP tool %q on server %q (policy: %s)?",
-		cc.Tool.ExposedName, cc.Upstream.ServerID, ruleLabel)
+	argsPreview := redactAndBoundPreview(string(canonical), maxElicitationArgsPreviewBytes)
+	msg := fmt.Sprintf("Approve execution of MCP tool %q on server %q (policy: %s, args_hash: %s)?\nArguments: %s",
+		cc.Tool.ExposedName, cc.Upstream.ServerID, ruleLabel, argsHash, argsPreview)
 	params, err := json.Marshal(map[string]any{
 		"message": msg,
 		"requestedSchema": map[string]any{
@@ -91,8 +136,10 @@ func elicitToolApproval(cc *CallContext, tr Translator) (bool, *Denial) {
 	if err != nil {
 		return false, nil
 	}
-	rawResp, err := tr.ServerRequest(cc, "elicitation/create", params)
-	if err != nil || len(rawResp) == 0 {
+	rawResp, delivered, err := tr.ElicitApproval(cc, params)
+	if err != nil || !delivered {
+		// Interactive delivery unavailable (e.g. no open SSE stream or timeout):
+		// fall back to ApprovalManager.
 		return false, nil
 	}
 	var resp struct {
@@ -103,24 +150,52 @@ func elicitToolApproval(cc *CallContext, tr Translator) (bool, *Denial) {
 		} `json:"content"`
 	}
 	if json.Unmarshal(rawResp, &resp) != nil {
-		return false, nil
+		return true, approvalRefusal("approval_denied", "Malformed elicitation approval response; the call was not made.")
 	}
 	switch strings.ToLower(strings.TrimSpace(resp.Action)) {
 	case "accept":
 		if resp.Content.Approved != nil && *resp.Content.Approved {
-			cc.SetResponseMeta("io.futureagi/elicitation_approval", map[string]any{
-				"approved": true,
-				"rule":     ruleLabel,
-			})
+			approvalID := ""
+			if am, ok := s.Deps().Approvals.(*ApprovalManager); ok && am != nil {
+				rec, err := am.RecordElicitedApproval(cc, canonical, argsHash, ruleLabel, resp.Content.Note)
+				if err != nil {
+					return true, approvalUnavailable()
+				}
+				approvalID = rec.ID
+			}
+			cc.ApprovalGranted = true
+			cc.ApprovedArgsHash = argsHash
+			meta := map[string]any{
+				"approved":  true,
+				"rule":      ruleLabel,
+				"args_hash": argsHash,
+			}
+			if approvalID != "" {
+				meta["approval_id"] = approvalID
+			}
+			cc.SetResponseMeta("io.futureagi/elicitation_approval", meta)
 			return true, nil
 		}
 		return true, approvalRefusal("approval_denied", "Tool execution was rejected via user elicitation.")
+	case "decline":
+		return true, approvalRefusal("approval_denied", "Tool execution was declined via user elicitation.")
 	case "cancel":
 		return true, approvalRefusal("approval_denied", "Tool execution was cancelled via user elicitation.")
 	default:
-		// "decline" or unknown -> fall back to existing async approval workflow.
-		return false, nil
+		return true, approvalRefusal("approval_denied", "Unrecognized elicitation approval action; the call was not made.")
 	}
+}
+
+func redactAndBoundPreview(s string, maxBytes int) string {
+	clean := privacy.RedactCredentials(s, scrubMarker)
+	if maxBytes <= 0 || len(clean) <= maxBytes {
+		return clean
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(clean[cut]) {
+		cut--
+	}
+	return clean[:cut] + "...(truncated)"
 }
 
 // adminApprovalRequired is the admin's Try a tool answer for a tool that needs

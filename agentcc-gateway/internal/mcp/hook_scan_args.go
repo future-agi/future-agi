@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -19,14 +21,74 @@ const hookScanArgs = "scanArgs"
 func scanArgs(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanArgs)
 	if d := s.Deps().FlowControl.Before(cc); d != nil {
-		if d.Code == "approval_required" && cc.PolicyApproval != "" && !cc.ApprovalGranted {
-			if _, isNoop := s.Deps().Approvals.(noApprovals); !isNoop {
-				return s.checkApprovalWithElicitation(cc)
+		if d.Code == "approval_required" && cc.PolicyApproval != "" {
+			if cc.ApprovalGranted {
+				// Already approved & bound to this call (e.g. async retry claimed at step 10).
+			} else if cc.Principal.Kind == PrincipalAdmin {
+				return adminApprovalRequired()
+			} else if _, isNoop := s.Deps().Approvals.(noApprovals); !isNoop {
+				if ad := s.checkApprovalWithElicitation(cc); ad != nil {
+					return ad
+				}
+				// Flow approval granted — fall through to Scanner.ScanArgs.
+			} else {
+				return d
 			}
+		} else {
+			return d
 		}
+	}
+
+	origArgs := append([]byte(nil), cc.Args...)
+	hadApproval := cc.ApprovalGranted
+	approvedHash := cc.ApprovedArgsHash
+
+	if d := s.Deps().Scanner.ScanArgs(cc); d != nil {
 		return d
 	}
-	return s.Deps().Scanner.ScanArgs(cc)
+
+	// P1-9: If pre-call scanning rewrote arguments (PII/secret masking or
+	// webhook override_arguments), re-validate canonical form, base guardrails,
+	// tool policy, and approval hash binding.
+	if !bytes.Equal(origArgs, cc.Args) {
+		canonical, err := CanonicalApprovalBytes(cc.Args)
+		if errors.Is(err, ErrApprovalDuplicateKey) {
+			return rpcDenial(ErrCodeInvalidParams, "invalid_arguments",
+				"Rewritten arguments contain duplicate keys; the call was not made.")
+		}
+		if err != nil {
+			return rpcDenial(ErrCodeInvalidRequest, "tool_call_blocked", "guardrail: rewritten arguments are not a valid JSON object")
+		}
+		if cc.legacy.tool != nil {
+			if d := constInputRefusal(cc.legacy.tool.Tool.InputSchema, canonical); d != nil {
+				return d
+			}
+		}
+		if err := cc.SetArgs(canonical); err != nil {
+			return rpcDenial(ErrCodeInvalidRequest, "tool_call_blocked", "guardrail: rewritten arguments could not be applied")
+		}
+		newHash := approvalHash(canonical)
+		cc.ArgsHash = newHash
+
+		// Re-run base mcpsec/org guardrails on rewritten arguments.
+		if d := (guardScanner{s: s}).ScanArgs(cc); d != nil {
+			return d
+		}
+		// Re-evaluate ToolPolicy on rewritten arguments.
+		switch dec := s.Deps().ToolPolicy.Evaluate(cc); dec.Effect {
+		case PolicyDeny:
+			return toolDenied(cc, "policy:"+dec.RuleID)
+		case PolicyApprove:
+			cc.PolicyApproval = dec.RuleID
+		}
+		// Any approved call whose rewritten args_hash diverges from the approved
+		// hash must be refused (or freshly approved for the rewritten args).
+		if (hadApproval && newHash != approvedHash) || (!hadApproval && cc.PolicyApproval != "") {
+			cc.ApprovalGranted = false
+			return approvalMismatch("", "Tool arguments were modified by a firewall check after approval; fresh approval is required for the rewritten arguments.")
+		}
+	}
+	return nil
 }
 
 // DefaultScanner returns the server's built-in ToolCallGuard scanner (org and

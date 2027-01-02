@@ -20,25 +20,31 @@ type mcpServerHolder struct {
 	srv *mcp.Server
 }
 
-// MCPElicitationTranslator implements mcp.Translator for MCP 2025 interactive
-// elicitation (elicitation/create). When the connected client advertises
-// capabilities.elicitation and holds an open Streamable HTTP SSE stream, it
-// forwards elicitation/create requests to the client and returns the client's
-// decision. Otherwise it cleanly returns {"action":"decline"} so callers fall
-// back to the existing async approval workflow.
+// MCPElicitationTranslator implements mcp.Translator (and
+// mcp.InteractiveApprovalTranslator) for MCP 2025 interactive elicitation.
+//
+// Interactive tool-approval elicitation is OFF by default
+// (interactiveApprovals == false) so clients cannot self-approve held tool
+// calls and all approvals route through ApprovalManager. Only when explicitly
+// opted in (mcp.interactive_elicitation: true) will held tool approvals be
+// translated to elicitation/create over the session's active SSE stream.
 type MCPElicitationTranslator struct {
-	srvPtr  atomic.Pointer[mcpServerHolder]
-	timeout time.Duration
+	srvPtr               atomic.Pointer[mcpServerHolder]
+	timeout              time.Duration
+	interactiveApprovals bool
 }
 
-var _ mcp.Translator = (*MCPElicitationTranslator)(nil)
+var (
+	_ mcp.Translator                    = (*MCPElicitationTranslator)(nil)
+	_ mcp.InteractiveApprovalTranslator = (*MCPElicitationTranslator)(nil)
+)
 
 // initMCPTranslate is the MCP wiring step "translate" (mcpWiringOrder).
 func initMCPTranslate(d *wiringDeps, deps *mcp.Deps) error {
 	if d.cfg == nil || !d.cfg.MCP.Enabled {
 		return nil
 	}
-	tr := newMCPElicitationTranslator(defaultElicitationTimeout)
+	tr := newMCPElicitationTranslator(defaultElicitationTimeout, d.cfg.MCP.InteractiveElicitation)
 	deps.Translator = tr
 	d.afterServer(func() error {
 		if d.server != nil {
@@ -51,11 +57,20 @@ func initMCPTranslate(d *wiringDeps, deps *mcp.Deps) error {
 	return nil
 }
 
-func newMCPElicitationTranslator(timeout time.Duration) *MCPElicitationTranslator {
+func newMCPElicitationTranslator(timeout time.Duration, interactiveApprovals bool) *MCPElicitationTranslator {
 	if timeout <= 0 {
 		timeout = defaultElicitationTimeout
 	}
-	return &MCPElicitationTranslator{timeout: timeout}
+	return &MCPElicitationTranslator{
+		timeout:              timeout,
+		interactiveApprovals: interactiveApprovals,
+	}
+}
+
+// AllowsInteractiveApproval reports whether interactive MCP 2025 elicitation
+// is explicitly enabled for tool approvals.
+func (t *MCPElicitationTranslator) AllowsInteractiveApproval() bool {
+	return t != nil && t.interactiveApprovals
 }
 
 // SetServer binds the MCP server whose active SSE sessions carry interactive
@@ -77,31 +92,49 @@ func (t *MCPElicitationTranslator) server() *mcp.Server {
 var declineElicitationJSON = json.RawMessage(`{"action":"decline"}`)
 
 // ServerRequest handles server-initiated JSON-RPC requests during a tool call.
-// For "elicitation/create" on an elicitation-capable session with an open SSE
-// stream, it relays the prompt to the client and waits for the response.
 // Unsupported methods return an error; unavailable elicitation returns
-// {"action":"decline"} so async approval fallback remains intact.
+// {"action":"decline"}.
 func (t *MCPElicitationTranslator) ServerRequest(cc *mcp.CallContext, method string, params json.RawMessage) (json.RawMessage, error) {
 	if method != "elicitation/create" {
 		return nil, errors.New("mcp: server-initiated request " + method + " is not supported")
 	}
-	if cc == nil || !cc.ClientSupportsElicitation() {
+	raw, delivered, err := t.elicitOverSession(cc, params)
+	if err != nil || !delivered {
 		return declineElicitationJSON, nil
+	}
+	return raw, nil
+}
+
+// ElicitApproval delivers an interactive elicitation/create request for an
+// explicitly opted-in tool approval. Returns (resp, true, nil) ONLY when the
+// client actually responded on the bound session, and (nil, false, nil) when
+// interactive delivery is unavailable (opt-in disabled, no open SSE stream,
+// session closed, or timeout) so ApprovalManager fallback applies cleanly.
+func (t *MCPElicitationTranslator) ElicitApproval(cc *mcp.CallContext, params json.RawMessage) (json.RawMessage, bool, error) {
+	if !t.AllowsInteractiveApproval() {
+		return nil, false, nil
+	}
+	return t.elicitOverSession(cc, params)
+}
+
+func (t *MCPElicitationTranslator) elicitOverSession(cc *mcp.CallContext, params json.RawMessage) (json.RawMessage, bool, error) {
+	if cc == nil || !cc.ClientSupportsElicitation() {
+		return nil, false, nil
 	}
 	srv := t.server()
 	sess := cc.Session()
 	if srv == nil || sess == nil || !srv.HasOpenSessionStream(sess) {
-		return declineElicitationJSON, nil
+		return nil, false, nil
 	}
 
 	trimmedParams := bytes.TrimSpace(params)
 	if len(trimmedParams) == 0 || !json.Valid(trimmedParams) {
-		return declineElicitationJSON, nil
+		return nil, false, nil
 	}
 
 	reqID, err := json.Marshal("elicit-" + ulid.Make().String())
 	if err != nil {
-		return declineElicitationJSON, nil
+		return nil, false, nil
 	}
 	msg := mcp.Message{
 		JSONRPC: "2.0",
@@ -111,7 +144,7 @@ func (t *MCPElicitationTranslator) ServerRequest(cc *mcp.CallContext, method str
 	}
 	payload, err := json.Marshal(msg)
 	if err != nil {
-		return declineElicitationJSON, nil
+		return nil, false, nil
 	}
 
 	ctx, cancel := context.WithTimeout(cc.Context(), t.timeout)
@@ -119,27 +152,27 @@ func (t *MCPElicitationTranslator) ServerRequest(cc *mcp.CallContext, method str
 
 	resp, err := srv.SendSessionRequest(ctx, sess, reqID, payload)
 	if err != nil {
-		slog.Info("mcp elicitation fell back to decline",
+		slog.Info("mcp elicitation unavailable; falling back",
 			"tool", cc.Tool.ExposedName,
 			"org_id", cc.Principal.OrgID,
 			"reason", err.Error(),
 		)
-		return declineElicitationJSON, nil
+		return nil, false, nil
 	}
 	if resp == nil || resp.Error != nil || len(bytes.TrimSpace(resp.Result)) == 0 {
-		return declineElicitationJSON, nil
+		return nil, false, nil
 	}
 
 	var check struct {
 		Action string `json:"action"`
 	}
 	if json.Unmarshal(resp.Result, &check) != nil {
-		return declineElicitationJSON, nil
+		return append(json.RawMessage(nil), bytes.TrimSpace(resp.Result)...), true, nil
 	}
 	switch strings.ToLower(strings.TrimSpace(check.Action)) {
 	case "accept", "decline", "cancel":
-		return append(json.RawMessage(nil), bytes.TrimSpace(resp.Result)...), nil
+		return append(json.RawMessage(nil), bytes.TrimSpace(resp.Result)...), true, nil
 	default:
-		return declineElicitationJSON, nil
+		return append(json.RawMessage(nil), bytes.TrimSpace(resp.Result)...), true, nil
 	}
 }

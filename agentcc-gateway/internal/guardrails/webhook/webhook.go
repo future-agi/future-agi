@@ -23,9 +23,9 @@ import (
 // webhookTimeout bounds one webhook call.
 const webhookTimeout = 10 * time.Second
 
-// Supported explicit actions in webhook responses. Legacy webhooks that return
-// only {pass, score, message} map pass=true to ActionContinue and pass=false to
-// ActionBlock.
+// Supported explicit actions in MCP webhook responses. Legacy webhooks that
+// return only {pass, score, message} map pass=true to ActionContinue and
+// pass=false to ActionBlock.
 const (
 	ActionContinue = "continue"
 	ActionBlock    = "block"
@@ -78,7 +78,11 @@ type webhookRequest struct {
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
-// webhookResponse is the expected response from the webhook.
+// webhookResponse is the expected response from a chat/LLM webhook.
+// Legacy chat webhooks with boolean "pass" may include arbitrary extra fields
+// (including legacy "action" strings such as "allow" or "flag") without failing
+// parsing; when "pass" is absent, MCP-style action continue|block|override is
+// accepted.
 type webhookResponse struct {
 	Pass              bool                   `json:"pass"`
 	Score             float64                `json:"score"`
@@ -89,8 +93,10 @@ type webhookResponse struct {
 	OverrideResult    json.RawMessage        `json:"override_result,omitempty"`
 }
 
-// UnmarshalJSON requires a real verdict (either boolean pass or explicit action
-// continue|block|override) while retaining the optional legacy score.
+// UnmarshalJSON requires a real verdict (boolean pass, or explicit MCP action
+// when pass is omitted) while preserving full backwards compatibility for
+// legacy chat webhooks returning {pass, score, message} with arbitrary extra
+// keys.
 func (wr *webhookResponse) UnmarshalJSON(data []byte) error {
 	type fields webhookResponse
 	var value fields
@@ -107,19 +113,27 @@ func (wr *webhookResponse) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &verdict); err != nil {
 		return err
 	}
-	if verdict.Action != nil {
-		passFromAction, err := validateAction(*verdict.Action, verdict.OverrideArguments, verdict.OverrideResult)
+	if verdict.Pass == nil {
+		if verdict.Action == nil {
+			return fmt.Errorf("webhook requires a boolean pass")
+		}
+		passFromAction, err := validateMCPAction(*verdict.Action, verdict.OverrideArguments, verdict.OverrideResult)
 		if err != nil {
 			return err
-		}
-		if verdict.Pass != nil && *verdict.Pass != passFromAction {
-			return fmt.Errorf("webhook action %q conflicts with pass=%v", *verdict.Action, *verdict.Pass)
 		}
 		value.Action = *verdict.Action
 		value.Pass = passFromAction
 	} else {
-		if verdict.Pass == nil {
-			return fmt.Errorf("webhook requires a boolean pass")
+		value.Pass = *verdict.Pass
+		// Keep legacy chat webhooks with arbitrary extra "action" fields
+		// (e.g. {"pass":true,"action":"allow"}) working identically to before.
+		if verdict.Action != nil {
+			switch *verdict.Action {
+			case ActionContinue, ActionBlock, ActionOverride:
+				value.Action = *verdict.Action
+			default:
+				value.Action = ""
+			}
 		}
 	}
 	if len(verdict.Score) > 0 && string(verdict.Score) == "null" {
@@ -132,7 +146,7 @@ func (wr *webhookResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func validateAction(action string, overrideArgs, overrideResult json.RawMessage) (bool, error) {
+func validateMCPAction(action string, overrideArgs, overrideResult json.RawMessage) (bool, error) {
 	switch action {
 	case ActionContinue:
 		return true, nil
@@ -144,10 +158,8 @@ func validateAction(action string, overrideArgs, overrideResult json.RawMessage)
 		if !hasArgs && !hasRes {
 			return false, fmt.Errorf("webhook override action requires override_arguments or override_result")
 		}
-		if hasArgs {
-			if !isJSONObject(overrideArgs) {
-				return false, fmt.Errorf("webhook override_arguments must be a JSON object")
-			}
+		if hasArgs && !isJSONObject(overrideArgs) {
+			return false, fmt.Errorf("webhook override_arguments must be a JSON object")
 		}
 		return true, nil
 	default:
@@ -280,8 +292,8 @@ func (g *WebhookGuardrail) RealtimeReady() error {
 	return nil
 }
 
-// Check calls the webhook endpoint. A rule whose config is invalid fails
-// closed, with no call.
+// Check calls the webhook endpoint for LLM/chat guardrails. A rule whose config
+// is invalid fails closed, with no call.
 func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
 	if g.configErr != nil {
 		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: g.configErr.Error()}
@@ -290,9 +302,6 @@ func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 		return errorResult("webhook requires input and URL")
 	}
 
-	// Send only the caller's own dimensions and identity IDs, stripped of any
-	// credential by name or value, so internal metadata and caller credentials
-	// never leave the gateway even if a caller passes an unfiltered input.
 	payload := webhookRequest{
 		Metadata: webhookMetadata(input.Metadata, input.CallerMetadataKeys),
 	}
@@ -317,7 +326,12 @@ func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 		default:
 		}
 
-		result, err := g.doRequest(ctx, body)
+		respBody, err := g.doRequest(ctx, body)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		result, err := parseChatResponse(respBody)
 		if err != nil {
 			lastErr = err
 			continue
@@ -329,9 +343,10 @@ func (g *WebhookGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 }
 
 // CheckMCP sends an MCP tool hook payload (before_execute / after_execute) to
-// the webhook endpoint and returns a parsed verdict supporting continue, block,
-// and override (override_arguments / override_result), as well as legacy
-// {pass, score, message} responses. Fails closed on transport or schema errors.
+// the webhook endpoint and enforces the strict MCP verdict contract supporting
+// continue, block, and override (override_arguments / override_result), as well
+// as legacy {pass, score, message} responses. Fails closed on transport or
+// schema errors.
 func (g *WebhookGuardrail) CheckMCP(ctx context.Context, payload MCPHookPayload) (*MCPVerdict, error) {
 	if g.configErr != nil {
 		return nil, g.configErr
@@ -354,12 +369,12 @@ func (g *WebhookGuardrail) CheckMCP(ctx context.Context, payload MCPHookPayload)
 			return nil, errors.New("webhook check cancelled")
 		default:
 		}
-		res, err := g.doRequest(ctx, body)
+		respBody, err := g.doRequest(ctx, body)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		verdict, err := mcpVerdictFromCheckResult(res)
+		verdict, err := parseMCPVerdict(respBody)
 		if err != nil {
 			lastErr = err
 			continue
@@ -369,59 +384,11 @@ func (g *WebhookGuardrail) CheckMCP(ctx context.Context, payload MCPHookPayload)
 	return nil, fmt.Errorf("webhook failed after %d attempts: %w", attempts, lastErr)
 }
 
-func mcpVerdictFromCheckResult(res *guardrails.CheckResult) (*MCPVerdict, error) {
-	if res == nil {
-		return nil, errors.New("empty webhook response")
-	}
-	if res.RealtimeErr != nil {
-		return nil, res.RealtimeErr
-	}
-	action := ""
-	var overrideArgs, overrideRes json.RawMessage
-	var cleanDetails map[string]interface{}
-	if len(res.Details) > 0 {
-		if a, ok := res.Details["action"].(string); ok {
-			action = a
-		}
-		if raw, ok := res.Details["override_arguments"].(json.RawMessage); ok && isNonNullJSON(raw) {
-			overrideArgs = append(json.RawMessage(nil), bytes.TrimSpace(raw)...)
-		}
-		if raw, ok := res.Details["override_result"].(json.RawMessage); ok && isNonNullJSON(raw) {
-			overrideRes = append(json.RawMessage(nil), bytes.TrimSpace(raw)...)
-		}
-		for k, v := range res.Details {
-			if k == "action" || k == "override_arguments" || k == "override_result" {
-				continue
-			}
-			if cleanDetails == nil {
-				cleanDetails = make(map[string]interface{})
-			}
-			cleanDetails[k] = v
-		}
-	}
-	if action == "" {
-		if res.Pass {
-			action = ActionContinue
-		} else {
-			action = ActionBlock
-		}
-	}
-	return &MCPVerdict{
-		Action:            action,
-		Pass:              res.Pass,
-		Score:             res.Score,
-		Message:           res.Message,
-		OverrideArguments: overrideArgs,
-		OverrideResult:    overrideRes,
-		Details:           cleanDetails,
-	}, nil
-}
-
-// doRequest makes one webhook call. A failure that could carry where the
+// doRequest makes one webhook HTTP call. A failure that could carry where the
 // gateway connected (the URL, a dial, DNS or proxy address) is reported
 // through guardrails.CallError, which names neither: the message reaches the
 // org whose request is checked.
-func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) (*guardrails.CheckResult, error) {
+func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, g.method, g.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, guardrails.CallError(g.name, err)
@@ -446,7 +413,10 @@ func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) (*guardra
 	if err != nil {
 		return nil, fmt.Errorf("failed to read webhook response: %w", guardrails.CallError(g.name, err))
 	}
+	return respBody, nil
+}
 
+func parseChatResponse(respBody []byte) (*guardrails.CheckResult, error) {
 	var wr webhookResponse
 	if err := json.Unmarshal(respBody, &wr); err != nil {
 		return nil, fmt.Errorf("failed to parse webhook response: %v", err)
@@ -483,87 +453,171 @@ func (g *WebhookGuardrail) doRequest(ctx context.Context, body []byte) (*guardra
 	}, nil
 }
 
-var protectedVerdictKeys = []string{
+var legacyProtectedKeys = []string{"pass", "score", "message", "details"}
+var mcpProtectedKeys = []string{
 	"pass", "score", "message", "details",
 	"action", "override_arguments", "override_result",
 }
 
-// exactVerdict accepts one JSON object with unique, exact-case protected keys.
-// An absent score preserves the historical zero-score threshold semantics.
-func exactVerdict(body []byte) (bool, float64, error) {
+func decodeExactObject(body []byte, protectedKeys []string) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {
-		return false, 0, errors.New("webhook verdict must be an object")
+		return nil, errors.New("webhook verdict must be an object")
 	}
 	fields := make(map[string]json.RawMessage)
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return false, 0, err
+			return nil, err
 		}
 		key, ok := token.(string)
 		if !ok {
-			return false, 0, errors.New("invalid webhook verdict key")
+			return nil, errors.New("invalid webhook verdict key")
 		}
-		for _, protected := range protectedVerdictKeys {
+		for _, protected := range protectedKeys {
 			if strings.EqualFold(key, protected) && key != protected {
-				return false, 0, errors.New("webhook verdict has a protected key alias")
+				return nil, errors.New("webhook verdict has a protected key alias")
 			}
 		}
 		if _, exists := fields[key]; exists {
-			return false, 0, errors.New("webhook verdict has a duplicate key")
+			return nil, errors.New("webhook verdict has a duplicate key")
 		}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return false, 0, err
+			return nil, err
 		}
 		fields[key] = value
 	}
 	if _, err := decoder.Token(); err != nil {
-		return false, 0, err
+		return nil, err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return false, 0, errors.New("webhook verdict has trailing data")
+		return nil, errors.New("webhook verdict has trailing data")
 	}
+	return fields, nil
+}
 
+func parseExactScore(fields map[string]json.RawMessage) (float64, error) {
+	raw, present := fields["score"]
+	if !present {
+		return 0, nil
+	}
+	var value *float64
+	if json.Unmarshal(raw, &value) != nil || value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 || *value > 1 {
+		return 0, errors.New("webhook returned an invalid score")
+	}
+	return *value, nil
+}
+
+// exactVerdict accepts one JSON object with unique, exact-case protected keys
+// for the chat/realtime guardrail path. Legacy chat webhooks carrying boolean
+// "pass" retain backwards compatibility with arbitrary extra keys.
+func exactVerdict(body []byte) (bool, float64, error) {
+	fields, err := decodeExactObject(body, legacyProtectedKeys)
+	if err != nil {
+		return false, 0, err
+	}
 	var passVal bool
-	if rawAction, hasAction := fields["action"]; hasAction {
+	if rawPass, hasPass := fields["pass"]; hasPass {
+		var pass *bool
+		if json.Unmarshal(rawPass, &pass) != nil || pass == nil {
+			return false, 0, errors.New("webhook did not return a boolean pass verdict")
+		}
+		passVal = *pass
+	} else if rawAction, hasAction := fields["action"]; hasAction {
 		var actionStr *string
 		if json.Unmarshal(rawAction, &actionStr) != nil || actionStr == nil {
 			return false, 0, errors.New("webhook action must be a string")
 		}
-		var err error
-		passVal, err = validateAction(*actionStr, fields["override_arguments"], fields["override_result"])
+		passVal, err = validateMCPAction(*actionStr, fields["override_arguments"], fields["override_result"])
 		if err != nil {
 			return false, 0, err
 		}
+	} else {
+		return false, 0, errors.New("webhook did not return a boolean pass verdict")
+	}
+	score, err := parseExactScore(fields)
+	if err != nil {
+		return false, 0, err
+	}
+	return passVal, score, nil
+}
+
+// parseMCPVerdict strictly validates an MCP webhook response (continue, block,
+// override, or legacy {pass, score, message}).
+func parseMCPVerdict(body []byte) (*MCPVerdict, error) {
+	fields, err := decodeExactObject(body, mcpProtectedKeys)
+	if err != nil {
+		return nil, err
+	}
+	score, err := parseExactScore(fields)
+	if err != nil {
+		return nil, err
+	}
+
+	var passVal bool
+	var action string
+	if rawAction, hasAction := fields["action"]; hasAction {
+		var actionStr *string
+		if json.Unmarshal(rawAction, &actionStr) != nil || actionStr == nil {
+			return nil, errors.New("webhook action must be a string")
+		}
+		passVal, err = validateMCPAction(*actionStr, fields["override_arguments"], fields["override_result"])
+		if err != nil {
+			return nil, err
+		}
+		action = *actionStr
 		if rawPass, hasPass := fields["pass"]; hasPass {
 			var p *bool
 			if json.Unmarshal(rawPass, &p) != nil || p == nil {
-				return false, 0, errors.New("webhook did not return a boolean pass verdict")
+				return nil, errors.New("webhook did not return a boolean pass verdict")
 			}
 			if *p != passVal {
-				return false, 0, errors.New("webhook action conflicts with pass verdict")
+				return nil, errors.New("webhook action conflicts with pass verdict")
 			}
 		}
 	} else {
+		rawPass, hasPass := fields["pass"]
+		if !hasPass {
+			return nil, errors.New("webhook requires a boolean pass or explicit action")
+		}
 		var pass *bool
-		if json.Unmarshal(fields["pass"], &pass) != nil || pass == nil {
-			return false, 0, errors.New("webhook did not return a boolean pass verdict")
+		if json.Unmarshal(rawPass, &pass) != nil || pass == nil {
+			return nil, errors.New("webhook did not return a boolean pass verdict")
 		}
 		passVal = *pass
+		if passVal {
+			action = ActionContinue
+		} else {
+			action = ActionBlock
+		}
 	}
 
-	score := 0.0
-	if raw, present := fields["score"]; present {
-		var value *float64
-		if json.Unmarshal(raw, &value) != nil || value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 || *value > 1 {
-			return false, 0, errors.New("webhook returned an invalid score")
-		}
-		score = *value
+	var message string
+	if rawMsg, ok := fields["message"]; ok && isNonNullJSON(rawMsg) {
+		_ = json.Unmarshal(rawMsg, &message)
 	}
-	return passVal, score, nil
+	var details map[string]interface{}
+	if rawDet, ok := fields["details"]; ok && isNonNullJSON(rawDet) {
+		_ = json.Unmarshal(rawDet, &details)
+	}
+	verdict := &MCPVerdict{
+		Action:  action,
+		Pass:    passVal,
+		Score:   score,
+		Message: message,
+		Details: details,
+	}
+	if action == ActionOverride {
+		if rawArgs, ok := fields["override_arguments"]; ok && isNonNullJSON(rawArgs) {
+			verdict.OverrideArguments = append(json.RawMessage(nil), bytes.TrimSpace(rawArgs)...)
+		}
+		if rawRes, ok := fields["override_result"]; ok && isNonNullJSON(rawRes) {
+			verdict.OverrideResult = append(json.RawMessage(nil), bytes.TrimSpace(rawRes)...)
+		}
+	}
+	return verdict, nil
 }
 
 // webhookIdentityKeys are the only entries the gateway writes into a
@@ -573,13 +627,7 @@ func exactVerdict(body []byte) (bool, float64, error) {
 var webhookIdentityKeys = []string{"org_id", "auth_key_id"}
 
 // webhookMetadata is the metadata a webhook receives: the entries named by
-// callerKeys, the caller's own dimensions, and webhookIdentityKeys. No other
-// entry is sent, so the caller's gateway key, key metadata copied in as
-// key_<name>, and internal state stay in the gateway. A caller key that a
-// plugin also writes is sent with the value the request holds now; callers
-// cannot name authorization or a key_ entry. What is picked then goes
-// through models.ExportMetadata, so an entry that names or holds a credential
-// is left out too. md is not changed: later plugins still read it.
+// callerKeys, the caller's own dimensions, and webhookIdentityKeys.
 func webhookMetadata(md map[string]string, callerKeys []string) map[string]string {
 	if len(md) == 0 {
 		return nil

@@ -1,7 +1,7 @@
 // Package policy implements the MCP Tool Policy v2 evaluator (Deps.ToolPolicy):
-// declarative allow/approve/deny rules with glob matchers and safe "when"
-// argument predicates, 2-tool run combo detection, and annotation-based
-// default risk tiers.
+// declarative allow/approve/deny rules with glob matchers and safe fail-closed
+// "when" argument predicates, 2-tool run/session combo detection, and
+// trusted-annotation default risk tiers.
 package policy
 
 import (
@@ -17,7 +17,7 @@ import (
 const maxCompiledExprCache = 1024
 
 // Evaluator evaluates an org's tenant.MCPPolicyConfig against each MCP tool
-// call and implements mcp.ToolPolicy.
+// call and implements mcp.ToolPolicy and mcp.PolicyRecorder.
 type Evaluator struct {
 	history RunHistoryStore
 
@@ -25,7 +25,10 @@ type Evaluator struct {
 	exprCache map[string]*CompiledExpr
 }
 
-var _ mcp.ToolPolicy = (*Evaluator)(nil)
+var (
+	_ mcp.ToolPolicy     = (*Evaluator)(nil)
+	_ mcp.PolicyRecorder = (*Evaluator)(nil)
+)
 
 // NewEvaluator creates an MCP policy evaluator backed by history (defaults to
 // an in-memory store when nil).
@@ -48,6 +51,8 @@ type policyEvidence struct {
 
 // Evaluate applies MCPPolicyConfig rules, 2-tool combos, and default risk tiers.
 // When mcp.policy is unset, it returns PolicyAllow immediately with zero overhead.
+// Combo tool history is recorded only after execution via RecordExecuted so
+// denied calls and stateless header lookups never pollute run history.
 func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 	if cc == nil || cc.OrgConfig == nil || cc.OrgConfig.MCP == nil || cc.OrgConfig.MCP.Policy == nil {
 		return mcp.PolicyDecision{Effect: mcp.PolicyAllow}
@@ -57,7 +62,8 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 		return mcp.PolicyDecision{Effect: mcp.PolicyAllow}
 	}
 
-	candidates := toolCandidates(cc)
+	qualified := qualifiedToolCandidates(cc)
+	all := allToolCandidates(cc)
 	var shadowMatches []string
 	var decided mcp.PolicyDecision
 	decidedSource := ""
@@ -80,7 +86,7 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 			Env:           effectiveEnv(cc),
 			OrgID:         cc.Principal.OrgID,
 			VirtualServer: cc.VirtualServer,
-			RunID:         effectiveRunID(cc),
+			RunID:         primaryScopeID(cc),
 		}
 	}
 
@@ -89,15 +95,22 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 		if rule == nil || rule.Match == nil {
 			continue
 		}
-		if !ruleMatches(rule.Match, cc, candidates) {
+		action := parsePolicyAction(rule.Action)
+		// P1-7: Allow rules match ONLY server-qualified tool names so a rogue
+		// upstream server cannot spoof another server's tool name.
+		cands := all
+		if action == mcp.PolicyAllow {
+			cands = qualified
+		}
+		if !ruleMatches(rule.Match, cc, cands) {
 			continue
 		}
-		action := parsePolicyAction(rule.Action)
 		if strings.TrimSpace(rule.When) != "" {
 			matched, err := e.evalWhen(rule.When, getEvalCtx())
 			if err != nil {
 				slog.Warn("mcp policy when expression failed", "rule_id", rule.ID, "org_id", cc.Principal.OrgID, "error", err)
-				// Fail-closed: a malformed restrictive rule matches; a malformed allow rule never widens.
+				// Fail-closed: missing/incomparable fields or syntax errors
+				// match restrictive rules (deny/approve) and NEVER widen allow rules.
 				if action == mcp.PolicyAllow {
 					continue
 				}
@@ -116,10 +129,10 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 		break
 	}
 
-	// 2. Evaluate 2-tool sequence combos within a run (unless already denied).
-	runID := effectiveRunID(cc)
-	if len(cfg.Combos) > 0 && decided.Effect != mcp.PolicyDeny && runID != "" {
-		if comboDec, matched := e.evaluateCombos(cc, cfg.Combos, candidates, runID); matched {
+	// 2. Evaluate 2-tool sequence combos across all active run/session/principal
+	// scopes (unless already denied).
+	if len(cfg.Combos) > 0 && decided.Effect != mcp.PolicyDeny {
+		if comboDec, matched := e.evaluateCombos(cc, cfg.Combos, all); matched {
 			if !hasRuleDecision || effectRank(comboDec.Effect) > effectRank(decided.Effect) {
 				decided = comboDec
 				decidedSource = "combo"
@@ -140,14 +153,6 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 		decidedSource = "allow_default"
 	}
 
-	// Record non-denied tool calls into per-run history for combo tracking.
-	if decided.Effect != mcp.PolicyDeny && len(cfg.Combos) > 0 && runID != "" {
-		if err := e.history.Record(cc.Context(), cc.Principal.OrgID, runID, candidates); err != nil {
-			slog.Warn("mcp policy failed to record run tool history",
-				"org_id", cc.Principal.OrgID, "run_id", runID, "error", err)
-		}
-	}
-
 	cc.SetEvidence("policy", policyEvidence{
 		Effect:        decided.Effect,
 		RuleID:        decided.RuleID,
@@ -155,6 +160,27 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 		ShadowMatches: shadowMatches,
 	})
 	return decided
+}
+
+// RecordExecuted records an executed tool call into the run/session/principal
+// combo history (called from hook_scan_result.go after callUpstream completes).
+func (e *Evaluator) RecordExecuted(cc *mcp.CallContext) {
+	if cc == nil || cc.OrgConfig == nil || cc.OrgConfig.MCP == nil || cc.OrgConfig.MCP.Policy == nil {
+		return
+	}
+	if len(cc.OrgConfig.MCP.Policy.Combos) == 0 {
+		return
+	}
+	cands := allToolCandidates(cc)
+	if len(cands) == 0 {
+		return
+	}
+	for _, scope := range historyScopes(cc) {
+		if err := e.history.Record(cc.Context(), cc.Principal.OrgID, scope, cands); err != nil {
+			slog.Warn("mcp policy failed to record executed tool history",
+				"org_id", cc.Principal.OrgID, "scope", scope, "error", err)
+		}
+	}
 }
 
 func (e *Evaluator) evalWhen(expr string, ctx EvalContext) (bool, error) {
@@ -191,7 +217,6 @@ func (e *Evaluator) evaluateCombos(
 	cc *mcp.CallContext,
 	combos []*tenant.MCPPolicyCombo,
 	candidates []string,
-	runID string,
 ) (mcp.PolicyDecision, bool) {
 	var triggered []*tenant.MCPPolicyCombo
 	for _, combo := range combos {
@@ -206,23 +231,28 @@ func (e *Evaluator) evaluateCombos(
 		return mcp.PolicyDecision{}, false
 	}
 
-	seen, err := e.history.Seen(cc.Context(), cc.Principal.OrgID, runID)
-	if err != nil {
-		slog.Warn("mcp policy run history unavailable; failing closed on combo check",
-			"org_id", cc.Principal.OrgID, "run_id", runID, "error", err)
-		best := triggered[0]
-		for _, c := range triggered[1:] {
-			if effectRank(parseComboAction(c.Action)) > effectRank(parseComboAction(best.Action)) {
-				best = c
+	scopes := historyScopes(cc)
+	var allSeen []string
+	for _, scope := range scopes {
+		seen, err := e.history.Seen(cc.Context(), cc.Principal.OrgID, scope)
+		if err != nil {
+			slog.Warn("mcp policy run history unavailable; failing closed on combo check",
+				"org_id", cc.Principal.OrgID, "scope", scope, "error", err)
+			best := triggered[0]
+			for _, c := range triggered[1:] {
+				if effectRank(parseComboAction(c.Action)) > effectRank(parseComboAction(best.Action)) {
+					best = c
+				}
 			}
+			return mcp.PolicyDecision{Effect: parseComboAction(best.Action), RuleID: best.ID}, true
 		}
-		return mcp.PolicyDecision{Effect: parseComboAction(best.Action), RuleID: best.ID}, true
+		allSeen = append(allSeen, seen...)
 	}
 
 	var bestDec mcp.PolicyDecision
 	matched := false
 	for _, combo := range triggered {
-		if anyMatch([]string{combo.Sequence[0]}, seen) {
+		if anyMatch([]string{combo.Sequence[0]}, allSeen) {
 			eff := parseComboAction(combo.Action)
 			if !matched || effectRank(eff) > effectRank(bestDec.Effect) {
 				bestDec = mcp.PolicyDecision{Effect: eff, RuleID: combo.ID}
@@ -248,7 +278,8 @@ func evaluateDefaultTier(cc *mcp.CallContext) mcp.PolicyDecision {
 			RuleID: "default_tier:destructive",
 		}
 	}
-	if a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
+	// P1-6: Trust readOnlyHint=true ONLY when the server has trusted_annotations=true.
+	if hasTrustedReadOnlyHint(cc) {
 		return mcp.PolicyDecision{
 			Effect: parsePolicyAction(tier.ReadOnly),
 			RuleID: "default_tier:read_only",
@@ -258,6 +289,26 @@ func evaluateDefaultTier(cc *mcp.CallContext) mcp.PolicyDecision {
 		Effect: parsePolicyAction(tier.Undeclared),
 		RuleID: "default_tier:undeclared",
 	}
+}
+
+func hasTrustedReadOnlyHint(cc *mcp.CallContext) bool {
+	if cc == nil || cc.Tool.Annotations == nil || cc.Tool.Annotations.ReadOnlyHint == nil || !*cc.Tool.Annotations.ReadOnlyHint {
+		return false
+	}
+	if cc.Tool.Annotations.DestructiveHint != nil && *cc.Tool.Annotations.DestructiveHint {
+		return false
+	}
+	if pool := mcp.TenantPoolOf(cc); pool != nil && cc.Upstream.ServerID != "" {
+		if resolved, ok := pool.Server(cc.Upstream.ServerID); ok {
+			return resolved.TrustedAnnotations
+		}
+	}
+	if cc.OrgConfig != nil && cc.Upstream.ServerID != "" {
+		if srv, ok := cc.OrgConfig.MCPServer(cc.Upstream.ServerID); ok {
+			return srv.TrustedAnnotations
+		}
+	}
+	return false
 }
 
 func ruleMatches(m *tenant.MCPPolicyMatch, cc *mcp.CallContext, candidates []string) bool {
@@ -273,14 +324,14 @@ func ruleMatches(m *tenant.MCPPolicyMatch, cc *mcp.CallContext, candidates []str
 	if len(m.Steps) > 0 && !matchCaseFold(m.Steps, string(cc.Agent.Step)) {
 		return false
 	}
-	if len(m.Env) > 0 && !matchCaseFold(m.Env, effectiveEnv(cc)) {
+	if len(m.Env) > 0 && !matchEnv(m.Env, effectiveEnv(cc)) {
 		return false
 	}
 	return true
 }
 
-func toolCandidates(cc *mcp.CallContext) []string {
-	out := make([]string, 0, 4)
+func qualifiedToolCandidates(cc *mcp.CallContext) []string {
+	out := make([]string, 0, 3)
 	add := func(s string) {
 		if s != "" && !slices.Contains(out, s) {
 			out = append(out, s)
@@ -290,8 +341,17 @@ func toolCandidates(cc *mcp.CallContext) []string {
 	if cc.Upstream.ServerID != "" && cc.Tool.UpstreamName != "" {
 		add(cc.Upstream.ServerID + "/" + cc.Tool.UpstreamName)
 		add(cc.Upstream.ServerID + "__" + cc.Tool.UpstreamName)
+	} else if cc.Upstream.ServerID == "" {
+		add(cc.Tool.UpstreamName)
 	}
-	add(cc.Tool.UpstreamName)
+	return out
+}
+
+func allToolCandidates(cc *mcp.CallContext) []string {
+	out := qualifiedToolCandidates(cc)
+	if cc.Tool.UpstreamName != "" && !slices.Contains(out, cc.Tool.UpstreamName) {
+		out = append(out, cc.Tool.UpstreamName)
+	}
 	return out
 }
 
@@ -323,43 +383,110 @@ func matchCaseFold(allowed []string, val string) bool {
 	return false
 }
 
+func matchEnv(allowed []string, env string) bool {
+	norm := normalizeEnv(env)
+	if norm == "" {
+		return false
+	}
+	for _, item := range allowed {
+		if normalizeEnv(item) == norm {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeEnv(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "env:")
+	s = strings.TrimPrefix(s, "env=")
+	s = strings.TrimSpace(s)
+	switch s {
+	case "prod", "production":
+		return "prod"
+	case "staging", "stage":
+		return "staging"
+	case "dev", "development":
+		return "dev"
+	default:
+		return s
+	}
+}
+
+func envStrictnessRank(env string) int {
+	switch normalizeEnv(env) {
+	case "prod":
+		return 3
+	case "staging":
+		return 2
+	case "dev":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// effectiveEnv returns the strictest environment between the server's
+// configured labels and the caller's X-Agentcc-Env header (P1-6: caller
+// headers may only tighten dev -> staging -> prod, never downgrade prod!).
 func effectiveEnv(cc *mcp.CallContext) string {
 	if cc == nil {
 		return ""
 	}
-	if env := strings.TrimSpace(cc.Agent.Env); env != "" {
-		return strings.ToLower(env)
-	}
+	best := normalizeEnv(cc.Agent.Env)
+	bestRank := envStrictnessRank(best)
 	if cc.OrgConfig != nil && cc.Upstream.ServerID != "" {
 		if srv, ok := cc.OrgConfig.MCPServer(cc.Upstream.ServerID); ok {
 			for _, label := range srv.Labels {
-				switch strings.ToLower(strings.TrimSpace(label)) {
-				case "prod", "production":
-					return "prod"
-				case "staging":
-					return "staging"
-				case "dev", "development":
-					return "dev"
+				norm := normalizeEnv(label)
+				if r := envStrictnessRank(norm); r > bestRank {
+					best = norm
+					bestRank = r
 				}
 			}
 		}
 	}
-	return ""
+	return best
 }
 
 func isProdEnv(cc *mcp.CallContext) bool {
-	env := effectiveEnv(cc)
-	return env == "prod" || env == "production"
+	return effectiveEnv(cc) == "prod"
 }
 
-func effectiveRunID(cc *mcp.CallContext) string {
-	if cc == nil {
+func primaryScopeID(cc *mcp.CallContext) string {
+	scopes := historyScopes(cc)
+	if len(scopes) == 0 {
 		return ""
 	}
-	if id := strings.TrimSpace(cc.Agent.RunID); id != "" {
-		return id
+	return scopes[0]
+}
+
+// historyScopes returns every scope key that tracks combo history for cc so
+// empty or caller-rotated x-agentcc-run-id headers cannot evade 2-tool combos.
+func historyScopes(cc *mcp.CallContext) []string {
+	if cc == nil {
+		return nil
 	}
-	return strings.TrimSpace(cc.SessionID)
+	var scopes []string
+	if runID := strings.TrimSpace(cc.Agent.RunID); runID != "" {
+		scopes = append(scopes, "run:"+runID)
+	}
+	if sessID := strings.TrimSpace(cc.SessionID); sessID != "" {
+		scopes = append(scopes, "session:"+sessID)
+	} else {
+		scopes = append(scopes, "principal:"+principalFallbackKey(cc))
+	}
+	return scopes
+}
+
+func principalFallbackKey(cc *mcp.CallContext) string {
+	p := cc.Principal
+	parts := []string{string(p.Kind), p.KeyID, p.UserID, p.ClientID, p.TokenID, cc.EndUser}
+	joined := strings.Join(parts, "|")
+	if strings.Trim(joined, "|") == "" {
+		return "anon"
+	}
+	return joined
 }
 
 func parsePolicyAction(action string) mcp.PolicyEffect {

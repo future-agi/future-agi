@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,20 +21,28 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/policy"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
-	"github.com/oklog/ulid/v2"
 	"github.com/redis/go-redis/v9"
 )
 
 const (
-	resultHandlePrefix   = "mcp://fagi/results/"
-	defaultSpillTTL      = 15 * time.Minute
-	defaultSpillMaxBytes = 8 << 20
-	maxMemorySpills      = 2048
+	resultHandlePrefix       = "mcp://fagi/results/"
+	defaultSpillTTL          = 15 * time.Minute
+	defaultSpillMaxBytes     = 8 << 20
+	maxMemorySpills          = 2048
+	maxMemorySpillTotalBytes = 128 << 20 // 128 MiB global in-memory spill cap
+	maxSpillOrgBytes         = 16 << 20  // 16 MiB per-org spill cap
+	maxSpillOrgEntries       = 64        // 64 active spills per org
+	spillIDRandomBytes       = 16        // 128 bits of crypto/rand entropy
+	maxProjectionDepth       = 128
 )
+
+var errSpillQuotaExceeded = errors.New("mcp result shaper: spill quota exceeded")
 
 type spillRecord struct {
 	OrgID          string          `json:"org_id"`
 	PrincipalScope string          `json:"principal_scope"`
+	EndUser        string          `json:"end_user,omitempty"`
+	VirtualServer  string          `json:"virtual_server,omitempty"`
 	RunID          string          `json:"run_id,omitempty"`
 	Raw            json.RawMessage `json:"raw"`
 	ExpiresAt      time.Time       `json:"expires_at"`
@@ -41,10 +53,22 @@ type spillStore interface {
 	Get(ctx context.Context, id string) (spillRecord, bool, error)
 }
 
+type memorySpillEntry struct {
+	rec       spillRecord
+	sizeBytes int64
+}
+
 type memorySpillStore struct {
-	mu      sync.RWMutex
-	entries map[string]spillRecord
-	now     func() time.Time
+	mu            sync.RWMutex
+	entries       map[string]memorySpillEntry
+	totalBytes    int64
+	orgBytes      map[string]int64
+	orgEntries    map[string]int
+	maxEntries    int
+	maxTotalBytes int64
+	maxOrgEntries int
+	maxOrgBytes   int64
+	now           func() time.Time
 }
 
 func newMemorySpillStore(now func() time.Time) *memorySpillStore {
@@ -52,8 +76,43 @@ func newMemorySpillStore(now func() time.Time) *memorySpillStore {
 		now = time.Now
 	}
 	return &memorySpillStore{
-		entries: make(map[string]spillRecord),
-		now:     now,
+		entries:       make(map[string]memorySpillEntry),
+		orgBytes:      make(map[string]int64),
+		orgEntries:    make(map[string]int),
+		maxEntries:    maxMemorySpills,
+		maxTotalBytes: maxMemorySpillTotalBytes,
+		maxOrgEntries: maxSpillOrgEntries,
+		maxOrgBytes:   maxSpillOrgBytes,
+		now:           now,
+	}
+}
+
+func (m *memorySpillStore) deleteLocked(id string) {
+	ent, ok := m.entries[id]
+	if !ok {
+		return
+	}
+	delete(m.entries, id)
+	m.totalBytes -= ent.sizeBytes
+	if m.totalBytes < 0 {
+		m.totalBytes = 0
+	}
+	org := ent.rec.OrgID
+	m.orgBytes[org] -= ent.sizeBytes
+	if m.orgBytes[org] <= 0 {
+		delete(m.orgBytes, org)
+	}
+	m.orgEntries[org]--
+	if m.orgEntries[org] <= 0 {
+		delete(m.orgEntries, org)
+	}
+}
+
+func (m *memorySpillStore) pruneExpiredLocked(now time.Time) {
+	for k, ent := range m.entries {
+		if !ent.rec.ExpiresAt.IsZero() && now.After(ent.rec.ExpiresAt) {
+			m.deleteLocked(k)
+		}
 	}
 }
 
@@ -62,60 +121,165 @@ func (m *memorySpillStore) Put(_ context.Context, id string, rec spillRecord, tt
 	if rec.ExpiresAt.IsZero() {
 		rec.ExpiresAt = now.Add(ttl)
 	}
+	size := int64(len(rec.Raw))
+	if size < 0 {
+		size = 0
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.entries) >= maxMemorySpills {
-		for k, e := range m.entries {
-			if now.After(e.ExpiresAt) {
-				delete(m.entries, k)
-			}
-		}
-		if len(m.entries) >= maxMemorySpills {
-			for k := range m.entries {
-				delete(m.entries, k)
-				break
-			}
-		}
+
+	// Overwriting an existing ID replaces its prior accounting cleanly.
+	if _, exists := m.entries[id]; exists {
+		m.deleteLocked(id)
 	}
-	m.entries[id] = rec
+
+	org := rec.OrgID
+	wouldExceed := func() bool {
+		return len(m.entries) >= m.maxEntries ||
+			m.totalBytes+size > m.maxTotalBytes ||
+			m.orgEntries[org] >= m.maxOrgEntries ||
+			m.orgBytes[org]+size > m.maxOrgBytes
+	}
+	if wouldExceed() {
+		m.pruneExpiredLocked(now)
+	}
+	if wouldExceed() {
+		return errSpillQuotaExceeded
+	}
+
+	m.entries[id] = memorySpillEntry{rec: rec, sizeBytes: size}
+	m.totalBytes += size
+	m.orgBytes[org] += size
+	m.orgEntries[org]++
 	return nil
 }
 
 func (m *memorySpillStore) Get(_ context.Context, id string) (spillRecord, bool, error) {
 	now := m.now()
 	m.mu.RLock()
-	rec, ok := m.entries[id]
+	ent, ok := m.entries[id]
 	m.mu.RUnlock()
-	if !ok || now.After(rec.ExpiresAt) {
+	if !ok {
 		return spillRecord{}, false, nil
 	}
-	return rec, true, nil
+	if !ent.rec.ExpiresAt.IsZero() && now.After(ent.rec.ExpiresAt) {
+		m.mu.Lock()
+		if cur, exists := m.entries[id]; exists && !cur.rec.ExpiresAt.IsZero() && now.After(cur.rec.ExpiresAt) {
+			m.deleteLocked(id)
+		}
+		m.mu.Unlock()
+		return spillRecord{}, false, nil
+	}
+	return ent.rec, true, nil
 }
 
 type redisSpillStore struct {
-	client *redisstate.Client
-	prefix string
+	client        *redisstate.Client
+	prefix        string
+	maxOrgEntries int
+	maxOrgBytes   int64
+	now           func() time.Time
 }
 
 func newSpillStore(client *redisstate.Client, prefix string) spillStore {
 	if client == nil {
 		return newMemorySpillStore(nil)
 	}
-	return &redisSpillStore{client: client, prefix: prefix}
+	return newRedisSpillStore(client, prefix, nil)
+}
+
+func newRedisSpillStore(client *redisstate.Client, prefix string, now func() time.Time) *redisSpillStore {
+	if now == nil {
+		now = time.Now
+	}
+	return &redisSpillStore{
+		client:        client,
+		prefix:        prefix,
+		maxOrgEntries: maxSpillOrgEntries,
+		maxOrgBytes:   maxSpillOrgBytes,
+		now:           now,
+	}
 }
 
 func (r *redisSpillStore) key(id string) string {
 	return r.prefix + "mcp:v1:spill:" + id
 }
 
+func (r *redisSpillStore) orgIndexKey(orgID string) string {
+	return r.prefix + "mcp:v1:spill:org:" + orgID
+}
+
 func (r *redisSpillStore) Put(ctx context.Context, id string, rec spillRecord, ttl time.Duration) error {
+	now := r.now()
+	if rec.ExpiresAt.IsZero() {
+		rec.ExpiresAt = now.Add(ttl)
+	}
 	encoded, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
+	size := int64(len(rec.Raw))
+	if size < 0 {
+		size = 0
+	}
+	nowMs := now.UnixMilli()
+	expMs := rec.ExpiresAt.UnixMilli()
+	orgKey := r.orgIndexKey(rec.OrgID)
+
 	return r.client.Run(func(rdb redis.UniversalClient) error {
-		return rdb.Set(ctx, r.key(id), encoded, ttl).Err()
+		index, err := rdb.HGetAll(ctx, orgKey).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return err
+		}
+		var expired []string
+		var activeBytes int64
+		activeCount := 0
+		for entryID, meta := range index {
+			if entryID == id {
+				continue
+			}
+			sz, exp, ok := parseSpillIndexMeta(meta)
+			if !ok || nowMs >= exp {
+				expired = append(expired, entryID)
+				continue
+			}
+			activeCount++
+			activeBytes += sz
+		}
+		if len(expired) > 0 {
+			_ = rdb.HDel(ctx, orgKey, expired...).Err()
+		}
+		if activeCount >= r.maxOrgEntries || activeBytes+size > r.maxOrgBytes {
+			return errSpillQuotaExceeded
+		}
+		if err := rdb.Set(ctx, r.key(id), encoded, ttl).Err(); err != nil {
+			return err
+		}
+		entryMeta := strconv.FormatInt(size, 10) + ":" + strconv.FormatInt(expMs, 10)
+		if err := rdb.HSet(ctx, orgKey, id, entryMeta).Err(); err != nil {
+			return err
+		}
+		indexTTL := ttl + time.Minute
+		if curTTL, err := rdb.TTL(ctx, orgKey).Result(); err == nil && curTTL > indexTTL {
+			indexTTL = curTTL
+		}
+		_ = rdb.Expire(ctx, orgKey, indexTTL).Err()
+		return nil
 	})
+}
+
+func parseSpillIndexMeta(meta string) (sizeBytes int64, expMs int64, ok bool) {
+	parts := strings.SplitN(meta, ":", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	sz, err1 := strconv.ParseInt(parts[0], 10, 64)
+	exp, err2 := strconv.ParseInt(parts[1], 10, 64)
+	if err1 != nil || err2 != nil || sz < 0 {
+		return 0, 0, false
+	}
+	return sz, exp, true
 }
 
 func (r *redisSpillStore) Get(ctx context.Context, id string) (spillRecord, bool, error) {
@@ -141,6 +305,14 @@ func (r *redisSpillStore) Get(ctx context.Context, id string) (spillRecord, bool
 		return spillRecord{}, false, err
 	}
 	return rec, true, nil
+}
+
+func newSpillID() (string, error) {
+	var buf [spillIDRandomBytes]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf[:]), nil
 }
 
 // MCPResultShaper enforces org MCPShapingConfig (JSON-pointer projection and
@@ -216,28 +388,33 @@ func (s *MCPResultShaper) Shape(cc *mcp.CallContext, result json.RawMessage) jso
 	spillURI := ""
 
 	if len(rule.Project) > 0 {
-		if next, ok := projectResult(current, rule.Project); ok {
-			current = next
-			projected = true
-		}
+		current = projectResult(current, rule.Project)
+		projected = true
 	}
 
 	if rule.BudgetBytes != nil && *rule.BudgetBytes > 0 && len(current) > *rule.BudgetBytes {
 		budget := *rule.BudgetBytes
 		if int64(len(current)) <= s.spillMaxBytes {
-			id := ulid.Make().String()
-			rec := spillRecord{
-				OrgID:          cc.Principal.OrgID,
-				PrincipalScope: principalScope(cc.Principal),
-				RunID:          spillRunID(cc),
-				Raw:            append(json.RawMessage(nil), current...),
-				ExpiresAt:      s.now().Add(s.spillTTL),
-			}
-			if err := s.store.Put(cc.Context(), id, rec, s.spillTTL); err == nil {
-				spillURI = resultHandlePrefix + id
+			id, idErr := newSpillID()
+			if idErr != nil {
+				slog.Warn("mcp result shaper failed to generate spill id",
+					"org_id", cc.Principal.OrgID, "tool", cc.Tool.ExposedName, "error", idErr)
 			} else {
-				slog.Warn("mcp result shaper failed to spill oversized result",
-					"org_id", cc.Principal.OrgID, "tool", cc.Tool.ExposedName, "error", err)
+				rec := spillRecord{
+					OrgID:          cc.Principal.OrgID,
+					PrincipalScope: principalScope(cc.Principal),
+					EndUser:        spillEndUser(cc),
+					VirtualServer:  strings.TrimSpace(cc.VirtualServer),
+					RunID:          spillRunID(cc),
+					Raw:            append(json.RawMessage(nil), current...),
+					ExpiresAt:      s.now().Add(s.spillTTL),
+				}
+				if err := s.store.Put(cc.Context(), id, rec, s.spillTTL); err == nil {
+					spillURI = resultHandlePrefix + id
+				} else {
+					slog.Warn("mcp result shaper failed to spill oversized result",
+						"org_id", cc.Principal.OrgID, "tool", cc.Tool.ExposedName, "error", err)
+				}
 			}
 		}
 		current = truncateToBudget(current, budget, origLen, spillURI)
@@ -256,8 +433,9 @@ func (s *MCPResultShaper) Shape(cc *mcp.CallContext, result json.RawMessage) jso
 	return current
 }
 
-// Read serves a spilled result back to the exact same org, principal, and run
-// via resources/read on mcp://fagi/results/<id>.
+// Read serves a spilled result back to the exact same org, principal (including
+// tokenID), end user, virtual server, and run via resources/read on
+// mcp://fagi/results/<id>.
 func (s *MCPResultShaper) Read(cc *mcp.CallContext, uri string) (json.RawMessage, bool) {
 	if cc == nil || !strings.HasPrefix(uri, resultHandlePrefix) {
 		return nil, false
@@ -273,7 +451,10 @@ func (s *MCPResultShaper) Read(cc *mcp.CallContext, uri string) (json.RawMessage
 	if !rec.ExpiresAt.IsZero() && s.now().After(rec.ExpiresAt) {
 		return nil, false
 	}
-	if rec.OrgID != cc.Principal.OrgID || rec.PrincipalScope != principalScope(cc.Principal) {
+	if rec.OrgID != cc.Principal.OrgID ||
+		rec.PrincipalScope != principalScope(cc.Principal) ||
+		rec.EndUser != spillEndUser(cc) ||
+		rec.VirtualServer != strings.TrimSpace(cc.VirtualServer) {
 		return nil, false
 	}
 	if rec.RunID != "" && spillRunID(cc) != rec.RunID {
@@ -293,7 +474,26 @@ func (s *MCPResultShaper) Read(cc *mcp.CallContext, uri string) (json.RawMessage
 }
 
 func principalScope(p mcp.Principal) string {
-	return string(p.Kind) + "|" + p.KeyID + "|" + p.UserID + "|" + p.ClientID
+	return fmt.Sprintf("%d:%s|%d:%s|%d:%s|%d:%s|%d:%s",
+		len(p.Kind), string(p.Kind),
+		len(p.KeyID), p.KeyID,
+		len(p.TokenID), p.TokenID,
+		len(p.UserID), p.UserID,
+		len(p.ClientID), p.ClientID,
+	)
+}
+
+func spillEndUser(cc *mcp.CallContext) string {
+	if cc == nil {
+		return ""
+	}
+	if eu := strings.TrimSpace(cc.EndUser); eu != "" {
+		return eu
+	}
+	if eu := strings.TrimSpace(cc.EndUserHeader); eu != "" {
+		return eu
+	}
+	return strings.TrimSpace(cc.Agent.EndUser)
 }
 
 func spillRunID(cc *mcp.CallContext) string {
@@ -374,22 +574,25 @@ func globSpecificity(pat string) int {
 
 // --- JSON-Pointer Projection (RFC 6901) ---
 
-func projectResult(raw json.RawMessage, pointers []string) (json.RawMessage, bool) {
+// projectResult always returns a projected JSON payload when pointers are
+// configured. If no pointer matches, it returns an empty projection (never the
+// full unprojected result) so unprojected fields cannot leak.
+func projectResult(raw json.RawMessage, pointers []string) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var root any
 	if err := dec.Decode(&root); err != nil {
-		return raw, false
+		return json.RawMessage(`{}`)
 	}
 
 	// If root is an MCP ToolCallResult envelope, project intelligently:
 	// 1. Direct top-level pointer match (e.g. /structuredContent/items or /content/0)
-	// 2. Else project inside structuredContent if present
+	// 2. Else project inside structuredContent if present (and sanitize content blocks)
 	// 3. Else project JSON embedded inside text content blocks
+	// If nothing matches, return an empty MCP envelope (never leak unprojected text).
 	if obj, ok := root.(map[string]any); ok && isMCPToolResultEnvelope(obj) {
-		if topHit := anyPointerMatches(obj, pointers); topHit {
-			projected, ok := projectValue(obj, pointers)
-			if ok {
+		if anyPointerMatches(obj, pointers) {
+			if projected, matched := projectValue(obj, pointers); matched {
 				if pObj, isMap := projected.(map[string]any); isMap {
 					if isErr, exists := obj["isError"]; exists {
 						if _, has := pObj["isError"]; !has {
@@ -398,42 +601,77 @@ func projectResult(raw json.RawMessage, pointers []string) (json.RawMessage, boo
 					}
 				}
 				if out, err := json.Marshal(projected); err == nil {
-					return out, true
+					return out
 				}
 			}
 		}
 
 		if sc, hasSC := obj["structuredContent"]; hasSC && sc != nil {
-			if projSC, ok := projectValue(sc, pointers); ok {
-				obj["structuredContent"] = projSC
-				if contentArr, hasC := obj["content"].([]any); hasC {
-					projectJSONContentBlocks(contentArr, pointers)
+			outEnv := map[string]any{}
+			if isErr, exists := obj["isError"]; exists {
+				outEnv["isError"] = isErr
+			}
+			if projSC, matched := projectValue(sc, pointers); matched {
+				outEnv["structuredContent"] = projSC
+			} else {
+				outEnv["structuredContent"] = emptyProjectionFor(sc)
+			}
+			if contentArr, hasC := obj["content"].([]any); hasC {
+				projBlocks, _ := projectJSONContentBlocks(contentArr, pointers)
+				if len(projBlocks) == 0 {
+					projBlocks = []any{map[string]any{"type": "text", "text": "{}"}}
 				}
-				if out, err := json.Marshal(obj); err == nil {
-					return out, true
-				}
+				outEnv["content"] = projBlocks
+			}
+			if out, err := json.Marshal(outEnv); err == nil {
+				return out
 			}
 		}
 
 		if contentArr, hasC := obj["content"].([]any); hasC {
-			if projectJSONContentBlocks(contentArr, pointers) {
-				if out, err := json.Marshal(obj); err == nil {
-					return out, true
-				}
+			projBlocks, matched := projectJSONContentBlocks(contentArr, pointers)
+			outEnv := map[string]any{}
+			if isErr, exists := obj["isError"]; exists {
+				outEnv["isError"] = isErr
+			}
+			if matched && len(projBlocks) > 0 {
+				outEnv["content"] = projBlocks
+			} else {
+				outEnv["content"] = []any{map[string]any{"type": "text", "text": "{}"}}
+			}
+			if out, err := json.Marshal(outEnv); err == nil {
+				return out
 			}
 		}
-		return raw, false
+
+		emptyEnv := map[string]any{
+			"content": []any{map[string]any{"type": "text", "text": "{}"}},
+		}
+		if isErr, exists := obj["isError"]; exists {
+			emptyEnv["isError"] = isErr
+		}
+		if out, err := json.Marshal(emptyEnv); err == nil {
+			return out
+		}
+		return json.RawMessage(`{"content":[{"type":"text","text":"{}"}]}`)
 	}
 
-	projected, ok := projectValue(root, pointers)
-	if !ok {
-		return raw, false
+	if projected, ok := projectValue(root, pointers); ok {
+		if out, err := json.Marshal(projected); err == nil {
+			return out
+		}
 	}
-	out, err := json.Marshal(projected)
-	if err != nil {
-		return raw, false
+	if out, err := json.Marshal(emptyProjectionFor(root)); err == nil {
+		return out
 	}
-	return out, true
+	return json.RawMessage(`{}`)
+}
+
+func emptyProjectionFor(v any) any {
+	if _, isArr := v.([]any); isArr {
+		return []any{}
+	}
+	return map[string]any{}
 }
 
 func isMCPToolResultEnvelope(obj map[string]any) bool {
@@ -446,8 +684,12 @@ func isMCPToolResultEnvelope(obj map[string]any) bool {
 	return false
 }
 
-func projectJSONContentBlocks(blocks []any, pointers []string) bool {
-	changed := false
+// projectJSONContentBlocks returns only blocks whose embedded JSON matched at
+// least one pointer (projected to those pointers), dropping non-matching text
+// or binary blocks so unprojected data cannot leak through untouched blocks.
+func projectJSONContentBlocks(blocks []any, pointers []string) ([]any, bool) {
+	out := make([]any, 0, len(blocks))
+	matchedAny := false
 	for _, item := range blocks {
 		part, ok := item.(map[string]any)
 		if !ok {
@@ -468,13 +710,18 @@ func projectJSONContentBlocks(blocks []any, pointers []string) bool {
 			continue
 		}
 		if proj, ok := projectValue(parsed, pointers); ok {
-			if out, err := json.Marshal(proj); err == nil {
-				part["text"] = string(out)
-				changed = true
+			if encoded, err := json.Marshal(proj); err == nil {
+				cloned := make(map[string]any, len(part))
+				for k, v := range part {
+					cloned[k] = v
+				}
+				cloned["text"] = string(encoded)
+				out = append(out, cloned)
+				matchedAny = true
 			}
 		}
 	}
-	return changed
+	return out, matchedAny
 }
 
 func parseJSONPointer(ptr string) ([]string, bool) {
@@ -485,6 +732,9 @@ func parseJSONPointer(ptr string) ([]string, bool) {
 		return nil, false
 	}
 	rawParts := strings.Split(ptr[1:], "/")
+	if len(rawParts) > maxProjectionDepth {
+		return nil, false
+	}
 	parts := make([]string, len(rawParts))
 	for i, p := range rawParts {
 		// RFC 6901 unescaping order: ~1 -> /, then ~0 -> ~.
@@ -511,8 +761,43 @@ func anyPointerMatches(root any, pointers []string) bool {
 	return false
 }
 
+// projNode preserves object vs array container types from the source JSON tree
+// while merging multiple RFC 6901 JSON pointers (including "*" array wildcards).
+type projNode struct {
+	isLeaf bool
+	leaf   any
+	obj    map[string]*projNode
+	arr    map[int]*projNode
+}
+
+func (n *projNode) materialize() any {
+	if n == nil {
+		return nil
+	}
+	if n.isLeaf {
+		return n.leaf
+	}
+	if n.arr != nil {
+		indices := make([]int, 0, len(n.arr))
+		for idx := range n.arr {
+			indices = append(indices, idx)
+		}
+		sort.Ints(indices)
+		out := make([]any, 0, len(indices))
+		for _, idx := range indices {
+			out = append(out, n.arr[idx].materialize())
+		}
+		return out
+	}
+	out := make(map[string]any, len(n.obj))
+	for k, child := range n.obj {
+		out[k] = child.materialize()
+	}
+	return out
+}
+
 func projectValue(root any, pointers []string) (any, bool) {
-	out := map[string]any{}
+	dst := &projNode{}
 	matchedAny := false
 	for _, ptr := range pointers {
 		tokens, ok := parseJSONPointer(ptr)
@@ -522,17 +807,94 @@ func projectValue(root any, pointers []string) (any, bool) {
 		if len(tokens) == 0 {
 			return root, true
 		}
-		val, found := resolvePointer(root, tokens)
-		if !found {
-			continue
+		if projectWalk(root, tokens, dst, 0) {
+			matchedAny = true
 		}
-		matchedAny = true
-		insertPath(out, tokens, val)
 	}
 	if !matchedAny {
 		return nil, false
 	}
-	return out, true
+	return dst.materialize(), true
+}
+
+func projectWalk(src any, tokens []string, dst *projNode, depth int) bool {
+	if depth > maxProjectionDepth {
+		return false
+	}
+	if len(tokens) == 0 {
+		dst.isLeaf = true
+		dst.leaf = src
+		dst.obj = nil
+		dst.arr = nil
+		return true
+	}
+	tok := tokens[0]
+	rest := tokens[1:]
+	switch cur := src.(type) {
+	case map[string]any:
+		val, exists := cur[tok]
+		if !exists {
+			return false
+		}
+		if dst.obj == nil {
+			dst.obj = make(map[string]*projNode)
+			dst.isLeaf = false
+			dst.arr = nil
+		}
+		child, ok := dst.obj[tok]
+		if !ok {
+			child = &projNode{}
+		}
+		if !projectWalk(val, rest, child, depth+1) {
+			return false
+		}
+		dst.obj[tok] = child
+		return true
+	case []any:
+		if tok == "*" {
+			anyFound := false
+			for idx, elem := range cur {
+				child := &projNode{}
+				if dst.arr != nil {
+					if existing, ok := dst.arr[idx]; ok {
+						child = existing
+					}
+				}
+				if projectWalk(elem, rest, child, depth+1) {
+					if dst.arr == nil {
+						dst.arr = make(map[int]*projNode)
+						dst.isLeaf = false
+						dst.obj = nil
+					}
+					dst.arr[idx] = child
+					anyFound = true
+				}
+			}
+			return anyFound
+		}
+		idx, err := strconv.Atoi(tok)
+		if err != nil || idx < 0 || idx >= len(cur) {
+			return false
+		}
+		child := &projNode{}
+		if dst.arr != nil {
+			if existing, ok := dst.arr[idx]; ok {
+				child = existing
+			}
+		}
+		if !projectWalk(cur[idx], rest, child, depth+1) {
+			return false
+		}
+		if dst.arr == nil {
+			dst.arr = make(map[int]*projNode)
+			dst.isLeaf = false
+			dst.obj = nil
+		}
+		dst.arr[idx] = child
+		return true
+	default:
+		return false
+	}
 }
 
 func resolvePointer(cur any, tokens []string) (any, bool) {
@@ -568,27 +930,6 @@ func resolvePointer(cur any, tokens []string) (any, bool) {
 	default:
 		return nil, false
 	}
-}
-
-func insertPath(dst map[string]any, tokens []string, val any) {
-	cur := dst
-	for i := 0; i < len(tokens)-1; i++ {
-		seg := tokens[i]
-		if seg == "*" {
-			seg = "items"
-		}
-		next, ok := cur[seg].(map[string]any)
-		if !ok {
-			next = map[string]any{}
-			cur[seg] = next
-		}
-		cur = next
-	}
-	last := tokens[len(tokens)-1]
-	if last == "*" {
-		last = "items"
-	}
-	cur[last] = val
 }
 
 // --- Budget Truncation ---
