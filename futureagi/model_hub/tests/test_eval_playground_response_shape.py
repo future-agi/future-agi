@@ -3,8 +3,10 @@
 import json
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from structlog.testing import capture_logs
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -198,6 +200,47 @@ def _metered(monkeypatch):
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
     return emitted
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_error_localizer_dispatch_logs_only_ids_and_input_count(
+    monkeypatch, pass_fail_template, organization
+):
+    mapping = {"prompt": "synthetic prompt", "input": "synthetic input"}
+    _patch_runner(monkeypatch, format_output_return="synthetic output")
+    _metered(monkeypatch)
+    dispatch = Mock()
+    monkeypatch.setattr(
+        "model_hub.tasks.user_evaluation.trigger_error_localization_for_playground",
+        dispatch,
+    )
+
+    with capture_logs() as logs:
+        run_eval_func(
+            {"config": {}, "params": {}},
+            mapping,
+            pass_fail_template,
+            organization,
+            error_localizer=True,
+            with_examples=False,
+        )
+
+    dispatch.assert_called_once()
+    sent = dispatch.call_args.kwargs
+    assert sent["mapping"] == {"prompt": "synthetic prompt", "input": "synthetic input"}
+    assert sent["value"] == "synthetic output"
+    assert sent["eval_explanation"] == "not toxic"
+
+    [event] = [e for e in logs if e.get("event") == "error_localizer_dispatch"]
+    assert event == {
+        "event": "error_localizer_dispatch",
+        "log_level": "info",
+        "log_id": "log-abc",
+        "eval_template_id": str(pass_fail_template.id),
+        "input_count": len(mapping),
+    }
 
 
 @pytest.mark.django_db
