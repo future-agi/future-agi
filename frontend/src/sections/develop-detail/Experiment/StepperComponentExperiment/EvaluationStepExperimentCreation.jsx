@@ -74,30 +74,14 @@ import {
   remapReference,
 } from "../readsOnSampleModel";
 import {
+  isBlankThreshold,
   missingEvalInputs,
   needsEvalInputs,
+  stripBlankThresholds,
   withEvalInputs,
 } from "../evalInputs";
 
 const OUTPUT = "output";
-const isBlankThreshold = (v) =>
-  v === null || v === undefined || (typeof v === "string" && v.trim() === "");
-
-export function stripBlankThresholds(obj) {
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
-  const out = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if ((k === "threshold" || k === "pass_threshold") && isBlankThreshold(v)) {
-      continue;
-    }
-    if (k === "run_config" && v && typeof v === "object" && !Array.isArray(v)) {
-      out[k] = stripBlankThresholds(v);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
 // L5 G1: eval keys that read the run's output / the row's reference.
 const OUTPUT_ROLE =
   /^(?:output|response|actual(?:_output)?|completion|generated)$/i;

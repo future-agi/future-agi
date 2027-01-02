@@ -1362,3 +1362,65 @@ def test_invalid_http_request_in_referenced_subgraph_rejected_before_snapshot(
     created, _ = _create(auth_client, settings)
     assert created.status_code == 400
     assert NativeExperimentSnapshot.objects.count() == before_snapshots
+
+
+def test_put_rejects_invalid_http_request_agent_before_write(
+    auth_client, organization, workspace, user, dataset, source
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    bad_graph = Graph.no_workspace_objects.create(
+        name="Bad HTTP Put Agent",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    bad_version = GraphVersion.no_workspace_objects.create(
+        graph=bad_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name="http_request"
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name="http_request",
+        display_name="API Node",
+        description="API Node",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.bulk_create(
+        [
+            Node(
+                graph_version=bad_version,
+                node_template=template,
+                type=NodeType.ATOMIC,
+                name="BrokenPutAPI",
+                config={"method": "GET"},
+                position={"x": 0, "y": 0},
+            )
+        ]
+    )
+    before_runs = ExperimentRun.no_workspace_objects.count()
+    edited = auth_client.put(
+        f"{CREATE}{source.id}/",
+        {
+            "prompt_config": [
+                {
+                    "name": "Bad HTTP Put Agent",
+                    "agent_id": str(bad_graph.id),
+                    "agent_version": str(bad_version.id),
+                }
+            ]
+        },
+        format="json",
+    )
+    assert edited.status_code == 400
+    assert ExperimentRun.no_workspace_objects.count() == before_runs

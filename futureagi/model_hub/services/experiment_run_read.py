@@ -137,18 +137,15 @@ def _item_pass_outcome(
     return True, True, False
 
 
-def result_summaries(
-    run_ids: Collection[UUID], *, include_scored_total: bool = False
-) -> dict[UUID, dict[str, Any]]:
+def result_summaries(run_ids: Collection[UUID]) -> dict[UUID, dict[str, Any]]:
     """Pass rate, completion rate and median time of each run's uploaded results.
 
     Pending, running and skipped tries are not counted. A try is completed when
     it finished without an execution error; it passes when it completed and all
     assessed pass/fail score references on the item passed (or, when no quality
     verdicts were recorded, when it completed). When any quality verdict exists,
-    unscored completions are excluded from passed/pass_rate so mixed runs never
-    inflate pass rates. The median time is over counted tries that reported a
-    latency.
+    unscored completions never count as passed so mixed runs cannot inflate pass
+    rates. The median time is over counted tries that reported a latency.
     """
     run_id_list = list(run_ids)
     if not run_id_list:
@@ -187,12 +184,8 @@ def result_summaries(
         scored_any = any(has_q for _, _, has_q, _ in counted)
         if scored_any:
             passed = sum(1 for _, ok, has_q, _ in counted if ok and has_q)
-            scored_total = sum(1 for done, _, has_q, _ in counted if has_q or not done)
-            pass_rate = passed / scored_total if scored_total else None
         else:
             passed = sum(1 for _, ok, _, _ in counted if ok)
-            scored_total = len(counted)
-            pass_rate = passed / len(counted) if counted else None
         latencies = sorted(
             float(ms)
             for _, _, _, ms in counted
@@ -206,18 +199,15 @@ def result_summaries(
             if len(latencies) % 2
             else (latencies[middle - 1] + latencies[middle]) / 2
         )
-        entry: dict[str, Any] = {
+        summaries[run_id] = {
             "passed": passed,
             "completed": completed,
             "total": len(counted),
-            "pass_rate": pass_rate,
+            "pass_rate": passed / len(counted) if counted else None,
             "completion_rate": completed / len(counted) if counted else None,
             "scored": scored_any,
             "median_latency_ms": median,
         }
-        if include_scored_total:
-            entry["scored_total"] = scored_total
-        summaries[run_id] = entry
     return summaries
 
 

@@ -443,12 +443,9 @@ def test_result_summaries_excludes_unscored_completions_from_mixed_scored_pass_r
             return_value={"m1": _pass_fail_binding("m1")},
         ),
     ):
-        summary = experiment_run_read.result_summaries(
-            [run_id], include_scored_total=True
-        )[run_id]
+        summary = experiment_run_read.result_summaries([run_id])[run_id]
 
     assert summary["passed"] == 0
-    assert summary["scored_total"] == 1
     assert summary["pass_rate"] == 0.0
     assert summary["completed"] == 2
     assert summary["total"] == 2
@@ -456,7 +453,7 @@ def test_result_summaries_excludes_unscored_completions_from_mixed_scored_pass_r
 
 
 @pytest.mark.django_db
-def test_results_runs_list_matches_project_run_for_mixed_scored_and_unscored_items(
+def test_results_runs_list_matches_project_run_and_detail_for_mixed_items(
     auth_client, organization, workspace, user
 ):
     from model_hub.models.experiments import ExperimentRun
@@ -466,7 +463,7 @@ def test_results_runs_list_matches_project_run_for_mixed_scored_and_unscored_ite
     metric = UserEvalMetric.no_workspace_objects.create(
         name="PassFailCheck",
         template=make_code_eval(
-            organization, workspace, output_type_normalized="boolean"
+            organization, workspace, output_type_normalized="pass_fail"
         ),
         dataset=dataset,
         organization=organization,
@@ -506,7 +503,7 @@ def test_results_runs_list_matches_project_run_for_mixed_scored_and_unscored_ite
                             "metric_id": str(pin["metric_id"]),
                             "evaluator_version_id": str(pin["evaluator_version_id"]),
                             "status": "assessed",
-                            "value": True,
+                            "value": 1,
                         }
                     ],
                 },
@@ -529,5 +526,13 @@ def test_results_runs_list_matches_project_run_for_mixed_scored_and_unscored_ite
     listed = auth_client.get(f"/model-hub/datasets/{dataset.id}/runs/")
     assert listed.status_code == 200, listed.data
     entry = next(r for r in listed.data["result"]["results"] if r["run_id"] == run_id)
-    assert single["success_rate"] == {"passed": 1, "total": 1}
+    detail = auth_client.get(f"/model-hub/experiment-runs/{run_id}/")
+    assert detail.status_code == 200, detail.data
+    summary = detail.json()["result"]["summary"]
+    assert single["success_rate"] == {"passed": 1, "total": 2}
     assert entry["success_rate"] == single["success_rate"]
+    assert summary["passed"] == 1
+    assert summary["total"] == 2
+    assert summary["completed"] == 2
+    assert summary["pass_rate"] == 0.5
+    assert summary["scored"] is True

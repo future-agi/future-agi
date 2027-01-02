@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { render } from "src/utils/test-utils";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import { defaultTextColumn } from "../A2aRunForm";
-import { stripBlankThresholds } from "../StepperComponentExperiment/EvaluationStepExperimentCreation";
+import { stripBlankThresholds } from "../evalInputs";
 import { parseUploadedResults } from "../uploadResultsModel";
 
 vi.mock(

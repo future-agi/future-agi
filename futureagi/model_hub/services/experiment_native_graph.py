@@ -38,30 +38,36 @@ def validate_nodes(request, versions):
     initial_ids = [version.pk for version in versions]
     if not initial_ids:
         return
-    seen_version_ids = set(initial_ids)
-    frontier = list(initial_ids)
-    while frontier and len(seen_version_ids) < 100:
-        child_refs = scope_to_caller(
-            Node.no_workspace_objects.filter(
-                graph_version_id__in=frontier,
-                ref_graph_version_id__isnull=False,
-                deleted=False,
-            ),
-            request,
-            organization_field="graph_version__graph__organization",
-            workspace_field="graph_version__graph__workspace",
-        ).values_list("ref_graph_version_id", flat=True)
-        batch = [
-            ref_id
-            for ref_id in child_refs
-            if ref_id is not None and ref_id not in seen_version_ids
-        ]
-        remaining = 100 - len(seen_version_ids)
-        frontier = list(dict.fromkeys(batch))[:remaining]
-        seen_version_ids.update(frontier)
+    all_version_ids = set(initial_ids)
+    for root_id in initial_ids:
+        seen_for_root = {root_id}
+        frontier = [root_id]
+        while frontier:
+            child_refs = scope_to_caller(
+                Node.no_workspace_objects.filter(
+                    graph_version_id__in=frontier,
+                    ref_graph_version_id__isnull=False,
+                    deleted=False,
+                ),
+                request,
+                organization_field="graph_version__graph__organization",
+                workspace_field="graph_version__graph__workspace",
+            ).values_list("ref_graph_version_id", flat=True)
+            next_frontier = list(
+                dict.fromkeys(
+                    ref_id
+                    for ref_id in child_refs
+                    if ref_id is not None and ref_id not in seen_for_root
+                )
+            )
+            seen_for_root.update(next_frontier)
+            if len(seen_for_root) > 100:
+                raise ValueError("native graph definition closure exceeds its bound")
+            frontier = next_frontier
+        all_version_ids.update(seen_for_root)
     scoped = scope_to_caller(
         Node.no_workspace_objects.filter(
-            graph_version_id__in=seen_version_ids,
+            graph_version_id__in=all_version_ids,
             node_template__name__in=(
                 "deterministic_text",
                 "http_request",

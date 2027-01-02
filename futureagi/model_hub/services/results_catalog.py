@@ -916,7 +916,7 @@ def project_run(
     recorded = sum(counts.values())
     counts["not_started"] = max(planned - recorded, 0) if planned is not None else None
     if run.task_kind == "external" and summary is None:
-        summary = result_summaries([run.id], include_scored_total=True)[run.id]
+        summary = result_summaries([run.id])[run.id]
     # A "Your code" run without evaluators uses its uploaded completion counts
     # as its pass rate. When a run has pinned evaluators (HTTP, A2A, MCP, or a
     # scored external run) and none yielded pass/fail verdicts, never report
@@ -924,15 +924,10 @@ def project_run(
     has_evaluators = bool(run.evaluator_versions)
     counted = summary is not None and summary["total"] > 0
     scored = bool(summary and summary.get("scored"))
-    rate_total = (
-        summary.get("scored_total", summary["total"])
-        if summary is not None and scored
-        else (summary["total"] if summary is not None else 0)
-    )
-    has_success_rate = counted and rate_total > 0 and (not has_evaluators or scored)
+    has_success_rate = counted and (not has_evaluators or scored)
     result = {
         "success_rate": (
-            {"passed": summary["passed"], "total": rate_total}
+            {"passed": summary["passed"], "total": summary["total"]}
             if summary is not None and has_success_rate
             else None
         ),
@@ -1238,10 +1233,7 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
 
     progress = progress_by_run(runs)
     counts = _counts_by_run([r.id for r in runs])
-    summaries = result_summaries(
-        [r.id for r in runs if r.task_kind == "external"],
-        include_scored_total=True,
-    )
+    summaries = result_summaries([r.id for r in runs if r.task_kind == "external"])
     metrics = catalog_metrics(runs) if "metrics" in include else {}
     chosen = None
     if baseline_id:
