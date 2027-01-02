@@ -278,6 +278,8 @@ const InstructionEditor = ({
   outputType,
   choiceCount,
   excludeModels = null,
+  reasoningEffort = null,
+  onReasoningEffortChange,
   label = "Instructions",
   templateFormat = "mustache",
   onTemplateFormatChange,
@@ -1028,6 +1030,8 @@ const InstructionEditor = ({
               outputType={outputType}
               choiceCount={choiceCount}
               excludeModels={excludeModels}
+              reasoningEffort={reasoningEffort}
+              onReasoningEffortChange={onReasoningEffortChange}
             />
           </Box>
           {!aiOpen && (

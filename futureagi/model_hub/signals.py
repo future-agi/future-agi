@@ -234,12 +234,12 @@ def _cascade_soft_delete_dataset_experiments(dataset):
                 snapshot.deleted_at = now
                 snapshot.save(update_fields=["deleted", "deleted_at"])
 
-    experiments.update(deleted=True, deleted_at=now)
+    experiments_deleted = experiments.update(deleted=True, deleted_at=now)
 
     logger.info(
         "dataset_soft_delete_cascaded",
         dataset_id=str(dataset.id),
-        experiments_deleted=experiments.count(),
+        experiments_deleted=experiments_deleted,
     )
 
 

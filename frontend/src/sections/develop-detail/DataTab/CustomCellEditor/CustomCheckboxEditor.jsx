@@ -12,14 +12,24 @@ const CustomCheckboxEditor = (props) => {
   };
 
   useEffect(() => {
-    const handleEscape = () => {
-      props.stopEditing();
+    const handleEscape = (e) => {
+      if (e.key === "Escape") {
+        props.stopEditing();
+      }
     };
     window.addEventListener("keydown", handleEscape);
     return () => {
       window.removeEventListener("keydown", handleEscape);
     };
-  }, []);
+  }, [props]);
+  const normalized =
+    typeof value === "string" ? value.trim().toLowerCase() : value;
+  const isChecked =
+    normalized === true ||
+    normalized === "true" ||
+    normalized === "passed" ||
+    normalized === "yes" ||
+    normalized === "1";
   return (
     <Box
       sx={{
@@ -30,17 +40,14 @@ const CustomCheckboxEditor = (props) => {
       }}
     >
       <Box>
-        <Checkbox
-          checked={value === "true" || value === "Passed" || value === true}
-          onChange={handleChange}
-        />
+        <Checkbox checked={isChecked} onChange={handleChange} />
       </Box>
     </Box>
   );
 };
 
 CustomCheckboxEditor.propTypes = {
-  value: PropTypes.bool,
+  value: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]),
   onValueChange: PropTypes.func,
   stopEditing: PropTypes.func,
 };

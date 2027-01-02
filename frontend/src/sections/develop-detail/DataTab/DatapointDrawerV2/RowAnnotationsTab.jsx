@@ -301,6 +301,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
           size="small"
           variant="outlined"
           color="inherit"
+          disabled={!canEdit}
           startIcon={<Iconify icon="solar:inbox-in-linear" width={14} />}
           onClick={(e) => onAddToQueue(e.currentTarget)}
           sx={{ borderColor: "divider" }}

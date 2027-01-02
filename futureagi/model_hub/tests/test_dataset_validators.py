@@ -12,7 +12,6 @@ from model_hub.services.dataset_validators import (
     MAX_EMPTY_ROWS_PER_REQUEST,
     MAX_FILE_SIZE_BYTES,
     NON_EDITABLE_SOURCE_TYPES,
-    cleanup_annotation_metadata,
     validate_and_convert_cell_value,
     validate_column_is_editable,
     validate_num_rows,
@@ -45,22 +44,34 @@ class TestValidateAndConvertCellValue:
             # Boolean
             ("true", "boolean", "true", None),
             ("false", "boolean", "false", None),
+            (True, "boolean", "true", None),
+            (False, "boolean", "false", None),
+            ("TrUe", "boolean", "true", None),
             ("maybe", "boolean", None, "Invalid boolean"),
             # Integer
             ("42", "integer", "42", None),
-            ("42.7", "integer", "42", None),
+            (0, "integer", "0", None),
+            (9007199254740993, "integer", "9007199254740993", None),
+            ("42.7", "integer", None, "Invalid integer"),
+            (True, "integer", None, "Invalid integer"),
             ("not_a_number", "integer", None, "Invalid integer"),
             # Float
             ("3.14", "float", "3.14", None),
+            (0.0, "float", "0.0", None),
+            ("NaN", "float", None, "Invalid float"),
+            ("inf", "float", None, "Invalid float"),
+            (False, "float", None, "Invalid float"),
             ("abc", "float", None, "Invalid float"),
             # Datetime — invalid path only; valid variant kept separate below
             # because the return format is not a byte-for-byte string.
             ("not-a-date", "datetime", None, "Invalid datetime"),
             # Array
             ("[1, 2, 3]", "array", "[1, 2, 3]", None),
+            ([], "array", "[]", None),
             ("not an array", "array", None, "not valid JSON array"),
             # Repair variant kept separate below — asserts a repaired result.
-            # JSON invalid path
+            # JSON
+            ({}, "json", "{}", None),
             ("not json", "json", None, "not valid JSON"),
             # Media types are read-only from the dashboard
             ("some_url", "image", None, "Cannot update"),
@@ -78,15 +89,27 @@ class TestValidateAndConvertCellValue:
             "max_length_exceeded",
             "boolean_true",
             "boolean_false",
+            "boolean_native_true",
+            "boolean_native_false",
+            "boolean_case_insensitive",
             "boolean_invalid",
             "integer_valid",
-            "integer_from_float",
+            "integer_zero",
+            "integer_large_exact",
+            "integer_decimal_rejected",
+            "integer_bool_rejected",
             "integer_invalid",
             "float_valid",
+            "float_zero",
+            "float_nan_rejected",
+            "float_inf_rejected",
+            "float_bool_rejected",
             "float_invalid",
             "datetime_invalid",
             "array_valid",
+            "array_empty_list",
             "array_invalid_string",
+            "json_empty_dict",
             "json_invalid_string",
             "image_type_blocked",
             "audio_type_blocked",
@@ -245,4 +268,13 @@ class TestConstants:
         assert MAX_DUPLICATE_COPIES == 100
 
     def test_non_editable_source_types_count(self):
-        assert len(NON_EDITABLE_SOURCE_TYPES) == 12
+        assert len(NON_EDITABLE_SOURCE_TYPES) == 18
+        for required in (
+            "optimisation",
+            "optimisation_evaluation",
+            "vector_db",
+            "experiment",
+            "experiment_evaluation",
+            "expression",
+        ):
+            assert required in NON_EDITABLE_SOURCE_TYPES

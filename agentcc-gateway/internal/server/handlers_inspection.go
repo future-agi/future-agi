@@ -79,8 +79,9 @@ func (h *Handlers) reAdmitChangedInspectionForProvider(ctx context.Context, rc *
 	}
 	// What an attempt before wrote for its own provider is not the caller's, and
 	// no check reads it. The next attempt takes it out first (rewriteUpstreamRouting).
-	if rc.Request != nil && (hasPassThrough(&rc.Routing) || rc.Billing.UpstreamUser != "") {
+	if rc.Request != nil && (hasPassThrough(&rc.Routing) || rc.Billing.UpstreamUser != "" || openai.HasVercelRouting(rc.Request)) {
 		openai.ClearRouting(rc.Request, rc.Billing.UpstreamUser != "")
+		openai.ClearVercelRouting(rc.Request)
 	}
 	var refusal *models.APIError
 	rc.AsAsked(func() {

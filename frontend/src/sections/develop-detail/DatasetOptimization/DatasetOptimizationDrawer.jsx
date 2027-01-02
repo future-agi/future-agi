@@ -226,7 +226,9 @@ const DatasetOptimizationForm = ({
         navigate(
           `/dashboard/develop/${datasetId}?tab=optimization&optimizationId=${data?.data?.id}`,
         );
-        queryClient.invalidateQueries(["dataset-optimization-runs"]);
+        queryClient.invalidateQueries({
+          queryKey: ["dataset-optimization-runs"],
+        });
         // Refresh the grid if available
         if (optimizationGridApi) {
           optimizationGridApi.refreshServerSide({ purge: true });
@@ -529,18 +531,20 @@ const DatasetOptimizationDrawer = ({
         allColumns={allColumns}
         type="persistent"
         listComponent={
-          <DatasetOptimizationForm
-            key={
-              rerunDefaultValues ? JSON.stringify(rerunDefaultValues) : "new"
-            }
-            setFormIsDirty={setFormIsDirty}
-            onClose={onCloseClick}
-            columnOptions={columnOptions}
-            allColumns={allColumns}
-            datasetId={datasetId}
-            defaultValues={rerunDefaultValues}
-            onColumnChange={setSelectedColumnId}
-          />
+          open ? (
+            <DatasetOptimizationForm
+              key={
+                rerunDefaultValues ? JSON.stringify(rerunDefaultValues) : "new"
+              }
+              setFormIsDirty={setFormIsDirty}
+              onClose={onCloseClick}
+              columnOptions={columnOptions}
+              allColumns={allColumns}
+              datasetId={datasetId}
+              defaultValues={rerunDefaultValues}
+              onColumnChange={setSelectedColumnId}
+            />
+          ) : null
         }
         showAdd={false}
         showTest={false}

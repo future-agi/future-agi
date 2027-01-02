@@ -330,6 +330,7 @@ function EvalCreateForm() {
   const [code, setCode] = useState(PYTHON_CODE_TEMPLATE);
   const [codeLanguage, setCodeLanguage] = useState("python");
   const [model, setModel] = useState("turing_large");
+  const [reasoningEffort, setReasoningEffort] = useState(null);
   const [openModelMenuSignal, setOpenModelMenuSignal] = useState(0);
   const [outputType, setOutputType] = useState("pass_fail");
   // Jev question details (criteria, choice descriptions, score levels). The
@@ -513,6 +514,12 @@ function EvalCreateForm() {
             setCode(hydratedCode);
             setCodeLanguage(config.language || "python");
             setModel(config.model || d.model || "turing_large");
+            setReasoningEffort(
+              d.reasoning_effort ??
+                config.model_params?.reasoning_effort ??
+                config.reasoning_effort ??
+                null,
+            );
             setOutputType(d.output_type_normalized || "pass_fail");
             setPassThreshold(d.pass_threshold ?? 0.5);
             // jsonb returns choice_scores keys shortest first; autosave them
@@ -680,6 +687,9 @@ function EvalCreateForm() {
             )
           : undefined,
       template_format: templateFormat,
+      ...(evalType !== "code"
+        ? { reasoning_effort: reasoningEffort ?? null }
+        : {}),
       // Without it the server would keep the draft's earlier mapping, which
       // no longer matches the output type once the user changes it.
       // A code eval runs no model: no Jev mapping for it.
@@ -693,6 +703,7 @@ function EvalCreateForm() {
     code,
     codeLanguage,
     model,
+    reasoningEffort,
     outputType,
     passThreshold,
     choiceScores,
@@ -1345,6 +1356,8 @@ function EvalCreateForm() {
                       onChange={setInstructions}
                       model={model}
                       onModelChange={setModel}
+                      reasoningEffort={reasoningEffort}
+                      onReasoningEffortChange={setReasoningEffort}
                       openModelMenuSignal={openModelMenuSignal}
                       outputType={outputType}
                       choiceCount={Object.keys(choiceScores || {}).length}
@@ -1391,6 +1404,8 @@ function EvalCreateForm() {
                         onTemplateFormatChange={setTemplateFormat}
                         model={model}
                         onModelChange={setModel}
+                        reasoningEffort={reasoningEffort}
+                        onReasoningEffortChange={setReasoningEffort}
                         datasetColumns={datasetColumns}
                         datasetJsonSchemas={datasetJsonSchemas}
                       />

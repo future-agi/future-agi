@@ -153,6 +153,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid, startWith }) => {
         open={manuallyCreateDatasetModalOpen}
         initialName={startWith?.name}
         onClose={back}
+        onDone={done}
         refreshGrid={refreshGrid}
       />
       {/* <CloneDevelopDataset
@@ -297,6 +298,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid, startWith }) => {
       <AddSDKModal
         open={sdkOpen}
         onClose={back}
+        onDone={done}
         refreshGrid={() => refreshGrid?.()}
       />
     </>

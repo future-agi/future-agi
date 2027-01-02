@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
@@ -70,12 +71,14 @@ func providerFailure(rc *models.RequestContext, err error) error {
 	if err == nil || !errors.As(err, &apiErr) || hasProviderMetadata(apiErr.Metadata) || !isProviderFailure(apiErr) {
 		return err
 	}
-	name := apiErr.Provider
-	if name == "" && rc != nil {
-		name = rc.Provider
+	rawName := apiErr.Provider
+	if rawName == "" && rc != nil {
+		rawName = rc.Provider
 	}
-	out := attributeProviderFailure(apiErr, publicProviderLabel(rc, name), credentialOwner(rc))
-	sayModelEnded(rc, apiErr, name, out)
+	owner := credentialOwner(rc)
+	displayName := externalProviderName(rawName, owner)
+	out := attributeProviderFailure(apiErr, displayName, owner)
+	sayModelEnded(rc, apiErr, rawName, out)
 	waitForAccount(rc, out)
 	return out
 }
@@ -157,6 +160,7 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	if hasProviderMetadata(e.Metadata) {
 		return e
 	}
+	name = externalProviderName(name, owner)
 	status := e.ProviderStatus
 	if status == 0 {
 		status = e.UpstreamStatus
@@ -323,6 +327,20 @@ func providerAuthMessage(name, owner string, status int) string {
 	default:
 		return fmt.Sprintf("%s rejected the credential this gateway is configured with for it (HTTP %d). This is not a problem with your API key; the gateway's operator must update that provider's key.", providerLabel(name), status)
 	}
+}
+
+// externalProviderName white-labels internal managed upstream vendor IDs
+// (such as "vercel", "vercel-managed", or "openrouter") in customer-facing
+// error metadata and messages while leaving org/BYOK/platform names intact.
+func externalProviderName(id, owner string) string {
+	if owner != credentialManaged || id == "" {
+		return id
+	}
+	lower := strings.ToLower(strings.TrimSpace(id))
+	if config.IsVercel(id) || strings.Contains(lower, "vercel") || strings.Contains(lower, "openrouter") {
+		return managedProviderLabel
+	}
+	return id
 }
 
 // providerLabel names provider id in a sentence.

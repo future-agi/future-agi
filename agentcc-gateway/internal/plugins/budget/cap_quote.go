@@ -120,6 +120,10 @@ func RecheckForwardedCapChat(rc *models.RequestContext) *models.APIError {
 	return recheckCapChat(rc, true)
 }
 
+// managedNoTrainingPin is the exact zero-cost server-owned compliance pin
+// rewriteManaged writes for managed no-training enforcement.
+var managedNoTrainingPin = []byte(`{"gateway":{"disallowPromptTraining":true}}`)
+
 func recheckCapChat(rc *models.RequestContext, rewritten bool) (refusal *models.APIError) {
 	a := RequestAdmission(rc)
 	defer func() { refusal = a.Refusal(refusal, "", "") }()
@@ -131,7 +135,8 @@ func recheckCapChat(rc *models.RequestContext, rewritten bool) (refusal *models.
 		copy := *req
 		copy.Extra = make(map[string]json.RawMessage)
 		for key, value := range req.Extra {
-			if key != "provider" && key != "usage" {
+			if key != "provider" && key != "usage" &&
+				!(key == "providerOptions" && bytes.Equal(value, managedNoTrainingPin)) {
 				copy.Extra[key] = value
 			}
 		}

@@ -63,7 +63,6 @@ _SYNONYMS: Mapping[str, tuple[str, ...]] = {
     "proxy": ("gateway",),
     "guard": ("guardrail",),
     "repo": ("source", "repository"),
-    "model": ("experiment",),
 }
 _FIELD_WEIGHTS = (
     ("name", 6.0),

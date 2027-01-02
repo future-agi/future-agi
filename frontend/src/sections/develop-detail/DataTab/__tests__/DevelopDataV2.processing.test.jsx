@@ -146,6 +146,7 @@ import { describeShownRows } from "../DataGrid/shownRows";
 import { useDataGridViewStore } from "../DataGrid/useDataGridView";
 import { useAsOfViewStore } from "../Versions/versionedSource";
 import DevelopDataV2 from "../DevelopDataV2";
+import { getPollIntervalMs } from "../runningColumnStatus";
 import { DUMMY_ROWS } from "../common";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
@@ -1470,6 +1471,131 @@ describe("DevelopDataV2 cells of the dataset page", () => {
   });
 });
 
+describe("DevelopDataV2 AddColumn processing gate", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gridState.api = null;
+    server.requests = [];
+    server.columns = COLUMNS;
+    server.isDone = () => true;
+    server.delayMs = () => 0;
+    getMock.mockReset();
+    getMock.mockImplementation(detailResponse);
+    useEvalsListMock.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("hides the + Add column header at 40% synthetic generation (is_processing_data: false) and restores it at 100%", async () => {
+    let pct = 40;
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            synthetic_dataset: true,
+            synthetic_dataset_percentage: pct,
+            is_processing_data: false,
+            table:
+              pct === 100
+                ? ROW_IDS.map((row_id) => ({
+                    row_id,
+                    "col-a": { cell_value: 1 },
+                  }))
+                : [],
+            metadata: { total_rows: pct === 100 ? ROW_IDS.length : 0 },
+          },
+        },
+      });
+    });
+
+    const view = renderGrid(createClient(), { versioned: true });
+    await advance(1000);
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+
+    pct = 100;
+    await advance(30000);
+    expect(view.getByTestId("grid-add-column")).toBeInTheDocument();
+  });
+
+  it("hides the + Add column header when camelCase isProcessingData is true", async () => {
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, isProcessingData: true },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            isProcessingData: true,
+            table: [],
+            metadata: { total_rows: 0 },
+          },
+        },
+      });
+    });
+
+    const view = renderGrid(createClient(), { versioned: true });
+    await advance(1000);
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+  });
+
+  it("keeps + Add column hidden when column_config_only resolves before the first page settles", async () => {
+    let resolvePage;
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
+        });
+      }
+      return new Promise((resolve) => {
+        resolvePage = resolve;
+      });
+    });
+
+    const view = renderGrid(createClient(), { versioned: true });
+    await advance(250);
+    // Columns loaded, first page still pending — `+` must stay hidden.
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+
+    // First page arrives at 40% synthetic generation — `+` stays hidden.
+    await act(async () => {
+      resolvePage({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            synthetic_dataset: true,
+            synthetic_dataset_percentage: 40,
+            is_processing_data: false,
+            table: [],
+            metadata: { total_rows: 0 },
+          },
+        },
+      });
+    });
+    await advance(250);
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+  });
+});
+
 describe("DevelopDataV2 saved-evals warm-up", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -1595,5 +1721,68 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     expect(() => secondSource.destroy()).not.toThrow();
 
     setOptionSpy.mockRestore();
+  });
+
+  it("progressively backs off polling intervals when a column stays unchanged across consecutive ticks", async () => {
+    expect(getPollIntervalMs(0)).toBe(5000);
+    expect(getPollIntervalMs(7)).toBe(5000);
+    expect(getPollIntervalMs(8)).toBe(15000);
+    expect(getPollIntervalMs(15)).toBe(15000);
+    expect(getPollIntervalMs(16)).toBe(30000);
+
+    server.isDone = () => true;
+    server.columns = [
+      { ...COLUMNS[0], origin_type: "OTHERS", status: "Running" },
+    ];
+    renderGrid();
+    await advance(1000);
+
+    const initialReads = server.requests.length;
+    // First 8 unchanged ticks remain at 5s cadence (~45s produces >= 8 polls)
+    await advance(45000);
+    const afterBurst = server.requests.length;
+    expect(afterBurst - initialReads).toBeGreaterThanOrEqual(8);
+
+    // Once backed off to 15s, advancing 10s should not fire a poll, whereas 15s does.
+    const beforeBackoffWait = server.requests.length;
+    await advance(10000);
+    expect(server.requests.length).toBe(beforeBackoffWait);
+    await advance(6000);
+    expect(server.requests.length).toBeGreaterThan(beforeBackoffWait);
+
+    // Once the column completes, polling stops cleanly.
+    server.columns = [
+      { ...COLUMNS[0], origin_type: "OTHERS", status: "Completed" },
+    ];
+    await advance(16000);
+    const settled = server.requests.length;
+    await advance(35000);
+    expect(server.requests.length).toBe(settled);
+  });
+
+  it("backs off per poll cycle when multiple pages are loaded and unchanged", async () => {
+    server.isDone = () => true;
+    server.columns = [
+      { ...COLUMNS[0], origin_type: "OTHERS", status: "Running" },
+    ];
+    renderGrid();
+    await advance(1000);
+    // Load a second page so loadedPages has pages 0 and 1 with distinct payloads.
+    const api = gridState.api;
+    const load = api.getGridOption("serverSideDatasource").getRows({
+      api,
+      request: { startRow: 30, sortModel: [] },
+      success: vi.fn(),
+    });
+    await advance(500);
+    await load;
+
+    // 8 unchanged cycles at 5s cadence reach the 15s backoff tier even with 2 pages.
+    await advance(45000);
+    const beforeBackoffWait = server.requests.length;
+    await advance(10000);
+    expect(server.requests.length).toBe(beforeBackoffWait);
+    await advance(6000);
+    expect(server.requests.length).toBeGreaterThan(beforeBackoffWait);
   });
 });

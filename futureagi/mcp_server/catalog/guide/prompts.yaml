@@ -2,8 +2,9 @@ list_prompt_templates:
   title: List prompt templates
   description: >
     List the prompts saved in the workspace, newest first, with their IDs, names and descriptions but
-    no text. Open one with get_prompt_template. The ID also goes to list_prompt_versions and to
-    run_prompt, which runs a prompt or saves new text.
+    no text. Open one with get_prompt_template, or with get_prompt_run on a read-only connection.
+    The ID also goes to list_prompt_versions and to run_prompt, which runs a prompt or saves new
+    text.
   keywords: [support bot, prompt library, saved prompts, find prompt, system prompt]
   params:
     search: 'Part of the prompt name, any case. Prompt text is not searched.'

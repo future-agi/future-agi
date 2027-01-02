@@ -344,6 +344,7 @@ const RowViewBody = ({
           datasetId={datasetId}
           rowId={rowId}
           onOpenVersion={onOpenVersion}
+          readOnly={Boolean(asOfVersion)}
         />
       )}
     </ValueActionsContext.Provider>

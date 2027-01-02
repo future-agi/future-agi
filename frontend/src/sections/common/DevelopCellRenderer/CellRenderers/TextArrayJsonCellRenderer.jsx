@@ -126,8 +126,14 @@ const TextArrayJsonCellRenderer = ({
           padding: "4px 8px",
         }}
       >
-        {value && isEmptyCellValue(value) && <EmptyDash />}
-        {value && !isEmptyCellValue(value) && (
+        {value !== null &&
+          value !== undefined &&
+          value !== "" &&
+          isEmptyCellValue(value) && <EmptyDash />}
+        {value !== null &&
+          value !== undefined &&
+          value !== "" &&
+          !isEmptyCellValue(value) && (
           <Box
             sx={{
               whiteSpace: "pre-wrap",

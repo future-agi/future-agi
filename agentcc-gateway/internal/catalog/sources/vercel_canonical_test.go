@@ -41,7 +41,6 @@ func TestVercelSnapshotIdsResolveToCanonical(t *testing.T) {
 		{"meta/llama-3.1-70b", "meta-llama/llama-3.1-70b-instruct"},
 		{"meta/llama-3.1-8b", "meta-llama/llama-3.1-8b-instruct"},
 		{"mistral/mistral-nemo", "mistralai/mistral-nemo"},
-		{"mistral/codestral", "mistralai/codestral-2508"},
 		{"mistral/ministral-8b", "mistralai/ministral-8b-2512"},
 		{"spacexai/grok-4.6", "x-ai/grok-4.6"},
 		{"zai/glm-5", "z-ai/glm-5"},
@@ -57,6 +56,14 @@ func TestVercelSnapshotIdsResolveToCanonical(t *testing.T) {
 		if got := catalog.ManagedCanonical("vercel", tc.vercelID); got != tc.want {
 			t.Errorf("ManagedCanonical(vercel, %q) = %q, want %q", tc.vercelID, got, tc.want)
 		}
+	}
+
+	// Historical alias mappings stay stable even after an upstream model retires.
+	if got := catalog.Canonical("vercel", "mistral/codestral"); got != "mistralai/codestral-2508" {
+		t.Errorf("Canonical(vercel, mistral/codestral) = %q, want mistralai/codestral-2508", got)
+	}
+	if got := catalog.ManagedCanonical("vercel", "mistral/codestral"); got != "mistralai/codestral-2508" {
+		t.Errorf("ManagedCanonical(vercel, mistral/codestral) = %q, want mistralai/codestral-2508", got)
 	}
 
 	// Non-qwen Alibaba models and non-llama Meta models keep their own vendor.

@@ -1,3 +1,4 @@
+import { extractPartMediaRef } from "src/components/traceDetail/mediaRefUtils";
 import {
   messageBlockText,
   serializeMessageValue,
@@ -113,7 +114,9 @@ function displayMessage(message) {
     name: own(message, "name"),
     tool_call_id: own(message, "tool_call_id"),
     content: parts.map((part) =>
-      isNativeToolPart(part) ? part : nativePartText(part),
+      isNativeToolPart(part) || extractPartMediaRef(part)
+        ? part
+        : nativePartText(part),
     ),
   };
 }

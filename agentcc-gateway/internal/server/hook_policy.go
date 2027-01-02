@@ -352,6 +352,7 @@ func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.Or
 	}
 	in := h.orgPolicyInput(rc, orgCfg, h.catalog.Load(), providerID, model, h.managedCandidate(rc, orgCfg, providerID, false), p)
 	in.Aggregator = h.aggregatorProviderFrom(rc, providerID, p)
+	in.UnpinnedNativePassThrough = rc != nil && rc.Request == nil && rc.EndpointType != "" && rc.EndpointType != "chat" && rc.EndpointType != "anthropic_messages"
 	if code, reason := eligibility.CheckOrgPolicy(&in); code != "" {
 		return (&Verdict{Code: code, Message: reason}).apiError()
 	}

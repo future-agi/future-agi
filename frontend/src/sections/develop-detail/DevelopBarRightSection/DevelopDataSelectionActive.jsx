@@ -1,5 +1,9 @@
 import { styled } from "@mui/material/styles";
-import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import {
+  isDevelopEndpointOffered,
+  resolveDevelopDatasetAccess,
+} from "src/sections/develop-detail/DataTab/dataAccessGate";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import {
@@ -290,7 +294,7 @@ const LatestSelectionBar = () => {
   // `withIds(fn)` calls fn with the ids either way.
   const withIds = (fn) => {
     if (!selectAll)
-      return fn(toggledNodes.filter((id) => !String(id).startsWith("new-")));
+      return fn(toggledNodes.filter((id) => !isPendingRowId(id)));
     return resolveSelectedRows({
       datasetId: dataset,
       api: gridApi.current,
@@ -627,7 +631,11 @@ const LatestSelectionBar = () => {
 
   const unCheckedHandler = () => {
     resetSelectedRows();
-    gridApi.current?.deselectAll();
+    gridApi.current?.setServerSideSelectionState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    gridApi.current?.deselectAll?.();
   };
 
   const context = gridApi.current?.getGridOption("context");
@@ -647,7 +655,26 @@ const LatestSelectionBar = () => {
     filtered,
   });
   const overCap = selectedCount > BULK_ROW_CAP;
-  const canUpdate = RolePermission.DATASETS[PERMISSIONS.UPDATE][role];
+  const datasetAccess = resolveDevelopDatasetAccess(
+    useDatasetAccess(dataset),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  // While the access read is in flight or unavailable, keep legacy role gates
+  // open so buttons don't flicker off; once loaded (or mocked in tests), enforce
+  // the dataset's own permissions.
+  const accessEnforced = Boolean(
+    datasetAccess && !datasetAccess.isLoading && !datasetAccess.unavailable,
+  );
+  const canEditDataset = !accessEnforced || datasetAccess?.can?.edit !== false;
+  const canRunDataset = !accessEnforced || datasetAccess?.can?.run !== false;
+  const canDownloadDataset =
+    !accessEnforced || datasetAccess?.can?.download !== false;
+  const canUpdate =
+    RolePermission.DATASETS[PERMISSIONS.UPDATE][role] && canEditDataset;
+  const canRun =
+    RolePermission.DATASETS[PERMISSIONS.UPDATE][role] && canRunDataset;
+  const canDelete =
+    RolePermission.DATASETS[PERMISSIONS.DELETE][role] && canEditDataset;
 
   // L5 G3: unsaved (new) rows go through the door too: `Save version &
   // continue` follows them into the saved version (the save's row_id_map),
@@ -693,7 +720,7 @@ const LatestSelectionBar = () => {
     <StyledButton
       variant="text"
       size="small"
-      disabled={!canUpdate}
+      disabled={!canRun}
       startIcon={
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
@@ -728,7 +755,7 @@ const LatestSelectionBar = () => {
     <StyledButton
       variant="text"
       size="small"
-      disabled={!RolePermission.DATASETS[PERMISSIONS.DELETE][role] || resolving}
+      disabled={!canDelete || resolving}
       startIcon={
         <SvgColor
           src={`/assets/icons/components/ic_delete.svg`}
@@ -816,7 +843,7 @@ const LatestSelectionBar = () => {
                     <StyledButton
                       variant="text"
                       size="small"
-                      disabled={overCap || resolving}
+                      disabled={!canUpdate || overCap || resolving}
                       startIcon={
                         <Iconify
                           icon="solar:list-plus-linear"
@@ -843,7 +870,7 @@ const LatestSelectionBar = () => {
                   <StyledButton
                     variant="text"
                     size="small"
-                    disabled={!canUpdate || resolving}
+                    disabled={!canRun || resolving}
                     startIcon={
                       <SvgColor
                         src="/assets/icons/action_buttons/ic_experiment.svg"
@@ -891,7 +918,7 @@ const LatestSelectionBar = () => {
                     <StyledButton
                       variant="text"
                       size="small"
-                      disabled={resolving}
+                      disabled={!canDownloadDataset || resolving}
                       startIcon={
                         <Iconify icon="solar:download-linear" width={14} />
                       }
@@ -1050,7 +1077,7 @@ const LatestSelectionBar = () => {
                       onClose={() => setMoreAnchor(null)}
                     >
                       <MenuItem
-                        disabled={!canUpdate}
+                        disabled={!canRun}
                         onClick={() => {
                           setMoreAnchor(null);
                           trackEvent(Events.rowEvaluationsClicked);
@@ -1091,9 +1118,7 @@ const LatestSelectionBar = () => {
                         {EVIDENCE_COPY.action}
                       </MenuItem>
                       <MenuItem
-                        disabled={
-                          !RolePermission.DATASETS[PERMISSIONS.DELETE][role]
-                        }
+                        disabled={!canDelete || resolving}
                         onClick={() => {
                           setMoreAnchor(null);
                           trackEvent(Events.deleteRowClicked);

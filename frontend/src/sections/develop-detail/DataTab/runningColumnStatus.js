@@ -13,7 +13,30 @@ const EVAL_ORIGINS = new Set([
   OriginTypes.OPTIMISATION_EVALUATION,
 ]);
 const EVALUATION_REASON_ORIGIN = "evaluation_reason";
-const ACTIVE_STATUSES = new Set([...RefreshStatus, "Queued"]);
+const ACTIVE_COLUMN_REFRESH_STATUSES = new Set([
+  ...RefreshStatus,
+  "Uploading",
+  "Processing",
+]);
+const ACTIVE_STATUSES = new Set([...ACTIVE_COLUMN_REFRESH_STATUSES, "Queued"]);
+
+export const POLL_BASE_INTERVAL_MS = 5000;
+const POLL_BACKOFF_MEDIUM_MS = 15000;
+const POLL_BACKOFF_MAX_MS = 30000;
+// Keep the 5s cadence past the 30s count-cache window before stepping back.
+const UNCHANGED_TICKS_MEDIUM = 8;
+const UNCHANGED_TICKS_MAX = 16;
+
+/**
+ * Progressive polling interval for active dataset columns: stays at 5s while
+ * progress changes (and through the 30s count-cache window), then backs off to
+ * 15s and 30s when consecutive polls show identical state.
+ */
+export function getPollIntervalMs(unchangedTicks) {
+  if (unchangedTicks >= UNCHANGED_TICKS_MAX) return POLL_BACKOFF_MAX_MS;
+  if (unchangedTicks >= UNCHANGED_TICKS_MEDIUM) return POLL_BACKOFF_MEDIUM_MS;
+  return POLL_BASE_INTERVAL_MS;
+}
 
 const getOriginType = (column) =>
   column?.origin_type !== undefined ? column.origin_type : column?.originType;
@@ -39,14 +62,15 @@ const isSyncedJobColumn = (column) =>
  */
 export function needsColumnRefresh(column) {
   return (
-    RefreshStatus.includes(column?.status) ||
+    ACTIVE_COLUMN_REFRESH_STATUSES.has(column?.status) ||
     (column?.status === "Queued" && isTrackedJobColumn(column))
   );
 }
 
 /**
- * Copy updated prompt/eval job statuses from a fresh page response into the
- * cached page-0 header entry without overwriting its rows.
+ * Copy updated column statuses from a fresh page response into the cached
+ * page-0 header entry without overwriting its rows. Newly created prompt/eval
+ * columns (and companion reason columns) are appended as they appear.
  */
 export function syncColumnStatuses(page, columns) {
   const result = page?.data?.result;
@@ -54,7 +78,7 @@ export function syncColumnStatuses(page, columns) {
   if (!Array.isArray(cached) || !Array.isArray(columns)) return;
   const statuses = new Map(
     columns
-      .filter((c) => isTrackedJobColumn(c))
+      .filter((c) => c?.id != null && c.status !== undefined)
       .map((c) => [c.id, c.status]),
   );
   const cachedIds = new Set(
@@ -193,25 +217,36 @@ async function refreshRunPages(client, key, pages, previousColumns) {
 const syncPageColumns = (client, key, before, columns, cached) => {
   const current = client.getQueryState(key);
   const headers = current?.data?.data?.result?.column_config ?? [];
-  const headerIds = new Set(
-    headers.map((c) => c?.id).filter((id) => id != null),
+  const headerById = new Map(
+    headers.filter((c) => c?.id != null).map((c) => [c.id, c]),
   );
   const hasNewJobColumn =
     Array.isArray(columns) &&
     columns.some(
-      (c) => isSyncedJobColumn(c) && c?.id != null && !headerIds.has(c.id),
+      (c) => isSyncedJobColumn(c) && c?.id != null && !headerById.has(c.id),
     );
+  const hasStatusChange =
+    Array.isArray(columns) &&
+    columns.some((c) => {
+      if (c?.id == null || c.status === undefined) return false;
+      const prev = headerById.get(c.id);
+      return prev != null && prev.status !== c.status;
+    });
   if (
     !current?.data?.data?.result?.column_config ||
-    (!headers.some(isTrackedJobColumn) && !hasNewJobColumn)
+    (!headers.some(isTrackedJobColumn) && !hasNewJobColumn && !hasStatusChange)
   ) {
     return Array.isArray(columns) && columns.some(needsColumnRefresh);
   }
 
   if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
     return (
-      headers.some((c) => isTrackedJobColumn(c) && needsColumnRefresh(c)) ||
-      columns.some((c) => !isTrackedJobColumn(c) && needsColumnRefresh(c))
+      headers.some(needsColumnRefresh) ||
+      (Array.isArray(columns) &&
+        columns.some(
+          (c) =>
+            c?.id != null && !headerById.has(c.id) && needsColumnRefresh(c),
+        ))
     );
   }
   updatePage(client, key, current, (page) => syncColumnStatuses(page, columns));

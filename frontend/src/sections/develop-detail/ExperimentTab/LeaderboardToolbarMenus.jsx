@@ -20,6 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
 import KeyHintTooltip from "src/sections/common/ux/KeyHintTooltip";
 import { GROUP_OPTIONS } from "./leaderboardModel";
 
@@ -360,6 +361,8 @@ export function LeaderboardViewButton({
   onColumns,
   evalsText,
   evalsAlert = false,
+  evalsDisabled = false,
+  evalsDisabledReason = "",
   onEvals,
   group,
   baseline,
@@ -388,7 +391,14 @@ export function LeaderboardViewButton({
       </Box>
     </Stack>
   );
-  const edit = (text, onClick, testId, alert) => (
+  const edit = (
+    text,
+    onClick,
+    testId,
+    alert,
+    disabled = false,
+    disabledReason = "",
+  ) => (
     <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
       <Typography typography="s2" noWrap sx={{ minWidth: 0 }}>
         {text}
@@ -405,17 +415,26 @@ export function LeaderboardViewButton({
           }}
         />
       ) : null}
-      <Button
-        size="small"
-        onClick={() => {
-          setOpen(false);
-          onClick?.();
-        }}
-        data-testid={testId}
-        sx={{ typography: "s2", px: 1, ml: "auto" }}
+      <CustomTooltip
+        show={disabled && Boolean(disabledReason)}
+        title={disabledReason}
       >
-        Edit
-      </Button>
+        <Box component="span" sx={{ ml: "auto" }}>
+          <Button
+            size="small"
+            disabled={disabled}
+            onClick={() => {
+              if (disabled) return;
+              setOpen(false);
+              onClick?.();
+            }}
+            data-testid={testId}
+            sx={{ typography: "s2", px: 1 }}
+          >
+            Edit
+          </Button>
+        </Box>
+      </CustomTooltip>
     </Stack>
   );
   return (
@@ -467,7 +486,17 @@ export function LeaderboardViewButton({
         }}
       >
         {row("Columns", edit(columnsText, onColumns, "view-columns-edit"))}
-        {row("Evals", edit(evalsText, onEvals, "view-evals-edit", evalsAlert))}
+        {row(
+          "Evals",
+          edit(
+            evalsText,
+            onEvals,
+            "view-evals-edit",
+            evalsAlert,
+            evalsDisabled,
+            evalsDisabledReason,
+          ),
+        )}
         {group ? row("Group by", group) : null}
         {row("Baseline", baseline)}
         {runs ? row("Runs", runs) : null}
@@ -486,6 +515,8 @@ LeaderboardViewButton.propTypes = {
   onColumns: PropTypes.func,
   evalsText: PropTypes.string,
   evalsAlert: PropTypes.bool,
+  evalsDisabled: PropTypes.bool,
+  evalsDisabledReason: PropTypes.string,
   onEvals: PropTypes.func,
   group: PropTypes.node,
   baseline: PropTypes.node,

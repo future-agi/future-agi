@@ -18,6 +18,7 @@ const EvalsCard = ({
   version,
   agreement,
   classic = false,
+  showAction,
 }) => {
   const { dataset } = useParams();
   const setOpenRunEvaluation = useRunEvaluationStoreShallow(
@@ -63,6 +64,7 @@ const EvalsCard = ({
       tab="evaluations"
       setCurrentTab={setCurrentTab}
       action={() => setOpenRunEvaluation(true)}
+      showAction={showAction}
       datasetId={datasetId}
       icon="/assets/icons/summary/empty-evals.svg"
       title="No evaluations added"
@@ -104,6 +106,7 @@ EvalsCard.propTypes = {
   splitIds: PropTypes.array,
   version: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   agreement: PropTypes.array,
+  showAction: PropTypes.bool,
 };
 
 export default EvalsCard;

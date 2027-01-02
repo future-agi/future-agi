@@ -120,9 +120,11 @@ def test_a_column_without_a_prompt_is_refused_and_the_right_one_named(
     assert f"Answer ({answer.id})" in _refusal(tool, _arguments(question, evaluation))
 
 
-def test_a_prompt_column_with_an_evaluation_starts(tool, column, evaluation):
+def test_a_prompt_column_with_an_evaluation_starts(
+    tool, column, evaluation, django_capture_on_commit_callbacks
+):
     answer = column("Answer", SourceChoices.RUN_PROMPT)
-    with patch(START) as start:
+    with patch(START) as start, django_capture_on_commit_callbacks(execute=True):
         created = tool("create_optimization_run", **_arguments(answer, evaluation))
 
     run = OptimizeDataset.objects.get()
@@ -164,9 +166,11 @@ def test_the_settings_in_the_guide_are_accepted(
         assert tool("create_optimization_run", **arguments)["id"]
 
 
-def test_the_web_api_still_starts_what_it_started_before(auth_client, column):
+def test_the_web_api_still_starts_what_it_started_before(
+    auth_client, column, django_capture_on_commit_callbacks
+):
     question = column("Question", SourceChoices.OTHERS)
-    with patch(START) as start:
+    with patch(START) as start, django_capture_on_commit_callbacks(execute=True):
         response = auth_client.post(
             "/model-hub/dataset-optimization/", _arguments(question), format="json"
         )

@@ -126,7 +126,7 @@ describe("ModelSelector — BYOK model logos", () => {
 
     expect(await screen.findByText("gpt-5.5")).toBeInTheDocument();
     const logo = document.querySelector(
-      'img[src="/icons/settings/openai.png"]',
+      'img[src="/assets/icons/apps/openai.svg"]',
     );
     expect(logo).toBeTruthy();
   });
@@ -317,8 +317,15 @@ describe("ModelSelector — Jev models (bring your own key)", () => {
       "Jev latestMoving aliasTypeSafe · Pass/Fail / Choices / ScoreKey configured",
       "local-modelcustom",
     ]);
+    const menu = screen.getByRole("menu", { name: "Evaluation models" });
+    const popover = menu.closest(".MuiPopover-paper") || menu.parentElement;
+    // E2E strict-mode parity (jev-evaluator-models.spec.ts:274-275):
+    // exact section header labels must appear once across the entire popover
+    // (provider filter chips use "Turing" and "Decisions" instead).
+    expect(within(popover).getAllByText(/^Future AGI$/)).toHaveLength(1);
+    expect(within(popover).getAllByText(/^Decision models$/)).toHaveLength(1);
     const headers = ["Future AGI", "Decision models", "Your models"].map(
-      (text) => screen.getByText(text),
+      (text) => within(menu).getByText(text),
     );
     expect(
       headers[0].compareDocumentPosition(headers[1]) &

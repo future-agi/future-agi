@@ -174,7 +174,12 @@ IneligibleExperimentRerunAction.propTypes = {
   reason: PropTypes.string,
 };
 
-const ExperimentActions = ({ experimentId, status, onRefresh }) => {
+const ExperimentActions = ({
+  experimentId,
+  status,
+  onRefresh,
+  isPlaceholderData = false,
+}) => {
   const normalizedStatus = status?.toLowerCase();
   const { stopExperiment, isStoppingExperiment } = useStopExperiment(
     experimentId,
@@ -227,9 +232,11 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
           arrow={true}
           show={true}
           title={
-            canRunExp
-              ? "Rerun Experiment"
-              : "Viewers can't rerun experiments. Ask a workspace admin for Member access."
+            !canRunExp
+              ? "Viewers can't rerun experiments. Ask a workspace admin for Member access."
+              : isPlaceholderData
+                ? "Loading experiments..."
+                : "Rerun Experiment"
           }
         >
           <span>
@@ -238,7 +245,7 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
               sx={{
                 border: "1px solid",
                 borderColor:
-                  isReRunningExperiment || !canRunExp
+                  isPlaceholderData || isReRunningExperiment || !canRunExp
                     ? "text.disabled"
                     : "divider",
                 backgroundColor: "transparent",
@@ -246,8 +253,13 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
               }}
               aria-label="Rerun Experiment"
               data-testid="classic-experiment-rerun"
-              onClick={() => reRunExperiment()}
-              disabled={isReRunningExperiment || !canRunExp}
+              onClick={() => {
+                if (isPlaceholderData) return;
+                reRunExperiment();
+              }}
+              disabled={
+                isPlaceholderData || isReRunningExperiment || !canRunExp
+              }
             >
               <SvgColor
                 sx={{ width: 18, height: 18 }}
@@ -267,9 +279,11 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
           title={
             !canRunExp
               ? "Viewers can't stop experiments. Ask a workspace admin for Member access."
-              : normalizedStatus === "notstarted"
-                ? "Experiment has not started yet"
-                : "Stop Experiment"
+              : isPlaceholderData
+                ? "Loading experiments..."
+                : normalizedStatus === "notstarted"
+                  ? "Experiment has not started yet"
+                  : "Stop Experiment"
           }
         >
           <span>
@@ -277,16 +291,21 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
               size="small"
               sx={{
                 border: "1px solid",
-                borderColor: isStoppingExperiment
-                  ? "border.hover"
-                  : "border.default",
+                borderColor:
+                  isPlaceholderData || isStoppingExperiment
+                    ? "border.hover"
+                    : "border.default",
                 backgroundColor: "transparent",
                 p: 0,
               }}
               aria-label="Stop Experiment"
               data-testid="classic-experiment-stop"
-              onClick={() => stopExperiment()}
+              onClick={() => {
+                if (isPlaceholderData) return;
+                stopExperiment();
+              }}
               disabled={
+                isPlaceholderData ||
                 isStoppingExperiment ||
                 normalizedStatus === "notstarted" ||
                 !canRunExp
@@ -308,6 +327,7 @@ ExperimentActions.propTypes = {
   experimentId: PropTypes.string,
   status: PropTypes.string,
   onRefresh: PropTypes.func,
+  isPlaceholderData: PropTypes.bool,
 };
 
 // ── Refresh interval for running experiments ─────────────────────────
@@ -319,7 +339,10 @@ export const PAGE_SIZE = 20;
 export { classicExperimentPath } from "./classicExperimentPath";
 
 // ── Columns (TanStack format → DataTable) ────────────────────────────
-export function useClassicExperimentColumns(refetch) {
+export function useClassicExperimentColumns(
+  refetch,
+  { isPlaceholderData = false } = {},
+) {
   return useMemo(
     () => [
       {
@@ -372,6 +395,7 @@ export function useClassicExperimentColumns(refetch) {
             experimentId={row.original.id}
             status={row.original.status}
             onRefresh={refetch}
+            isPlaceholderData={isPlaceholderData}
           />
           </ClassicExperimentRowContext.Provider>
         ),
@@ -392,6 +416,6 @@ export function useClassicExperimentColumns(refetch) {
         },
       },
     ],
-    [refetch],
+    [refetch, isPlaceholderData],
   );
 }

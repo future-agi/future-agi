@@ -83,7 +83,7 @@ export default function ClientSetupGuide({ config }) {
         null,
         2,
       ),
-      claudeCode: `claude mcp add futureagi --transport http ${mcpUrl}`,
+      claudeCode: `claude mcp add futureagi --transport http "${mcpUrl}"`,
       // https://developers.openai.com/codex/mcp: one [mcp_servers.<name>] table
       // per server; a remote one needs only its url, and signs in with OAuth.
       codex: `[mcp_servers.futureagi]\nurl = "${mcpUrl}"`,
@@ -212,7 +212,9 @@ export default function ClientSetupGuide({ config }) {
       </Typography>
       <Typography sx={{ typography: "s1", color: "text.secondary", mb: 2.5 }}>
         All you need is this URL. Authentication happens automatically via
-        OAuth.
+        OAuth. Your assistant sees the most used tools and searches for the
+        rest. Add <code>?toolsets=all</code> to the URL to list every tool, or{" "}
+        <code>?read_only=true</code> so that it can&apos;t change data.
       </Typography>
 
       {/* MCP URL */}

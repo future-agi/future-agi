@@ -423,6 +423,8 @@ describe("new dataset Experiments tab entry", () => {
     );
     expect(screen.queryByTestId("empty-add-rows")).toBeNull();
     fireEvent.click(runButton);
+    fireEvent.click(screen.getByTestId("source-card-prompt"));
+    fireEvent.keyDown(document, { key: "1" });
     expect(harness.openSource).not.toHaveBeenCalled();
   });
 
@@ -440,6 +442,8 @@ describe("new dataset Experiments tab entry", () => {
     expect(runButton).toBeDisabled();
     expect(screen.queryByTestId("empty-add-rows")).toBeNull();
     fireEvent.click(runButton);
+    fireEvent.click(screen.getByTestId("source-card-prompt"));
+    fireEvent.keyDown(document, { key: "1" });
     expect(harness.openSource).not.toHaveBeenCalled();
   });
 });
