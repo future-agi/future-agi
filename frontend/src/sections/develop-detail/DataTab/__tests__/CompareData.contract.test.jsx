@@ -470,4 +470,58 @@ describe("dataset comparison canonical response", () => {
       vi.useRealTimers();
     }
   });
+
+  it("does not count incomplete multi-page poll cycles as unchanged or prune a slow active page", async () => {
+    vi.useFakeTimers();
+    try {
+      const makePage = (status, prefix) => ({
+        data: {
+          status: true,
+          result: {
+            column_config: columnConfig.map((col, idx) =>
+              idx === 0 ? { ...col, status } : { ...col, status: "Completed" },
+            ),
+            table: rows.map((row, idx) => ({
+              ...row,
+              row_id: `${prefix}-${idx}`,
+            })),
+            metadata: {
+              compare_id: COMPARE_ID,
+              total_rows: 20,
+              total_pages: 2,
+            },
+          },
+        },
+      });
+
+      post.mockResolvedValueOnce(makePage("Running", "p0"));
+      const props = mountComparison();
+      await loadPage(0);
+
+      post.mockResolvedValueOnce(makePage("Running", "p1"));
+      await loadPage(10);
+      props.api.refreshServerSide.mockClear();
+
+      // Run MAX_UNCHANGED_COMPARE_TICKS + 3 incomplete cycles where ONLY page 0
+      // returns (page 1 is slow/in-flight): polling must NEVER stop and page 1
+      // must NOT be pruned.
+      post.mockResolvedValue(makePage("Running", "p0"));
+      for (let tick = 1; tick <= MAX_UNCHANGED_COMPARE_TICKS + 3; tick += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(10000);
+        });
+        expect(props.api.refreshServerSide).toHaveBeenCalledTimes(tick);
+        await loadPage(0);
+      }
+
+      // Polling is still active after incomplete cycles!
+      props.api.refreshServerSide.mockClear();
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(props.api.refreshServerSide).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

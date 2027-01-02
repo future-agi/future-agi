@@ -41,6 +41,9 @@ MEDIA_EXPIRE_FRESHNESS_GRACE = timedelta(minutes=5)
 PREFIX = "file_media_dispatch_"
 MEDIA_BATCH_WORKFLOW_IDS_KEY = "file_media_batch_workflow_ids"
 MEDIA_BATCH_COUNT_KEY = "file_media_batch_count"
+MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY = "file_media_batch_coordinator_workflow_id"
+MEDIA_DISPATCHED_CELL_IDS_KEY = "file_media_dispatched_cell_ids"
+MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY = "file_media_dispatched_cell_ids_truncated"
 MEDIA_FAILURE_MESSAGE = "Media processing failed"
 
 
@@ -320,6 +323,14 @@ def refresh_media_dispatch(dataset: Dataset) -> dict[str, Any]:
     return config
 
 
+def _clear_batch_tracking_keys(config: dict[str, Any]) -> None:
+    config.pop(MEDIA_BATCH_WORKFLOW_IDS_KEY, None)
+    config.pop(MEDIA_BATCH_COUNT_KEY, None)
+    config.pop(MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY, None)
+    config.pop(MEDIA_DISPATCHED_CELL_IDS_KEY, None)
+    config.pop(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY, None)
+
+
 def dispatch_import_media(
     dataset_id: UUID | str,
     organization_id: UUID | str,
@@ -332,6 +343,24 @@ def dispatch_import_media(
         if config.get(PREFIX + "status") != "pending":
             return
         generation = config.get(PREFIX + "retrigger_count", 0)
+        # Clear any stale coordinator/batch tracking BEFORE scheduling so a fast
+        # coordinator that persists its own batch IDs before schedule() returns
+        # can never have its tracking wiped afterwards.
+        had_stale_tracking = any(
+            key in config
+            for key in (
+                PREFIX + "workflow_id",
+                MEDIA_BATCH_WORKFLOW_IDS_KEY,
+                MEDIA_BATCH_COUNT_KEY,
+                MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY,
+                MEDIA_DISPATCHED_CELL_IDS_KEY,
+                MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY,
+            )
+        )
+        if had_stale_tracking:
+            config.pop(PREFIX + "workflow_id", None)
+            _clear_batch_tracking_keys(config)
+            _save(dataset, config)
 
     try:
         task_result = schedule(str(dataset_id))
@@ -364,11 +393,22 @@ def dispatch_import_media(
                 and config.get(PREFIX + "status") == "pending"
             ):
                 config[PREFIX + "status"] = "dispatched"
-                config.pop(MEDIA_BATCH_WORKFLOW_IDS_KEY, None)
-                config.pop(MEDIA_BATCH_COUNT_KEY, None)
                 workflow_id = getattr(task_result, "id", None)
-                if isinstance(workflow_id, str) and workflow_id.strip():
-                    config[PREFIX + "workflow_id"] = workflow_id.strip()
+                new_wf_id = (
+                    workflow_id.strip()
+                    if isinstance(workflow_id, str) and workflow_id.strip()
+                    else None
+                )
+                if new_wf_id:
+                    config[PREFIX + "workflow_id"] = new_wf_id
+                    # Never wipe batch IDs already persisted for this new coordinator.
+                    recorded_coord = config.get(MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY)
+                    if (
+                        isinstance(recorded_coord, str)
+                        and recorded_coord.strip()
+                        and recorded_coord.strip() != new_wf_id
+                    ):
+                        _clear_batch_tracking_keys(config)
                 _save(dataset, config)
 
 
@@ -406,7 +446,7 @@ def retry_media_dispatch(
         )
         config.pop(PREFIX + "first_failed_at", None)
         config.pop(PREFIX + "failed_at", None)
-        config.pop(MEDIA_BATCH_WORKFLOW_IDS_KEY, None)
-        config.pop(MEDIA_BATCH_COUNT_KEY, None)
+        config.pop(PREFIX + "workflow_id", None)
+        _clear_batch_tracking_keys(config)
         _save(dataset, config)
     dispatch_import_media(dataset_id, organization_id, schedule)

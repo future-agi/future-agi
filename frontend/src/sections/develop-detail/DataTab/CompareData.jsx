@@ -124,25 +124,11 @@ const CompareData = ({
     }
 
     const intervalId = setInterval(() => {
-      if (pollCyclePendingRef.current && cycleSeenPagesRef.current.size > 0) {
-        for (const page of Array.from(activePagesRef.current)) {
-          if (!cycleSeenPagesRef.current.has(page)) {
-            activePagesRef.current.delete(page);
-            pageFingerprintsRef.current.delete(page);
-          }
-        }
-        if (cycleSawChangeRef.current) {
-          unchangedPollTicksRef.current = 0;
-        } else {
-          unchangedPollTicksRef.current += 1;
-        }
-        cycleSeenPagesRef.current.clear();
-        cycleSawChangeRef.current = false;
-        pollCyclePendingRef.current = false;
-        if (unchangedPollTicksRef.current >= MAX_UNCHANGED_COMPARE_TICKS) {
-          setHasRefreshingColumns(false);
-          return;
-        }
+      // Never prune active/in-flight pages or increment unchangedPollTicksRef
+      // on an incomplete cycle: a cycle only counts as unchanged once ALL
+      // currently active pages have reported in the cycle with zero changes.
+      if (pollCyclePendingRef.current && cycleSawChangeRef.current) {
+        unchangedPollTicksRef.current = 0;
       }
       pollCyclePendingRef.current = true;
       cycleSeenPagesRef.current.clear();

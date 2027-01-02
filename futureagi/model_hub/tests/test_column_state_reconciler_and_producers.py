@@ -54,14 +54,19 @@ from model_hub.services.column_state_reconciler import (
 )
 from model_hub.services.file_import_state import ACTIVE_FILE_IMPORT_STATUSES
 from model_hub.services.file_media_dispatch import (
+    MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY,
     MEDIA_BATCH_COUNT_KEY,
     MEDIA_BATCH_WORKFLOW_IDS_KEY,
+    MEDIA_DISPATCHED_CELL_IDS_KEY,
     _settle_expired_media_columns,
+    dispatch_import_media,
     refresh_media_dispatch,
 )
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.views.datasets.create.file_upload import (
+    _fail_running_media_cells,
     _media_activity_will_retry,
+    mark_media_uploads_failed,
     process_media_batch,
     process_media_uploads,
 )
@@ -768,14 +773,68 @@ class TestReconcilerDecisionRules:
                 == "terminal"
             )
 
-        # 6. Coordinator failed before spawning any batches -> "terminal".
+        # 6. Child batch returning "not_found" (even past 2m grace) -> "unknown" (never 5m fast-fail).
+        status_map_not_found = {
+            "wf-coord-1": "completed",
+            "wf-b1": "completed",
+            "wf-b2": "not_found",
+        }
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            side_effect=lambda wf_id: status_map_not_found[wf_id],
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_two_batches, now)
+                == "unknown"
+            )
+
+        # 7. Coordinator failed with unknown (None) or positive batch_count and missing batch IDs -> "unknown".
         with patch(
             "model_hub.services.column_state_reconciler._describe_import_workflow_status",
             return_value="failed",
         ):
             assert (
-                _probe_column_workflow_state(media_col, ds_coord_only, now)
+                _probe_column_workflow_state(media_col, ds_coord_only, now) == "unknown"
+            )
+            ds_failed_positive_count = SimpleNamespace(
+                dataset_config={
+                    "file_media_dispatch_workflow_id": "wf-coord-1",
+                    MEDIA_BATCH_COUNT_KEY: 2,
+                }
+            )
+            assert (
+                _probe_column_workflow_state(media_col, ds_failed_positive_count, now)
+                == "unknown"
+            )
+            # Only explicitly confirmed expected_batch_count == 0 with no batches -> "terminal".
+            ds_failed_zero_batches = SimpleNamespace(
+                dataset_config={
+                    "file_media_dispatch_workflow_id": "wf-coord-1",
+                    MEDIA_BATCH_COUNT_KEY: 0,
+                    MEDIA_BATCH_WORKFLOW_IDS_KEY: [],
+                }
+            )
+            assert (
+                _probe_column_workflow_state(media_col, ds_failed_zero_batches, now)
                 == "terminal"
+            )
+
+        # 8. Stale batch metadata from an older coordinator workflow is ignored -> "unknown".
+        ds_mismatched_coord = SimpleNamespace(
+            dataset_config={
+                "file_media_dispatch_workflow_id": "wf-coord-new",
+                MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY: "wf-coord-old",
+                MEDIA_BATCH_WORKFLOW_IDS_KEY: ["wf-b1"],
+                MEDIA_BATCH_COUNT_KEY: 1,
+            }
+        )
+        with patch(
+            "model_hub.services.column_state_reconciler._describe_import_workflow_status",
+            return_value="completed",
+        ):
+            assert (
+                _probe_column_workflow_state(media_col, ds_mismatched_coord, now)
+                == "unknown"
             )
 
     def test_synthetic_activity_guard_respects_status_progress_and_13h_bound(self):
@@ -1878,18 +1937,31 @@ class TestProducerFixContracts:
         assert fresh_cell.status == CellStatus.RUNNING.value
         col_qs.update.assert_not_called()
 
-    def test_process_media_uploads_persists_batch_workflow_ids_even_on_partial_error(
+    def test_process_media_uploads_uses_keyset_pagination_and_persists_batch_ids_on_error(
         self,
     ):
         ds_id = uuid.uuid4()
-        cell_ids = [uuid.uuid4() for _ in range(45)]
+        cell_ids = sorted([uuid.uuid4() for _ in range(45)], key=str)
+
+        first_chunk_vl = MagicMock()
+        first_chunk_vl.__getitem__.return_value = cell_ids[:40]
+        second_chunk_vl = MagicMock()
+        second_chunk_vl.__getitem__.return_value = cell_ids[40:]
+        third_chunk_vl = MagicMock()
+        third_chunk_vl.__getitem__.return_value = []
+
+        second_chunk_qs = MagicMock()
+        second_chunk_qs.values_list.return_value = second_chunk_vl
+        third_chunk_qs = MagicMock()
+        third_chunk_qs.values_list.return_value = third_chunk_vl
+
         cells_qs = MagicMock()
         cells_qs.filter.return_value = cells_qs
-        cells_qs.order_by.return_value = cells_qs
-        cells_qs.count.return_value = len(cell_ids)
-        vl_qs = MagicMock()
-        vl_qs.__getitem__.side_effect = [cell_ids[:40], cell_ids[40:]]
-        cells_qs.values_list.return_value = vl_qs
+        base_ordered_qs = MagicMock()
+        base_ordered_qs.count.return_value = len(cell_ids)
+        base_ordered_qs.values_list.return_value = first_chunk_vl
+        base_ordered_qs.filter.side_effect = [second_chunk_qs, third_chunk_qs]
+        cells_qs.order_by.return_value = base_ordered_qs
 
         locked_ds = SimpleNamespace(
             id=ds_id,
@@ -1912,6 +1984,10 @@ class TestProducerFixContracts:
                 return_value=nullcontext(),
             ),
             patch(
+                "model_hub.views.datasets.create.file_upload._current_temporal_workflow_id",
+                return_value="wf-coord",
+            ),
+            patch(
                 "model_hub.views.datasets.create.file_upload.Cell.no_workspace_objects.using",
                 return_value=cells_qs,
             ),
@@ -1930,9 +2006,241 @@ class TestProducerFixContracts:
             with pytest.raises(RuntimeError, match="dispatch failed on batch 2"):
                 process_media_uploads._original_func(str(ds_id))
 
+        base_ordered_qs.filter.assert_called_once_with(id__gt=cell_ids[39])
         assert locked_ds.dataset_config[MEDIA_BATCH_WORKFLOW_IDS_KEY] == ["wf-batch-1"]
         assert locked_ds.dataset_config[MEDIA_BATCH_COUNT_KEY] == 1
+        assert (
+            locked_ds.dataset_config[MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY]
+            == "wf-coord"
+        )
+        assert locked_ds.dataset_config[MEDIA_DISPATCHED_CELL_IDS_KEY] == [
+            str(cid) for cid in cell_ids[:40]
+        ]
         locked_ds.save.assert_called_once_with(update_fields=["dataset_config"])
+
+    def test_dispatch_import_media_clears_stale_batch_tracking_before_schedule_and_preserves_fast_coordinator(
+        self,
+    ):
+        ds_id = uuid.uuid4()
+        org_id = uuid.uuid4()
+        ds = SimpleNamespace(
+            id=ds_id,
+            organization_id=org_id,
+            created_at=timezone.now(),
+            dataset_config={
+                "file_media_dispatch_status": "pending",
+                "file_media_dispatch_retrigger_count": 1,
+                "file_media_dispatch_workflow_id": "wf-old-coord",
+                MEDIA_BATCH_WORKFLOW_IDS_KEY: ["wf-old-b1"],
+                MEDIA_BATCH_COUNT_KEY: 1,
+                MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY: "wf-old-coord",
+            },
+            save=MagicMock(),
+        )
+        seen_before_schedule: dict = {}
+
+        def fast_schedule(_dataset_id: str):
+            seen_before_schedule.update(ds.dataset_config)
+            ds.dataset_config[MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY] = "wf-new-coord"
+            ds.dataset_config[MEDIA_BATCH_WORKFLOW_IDS_KEY] = ["wf-new-b1", "wf-new-b2"]
+            ds.dataset_config[MEDIA_BATCH_COUNT_KEY] = 2
+            return SimpleNamespace(id="wf-new-coord")
+
+        with (
+            patch(
+                "model_hub.services.file_media_dispatch.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.services.file_media_dispatch._locked",
+                return_value=ds,
+            ),
+        ):
+            dispatch_import_media(ds_id, org_id, fast_schedule)
+
+        assert MEDIA_BATCH_WORKFLOW_IDS_KEY not in seen_before_schedule
+        assert MEDIA_BATCH_COUNT_KEY not in seen_before_schedule
+        assert "file_media_dispatch_workflow_id" not in seen_before_schedule
+        assert ds.dataset_config["file_media_dispatch_status"] == "dispatched"
+        assert ds.dataset_config["file_media_dispatch_workflow_id"] == "wf-new-coord"
+        assert ds.dataset_config[MEDIA_BATCH_WORKFLOW_IDS_KEY] == [
+            "wf-new-b1",
+            "wf-new-b2",
+        ]
+        assert ds.dataset_config[MEDIA_BATCH_COUNT_KEY] == 2
+
+    def test_mark_media_uploads_failed_excludes_already_dispatched_batch_cells(self):
+        ds_id = uuid.uuid4()
+        dispatched = [str(uuid.uuid4()), str(uuid.uuid4())]
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.only.return_value = ds_qs
+        ds_qs.first.return_value = SimpleNamespace(
+            id=ds_id,
+            dataset_config={
+                MEDIA_BATCH_COUNT_KEY: 1,
+                MEDIA_DISPATCHED_CELL_IDS_KEY: dispatched,
+            },
+        )
+        with (
+            patch(
+                "model_hub.views.datasets.create.file_upload.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload._fail_running_media_cells"
+            ) as mock_fail,
+        ):
+            mark_media_uploads_failed(str(ds_id))
+
+        mock_fail.assert_called_once_with(
+            str(ds_id),
+            exclude_cell_ids=dispatched,
+            reason="Media processing failed",
+        )
+
+    def test_fail_running_media_cells_enforces_snapshot_and_anchor_freshness(self):
+        ds_id = uuid.uuid4()
+        col_id = uuid.uuid4()
+        now = timezone.now()
+        t_old = now - timedelta(minutes=10)
+        anchor = now - timedelta(minutes=5)
+        c_stale_id = uuid.uuid4()
+        c_edited_id = uuid.uuid4()
+
+        stale_cell = SimpleNamespace(
+            id=c_stale_id,
+            column_id=col_id,
+            status=CellStatus.RUNNING.value,
+            value="https://example.com/1.png",
+            value_infos="{}",
+            updated_at=t_old,
+        )
+        edited_cell = SimpleNamespace(
+            id=c_edited_id,
+            column_id=col_id,
+            status=CellStatus.RUNNING.value,
+            value="https://user-edited.com/new.png",
+            value_infos="{}",
+            updated_at=now,
+        )
+        ds_qs = MagicMock()
+        ds_qs.select_for_update.return_value = ds_qs
+        ds_qs.filter.return_value = ds_qs
+        ds_qs.first.return_value = SimpleNamespace(
+            id=ds_id,
+            dataset_config={"file_processing_completed_at": anchor.isoformat()},
+        )
+        col_qs = MagicMock()
+        col_qs.select_for_update.return_value = col_qs
+        col_qs.filter.return_value = col_qs
+        col_qs.order_by.return_value = col_qs
+        col_qs.values_list.return_value = [col_id]
+
+        cell_qs = MagicMock()
+        cell_qs.select_for_update.return_value = cell_qs
+        cell_qs.filter.return_value = cell_qs
+        cell_qs.order_by.return_value = cell_qs
+        cell_qs.only.return_value = [stale_cell, edited_cell]
+
+        with (
+            patch(
+                "model_hub.views.datasets.create.file_upload.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Column.no_workspace_objects.using",
+                return_value=col_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Cell.no_workspace_objects.using",
+                return_value=cell_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload._finalize_media_columns"
+            ),
+        ):
+            _fail_running_media_cells(
+                str(ds_id),
+                cell_ids=[c_stale_id, c_edited_id],
+                expected_cell_state={
+                    str(c_stale_id): ("https://example.com/1.png", t_old),
+                    str(c_edited_id): ("https://example.com/2.png", t_old),
+                },
+            )
+
+        assert cell_qs.bulk_update.call_args.args[0] == [stale_cell]
+        assert stale_cell.status == CellStatus.ERROR.value
+        assert edited_cell.status == CellStatus.RUNNING.value
+
+        stale_cell_2 = SimpleNamespace(
+            id=c_stale_id,
+            column_id=col_id,
+            status=CellStatus.RUNNING.value,
+            value="https://example.com/1.png",
+            value_infos="{}",
+            updated_at=t_old,
+        )
+        fresh_cell_2 = SimpleNamespace(
+            id=c_edited_id,
+            column_id=col_id,
+            status=CellStatus.RUNNING.value,
+            value="https://newer-upload.com/2.png",
+            value_infos="{}",
+            updated_at=now,
+        )
+        cell_qs_2 = MagicMock()
+        cell_qs_2.select_for_update.return_value = cell_qs_2
+        cell_qs_2.filter.return_value = cell_qs_2
+        cell_qs_2.order_by.return_value = cell_qs_2
+        cell_qs_2.only.return_value = [stale_cell_2, fresh_cell_2]
+
+        with (
+            patch(
+                "model_hub.views.datasets.create.file_upload.force_primary",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Column.no_workspace_objects.using",
+                return_value=col_qs,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload.Cell.no_workspace_objects.using",
+                return_value=cell_qs_2,
+            ),
+            patch(
+                "model_hub.views.datasets.create.file_upload._finalize_media_columns"
+            ),
+        ):
+            _fail_running_media_cells(
+                str(ds_id),
+                cell_ids=[c_stale_id, c_edited_id],
+                expected_cell_state=None,
+            )
+
+        assert cell_qs_2.bulk_update.call_args.args[0] == [stale_cell_2]
+        assert stale_cell_2.status == CellStatus.ERROR.value
+        assert fresh_cell_2.status == CellStatus.RUNNING.value
 
     def test_process_media_batch_skips_concurrently_edited_cells_under_lock(self):
         ds_id = uuid.uuid4()

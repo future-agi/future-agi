@@ -49,6 +49,7 @@ from model_hub.services.file_import_state import (
     refresh_file_import_status,
 )
 from model_hub.services.file_media_dispatch import (
+    MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY,
     MEDIA_BATCH_COUNT_KEY,
     MEDIA_BATCH_WORKFLOW_IDS_KEY,
     refresh_media_dispatch,
@@ -270,14 +271,25 @@ def _tracked_workflow_id(column: Column, dataset: Dataset | None = None) -> str 
     return None
 
 
-def _classify_single_workflow(workflow_id: str, age: timedelta | None) -> str:
+def _classify_single_workflow(
+    workflow_id: str,
+    age: timedelta | None,
+    *,
+    allow_not_found_terminal: bool = True,
+) -> str:
     """Return ``'running'``, ``'terminal'``, or ``'unknown'`` for one workflow ID."""
     wf_status = _describe_import_workflow_status(workflow_id)
     if wf_status == "running":
         return "running"
     if wf_status in _TERMINAL_FAILURE_WF_STATUSES:
         return "terminal"
-    if wf_status in ("not_found", "completed"):
+    if wf_status == "completed":
+        if age is not None and age >= MISSING_WORKFLOW_GRACE_PERIOD:
+            return "terminal"
+        return "running"
+    if wf_status == "not_found":
+        if not allow_not_found_terminal:
+            return "unknown"
         if age is not None and age >= MISSING_WORKFLOW_GRACE_PERIOD:
             return "terminal"
         return "running"
@@ -292,7 +304,10 @@ def _probe_column_workflow_state(
     For media columns coordinated via ``process_media_uploads`` -> ``process_media_batch``,
     coordinator completion alone is NEVER treated as terminal because child batch
     workflows run asynchronously; every spawned batch workflow must be confirmed
-    terminal (otherwise returns ``'running'`` or ``'unknown'`` so the 13h ceiling applies).
+    terminal (with ``not_found`` treated as ``'unknown'`` so the 13h stale ceiling
+    applies). Coordinator failure is only treated as ``'terminal'`` when
+    ``file_media_batch_count == 0`` explicitly (confirmed 0 batches spawned) or
+    every spawned batch workflow is confirmed terminal.
     """
     col_updated = _aware(getattr(column, "updated_at", None))
     age = (now - col_updated) if col_updated is not None else None
@@ -312,17 +327,30 @@ def _probe_column_workflow_state(
             if isinstance(raw_coord, str) and raw_coord.strip()
             else None
         )
-        raw_batches = cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY)
+        raw_batch_coord = cfg.get(MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY)
+        batch_coord_wf_id = (
+            raw_batch_coord.strip()
+            if isinstance(raw_batch_coord, str) and raw_batch_coord.strip()
+            else None
+        )
+        batch_meta_matches = (
+            not coord_wf_id or not batch_coord_wf_id or batch_coord_wf_id == coord_wf_id
+        )
+        raw_batches = (
+            cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY) if batch_meta_matches else None
+        )
         batch_wf_ids = (
             [wf.strip() for wf in raw_batches if isinstance(wf, str) and wf.strip()]
             if isinstance(raw_batches, list)
             else []
         )
-        raw_batch_count = cfg.get(MEDIA_BATCH_COUNT_KEY)
-        expected_batch_count = (
-            int(raw_batch_count)
-            if isinstance(raw_batch_count, int) and raw_batch_count > 0
-            else 0
+        raw_batch_count = cfg.get(MEDIA_BATCH_COUNT_KEY) if batch_meta_matches else None
+        expected_batch_count: int | None = (
+            raw_batch_count
+            if isinstance(raw_batch_count, int)
+            and not isinstance(raw_batch_count, bool)
+            and raw_batch_count >= 0
+            else None
         )
 
         if not coord_wf_id and not batch_wf_ids:
@@ -336,17 +364,19 @@ def _probe_column_workflow_state(
             if coord_status is None:
                 return "unknown"
 
-        # If any batch workflows were spawned (or coordinator completed normally),
-        # verify every child batch workflow before declaring media terminal.
-        if coord_status in ("completed", "not_found") or batch_wf_ids:
-            if not batch_wf_ids or (
-                expected_batch_count and len(batch_wf_ids) < expected_batch_count
-            ):
-                # Coordinator finished (or was lost) without a complete list of
-                # child batch workflow IDs -> fall back to 13h stale ceiling.
+        # Coordinator failed/timed_out/terminated/canceled:
+        # Only fast-fail when explicitly confirmed 0 batches were spawned OR
+        # every recorded child batch workflow is confirmed terminal.
+        if coord_status in _TERMINAL_FAILURE_WF_STATUSES:
+            if not batch_wf_ids:
+                if expected_batch_count == 0:
+                    return "terminal"
+                return "unknown"
+            if expected_batch_count is None or len(batch_wf_ids) < expected_batch_count:
                 return "unknown"
             batch_states = [
-                _classify_single_workflow(wf_id, age) for wf_id in batch_wf_ids
+                _classify_single_workflow(wf_id, age, allow_not_found_terminal=False)
+                for wf_id in batch_wf_ids
             ]
             if any(state == "running" for state in batch_states):
                 return "running"
@@ -354,9 +384,25 @@ def _probe_column_workflow_state(
                 return "unknown"
             return "terminal"
 
-        # Coordinator failed/timed_out/terminated/canceled before spawning any batches.
-        if coord_status in _TERMINAL_FAILURE_WF_STATUSES:
+        # Coordinator completed/not_found (or batches recorded directly):
+        # Verify every child batch workflow before declaring media terminal.
+        if coord_status in ("completed", "not_found") or batch_wf_ids:
+            if (
+                not batch_wf_ids
+                or expected_batch_count is None
+                or len(batch_wf_ids) < expected_batch_count
+            ):
+                return "unknown"
+            batch_states = [
+                _classify_single_workflow(wf_id, age, allow_not_found_terminal=False)
+                for wf_id in batch_wf_ids
+            ]
+            if any(state == "running" for state in batch_states):
+                return "running"
+            if any(state == "unknown" for state in batch_states):
+                return "unknown"
             return "terminal"
+
         return "unknown"
 
     return None
