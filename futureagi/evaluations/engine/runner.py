@@ -20,6 +20,10 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core.llm.protect_deadline import (
+    ProtectDeadline,
+    protect_deadline_scope,
+)
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.formatting import (
     MissingEvalResult,
@@ -129,6 +133,9 @@ class EvalRequest:
     # contexts load only when the prompt references none, and a requested but
     # absent context is skipped without a note. Other evaluators ignore it.
     agent_context_evidence: bool = True
+
+    # Trusted caller context only. Never add timing data to evaluator inputs.
+    protect_deadline: ProtectDeadline | None = None
 
     def __post_init__(self) -> None:
         if self.use_working_copy and self.version_number is not None:
@@ -404,10 +411,11 @@ def run_eval(request: EvalRequest) -> EvalResult:
     ):
         eval_instance.context_evidence = False
     start_time = time.time()
-    if eval_type_id == "AgentEvaluator" and request.protect_runtime:
-        raw_result = eval_instance.run_protect_runtime(run_params)
-    else:
-        raw_result = eval_instance.run(**run_params)
+    with protect_deadline_scope(request.protect_deadline):
+        if eval_type_id == "AgentEvaluator" and request.protect_runtime:
+            raw_result = eval_instance.run_protect_runtime(run_params)
+        else:
+            raw_result = eval_instance.run(**run_params)
     end_time = time.time()
 
     # 5. Extract and format

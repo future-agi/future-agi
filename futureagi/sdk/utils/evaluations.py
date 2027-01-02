@@ -6,6 +6,7 @@ from typing import Any
 
 import structlog
 
+from agentic_eval.core.llm.protect_deadline import ProtectDeadline
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import (
     UpstreamUnavailableError,
@@ -1510,6 +1511,7 @@ def _run_protect(
     *,
     guardrail_check_id: str | None = None,
     eval_template: EvalTemplate | None = None,
+    deadline: ProtectDeadline | None = None,
 ):
     """Run one Protect rule and bill it as one check.
 
@@ -1555,6 +1557,8 @@ def _run_protect(
             else _get_api_call_type(protect_model_kind)
         )
 
+        if deadline is not None:
+            deadline.remaining()
         api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
             user,
             eval_template,
@@ -1567,6 +1571,8 @@ def _run_protect(
         )
 
         try:
+            if deadline is not None:
+                deadline.remaining()
             result = run_eval(
                 EvalRequest(
                     eval_template=eval_template,
@@ -1576,6 +1582,7 @@ def _run_protect(
                     # SDK v1 is also the gateway's runtime guardrail API.
                     # Preserve its verdict defaults, not evaluation errors.
                     protect_runtime=True,
+                    protect_deadline=deadline,
                     organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
                     actor_user_id=str(user.id),
@@ -1589,13 +1596,13 @@ def _run_protect(
                 # Somebody has to set the model up: an error-level log.
                 logger.error("protect_eval_model_not_set_up", user_id=str(user.id))
             elif isinstance(e, UpstreamUnavailableError):
-                # The model server did not answer: not a server bug, so no
-                # error-level log (and no error alert) for it. Auth/4xx and
-                # a missing gateway client stay on the error path below.
+                # A failure writing the cost row must not mask the retryable error.
                 logger.warning(
                     "protect_eval_upstream_unavailable", user_id=str(user.id)
                 )
-            elif unsupported_protect:
+                _mark_log_row_error(api_call_log_row, failed_evaluation_reason(e))
+                raise
+            if unsupported_protect:
                 logger.warning(
                     "sdk_protect_rule_unsupported",
                     user_id=str(user.id),
@@ -1627,9 +1634,6 @@ def _run_protect(
                 api_call_log_row.config = json.dumps(config_dict)
                 api_call_log_row.save()
 
-            if isinstance(e, UpstreamUnavailableError):
-                # Kept as is: the view answers 503, not a server error.
-                raise
             raise StandaloneEvaluationError(e)  # noqa: B904
 
         formatted = {

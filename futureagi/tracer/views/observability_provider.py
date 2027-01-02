@@ -3,6 +3,7 @@ import math
 import structlog
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -226,9 +227,14 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             logger.exception(f"Error creating observability provider: {e}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROVIDER"))
 
+    def _provider_not_found(self):
+        return self._gm.not_found(get_error_message("OBSERVABILITY_PROVIDER_NOT_FOUND"))
+
     def retrieve(self, request, *args, **kwargs):
         try:
             return super().retrieve(request, *args, **kwargs)
+        except (Http404, ObservabilityProvider.DoesNotExist):
+            return self._provider_not_found()
         except Exception as e:
             logger.exception(f"Error retrieving observability provider: {e}")
             return self._gm.bad_request(
@@ -255,6 +261,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         raise ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))
                 self.perform_update(serializer)
             return self._gm.success_response(serializer.data)
+        except (Http404, ObservabilityProvider.DoesNotExist):
+            return self._provider_not_found()
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except ValidationError as e:
@@ -278,6 +286,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             return self._gm.success_response(
                 "Observability provider deleted successfully."
             )
+        except (Http404, ObservabilityProvider.DoesNotExist):
+            return self._provider_not_found()
         except Exception as e:
             logger.exception(f"Error deleting observability provider: {e}")
             return self._gm.bad_request(

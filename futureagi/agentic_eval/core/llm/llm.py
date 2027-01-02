@@ -47,6 +47,7 @@ from agentic_eval.core.llm.completion_result import (
     require_choice,
     sanitize_provider_refusal_message,
 )
+from agentic_eval.core.llm.protect_deadline import current_protect_deadline
 from agentic_eval.core.llm.provider_keys import (
     ProviderKeyMissingError,
     optional_provider_key,
@@ -60,6 +61,7 @@ from agentic_eval.core.utils.reasoning_capabilities import (
     parse_reasoning_effort,
     resolve_reasoning_effort_for_model,
 )
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     billable_count,
     cached_prompt_tokens,
@@ -2376,13 +2378,27 @@ class LLM:
         except Exception:
             pass
 
+        # Deterministic Protect rules use this route, including local models.
+        deadline = (
+            current_protect_deadline.get()
+            if self.provider in ("protect", "protect_flash")
+            else None
+        )
+        gateway_options: dict[str, Any] = {}
+        if deadline is not None:
+            deadline.remaining()
+            gateway_options["deadline_monotonic"] = deadline.expires_at
         if self._managed_route_active():
             # One key: one gateway call; a refusal or failure is final.
-            return self._managed_route_content(self._managed_route_completion(payload))
+            return self._managed_route_content(
+                self._managed_route_completion(payload, **gateway_options)
+            )
 
         refused: Exception | None = None
         gateway_fail_closed: Exception | None = None
         for attempt in range(MAX_RETRIES):
+            if deadline is not None:
+                deadline.remaining()
             try:
                 litellm.set_verbose = False
                 managed_transport = self._requires_managed_transport(
@@ -2432,7 +2448,9 @@ class LLM:
 
                 # Default litellm handling for all other providers
                 else:
-                    gw_response = self._try_gateway_completion(payload)
+                    gw_response = self._try_gateway_completion(
+                        payload, **gateway_options
+                    )
                     if gw_response is not None:
                         self._set_last_finish_reason_from_response(gw_response)
                         self._validate_judge_choice(gw_response)
@@ -2441,7 +2459,7 @@ class LLM:
                             raise ValueError("Empty response from model")
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
-                    if use_gateway_only:
+                    if use_gateway_only or deadline is not None:
                         raise ValueError(
                             "Internal AI Gateway returned an empty response"
                         )
@@ -2547,6 +2565,14 @@ class LLM:
             ):
                 raise
             except Exception as e:
+                if deadline is not None:
+                    deadline.remaining()
+                    if isinstance(e, requests.Timeout):
+                        if deadline.timeout_is_request_wide():
+                            raise UpstreamUnavailableError("Protect timed out") from e
+                        raise
+                    if isinstance(e, TimeoutError):
+                        raise
                 if self._requires_managed_transport(payload.get("model")):
                     raise
                 from agentcc.services.platform_key import is_gateway_policy_refusal
@@ -2573,6 +2599,8 @@ class LLM:
                     payload={**payload, "messages": "[REDACTED]"},
                 )
                 if self._only_a_fallback_can_answer(e):
+                    if deadline is not None:
+                        raise
                     refused = e
                     break
 
@@ -2585,9 +2613,15 @@ class LLM:
                     continue
 
                 if attempt == MAX_RETRIES - 1:
+                    # A bounded guardrail cannot enter the unbounded fallback.
+                    if deadline is not None:
+                        raise
                     break
 
-                time.sleep(RETRY_DELAY)
+                delay = (
+                    min(RETRY_DELAY, deadline.remaining()) if deadline else RETRY_DELAY
+                )
+                time.sleep(delay)
 
         if gateway_fail_closed is not None:
             self._raise_if_non_retryable_client_error(gateway_fail_closed)
@@ -3659,16 +3693,27 @@ class LLM:
             headers["Authorization"] = f"Bearer {protect_api_key}"
         logger.info("protect_completion_request_started", metric=metric)
 
+        def protect_timeout() -> tuple[float, float]:
+            deadline = current_protect_deadline.get()
+            if deadline is None:
+                return 10, 60
+            remaining = deadline.remaining()
+            return min(10, remaining), min(60, remaining)
+
         try:
             resp = requests.post(
                 url,
                 headers=headers,
                 json=req,
-                timeout=(10, 60),  # connect=10s, read=60s
+                timeout=protect_timeout(),
             )
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
+            if current_protect_deadline.get() is not None and isinstance(
+                e, requests.Timeout
+            ):
+                raise
             logger.exception(
                 "protect_completion_request_failed", metric=metric, error=str(e)
             )
@@ -3703,7 +3748,7 @@ class LLM:
                         url,
                         headers=headers,
                         json=retry_req,
-                        timeout=(10, 60),
+                        timeout=protect_timeout(),
                     )
                     retry_resp.raise_for_status()
                     retry_data = retry_resp.json()
@@ -3761,8 +3806,11 @@ class LLM:
             "temperature": payload.get("temperature", self.temperature),
         }
 
+        deadline = current_protect_deadline.get()
         response = requests.post(
-            f"{self.server_url}/v1/completions", json=vllm_payload, timeout=30
+            f"{self.server_url}/v1/completions",
+            json=vllm_payload,
+            timeout=min(30, deadline.remaining()) if deadline else 30,
         )
 
         if response.status_code == 200:
