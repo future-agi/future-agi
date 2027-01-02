@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -238,38 +239,48 @@ type GuardrailState struct {
 	Masked  []string
 	Shadow  []string
 
-	preBlocked int
-	preMasked  int
-	preShadow  int
+	inResultPhase bool
+	resultHits    []string
 }
 
-// MarkPreScanComplete records the slice boundaries of pre-call detections so
-// post-call FlowControl.After inspects only result-phase detections (P2-8).
+// MarkPreScanComplete transitions GuardrailState into the post-call result scan
+// phase so result-phase detections are tracked in resultHits independently of
+// pre-call deduplication in Blocked/Masked/Shadow.
 func (g *GuardrailState) MarkPreScanComplete() {
 	if g == nil {
 		return
 	}
-	g.preBlocked = len(g.Blocked)
-	g.preMasked = len(g.Masked)
-	g.preShadow = len(g.Shadow)
+	g.inResultPhase = true
+}
+
+func (g *GuardrailState) recordResultHit(name string) {
+	if g == nil || !g.inResultPhase || name == "" {
+		return
+	}
+	if !slices.Contains(g.resultHits, name) {
+		g.resultHits = append(g.resultHits, name)
+	}
 }
 
 // ResultPhaseHits returns guardrail check tags recorded during the post-call
-// result scan phase (after MarkPreScanComplete).
+// result scan phase. When MarkPreScanComplete was called (tools/call chain),
+// it returns resultHits recorded independently of pre-call deduplication;
+// otherwise (resources/read, prompts/get, or direct unit calls), all recorded
+// hits belong to the result phase.
 func (g *GuardrailState) ResultPhaseHits() []string {
 	if g == nil {
 		return nil
 	}
+	if g.inResultPhase {
+		if len(g.resultHits) == 0 {
+			return nil
+		}
+		return append([]string(nil), g.resultHits...)
+	}
 	var out []string
-	if g.preBlocked < len(g.Blocked) {
-		out = append(out, g.Blocked[g.preBlocked:]...)
-	}
-	if g.preMasked < len(g.Masked) {
-		out = append(out, g.Masked[g.preMasked:]...)
-	}
-	if g.preShadow < len(g.Shadow) {
-		out = append(out, g.Shadow[g.preShadow:]...)
-	}
+	out = append(out, g.Blocked...)
+	out = append(out, g.Masked...)
+	out = append(out, g.Shadow...)
 	return out
 }
 
@@ -341,6 +352,13 @@ func (cc *CallContext) Context() context.Context {
 		return context.Background()
 	}
 	return cc.ctx
+}
+
+// SetContext attaches a context to the call context (for tests).
+func (cc *CallContext) SetContext(ctx context.Context) {
+	if cc != nil {
+		cc.ctx = ctx
+	}
 }
 
 // Request is the HTTP request the call arrived on, or nil.

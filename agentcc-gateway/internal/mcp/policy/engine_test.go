@@ -818,3 +818,136 @@ func TestEvaluator_P2_7_EnvTighteningCannotEvadeStagingDeny(t *testing.T) {
 		t.Fatalf("P2-7 staging deny evaded by X-Agentcc-Env=prod: %+v", dec)
 	}
 }
+
+type ctxCheckingHistoryStore struct {
+	mu          sync.Mutex
+	recordCalls int
+	inner       *MemoryRunHistoryStore
+}
+
+func (s *ctxCheckingHistoryStore) Seen(ctx context.Context, orgID, scopeID string) ([]string, error) {
+	return s.inner.Seen(ctx, orgID, scopeID)
+}
+
+func (s *ctxCheckingHistoryStore) Record(ctx context.Context, orgID, scopeID string, toolNames []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.recordCalls++
+	s.mu.Unlock()
+	return s.inner.Record(ctx, orgID, scopeID, toolNames)
+}
+
+func TestEvaluator_P2_b_P2_d_P2_e_ComboScopeOnlyWithoutCancelWhenEnvAndDegradedPrune(t *testing.T) {
+	// P2-b: Unrelated tools must NOT write to history store; cancelled request ctx must NOT fail RecordExecuted.
+	st := &ctxCheckingHistoryStore{inner: NewMemoryRunHistoryStore(time.Hour, nil)}
+	eval := NewEvaluator(st)
+	comboCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Policy: &tenant.MCPPolicyConfig{
+			Combos: []*tenant.MCPPolicyCombo{{
+				ID:       "exfil",
+				Sequence: []string{"gmail/fetch_*", "hubspot/export_*"},
+				Within:   "run",
+				Action:   "deny",
+			}},
+		},
+	}}
+
+	unrelated := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-1",
+		Agent:     models.AgentContext{RunID: "run-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "docs"},
+		Tool:      mcp.ToolRef{ExposedName: "docs__get", UpstreamName: "get"},
+		OrgConfig: comboCfg,
+	}
+	if d := eval.RecordExecuted(unrelated); d != nil {
+		t.Fatalf("RecordExecuted(unrelated) = %+v", d)
+	}
+	if st.recordCalls != 0 {
+		t.Fatalf("P2-b unrelated tool recorded %d times into combo history, want 0", st.recordCalls)
+	}
+
+	// Cancelled client context must NOT abort combo history write (context.WithoutCancel).
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fetchCancelled := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+		SessionID: "sess-cancel",
+		Agent:     models.AgentContext{RunID: "run-cancel"},
+		Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
+		Tool:      mcp.ToolRef{ExposedName: "gmail__fetch_emails", UpstreamName: "fetch_emails"},
+		OrgConfig: comboCfg,
+	}
+	fetchCancelled.SetContext(cancelledCtx)
+	if d := eval.RecordExecuted(fetchCancelled); d != nil {
+		t.Fatalf("P2-b cancelled request ctx failed RecordExecuted: %+v", d)
+	}
+	if st.recordCalls == 0 {
+		t.Fatal("P2-b combo source was not recorded under WithoutCancel")
+	}
+
+	// P2-d: deny when env == "staging" on staging server MUST still deny when caller sends X-Agentcc-Env=prod!
+	whenEnvCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers: map[string]*tenant.MCPServerOrgConfig{
+			"stage_db": {URL: "https://stage.internal", Labels: []string{"env:staging"}},
+		},
+		Policy: &tenant.MCPPolicyConfig{
+			Rules: []*tenant.MCPPolicyRule{
+				{
+					ID:     "deny-when-staging",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"stage_db/reset"}},
+					When:   `env == "staging"`,
+					Action: "deny",
+				},
+				{
+					ID:     "allow-when-staging",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"stage_db/read"}},
+					When:   `env == "staging"`,
+					Action: "allow",
+				},
+				{
+					ID:     "deny-fallback",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"stage_db/read"}},
+					Action: "deny",
+				},
+			},
+		},
+	}}
+	ccDenyWhen := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "stage_db"},
+		Tool:      mcp.ToolRef{ExposedName: "stage_db__reset", UpstreamName: "reset"},
+		Agent:     models.AgentContext{Env: "prod"},
+		OrgConfig: whenEnvCfg,
+	}
+	if dec := eval.Evaluate(ccDenyWhen); dec.Effect != mcp.PolicyDeny || dec.RuleID != "deny-when-staging" {
+		t.Fatalf("P2-d deny when env==staging evaded by X-Agentcc-Env=prod: %+v", dec)
+	}
+	ccAllowWhen := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "stage_db"},
+		Tool:      mcp.ToolRef{ExposedName: "stage_db__read", UpstreamName: "read"},
+		Agent:     models.AgentContext{Env: "prod"},
+		OrgConfig: whenEnvCfg,
+	}
+	if dec := eval.Evaluate(ccAllowWhen); dec.Effect != mcp.PolicyDeny || dec.RuleID != "deny-fallback" {
+		t.Fatalf("P2-d allow when env==staging widened despite X-Agentcc-Env=prod: %+v", dec)
+	}
+
+	// P2-e: degradedOrgs prunes expired entries on write.
+	now := time.Now()
+	eval.now = func() time.Time { return now }
+	eval.degradedTTL = time.Minute
+	eval.markDegraded("org-stale", "", true)
+	now = now.Add(2 * time.Minute)
+	eval.markDegraded("org-fresh", "", true)
+	eval.degradedMu.RLock()
+	_, hasStale := eval.degradedOrgs["org-stale"]
+	_, hasFresh := eval.degradedOrgs["org-fresh"]
+	eval.degradedMu.RUnlock()
+	if hasStale || !hasFresh {
+		t.Fatalf("P2-e degradedOrgs did not prune expired entry: hasStale=%v hasFresh=%v", hasStale, hasFresh)
+	}
+}

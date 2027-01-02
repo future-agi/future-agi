@@ -43,7 +43,7 @@ const (
 
 	maxJSONRewriteDepth = 128
 	maxSchemaWalkDepth  = 32
-	maxSchemaStrings    = 2048
+	maxSchemaBytes      = 256 << 10
 )
 
 var errJSONDepthExceeded = errors.New("JSON nesting depth exceeds scanner limit")
@@ -248,8 +248,13 @@ func (s *MCPFirewallScanner) runChecks(cc *mcp.CallContext, isPre bool, checkNam
 		if name == "" {
 			continue
 		}
-		orgCheck := lookupOrgGuardrailCheck(cc.OrgConfig, name)
-		if orgCheck != nil && !orgCheck.Enabled {
+		orgCheck, exactDisabled := lookupOrgGuardrailCheck(cc.OrgConfig, name)
+		if exactDisabled {
+			cc.Guardrail.AddChecked("skipped:" + name)
+			cc.SetEvidence("scan_skipped_"+name, map[string]any{
+				"check":  name,
+				"reason": "disabled_in_org_guardrails",
+			})
 			continue
 		}
 		if d := s.runSingleCheck(cc, isPre, eventName, denialCode, name, orgCheck, shadow); d != nil {
@@ -743,37 +748,51 @@ func resolveSecretsMode(lower string, orgCheck *tenant.GuardrailCheck) (string, 
 	return "block", true
 }
 
-func lookupOrgGuardrailCheck(cfg *tenant.OrgConfig, name string) *tenant.GuardrailCheck {
+// lookupOrgGuardrailCheck resolves an org-level guardrail check for MCP scan
+// token name. exactDisabled is true ONLY when the org check matches name
+// exactly (aligning with console UI exact-name warnings). Alias/base fallbacks
+// for suffixed built-in tokens (e.g. pii:redact -> pii-detection) inherit
+// custom config ONLY when the alias check is Enabled==true so a disabled chat
+// guardrail never silently disables an explicit MCP scanner shield (P2-a).
+func lookupOrgGuardrailCheck(cfg *tenant.OrgConfig, name string) (*tenant.GuardrailCheck, bool) {
 	if cfg == nil || cfg.Guardrails == nil || len(cfg.Guardrails.Checks) == 0 {
-		return nil
+		return nil, false
 	}
-	if c, ok := cfg.Guardrails.Checks[name]; ok {
-		return c
+	if c, ok := cfg.Guardrails.Checks[name]; ok && c != nil {
+		return c, !c.Enabled
 	}
 	lower := strings.ToLower(strings.TrimSpace(name))
-	candidates := []string{lower}
+	for k, c := range cfg.Guardrails.Checks {
+		if c != nil && strings.ToLower(strings.TrimSpace(k)) == lower {
+			return c, !c.Enabled
+		}
+	}
+	var aliases []string
 	if base, _, hasColon := strings.Cut(lower, ":"); hasColon && base != "" {
-		candidates = append(candidates, base)
+		aliases = append(aliases, base)
 	}
 	if isPIICheckToken(lower) {
-		candidates = append(candidates, "pii", "pii-detection")
+		aliases = append(aliases, "pii", "pii-detection")
 	} else if isSecretsCheckToken(lower) {
-		candidates = append(candidates, "secrets", "secret-detection")
+		aliases = append(aliases, "secrets", "secret-detection")
 	}
-	for _, cand := range candidates {
-		if c, ok := cfg.Guardrails.Checks[cand]; ok {
-			return c
+	for _, cand := range aliases {
+		if c, ok := cfg.Guardrails.Checks[cand]; ok && c != nil && c.Enabled {
+			return c, false
 		}
 	}
 	for k, c := range cfg.Guardrails.Checks {
+		if c == nil || !c.Enabled {
+			continue
+		}
 		kl := strings.ToLower(strings.TrimSpace(k))
-		for _, cand := range candidates {
+		for _, cand := range aliases {
 			if kl == cand {
-				return c
+				return c, false
 			}
 		}
 	}
-	return nil
+	return nil, false
 }
 
 func recordOrBlock(cc *mcp.CallContext, checkName, denialCode, reason string, shadow bool) *mcp.Denial {
@@ -844,33 +863,57 @@ func extractSingleText(inp *guardrails.CheckInput) string {
 // collectToolDescriptionText extracts tool title, description, and schema text
 // from BOTH inputSchema and outputSchema (recursing even into properties
 // literally named "description" or "title", and capturing enum/default strings).
+// jsonSchemaStructuralKeys lists boilerplate JSON Schema keywords whose key
+// names carry no prompt payload; we skip emitting these key tokens while still
+// recursing into their values so large multi-hundred-property tools stay well
+// within maxSchemaBytes (P2-c).
+var jsonSchemaStructuralKeys = map[string]struct{}{
+	"$schema": {}, "$id": {}, "$defs": {}, "definitions": {},
+	"type": {}, "properties": {}, "required": {}, "additionalProperties": {},
+	"items": {}, "prefixItems": {}, "anyOf": {}, "oneOf": {}, "allOf": {}, "not": {},
+	"format": {}, "minimum": {}, "maximum": {}, "minLength": {}, "maxLength": {},
+	"minItems": {}, "maxItems": {}, "uniqueItems": {}, "nullable": {},
+	"readOnly": {}, "writeOnly": {}, "deprecated": {},
+}
+
 func collectToolDescriptionText(t mcp.Tool) (string, bool) {
 	var parts []string
+	usedBytes := 0
 	truncated := false
-	if strings.TrimSpace(t.Title) != "" {
-		parts = append(parts, t.Title)
+	addTop := func(str string) {
+		if strings.TrimSpace(str) == "" {
+			return
+		}
+		if usedBytes+len(str) > maxSchemaBytes {
+			truncated = true
+			return
+		}
+		parts = append(parts, str)
+		usedBytes += len(str) + 1
 	}
-	if strings.TrimSpace(t.Description) != "" {
-		parts = append(parts, t.Description)
-	}
+	addTop(t.Title)
+	addTop(t.Description)
 	for _, rawSchema := range []json.RawMessage{t.InputSchema, t.OutputSchema} {
 		if len(bytes.TrimSpace(rawSchema)) == 0 {
 			continue
 		}
 		var schema any
 		if json.Unmarshal(rawSchema, &schema) == nil {
-			collectSchemaMetadata(schema, &parts, &truncated, 0)
+			collectSchemaMetadata(schema, &parts, &usedBytes, &truncated, 0)
 		}
 	}
 	joined := strings.Join(parts, "\n")
-	if len(joined) > maxTotalScanBytes {
-		return joined[:maxTotalScanBytes], true
+	if len(joined) > maxSchemaBytes {
+		return joined[:maxSchemaBytes], true
 	}
 	return joined, truncated
 }
 
-func collectSchemaMetadata(v any, out *[]string, truncated *bool, depth int) {
-	if depth > maxSchemaWalkDepth || len(*out) >= maxSchemaStrings {
+func collectSchemaMetadata(v any, out *[]string, usedBytes *int, truncated *bool, depth int) {
+	if *truncated {
+		return
+	}
+	if depth > maxSchemaWalkDepth {
 		*truncated = true
 		return
 	}
@@ -878,11 +921,12 @@ func collectSchemaMetadata(v any, out *[]string, truncated *bool, depth int) {
 		if strings.TrimSpace(str) == "" {
 			return true
 		}
-		if len(*out) >= maxSchemaStrings {
+		if *usedBytes+len(str) > maxSchemaBytes {
 			*truncated = true
 			return false
 		}
 		*out = append(*out, str)
+		*usedBytes += len(str) + 1
 		return true
 	}
 	switch x := v.(type) {
@@ -895,20 +939,24 @@ func collectSchemaMetadata(v any, out *[]string, truncated *bool, depth int) {
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
-			if !appendStr(k) {
-				return
+			if _, structural := jsonSchemaStructuralKeys[k]; !structural {
+				if !appendStr(k) {
+					return
+				}
 			}
 			if val := x[k]; val != nil {
-				collectSchemaMetadata(val, out, truncated, depth+1)
+				collectSchemaMetadata(val, out, usedBytes, truncated, depth+1)
+				if *truncated {
+					return
+				}
 			}
 		}
 	case []any:
 		for _, item := range x {
-			if len(*out) >= maxSchemaStrings {
-				*truncated = true
+			collectSchemaMetadata(item, out, usedBytes, truncated, depth+1)
+			if *truncated {
 				return
 			}
-			collectSchemaMetadata(item, out, truncated, depth+1)
 		}
 	}
 }

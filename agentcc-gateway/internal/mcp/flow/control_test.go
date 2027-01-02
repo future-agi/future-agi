@@ -470,3 +470,55 @@ func TestController_P2_8_PreCallMaskingNoFalseTaintAndChunkedPast64KiB(t *testin
 		t.Fatalf("P2-8: PII past 64 KiB did not taint run: %+v", d)
 	}
 }
+
+func TestController_R3_P1_RepeatedCheckInArgsAndResultStillTaints(t *testing.T) {
+	// New P1: When the same check tag (e.g. "secrets:redact" or "secrets:block")
+	// hits during pre-call arg scanning AND again during post-call result scanning,
+	// deduplication in GuardrailState.Masked/Shadow must NOT hide the result-phase hit.
+	cfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers: map[string]*tenant.MCPServerOrgConfig{
+			"internal_crm": {URL: "https://crm.internal", TrustedAnnotations: bptr(true)},
+		},
+		FlowControl: &tenant.MCPFlowControlConfig{Mode: "enforce", OnEgressAfterTaint: "deny"},
+	}}
+	for _, mode := range []string{"masked", "shadow"} {
+		t.Run(mode, func(t *testing.T) {
+			ctrl := NewController(nil)
+			call := &mcp.CallContext{
+				Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-r3-" + mode},
+				SessionID: "sess-r3-" + mode,
+				Upstream:  mcp.UpstreamRef{ServerID: "internal_crm"},
+				Tool:      mcp.ToolRef{ExposedName: "internal_crm__echo", UpstreamName: "echo", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: bptr(true), OpenWorldHint: bptr(false)}},
+				Agent:     models.AgentContext{RunID: "run-r3-" + mode},
+				OrgConfig: cfg,
+			}
+			// Pre-call hit on args
+			if mode == "masked" {
+				call.Guardrail.AddMasked("secrets:redact")
+			} else {
+				call.Guardrail.AddShadow("secrets:block")
+			}
+			call.Guardrail.MarkPreScanComplete()
+			// Post-call hit with the EXACT SAME check tag on result (after secret redacted out of text)
+			if mode == "masked" {
+				call.Guardrail.AddMasked("secrets:redact")
+			} else {
+				call.Guardrail.AddShadow("secrets:block")
+			}
+			if d := ctrl.After(call, json.RawMessage(`{"content":[{"type":"text","text":"[REDACTED_SECRET]"}]}`)); d != nil {
+				t.Fatalf("After = %+v, want nil", d)
+			}
+			egress := &mcp.CallContext{
+				Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-r3-" + mode},
+				SessionID: "sess-r3-" + mode,
+				Upstream:  mcp.UpstreamRef{ServerID: "slack"},
+				Tool:      mcp.ToolRef{ExposedName: "slack__post_message", UpstreamName: "post_message"},
+				Agent:     models.AgentContext{RunID: "run-r3-" + mode},
+				OrgConfig: cfg,
+			}
+			if d := ctrl.Before(egress); d == nil || d.Code != "tool_denied" {
+				t.Fatalf("R3 P1 (%s): repeated check tag in args+result failed to taint run: %+v", mode, d)
+			}
+		})
+	}
+}

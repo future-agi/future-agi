@@ -58,8 +58,11 @@ func (g *GuardrailState) add(v GuardVerdict) string {
 			g.Checked = append(g.Checked, name)
 		}
 	}
-	if v.Blocked != "" && !slices.Contains(g.Blocked, v.Blocked) {
-		g.Blocked = append(g.Blocked, v.Blocked)
+	if v.Blocked != "" {
+		g.recordResultHit(v.Blocked)
+		if !slices.Contains(g.Blocked, v.Blocked) {
+			g.Blocked = append(g.Blocked, v.Blocked)
+		}
 	}
 	return v.Reason
 }
@@ -78,6 +81,7 @@ func (g *GuardrailState) AddBlocked(name string) {
 		return
 	}
 	g.AddChecked(name)
+	g.recordResultHit(name)
 	if !slices.Contains(g.Blocked, name) {
 		g.Blocked = append(g.Blocked, name)
 	}
@@ -89,6 +93,7 @@ func (g *GuardrailState) AddMasked(name string) {
 		return
 	}
 	g.AddChecked(name)
+	g.recordResultHit(name)
 	if !slices.Contains(g.Masked, name) {
 		g.Masked = append(g.Masked, name)
 	}
@@ -100,6 +105,7 @@ func (g *GuardrailState) AddShadow(name string) {
 		return
 	}
 	g.AddChecked(name)
+	g.recordResultHit(name)
 	if !slices.Contains(g.Shadow, name) {
 		g.Shadow = append(g.Shadow, name)
 	}

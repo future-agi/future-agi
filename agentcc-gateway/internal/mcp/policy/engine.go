@@ -5,6 +5,7 @@
 package policy
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"slices"
@@ -20,6 +21,7 @@ import (
 const (
 	maxCompiledExprCache = 1024
 	maxDegradedScopes    = 4096
+	comboRecordTimeout   = 2 * time.Second
 )
 
 // Evaluator evaluates an org's tenant.MCPPolicyConfig against each MCP tool
@@ -87,7 +89,9 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 
 	var argsMap map[string]any
 	argsDecoded := false
-	getEvalCtx := func() EvalContext {
+	effEnv := effectiveEnv(cc)
+	srvEnvs := serverEnvs(cc)
+	getEvalCtx := func(env string) EvalContext {
 		if !argsDecoded {
 			argsMap = decodeArgsForEval(cc.Args)
 			argsDecoded = true
@@ -99,7 +103,7 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 			Server:        cc.Upstream.ServerID,
 			Agent:         cc.Agent.AgentID,
 			Step:          string(cc.Agent.Step),
-			Env:           effectiveEnv(cc),
+			Env:           env,
 			OrgID:         cc.Principal.OrgID,
 			VirtualServer: cc.VirtualServer,
 			RunID:         primaryScopeID(cc),
@@ -122,15 +126,35 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 			continue
 		}
 		if strings.TrimSpace(rule.When) != "" {
-			matched, err := e.evalWhen(rule.When, getEvalCtx())
-			if err != nil {
-				slog.Warn("mcp policy when expression failed", "rule_id", rule.ID, "org_id", cc.Principal.OrgID, "error", err)
-				// Fail-closed: missing/incomparable fields, glob bound errors, or
-				// syntax errors match restrictive rules (deny/approve) and NEVER widen allow rules.
-				if action == mcp.PolicyAllow {
-					continue
+			// P2-d: For restrictive deny/approve rules, evaluate against both
+			// effectiveEnv(cc) and any distinct server env label so raising
+			// X-Agentcc-Env to "prod" cannot evade "deny when env == 'staging'".
+			envsToCheck := []string{effEnv}
+			if action != mcp.PolicyAllow {
+				for _, se := range srvEnvs {
+					if se != effEnv {
+						envsToCheck = append(envsToCheck, se)
+					}
 				}
-			} else if !matched {
+			}
+			ruleMatched := false
+			for _, checkEnv := range envsToCheck {
+				matched, err := e.evalWhen(rule.When, getEvalCtx(checkEnv))
+				if err != nil {
+					slog.Warn("mcp policy when expression failed", "rule_id", rule.ID, "org_id", cc.Principal.OrgID, "error", err)
+					// Fail-closed: missing/incomparable fields, glob bound errors, or
+					// syntax errors match restrictive rules (deny/approve) and NEVER widen allow rules.
+					if action != mcp.PolicyAllow {
+						ruleMatched = true
+					}
+					break
+				}
+				if matched {
+					ruleMatched = true
+					break
+				}
+			}
+			if !ruleMatched {
 				continue
 			}
 		}
@@ -193,24 +217,26 @@ func (e *Evaluator) RecordExecuted(cc *mcp.CallContext) *mcp.Denial {
 		return nil
 	}
 	cands := allToolCandidates(cc)
-	if len(cands) == 0 {
+	if len(cands) == 0 || !matchesAnyComboSource(combos, cands) {
 		return nil
 	}
-	isComboSource := matchesAnyComboSource(combos, cands)
+	// P2-b: Only combo-source tools consume history capacity, and detach from
+	// client request cancellation with a bounded 2s write timeout so streaming
+	// client disconnects cannot degrade a shared scope.
+	recCtx, cancel := context.WithTimeout(context.WithoutCancel(cc.Context()), comboRecordTimeout)
+	defer cancel()
 	var recordErr error
 	for _, scope := range historyScopes(cc) {
-		if err := e.history.Record(cc.Context(), cc.Principal.OrgID, scope, cands); err != nil {
+		if err := e.history.Record(recCtx, cc.Principal.OrgID, scope, cands); err != nil {
 			slog.Warn("mcp policy failed to record executed tool history",
-				"org_id", cc.Principal.OrgID, "scope", scope, "combo_source", isComboSource, "error", err)
-			if isComboSource || errors.Is(err, errStoreCapacityExceeded) {
-				e.markDegraded(cc.Principal.OrgID, scope, errors.Is(err, errStoreCapacityExceeded))
-				if recordErr == nil {
-					recordErr = err
-				}
+				"org_id", cc.Principal.OrgID, "scope", scope, "error", err)
+			e.markDegraded(cc.Principal.OrgID, scope, errors.Is(err, errStoreCapacityExceeded))
+			if recordErr == nil {
+				recordErr = err
 			}
 		}
 	}
-	if recordErr != nil && isComboSource {
+	if recordErr != nil {
 		return &mcp.Denial{
 			Type:    models.ErrTypeServer,
 			Code:    mcp.CodePolicyUnavailable,
@@ -240,6 +266,12 @@ func (e *Evaluator) markDegraded(orgID, scope string, orgFull bool) {
 	exp := now.Add(e.degradedTTL)
 	e.degradedMu.Lock()
 	defer e.degradedMu.Unlock()
+	// P2-e: Prune expired entries from degradedOrgs on write so stale orgs are never retained.
+	for k, t := range e.degradedOrgs {
+		if now.After(t) {
+			delete(e.degradedOrgs, k)
+		}
+	}
 	if orgFull || scope == "" {
 		e.degradedOrgs[orgID] = exp
 		return

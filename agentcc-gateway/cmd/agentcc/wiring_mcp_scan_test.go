@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -629,30 +630,85 @@ func TestMCPFirewallScanner_P2_5_And_P2_6_FullSchemaStringsAndOrgCheckAliases(t 
 		t.Fatalf("P2-5 full schema scan = %+v, want only clean_tool", got)
 	}
 
-	// P2-6: orgCheck alias lookup honors disabled state and custom entities for pii:<mode> / secrets:<mode>.
-	orgDisabledPII := &tenant.OrgConfig{
+	// P2-a: Exact-name org guardrail disable skips the check and records skipped:<name>,
+	// while a disabled chat alias (pii-detection / secret-detection) NEVER silently
+	// disables an explicit suffixed MCP shield (pii:redact / secrets:block)!
+	fakeAWS := "AKIA" + "IOSFODNN7EXAMPLE"
+	orgExactDisabled := &tenant.OrgConfig{
 		MCP: &tenant.MCPOrgConfig{
 			Scanning: &tenant.MCPScanningConfig{
-				Arguments: []string{"pii:block", "secrets:block"},
+				Arguments: []string{"pii:block"},
 				Shadow:    boolPtr(false),
 			},
 		},
 		Guardrails: &tenant.GuardrailConfig{
 			Checks: map[string]*tenant.GuardrailCheck{
-				"pii":              {Enabled: false},
+				"pii:block": {Enabled: false},
+			},
+		},
+	}
+	ccExactDisabled := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Tool:      mcp.ToolRef{ExposedName: "crm__save"},
+		Args:      json.RawMessage(`{"email":"alice@example.com"}`),
+		OrgConfig: orgExactDisabled,
+	}
+	if d := scanner.ScanArgs(ccExactDisabled); d != nil {
+		t.Fatalf("P2-a exact-name disabled pii:block was not skipped: %+v", d)
+	}
+	if !slices.Contains(ccExactDisabled.Guardrail.Checked, "skipped:pii:block") {
+		t.Fatalf("P2-a missing skipped:pii:block in Checked: %v", ccExactDisabled.Guardrail.Checked)
+	}
+	if _, hasEv := ccExactDisabled.Evidence["scan_skipped_pii:block"]; !hasEv {
+		t.Fatalf("P2-a missing scan_skipped evidence: %+v", ccExactDisabled.Evidence)
+	}
+
+	orgDisabledPIIAlias := &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Scanning: &tenant.MCPScanningConfig{
+				Arguments: []string{"pii:redact"},
+				Shadow:    boolPtr(false),
+			},
+		},
+		Guardrails: &tenant.GuardrailConfig{
+			Checks: map[string]*tenant.GuardrailCheck{
+				"pii-detection": {Enabled: false},
+			},
+		},
+	}
+	ccSuffixed := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Tool:      mcp.ToolRef{ExposedName: "crm__save"},
+		Args:      json.RawMessage(`{"email":"alice@example.com"}`),
+		OrgConfig: orgDisabledPIIAlias,
+	}
+	if d := scanner.ScanArgs(ccSuffixed); d != nil {
+		t.Fatalf("P2-a pii:redact denied unexpectedly: %+v", d)
+	}
+	if strings.Contains(string(ccSuffixed.Args), "alice@example.com") {
+		t.Fatalf("P2-a disabled chat alias pii-detection silently disabled pii:redact: %s", ccSuffixed.Args)
+	}
+	orgDisabledSecAlias := &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Scanning: &tenant.MCPScanningConfig{
+				Arguments: []string{"secrets:block"},
+				Shadow:    boolPtr(false),
+			},
+		},
+		Guardrails: &tenant.GuardrailConfig{
+			Checks: map[string]*tenant.GuardrailCheck{
 				"secret-detection": {Enabled: false},
 			},
 		},
 	}
-	fakeAWS := "AKIA" + "IOSFODNN7EXAMPLE"
-	ccDisabled := &mcp.CallContext{
+	ccSuffixedSec := &mcp.CallContext{
 		Principal: mcp.Principal{OrgID: "org-1"},
 		Tool:      mcp.ToolRef{ExposedName: "crm__save"},
-		Args:      json.RawMessage(`{"email":"alice@example.com","tok":"` + fakeAWS + `"}`),
-		OrgConfig: orgDisabledPII,
+		Args:      json.RawMessage(`{"tok":"` + fakeAWS + `"}`),
+		OrgConfig: orgDisabledSecAlias,
 	}
-	if d := scanner.ScanArgs(ccDisabled); d != nil {
-		t.Fatalf("P2-6 disabled org checks for pii/secret-detection were not honored: %+v", d)
+	if d := scanner.ScanArgs(ccSuffixedSec); d == nil || d.Code != "tool_call_blocked" {
+		t.Fatalf("P2-a disabled chat alias secret-detection silently disabled secrets:block: %+v", d)
 	}
 
 	orgCustomEntities := &tenant.OrgConfig{
@@ -685,5 +741,45 @@ func TestMCPFirewallScanner_P2_5_And_P2_6_FullSchemaStringsAndOrgCheckAliases(t 
 	}
 	if !strings.Contains(string(ccCustom.Args), "alice@example.com") {
 		t.Fatalf("P2-6 custom PII entities ignored org entity filter (redacted email too): %s", ccCustom.Args)
+	}
+}
+
+func TestMCPFirewallScanner_P2_c_Large400PropertySchemaAllowedAndOver256KiBBlocked(t *testing.T) {
+	// P2-c: Valid 400-property schema must NOT be dropped in block mode; >256 KiB schema must be dropped.
+	scanner := newLoopbackScanner(t)
+	props := make(map[string]any, 400)
+	req := make([]string, 0, 400)
+	for i := 0; i < 400; i++ {
+		name := fmt.Sprintf("field_%03d", i)
+		props[name] = map[string]any{
+			"type":        "string",
+			"description": fmt.Sprintf("Field number %d value", i),
+			"format":      "plain",
+		}
+		req = append(req, name)
+	}
+	schema400, _ := json.Marshal(map[string]any{
+		"type":                 "object",
+		"properties":           props,
+		"required":             req,
+		"additionalProperties": false,
+	})
+	hugeSchema, _ := json.Marshal(map[string]any{
+		"type":        "object",
+		"description": strings.Repeat("x", maxSchemaBytes+1024),
+	})
+
+	ccList := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		OrgConfig: &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+			Scanning: &tenant.MCPScanningConfig{Descriptions: "block", Shadow: boolPtr(false)},
+		}},
+	}
+	got := scanner.ScanList(ccList, []mcp.Tool{
+		{Name: "big_valid_tool", Description: "Valid 400-property enterprise tool", InputSchema: schema400},
+		{Name: "oversized_tool", Description: "Oversized schema tool", InputSchema: hugeSchema},
+	})
+	if len(got) != 1 || got[0].Name != "big_valid_tool" {
+		t.Fatalf("P2-c ScanList = %+v, want only big_valid_tool", got)
 	}
 }
