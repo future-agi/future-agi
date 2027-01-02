@@ -11,6 +11,8 @@ from ai_tools.registry import registry
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.llm_client import FalconLLMClient
+from evaluations.engine.knowledge import RunKnowledge
+from model_hub.services.knowledge_base_search import Passage
 
 QUERY = {"query": "two plus two"}
 SEARCH_CONTENT = "The answer is four."
@@ -59,6 +61,12 @@ def _run_eval(**config):
         agent_mode="auto",
         **config,
     )
+    knowledge = None
+    if kb_id := config.get("knowledge_base_id"):
+        knowledge = RunKnowledge([kb_id], None, None)
+        knowledge.first_passages = lambda _: [
+            Passage("Two plus two is four.", 0.3, "a")
+        ]
     context = ToolContext(user=None, organization=None, workspace=None)
     execute = AsyncMock(return_value=ToolResult(content=SEARCH_CONTENT))
     with (
@@ -71,15 +79,11 @@ def _run_eval(**config):
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
-        patch.object(
-            evaluator,
-            "_build_bound_kb_tool",
-            return_value=(
-                (registered["search_knowledge_base"], [config["knowledge_base_id"]])
-                if config.get("knowledge_base_id")
-                else (None, [])
-            ),
+        patch(
+            "ee.evals.llm.agent_evaluator.evaluator.current_knowledge",
+            return_value=knowledge,
         ),
+        patch.object(evaluator, "_knowledge_tool", return_value=kb),
         patch.object(registry, "get", side_effect=registered.get),
         patch.object(AgentLoop, "_execute_tool", execute),
     ):
@@ -229,7 +233,6 @@ def test_eval_connector_tools_offer_only_read_only_tools():
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
-        patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch(
             "ee.falcon_ai.mcp_tools.load_mcp_tools",
             return_value=[read_only, write_tool, unannotated, destructive_ro],

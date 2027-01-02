@@ -72,7 +72,6 @@ _READ_FROM_CONFIG = {
     _AGENT: frozenset(
         {
             "few_shot_examples",
-            "kb_binding",
             "model_params",
             "reasoning_effort",
             "rule_prompt",
@@ -111,7 +110,6 @@ _READ_FROM_CONFIG = {
 _WITH_OWN_PROMPT = ("choices", "custom_eval", "multi_choice")
 # Given to an evaluator only by its binding, even when the definition has a value.
 _BINDING_ONLY = {
-    _AGENT: frozenset({"kb_binding"}),
     _PROMPT: frozenset({"knowledge_base_id"}),
     _DETERMINISTIC: frozenset(
         {"check_internet", "few_shots", "input", "input_type", "knowledge_base_id"}

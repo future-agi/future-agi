@@ -30,11 +30,7 @@ import structlog
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.exceptions import (
-    KB_NOT_SEARCHED,
-    KB_WITHOUT_TEXT,
-    UpstreamUnavailableError,
-)
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from ee.agenthub.eval_orchestrator.prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from ee.agenthub.eval_orchestrator.tools import (
     ORCHESTRATOR_TOOLS_BASE,
@@ -89,6 +85,7 @@ class EvalConfig:
 
     eval_template_id: str | None = None  # for feedback retrieval; None on first run
     kb_id: str | None = None  # connected KB id, or None
+    knowledge_text: str = ""  # its passages closest to the criteria
     available_resources: dict | None = None  # from gather_available_resources()
 
     # Caller scope. When set, data reads are limited to this organization and
@@ -197,9 +194,6 @@ class EvalOrchestrator:
         self._eval_calls: int = 0
         self._model_used: str | None = None
         self._resources_used: list = []
-        # Why there can be no verdict: the last search of the knowledge base brought
-        # nothing to read.
-        self._kb_not_read: str | None = None
         self._drill_down_performed: bool = False
         self._orchestrator_turns: int = 0
         # Token tracking per component
@@ -470,6 +464,11 @@ class EvalOrchestrator:
             "## AVAILABLE RESOURCES",
             json.dumps(available, indent=2),
             "",
+            *(
+                ["## KNOWLEDGE BASE", self.eval_config.knowledge_text, ""]
+                if self.eval_config.knowledge_text
+                else []
+            ),
             "## AVAILABLE TOOLS",
             self._build_tools_description(self.tools),
         ]
@@ -1037,15 +1036,12 @@ class EvalOrchestrator:
             return {"error": "Knowledge base not found.", "chunks": []}
         kb_id = str(owned_uuid)
 
-        self._kb_not_read = KB_NOT_SEARCHED
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
-            self._kb_not_read = None if chunks else KB_WITHOUT_TEXT
             if "kb" not in self._resources_used:
                 self._resources_used.append("kb")
             return {"kb_id": kb_id, "query": query, "chunks": chunks}
         except UpstreamUnavailableError as e:
-            self._kb_not_read = e.told
             return {"error": e.told, "chunks": []}
         except Exception as e:
             logger.error("_tool_search_kb failed", kb_id=kb_id, error=str(e))
@@ -2096,12 +2092,6 @@ Respond with ONLY the JSON object, no markdown fences."""
             + self._eval_token_usage["completion_tokens"]
         )
 
-        if self._kb_not_read:
-            self._final_result = {
-                "result": None,
-                "confidence": 0.0,
-                "explanation": self._kb_not_read,
-            }
         eval_result = self._final_result or {
             "result": None,
             "confidence": 0.0,

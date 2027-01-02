@@ -48,6 +48,21 @@ _SECRET_PATTERNS = (
 )
 
 
+# A host or an IP address. Names of models and of request fields have dots as well, so
+# a host needs a port or one of the endings that hosts have.
+_ADDRESS = re.compile(
+    r"(?<![\w.@-])(?:"
+    r"\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?"
+    r"|\[(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\](?::\d+)?"
+    r"|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}:)*(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:)*[0-9a-f]{1,4}"
+    r"|(?=[\d.:-]*[a-z])[a-z0-9-]+(?:\.[a-z0-9-]+)*:\d{2,5}(?=/|\b)"
+    r"|(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|app|cloud|internal|local|svc|cluster"
+    r"|lan|corp|intra|test|invalid|example)(?:\.[a-z]+)*"
+    r")(?:/[^\s'\"]*)?(?![\w-])",
+    re.IGNORECASE,
+)
+_CLASS_NAME = re.compile(r"\.?\b(?:\w+\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
 # What the AI gateway answers when no provider of it has the requested model.
 _MODEL_NOT_IN_GATEWAY = re.compile(
     r'model "[^"]*" not found in any configured provider'
@@ -195,6 +210,8 @@ def sanitize_provider_refusal_message(
     cleaned = re.sub(r"^(?:OpenAIException|APIError)\s*-\s*", "", cleaned)
     for pattern, repl in _SECRET_PATTERNS:
         cleaned = pattern.sub(repl, cleaned)
+    cleaned = _ADDRESS.sub("[address]", cleaned)
+    cleaned = _CLASS_NAME.sub("", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
     if not cleaned:

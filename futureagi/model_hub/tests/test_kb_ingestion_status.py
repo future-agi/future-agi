@@ -8,13 +8,17 @@ records a file's removal the same way, whatever shape its metadata is in.
 """
 
 import json
+from concurrent.futures import Future
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from model_hub.services.knowledge_base_search import contents_of
 from model_hub.tasks.develop_dataset import (
     _file_metadata_with_error,
     ingest_files_to_s3,
@@ -40,9 +44,26 @@ def knowledge_base(organization, workspace, user):
     return kb, kb_file
 
 
-def _ingest_with_result(kb, kb_file, result):
+class _SameThread:
+    def __init__(self, **_):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def submit(self, function, *args):
+        done = Future()
+        done.set_result(function(*args))
+        return done
+
+
+def _ingest_with_result(kb, kb_file, result=None, side_effect=None):
     indexer = MagicMock()
     indexer.process_s3_file.return_value = result
+    indexer.process_s3_file.side_effect = side_effect
     with (
         patch("model_hub.tasks.develop_dataset.KBIndexer", return_value=indexer),
         patch(
@@ -57,6 +78,33 @@ def _ingest_with_result(kb, kb_file, result):
             str(kb.id),
             str(kb.organization_id),
         )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("again", [False, True], ids=["first-time", "again"])
+def test_a_file_that_waited_long_counts_as_in_work_while_it_is_read(
+    knowledge_base, again
+):
+    kb, kb_file = knowledge_base
+    Files.objects.filter(pk=kb_file.pk).update(
+        status=StatusType.PROCESSING.value,
+        updated_at=timezone.now() - timedelta(hours=13),
+        metadata=json.dumps({"size": 14, **({"read_again": True} if again else {})}),
+    )
+    assert contents_of(str(kb.pk)).failed == 1
+    seen = []
+
+    def read(_path, _file_id, kb_id, _org, earlier_pieces_go):
+        seen.append((contents_of(kb_id).in_work, earlier_pieces_go))
+        return {"file_id": str(kb_file.pk), "kb_id": kb_id}
+
+    # Read in this thread, whose transaction holds the rows of the test.
+    with patch("model_hub.tasks.develop_dataset.ThreadPoolExecutor", _SameThread):
+        _ingest_with_result(kb, kb_file, side_effect=read)
+
+    assert seen == [(1, again)]
+    kb_file.refresh_from_db()
+    assert json.loads(kb_file.metadata) == {"size": 14, "exact_text": True}
 
 
 @pytest.mark.django_db

@@ -675,140 +675,54 @@ def _default_workspace_id(organization_id):
     return str(workspace_id) if workspace_id else None
 
 
-def _collect_agent_kb_ids(config: Any) -> list[str]:
-    """Return the final Agent evaluator KB ids in stable, de-duplicated order."""
-    if not isinstance(config, dict):
-        return []
-
-    raw_values = config.get("knowledge_bases")
-    values: list[Any]
-    if isinstance(raw_values, str):
-        values = [raw_values]
-    elif isinstance(raw_values, dict):
-        values = [key for key, enabled in raw_values.items() if enabled]
-    elif isinstance(raw_values, (list, tuple, set)):
-        values = list(raw_values)
-    else:
-        values = []
-    singular = config.get("knowledge_base_id")
-    if singular is not None:
-        values.append(singular)
-
-    ids: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        if value is None:
-            continue
-        value = str(value).strip()
-        if value and value not in seen:
-            seen.add(value)
-            ids.append(value)
-    return ids
-
-
-def _attach_agent_kb_binding(
-    config: dict[str, Any],
+def _require_knowledge(
+    evaluator: Any,
+    eval_template: Any,
     *,
-    eval_class: Any,
-    actor_user_id: Any,
+    config: dict[str, Any],
+    runtime_config: Any,
+    kb_id: Any,
     organization_id: Any,
     workspace_id: Any,
+    criteria: str | None,
 ) -> None:
-    """Attach a server-built KB binding to an Agent evaluator config.
+    """With a knowledge base attached, no judge gives a result without its documents.
 
-    The caller's ``kb_binding`` is never trusted.  The binding is created only
-    from the explicitly authorized actor and tenant ids supplied to the engine,
-    then passed through AgentEvaluator's visibility and permission checks.
+    Code and formulas have no judge: they never read a knowledge base, and one that
+    stands on them changes nothing.
     """
-    config.pop("kb_binding", None)
-    kb_ids = _collect_agent_kb_ids(config)
+    from agentic_eval.core_evals.fi_evals.eval_type import (
+        is_function_eval,
+        is_grounded_eval,
+    )
+    from evaluations.engine.knowledge import (
+        attached_knowledge_bases,
+        require_knowledge,
+    )
+
+    template_config = eval_template.config or {}
+    eval_type_id = template_config.get("eval_type_id", "")
+    if (
+        eval_type_id in ("CustomCodeEval", "ToolCallErrorRecovery")
+        or template_config.get("function_eval")
+        or is_function_eval(eval_type_id)
+        or is_grounded_eval(eval_type_id)
+    ):
+        return
+    kb_ids = attached_knowledge_bases(template_config, config, runtime_config, kb_id)
     if not kb_ids:
         return
-
-    if actor_user_id is None or organization_id is None:
-        logger.warning(
-            "agent_eval_kb_binding_not_built",
-            reason="missing_authorized_actor_or_organization",
-            kb_count=len(kb_ids),
-        )
-        return
-
-    # Use the selected evaluator's helper when available.  The guarded import
-    # keeps the OSS/CE engine usable when EE is not installed.
-    build_kb_binding = getattr(eval_class, "build_kb_binding", None)
-    if not callable(build_kb_binding):
-        try:
-            from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
-        except ImportError:
-            logger.warning(
-                "agent_eval_kb_binding_not_built",
-                reason="agent_evaluator_unavailable",
-                kb_count=len(kb_ids),
-            )
-            return
-        build_kb_binding = getattr(AgentEvaluator, "build_kb_binding", None)
-    if not callable(build_kb_binding):
-        logger.warning(
-            "agent_eval_kb_binding_not_built",
-            reason="binding_builder_unavailable",
-            kb_count=len(kb_ids),
-        )
-        return
-
-    try:
-        from accounts.models import User
-        from accounts.models.organization import Organization
-        from accounts.models.workspace import Workspace
-        from ai_tools.base import ToolContext
-
-        user = User.objects.filter(id=actor_user_id, is_active=True).first()
-        organization = Organization.objects.filter(id=organization_id).first()
-        workspace = None
-        # When the caller authorized an organization but omitted a workspace,
-        # use the already-resolved default workspace from the final config.
-        resolved_workspace_id = (
-            workspace_id if workspace_id is not None else config.get("workspace_id")
-        )
-        if resolved_workspace_id is not None and organization is not None:
-            workspace = Workspace.no_workspace_objects.filter(
-                id=resolved_workspace_id,
-                organization=organization,
-                is_active=True,
-            ).first()
-        if (
-            user is None
-            or organization is None
-            or (resolved_workspace_id is not None and workspace is None)
-        ):
-            logger.warning(
-                "agent_eval_kb_binding_not_built",
-                reason="authorized_scope_not_found",
-                kb_count=len(kb_ids),
-            )
-            return
-        context = ToolContext(
-            user=user,
-            organization=organization,
-            workspace=workspace,
-        )
-        binding = build_kb_binding(context, kb_ids)
-    except Exception as exc:  # noqa: BLE001 - fail closed at evaluator boundary
-        logger.warning(
-            "agent_eval_kb_binding_not_built",
-            reason="binding_build_failed",
-            error_type=type(exc).__name__,
-            kb_count=len(kb_ids),
-        )
-        return
-
-    if isinstance(binding, dict):
-        config["kb_binding"] = binding
-    else:
-        logger.warning(
-            "agent_eval_kb_binding_not_built",
-            reason="authorized_scope_cannot_use_requested_kb",
-            kb_count=len(kb_ids),
-        )
+    run_org_id, run_ws_id = _resolve_eval_tenant_ids(
+        eval_template, organization_id, workspace_id
+    )
+    rule = criteria or template_config.get("rule_prompt")
+    require_knowledge(
+        evaluator,
+        kb_ids,
+        organization_id=run_org_id,
+        workspace_id=run_ws_id,
+        criteria=str(rule or getattr(eval_template, "criteria", None) or ""),
+    )
 
 
 def _resolve_eval_tenant_ids(
@@ -1286,6 +1200,52 @@ def create_eval_instance(
     Returns: (eval_instance, criteria) where criteria may be set by a pinned
     version or by config.
     """
+    named = dict(config) if isinstance(config, dict) else {}
+    evaluator, criteria, effective_template = _build_evaluator(
+        eval_class,
+        eval_template,
+        config=config,
+        model=model,
+        kb_id=kb_id,
+        runtime_config=runtime_config,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        version_number=version_number,
+        is_futureagi=is_futureagi,
+        use_working_copy=use_working_copy,
+        resolved_version=resolved_version,
+        actor_user_id=actor_user_id,
+    )
+    _require_knowledge(
+        evaluator,
+        effective_template,
+        config=named,
+        runtime_config=runtime_config,
+        kb_id=kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        criteria=criteria,
+    )
+    return evaluator, criteria
+
+
+def _build_evaluator(
+    eval_class,
+    eval_template,
+    config=None,
+    model=_DEFAULT_MODEL,
+    kb_id=None,
+    runtime_config=None,
+    organization_id=None,
+    workspace_id=None,
+    version_number=None,
+    is_futureagi=False,
+    use_working_copy=False,
+    resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
+):
+    """The evaluator of ``create_eval_instance``, its criteria and the template that it
+    was built from."""
     from evaluations.engine.version_switch import build_from_version_enabled
     from model_hub.services.eval_template_as_of import (
         is_template_version_copy,
@@ -1301,11 +1261,6 @@ def create_eval_instance(
 
     if config is None:
         config = {}
-    elif isinstance(config, dict):
-        # A caller can never select the actor or approved KB set by sending a
-        # pre-built binding.  The trusted binding is rebuilt below after all
-        # template and runtime config has been resolved.
-        config.pop("kb_binding", None)
 
     org = None
     if organization_id:
@@ -1350,7 +1305,7 @@ def create_eval_instance(
             config=config,
         )
         config, criteria = apply_version_overrides(config, resolved_version, criteria)
-        return eval_class(), criteria
+        return eval_class(), criteria, effective_template
 
     from tfc.ee_gates import is_jev_model
 
@@ -1420,14 +1375,24 @@ def create_eval_instance(
 
             route = resolve_jev_route(str(effective_model), org_id, ws_id)
             if route.is_managed:
-                return evaluator_class(
-                    **jev_config, managed_route=route.managed_route
-                ), None
-            return evaluator_class(**jev_config, api_key=route.api_key), None
-        return evaluator_class(
-            **jev_config,
-            api_key=_get_decision_api_key(effective_model, org_id, ws_id),
-        ), None
+                return (
+                    evaluator_class(**jev_config, managed_route=route.managed_route),
+                    None,
+                    effective_template,
+                )
+            return (
+                evaluator_class(**jev_config, api_key=route.api_key),
+                None,
+                effective_template,
+            )
+        return (
+            evaluator_class(
+                **jev_config,
+                api_key=_get_decision_api_key(effective_model, org_id, ws_id),
+            ),
+            None,
+            effective_template,
+        )
 
     jev_selection = any(
         has_decision_prefix(value)
@@ -1597,19 +1562,6 @@ def create_eval_instance(
     elif config:
         config.pop("template_format", None)
 
-    if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
-        _attach_agent_kb_binding(
-            config,
-            eval_class=eval_class,
-            actor_user_id=actor_user_id,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-        )
-    elif isinstance(config, dict):
-        # No other evaluator is allowed to receive this security-sensitive
-        # field, even if an upstream caller accidentally supplied it.
-        config.pop("kb_binding", None)
-
     # CustomCodeEval takes only its code (plus optional explicit language,
     # selected-code provenance and, for Pass/Fail, the pass threshold). A model
     # or prompt stored on the template version (or a knowledge base) is for LLM
@@ -1634,6 +1586,7 @@ def create_eval_instance(
                     ),
                 ),
                 criteria,
+                effective_template,
             )
         config = {"code": code}
 
@@ -1643,6 +1596,6 @@ def create_eval_instance(
 
     # Instantiate
     if not config and not is_futureagi:
-        return eval_class(), criteria
+        return eval_class(), criteria, effective_template
 
-    return eval_class(**config), criteria
+    return eval_class(**config), criteria, effective_template

@@ -1951,6 +1951,13 @@ def get_file_from_s3(
         organization_id=organization_id,
         workspace_id=workspace_id,
     )
+    if keys:
+        # Storage also holds files that are being read in, failed or were removed.
+        from model_hub.services.knowledge_base_search import finished_files
+
+        names = {key: key.rsplit("/", 1)[-1].split(".", 1)[0] for key in keys}
+        finished = finished_files(str(kb_id), names.values())
+        keys = [key for key in keys if names[key] in finished]
     try:
         return [(key, kb_file_url(key)) for key in keys]
     except Exception as e:

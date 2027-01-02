@@ -593,7 +593,7 @@ def test_passages_are_never_cut_and_the_ones_left_out_are_counted(indexed_kb, se
 
     texts = [f"{n:02}" + "x" * 796 + f"{n:02}" for n in range(20)]
     # The sentences on files take their room from the passages, not from the limit.
-    contents = Contents(ready=("a",), in_work=1, failed=("n" * 500,) * 9)
+    contents = Contents(ready=1, in_work=1, failed=9, failed_names=("n" * 500,) * 5)
     search.return_value = Found([Passage(text, 0.5, "a") for text in texts], contents)
     asked = {"query": "q" * 5_000, "kb_id": str(indexed_kb.kb.id), "top_k": 20}
 
@@ -650,7 +650,7 @@ def test_what_to_do_with_a_result_stands_in_the_description(
 
 
 def test_a_base_that_is_still_being_read_in_says_how_far_it_is(indexed_kb, search):
-    contents = Contents(ready=("a",), in_work=2)
+    contents = Contents(ready=1, in_work=2)
     still = "The knowledge base is still being read in: 1 of 3 files is ready."
 
     search.return_value = Found([Passage("a passage", 0.5, "a")], contents)
@@ -659,7 +659,6 @@ def test_a_base_that_is_still_being_read_in_says_how_far_it_is(indexed_kb, searc
     nothing = _search(indexed_kb.kb, indexed_kb.member_b)
 
     assert still in some.content and "a passage" in some.content
-    assert some.data["still_reading"] == still
     assert "0 of 3 files are ready" in nothing.content
     # Not "no text": nobody knows that yet.
     assert kb_search.NOTHING_TO_READ not in nothing.content
@@ -667,13 +666,14 @@ def test_a_base_that_is_still_being_read_in_says_how_far_it_is(indexed_kb, searc
 
 @pytest.mark.parametrize("passages", [[Passage("a passage", 0.5, "a")], []])
 def test_files_that_could_not_be_read_are_named(indexed_kb, search, passages):
-    search.return_value = Found(passages, Contents(ready=("a",), failed=("scan.pdf",)))
+    search.return_value = Found(
+        passages, Contents(ready=1, failed=1, failed_names=("scan.pdf",))
+    )
 
     result = _search(indexed_kb.kb, indexed_kb.member_b)
 
     missing = "Not searched, because it could not be read in: scan.pdf."
-    assert missing in result.content and result.data["missing"] == missing
-    assert result.data["still_reading"] == ""
+    assert missing in result.content
 
 
 def test_passages_from_before_the_signs_were_kept_are_marked(indexed_kb, search):
@@ -682,7 +682,7 @@ def test_passages_from_before_the_signs_were_kept_are_marked(indexed_kb, search)
             Passage("Discount < 5%", 0.4, "a"),
             Passage("Discount 5", 0.5, "b", exact=False),
         ],
-        Contents(ready=("a", "b")),
+        Contents(ready=2),
     )
 
     result = _search(indexed_kb.kb, indexed_kb.member_b)

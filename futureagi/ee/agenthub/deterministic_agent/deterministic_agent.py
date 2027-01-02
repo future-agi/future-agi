@@ -26,6 +26,7 @@ from ee.agenthub.deterministic_agent.prompts import (
 )
 from ee.licensing.activation_client import ManagedServiceError
 from ee.turing.client import TuringClient
+from evaluations.engine.knowledge import RunKnowledge, passages_for_judge
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import download_image_from_url, get_file_from_s3
@@ -180,6 +181,7 @@ class DeterministicAgent:
         turing_api_url: str | None = None,
         organization_id: str | None = None,
         workspace_id: str | None = None,
+        knowledge: RunKnowledge | None = None,
         **kwargs,
     ) -> None:
         """
@@ -194,6 +196,7 @@ class DeterministicAgent:
             fewshots: Few-shot examples.
             knowledge_base_id: Knowledge base ID for RAG.
             turing_api_url: Override Turing API URL.
+            knowledge: The knowledge bases of this run; they go before the ID.
             **kwargs: Additional arguments (ignored for compatibility).
         """
         if model_name is None and llm and hasattr(llm, "model_name"):
@@ -245,6 +248,7 @@ class DeterministicAgent:
         self.check_internet = check_internet
         self.fewshots = fewshots or []
         self.knowledge_base_id = knowledge_base_id
+        self.knowledge = knowledge
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.criteria = criteria or ""
@@ -771,12 +775,32 @@ class DeterministicAgent:
             # Maintain template variable placeholders expected by eval rules.
             variable_mapping[f"variable_{idx + 1}"] = f" $variable_{idx + 1}$ "
 
-        if self.knowledge_base_id:
+        kb_ids = [self.knowledge_base_id] if self.knowledge_base_id else []
+        if self.knowledge is not None:
+            kb_ids = self.knowledge.kb_ids
+        if kb_ids:
             # Append evaluator-level KB files after per-variable blocks.
-            all_files = self._get_kb_blocks(
-                self.knowledge_base_id,
-                seen_file_ids=seen_kb_file_ids,
-            )
+            all_files = [
+                block
+                for kb_id in kb_ids
+                for block in self._get_kb_blocks(kb_id, seen_file_ids=seen_kb_file_ids)
+            ]
+            if self.knowledge is not None:
+                if not all_files:
+                    # Rows of a dataset have no file to hand over.
+                    texts = {
+                        str(n): value
+                        for n, value in enumerate(inputs)
+                        if isinstance(value, str)
+                    }
+                    passages = self.knowledge.first_passages(
+                        {"required_keys": list(texts), **texts}
+                    )
+                    self.knowledge.reached(passages)
+                    content.append(
+                        {"type": "text", "text": passages_for_judge(passages)}
+                    )
+                self.knowledge.reached(all_files)
             if all_files:
                 content.append(
                     {

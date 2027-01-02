@@ -67,6 +67,39 @@ class TestSanitizeProviderRefusalMessage:
         assert "supersecret" not in msg
         assert "[REDACTED]" in msg
 
+    @pytest.mark.parametrize(
+        ("said", "shown"),
+        [
+            (
+                "UpstreamError: gpu-7.internal:8000 refused max_tokens",
+                "[address] refused max_tokens",
+            ),
+            (
+                "No route to 10.1.2.3:443 or 10.1.2.3",
+                "No route to [address] or [address]",
+            ),
+            ("Cannot reach [fd00::1:2]:8000 now", "Cannot reach [address] now"),
+            (
+                "litellm.exceptions.BadRequestError: see judge.example.com/v1/x",
+                "see [address]",
+            ),
+            # Names of models and of fields have dots and numbers too.
+            *(
+                (text, text)
+                for text in (
+                    "Model us.anthropic.claude-sonnet-4-5-20250929-v1:0 is not found",
+                    "gpt-4.1 takes at most 128000 tokens; messages.0.content is 200,001",
+                    "temperature must be 0.0 to 2.0, at 10:30",
+                )
+            ),
+        ],
+    )
+    def test_names_no_address_and_no_class(self, said, shown):
+        exc = litellm.BadRequestError(message=said, model="m", llm_provider="openai")
+        exc.body = {"error": {"message": said}}
+
+        assert sanitize_provider_refusal_message(exc).endswith(f": {shown}")
+
     def test_truncates_overlong_provider_message(self):
         exc = litellm.AuthenticationError(
             message="Invalid key " + ("x" * 400),
@@ -560,3 +593,26 @@ def test_an_llm_evaluation_says_that_its_model_did_not_answer(
     if not answered:
         assert raised.value.told == EVAL_MODEL_NOT_ANSWERING
         assert "10.0.0.1" not in str(raised.value)
+
+
+def test_a_managed_model_at_its_limit_says_so(monkeypatch):
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_AT_ITS_LIMIT,
+        UpstreamUnavailableError,
+    )
+
+    monkeypatch.setattr(LLM, "_init_client", lambda *_args, **_kwargs: None)
+    evaluator = CustomPromptEvaluator(
+        rule_prompt="Grade {{input}}", model="turing_large", api_key="x"
+    )
+
+    def fail(*_args, **_kwargs):
+        raise ManagedServiceError("RATE_LIMITED", "HTTP 429 from http://10.0.0.1:8000")
+
+    monkeypatch.setattr(evaluator, "call_llm", fail)
+    monkeypatch.setattr("ee.turing.client.TuringClient.chat_completion", fail)
+    with pytest.raises(UpstreamUnavailableError) as raised:
+        evaluator._evaluate(required_keys=["input"], input="hello")
+
+    assert raised.value.told == EVAL_MODEL_AT_ITS_LIMIT
+    assert "10.0.0.1" not in str(raised.value)

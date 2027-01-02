@@ -10,6 +10,7 @@ from uuid import UUID
 import numpy as np
 import structlog
 from django.db import transaction
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
@@ -60,6 +61,7 @@ from model_hub.models.develop_dataset import (
 )
 from model_hub.serializers.develop_dataset import ColumnSerializer
 from model_hub.services.knowledge_base_search import (  # noqa: E402
+    IN_WORK,
     READ_AGAIN,
     file_notes,
 )
@@ -1033,6 +1035,11 @@ def ingest_files_to_s3(files, kb_id, org):
             return None
         kb_file.status = StatusType.PROCESSING.value
         kb_file.save(update_fields=["status", "updated_at"])
+        # A sign of life, or a file that waited long would count as given up while it
+        # is being read.
+        Files.objects.filter(id__in=list(files), status__in=IN_WORK).update(
+            updated_at=timezone.now()
+        )
         again = {
             str(pk)
             for pk, metadata in Files.objects.filter(id__in=list(files)).values_list(

@@ -412,7 +412,7 @@ class KBIndexer:
                 told=f"{still_reading} {KB_RUN_AGAIN}",
             )
         return [
-            {KB_INDEX_COL_NAME: passage.text, "file_id": passage.file_id}
+            {KB_INDEX_COL_NAME: passage.text, "file_id": passage.document}
             for passage in found.passages
         ]
 

@@ -250,6 +250,26 @@ def _told(query: str, found: Found) -> tuple[str, int]:
     return "\n".join([head, "", " ".join([count, *notes]), "", *shown]), len(shown)
 
 
+def search_result(query: str, kb_id: str, found: Found) -> ToolResult:
+    content, shown = _told(query, found)
+    return ToolResult(
+        content=content,
+        data={
+            "query": query,
+            "kb_id": kb_id,
+            "results": [
+                {
+                    "chunk_text": passage.text,
+                    "score": 1 - passage.distance,
+                    "metadata": {"file_id": passage.document},
+                }
+                for passage in found.passages[:shown]
+            ],
+            "left_out": len(found.passages) - shown,
+        },
+    )
+
+
 class KBSearchInput(PydanticBaseModel):
     query: str = Field(
         description="Search query to find relevant content in the knowledge base"
@@ -299,25 +319,7 @@ class KBSearchTool(BaseTool):
             from model_hub.services.knowledge_base_search import closest_passages
 
             found = closest_passages(kb_id, params.query, params.top_k)
-            content, shown = _told(params.query, found)
-            return ToolResult(
-                content=content,
-                data={
-                    "query": params.query,
-                    "kb_id": kb_id,
-                    "results": [
-                        {
-                            "chunk_text": passage.text,
-                            "score": 1 - passage.distance,
-                            "metadata": {"file_id": passage.file_id},
-                        }
-                        for passage in found.passages[:shown]
-                    ],
-                    "left_out": len(found.passages) - shown,
-                    "still_reading": found.contents.still_reading,
-                    "missing": found.contents.missing,
-                },
-            )
+            return search_result(params.query, kb_id, found)
 
         except Exception as e:
             logger.error("kb_search_error", error=str(e), kb_id=params.kb_id)

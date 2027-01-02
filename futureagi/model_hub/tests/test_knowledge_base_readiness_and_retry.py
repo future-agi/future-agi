@@ -1,14 +1,17 @@
 """Tests for OME-2096 KB readiness endpoint and failed-file retry re-indexing."""
 
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models import Organization
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from model_hub.services.knowledge_base_search import GIVEN_UP, SIGNS_ARE_MISSING
 
 
 @pytest.mark.django_db
@@ -126,6 +129,62 @@ class TestKnowledgeBaseReadinessAndRetry:
         kb.refresh_from_db()
         assert completed_file.status == StatusType.COMPLETED.value
         assert kb.status == StatusType.COMPLETED.value
+
+    def test_files_that_were_given_up_or_lack_signs_can_be_read_again(
+        self, auth_client, organization, workspace
+    ):
+        kb = KnowledgeBaseFile.objects.create(
+            organization=organization, workspace=workspace, name="Old KB"
+        )
+        given_up, in_work, without_signs, exact = (
+            Files.objects.create(
+                name=f"{name}.pdf",
+                status=file_status,
+                metadata=json.dumps({"size": 1, **notes}),
+            )
+            for name, file_status, notes in (
+                ("given-up", StatusType.PROCESSING.value, {}),
+                ("in-work", StatusType.PROCESSING.value, {}),
+                ("without-signs", StatusType.COMPLETED.value, {}),
+                ("exact", StatusType.COMPLETED.value, {"exact_text": True}),
+            )
+        )
+        kb.files.set([given_up, in_work, without_signs, exact])
+        Files.objects.filter(pk=given_up.pk).update(
+            updated_at=timezone.now() - timedelta(hours=13)
+        )
+
+        shown = auth_client.post(
+            "/model-hub/knowledge-base/files/", {"kb_id": str(kb.id)}, format="json"
+        ).json()["result"]["table_data"]
+        rows = {row["name"]: row for row in shown}
+        assert rows["given-up.pdf"]["status"] == StatusType.FAILED.value
+        assert rows["given-up.pdf"]["error"] == GIVEN_UP
+        assert rows["in-work.pdf"]["status"] == StatusType.PROCESSING.value
+        assert rows["without-signs.pdf"]["read_again"] == SIGNS_ARE_MISSING
+        assert "read_again" not in rows["exact.pdf"]
+
+        with (
+            patch(
+                "agentic_eval.core.embeddings.serving_client.serving_available",
+                return_value=True,
+            ),
+            patch("model_hub.views.develop_dataset.schedule_kb_ingestion_on_commit"),
+        ):
+
+            def retried(**asked):
+                body = {"kb_id": str(kb.id), **asked}
+                url = "/model-hub/knowledge-base/files/retry/"
+                resp = auth_client.post(url, body, format="json")
+                return resp.json()["result"]["retried_file_ids"]
+
+            assert retried() == [str(given_up.pk)]
+            every = [str(f.pk) for f in (in_work, without_signs, exact)]
+            assert retried(file_ids=every) == [str(without_signs.pk)]
+
+        without_signs.refresh_from_db()
+        assert without_signs.status == StatusType.PROCESSING.value
+        assert json.loads(without_signs.metadata) == {"size": 1, "read_again": True}
 
     def test_retry_refuses_when_serving_is_down(
         self, auth_client, organization, workspace

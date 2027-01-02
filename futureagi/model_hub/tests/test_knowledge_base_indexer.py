@@ -441,7 +441,7 @@ class TestSearchAndDelete:
 
     def test_search_refuses_a_base_that_is_still_being_read_in(self, indexer, closest):
         """The older evaluators: no verdict on a part of the documents."""
-        contents = Contents(ready=("file-1",), in_work=2)
+        contents = Contents(ready=1, in_work=2)
         closest.return_value = Found([Passage("hit", 0.4, "file-1")], contents)
 
         with pytest.raises(UpstreamUnavailableError) as raised:

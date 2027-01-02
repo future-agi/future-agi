@@ -63,13 +63,12 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
-    KB_NOT_SEARCHED,
-    KB_RUN_AGAIN,
-    KB_WITHOUT_TEXT,
+    NO_DOCUMENT_READ,
     PROTECT_NOT_REACHED,
     PROTECT_NOT_SET_UP,
     PROTECT_TIMED_OUT,
     EvalConfigError,
+    KnowledgeBaseNotReadError,
     MediaNotAccessibleError,
     UpstreamUnavailableError,
     UpstreamWithoutModelError,
@@ -111,6 +110,11 @@ from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
+)
+from evaluations.engine.knowledge import (
+    RunKnowledge,
+    current_knowledge,
+    passages_for_judge,
 )
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
@@ -255,92 +259,6 @@ class ProtectTimeoutError(GradingError, UpstreamUnavailableError):
     def __init__(self, **diagnostics):
         super().__init__("upstream_timeout", **diagnostics)
         self.told = PROTECT_TIMED_OUT
-
-
-class KnowledgeBaseNotReadError(GradingError, UpstreamUnavailableError):
-    """The judge searched its knowledge base and there was nothing to read.
-
-    Raised instead of a verdict, which would rest on nothing. ``told`` says
-    whether the search failed, the knowledge base holds no text, or its documents
-    are still being read in.
-    """
-
-    def __init__(self, told: str):
-        super().__init__("knowledge_base_not_read")
-        self.told = told
-
-
-class _KnowledgeBaseReads:
-    """What the knowledge base searches of one run brought."""
-
-    def __init__(self) -> None:
-        self._searches: list[dict[str, str | None]] = []
-        self._passages: dict[str, None] = {}
-        self._missing: dict[str | None, str] = {}
-        # Whether the last call asked for a knowledge base this run may not search.
-        self.refused = False
-
-    @staticmethod
-    def require_read_in(kb_ids: list[str]) -> None:
-        """Before the first model call: no run while documents are being read in."""
-        from model_hub.services.knowledge_base_search import contents_of
-
-        for kb_id in kb_ids:
-            _, contents = contents_of(kb_id)
-            if contents.still_reading:
-                raise KnowledgeBaseNotReadError(
-                    f"{contents.still_reading} {KB_RUN_AGAIN}"
-                )
-
-    def begin(self, kb_id: str) -> dict[str, str | None]:
-        """A search counts as failed until it has ended, also when nobody waits
-        for its end any more."""
-        search: dict[str, str | None] = {"kb_id": kb_id, "told": KB_NOT_SEARCHED}
-        self._searches.append(search)
-        self.refused = False
-        return search
-
-    def end(self, search: dict[str, str | None], result: Any) -> None:
-        data = result.data or {}
-        found = [row["chunk_text"] for row in data.get("results", [])]
-        self._passages.update(dict.fromkeys(found))
-        missing = data.get("missing") or ""
-        if data.get("still_reading"):
-            search["told"] = f"{data['still_reading']} {KB_RUN_AGAIN}"
-        elif found:
-            search["told"] = None
-            self._missing[search["kb_id"]] = missing
-        elif not result.is_error:
-            search["told"] = f"{KB_WITHOUT_TEXT} {missing}".strip()
-
-    def missing(self) -> str:
-        """The files that the searches could not look into, as sentences."""
-        return " ".join(dict.fromkeys(filter(None, self._missing.values())))
-
-    def told(self, tool_log: list[dict[str, Any]]) -> str | None:
-        """Why there can be no verdict: the last search of a knowledge base
-        brought nothing to read, or never got as far as the knowledge base. None
-        when every one was read, or none was asked for."""
-        last = {search["kb_id"]: search["told"] for search in self._searches}
-        for told in last.values():
-            if told:
-                return told
-        calls = [c for c in tool_log if c.get("tool_name") == "search_knowledge_base"]
-        if calls and calls[-1].get("status") == "error" and not self.refused:
-            return KB_NOT_SEARCHED
-        return None
-
-    def passages(self) -> str:
-        """Every passage found, each once and none of them cut."""
-        room, shown = _MAX_PASSAGES_CHARS, []
-        for passage in self._passages:
-            room -= len(passage) + 2
-            if room < 0:
-                break
-            shown.append(passage)
-        if left_out := len(self._passages) - len(shown):
-            shown.append(f"({left_out} more were left out.)")
-        return "\n\n".join(shown)
 
 
 class ManagedGatewayRequiredError(ValueError):
@@ -540,14 +458,12 @@ SUMMARY_PROMPTS = {
 
 
 KB_DOES_NOT_COVER_IT = (
-    "- The search always returns the closest passages, also when none of them is about "
-    "what you judge. Then judge by the criteria, and say in the `explanation` that the "
-    "knowledge base does not cover it. That sentence is required and is none of the "
-    "banned ones below. Never say that the knowledge base states something that no "
-    "returned passage says."
+    "- The passages of the knowledge base are always the closest ones, also when none "
+    "of them is about what you judge. Then judge by the criteria, and say in the "
+    "`explanation` that the knowledge base does not cover it. That sentence is required "
+    "and is none of the banned ones below. Never say that the knowledge base states "
+    "something that no passage says."
 )
-# All passages of a run together, in the last attempt at an answer.
-_MAX_PASSAGES_CHARS = 24_000
 
 
 def _build_eval_system_prompt(
@@ -560,6 +476,7 @@ def _build_eval_system_prompt(
     knowledge_base_ids: list[str] | None = None,
     multi_choice: bool = False,
     has_ground_truth: bool = False,
+    has_knowledge: bool = False,
 ) -> str:
     """Build the system prompt that instructs the agent to act as an evaluator."""
 
@@ -595,18 +512,19 @@ def _build_eval_system_prompt(
         kb_ids.append(knowledge_base_id)
     if len(kb_ids) == 1:
         tool_instructions.append(
-            f"- You SHOULD search the knowledge base (kb_id: `{kb_ids[0]}`) "
-            "to find relevant information that helps ground your evaluation. "
-            "Use the `search_knowledge_base` tool with this kb_id."
+            "- The message holds the passages of the knowledge base that are closest to "
+            "what you judge. You SHOULD search it for more when they do not settle it: "
+            f"use the `search_knowledge_base` tool with the kb_id `{kb_ids[0]}`."
         )
     elif len(kb_ids) > 1:
         kb_id_list = ", ".join(f"`{kb_id}`" for kb_id in kb_ids)
         tool_instructions.append(
-            f"- You SHOULD search the available knowledge bases ({kb_id_list}) "
-            "to find relevant information that helps ground your evaluation. "
-            "Use the `search_knowledge_base` tool with the most relevant kb_id."
+            "- The message holds the passages of the knowledge bases that are closest to "
+            "what you judge. You SHOULD search for more when they do not settle it: use "
+            "the `search_knowledge_base` tool with the most relevant kb_id "
+            f"({kb_id_list})."
         )
-    if kb_ids:
+    if kb_ids or has_knowledge:
         tool_instructions.append(KB_DOES_NOT_COVER_IT)
     tool_instructions.append(
         "- Use any available MCP tools/connectors if they help verify or evaluate the input."
@@ -1425,7 +1343,6 @@ class AgentEvaluator:
         agent_mode: str = "agent",
         tools: dict | None = None,
         knowledge_bases: list | None = None,
-        kb_binding: dict | None = None,
         data_injection: dict | None = None,
         summary: dict | None = None,
         few_shot_examples: list[dict] | None = None,
@@ -1467,7 +1384,6 @@ class AgentEvaluator:
         self.agent_mode = agent_mode
         self.tools_config = tools or {}
         self.knowledge_bases = knowledge_bases or []
-        self.kb_binding = kb_binding
         self.data_injection = data_injection or {}
         self.summary_config = summary or {"type": "concise"}
         self._few_shot_examples = list(few_shot_examples) if few_shot_examples else []
@@ -2326,6 +2242,17 @@ class AgentEvaluator:
             MissingProviderKeyError,
         )
 
+        knowledge = current_knowledge()
+        if knowledge is None and (self.knowledge_bases or self.knowledge_base_id):
+            # Not made by ``create_eval_instance``: nobody looked at the documents.
+            raise KnowledgeBaseNotReadError(NO_DOCUMENT_READ)
+        knowledge_text = ""
+        if knowledge is not None:
+            passages = knowledge.first_passages(kwargs)
+            knowledge_text = passages_for_judge(passages)
+            rendered_prompt += f"\n\n{knowledge_text}"
+            knowledge.reached(passages)
+
         try:
             agent_result = self._run_agent(
                 rendered_prompt,
@@ -2340,11 +2267,13 @@ class AgentEvaluator:
                 tool_scaffolding=tool_scaffolding,
                 hosted_roots=_scaffold_roots if _hosted else None,
                 kept_media=_kept_media,
+                knowledge=knowledge,
+                knowledge_text=knowledge_text,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
             )
-        except (MediaNotAccessibleError, EvalConfigError):
+        except (MediaNotAccessibleError, EvalConfigError, KnowledgeBaseNotReadError):
             raise
         except MissingProviderKeyError as exc:
             logger.warning(
@@ -3402,6 +3331,8 @@ class AgentEvaluator:
         tool_scaffolding: str = "",
         hosted_roots: set[str] | None = None,
         kept_media: dict | None = None,
+        knowledge: RunKnowledge | None = None,
+        knowledge_text: str = "",
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -3533,7 +3464,6 @@ class AgentEvaluator:
         from ai_tools.registry import registry as tool_registry
 
         eval_tools = []
-        reads: _KnowledgeBaseReads | None = None
         # Quick mode = no tools at all (single LLM pass).
         tools_allowed = mode != "quick"
 
@@ -3543,18 +3473,9 @@ class AgentEvaluator:
                 eval_tools.append(web_search)
 
         if tools_allowed:
-            # knowledge_base_id = backward-compat single KB handle; the newer
-            # knowledge_bases list lets the caller pass multiple KB ids.
-            kb_ids = _coerce_kb_ids(self.knowledge_bases)
-            if self.knowledge_base_id and self.knowledge_base_id not in kb_ids:
-                kb_ids.append(self.knowledge_base_id)
-            bound_kb_tool, effective_kb_ids = self._build_bound_kb_tool(kb_ids)
-            if bound_kb_tool is not None:
-                eval_tools.append(bound_kb_tool)
-                reads = getattr(bound_kb_tool, "reads", None)
-                if reads is not None:
-                    reads.require_read_in(effective_kb_ids)
-            self._effective_kb_ids = effective_kb_ids
+            if knowledge is not None:
+                eval_tools.append(self._knowledge_tool(knowledge))
+            self._effective_kb_ids = knowledge.kb_ids if knowledge is not None else []
         else:
             self._effective_kb_ids = []
 
@@ -3727,6 +3648,7 @@ class AgentEvaluator:
             multi_choice=self._multi_choice,
             # From the fitted message: examples that gave way are not announced.
             has_ground_truth=bool(gt_blocks),
+            has_knowledge=knowledge is not None,
         )
 
         # Append tool-and-data scaffolding (Context Reference + How to Use
@@ -3778,10 +3700,6 @@ class AgentEvaluator:
             # turn, and an earlier turn can hold an interim verdict that the
             # final answer does not repeat.
             agent_result["content"] = agent.final_turn_content
-            if reads is not None and (
-                told := reads.told(agent_result.get("tool_calls") or [])
-            ):
-                raise KnowledgeBaseNotReadError(told)
 
             # Deterministic-failure check: did the L4 budget cascade
             # flag this run as oversized? Two sub-cases:
@@ -3875,17 +3793,6 @@ class AgentEvaluator:
                     summary_lines.append(
                         "Incomplete judge response:\n" + content_str[:2000]
                     )
-                last_system_prompt = system_prompt
-                passages = reads.passages() if reads is not None else ""
-                if passages:
-                    from ee.falcon_ai.context_manager import frame_tool_result
-                    from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE
-
-                    summary_lines.append(
-                        "Passages found in the knowledge base:\n"
-                        + frame_tool_result(passages)
-                    )
-                    last_system_prompt += f"\n\n{REPLAYED_BLOCK_NOTICE}"
                 investigation_summary = "\n".join(summary_lines)
 
                 # Build the user-anchor content. Critical: when the
@@ -3897,7 +3804,12 @@ class AgentEvaluator:
                 # content blocks with the text prompt followed by the
                 # media blocks.
                 user_anchor_content = join_user_content(
-                    eval_prompt,
+                    # Everything that was found, without what was removed since.
+                    eval_prompt.replace(
+                        knowledge_text, passages_for_judge(knowledge.all_passages())
+                    )
+                    if knowledge is not None
+                    else eval_prompt,
                     gt_blocks,
                     file_images,
                 )
@@ -3909,7 +3821,7 @@ class AgentEvaluator:
                 )
 
                 clean_messages = [
-                    {"role": "system", "content": last_system_prompt},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_anchor_content},
                     {"role": "assistant", "content": investigation_summary},
                     {
@@ -3971,7 +3883,7 @@ class AgentEvaluator:
 
         try:
             result = _run_async_bridge(run_with_deadline)
-        except GradingError:
+        except (GradingError, KnowledgeBaseNotReadError):
             raise
         except EmptyStreamError as exc:
             raise GradingError("empty_output") from exc
@@ -4098,7 +4010,6 @@ class AgentEvaluator:
 
         # Extract tool call info
         tool_calls = result.get("tool_calls", [])
-        result["_kb_missing"] = reads.missing() if reads is not None else ""
         result["_collected_events"] = collected_events
         result["_tool_calls_count"] = len(tool_calls)
         result["_iterations"] = sum(
@@ -4107,134 +4018,37 @@ class AgentEvaluator:
 
         return result
 
-    @staticmethod
-    def build_kb_binding(caller, kb_ids: list[str]) -> dict | None:
-        """Create a trusted KB binding at selection/enqueue time for ``caller``."""
-        from ai_tools.tools.web.kb_search import kb_visible_to_context
-        from tfc.utils.base_viewset import workspace_read_allowed
-
-        if caller is None:
-            return None
-        user = getattr(caller, "user", None)
-        org = getattr(caller, "organization", None)
-        workspace = getattr(caller, "workspace", None)
-        if user is None or org is None:
-            return None
-        if getattr(user, "is_authenticated", False) is not True:
-            return None
-        can_access_org = getattr(user, "can_access_organization", None)
-        if not callable(can_access_org) or not can_access_org(org):
-            return None
-        if workspace is not None:
-            can_access_ws = getattr(user, "can_access_workspace", None)
-            if not callable(can_access_ws) or not can_access_ws(workspace):
-                return None
-        if not workspace_read_allowed(caller, org):
-            return None
-        approved = [
-            str(kb_id)
-            for kb_id in _coerce_kb_ids(kb_ids)
-            if kb_visible_to_context(str(kb_id), caller)
-        ]
-        if not approved:
-            return None
-        return {
-            "actor_id": str(user.id),
-            "organization_id": str(org.id),
-            "workspace_id": str(workspace.id) if workspace is not None else None,
-            "approved_kb_ids": approved,
-        }
-
-    def _resolve_bound_kb_context(self, binding: dict):
-        """Re-validate a trusted KB binding against live actor, org, and workspace."""
-        from accounts.models import User
-        from accounts.models.organization import Organization
-        from accounts.models.workspace import Workspace
-        from ai_tools.base import ToolContext
-        from tfc.utils.base_viewset import workspace_read_allowed
-
-        actor_id = binding.get("actor_id")
-        org_id = binding.get("organization_id")
-        ws_id = binding.get("workspace_id")
-        if not actor_id or not org_id:
-            return None
-        if self.organization_id and str(self.organization_id) != str(org_id):
-            return None
-        try:
-            org = Organization.objects.get(id=org_id)
-        except (Organization.DoesNotExist, ValueError, TypeError):
-            return None
-        actor = User.objects.filter(id=actor_id, is_active=True).first()
-        if actor is None or not actor.can_access_organization(org):
-            return None
-        workspace = None
-        if ws_id is not None:
-            workspace = Workspace.no_workspace_objects.filter(
-                id=ws_id, organization=org, is_active=True
-            ).first()
-            if workspace is None or not actor.can_access_workspace(workspace):
-                return None
-        ctx = ToolContext(user=actor, organization=org, workspace=workspace)
-        if not workspace_read_allowed(ctx, org):
-            return None
-        return ctx
-
-    def _build_bound_kb_tool(self, requested_kb_ids: list[str]):
-        """Build a restricted KB tool bound to re-validated approved KB IDs."""
+    def _knowledge_tool(self, knowledge: RunKnowledge) -> Any:
+        """The search tool for the knowledge bases of this run, and no others."""
         from ai_tools.base import BaseTool, ToolResult
-        from ai_tools.registry import registry as tool_registry
-        from ai_tools.tools.web.kb_search import KBSearchInput, kb_visible_to_context
+        from ai_tools.tools.web.kb_search import (
+            NOT_SEARCHED,
+            KBSearchInput,
+            KBSearchTool,
+            search_result,
+        )
 
-        if not requested_kb_ids or not isinstance(self.kb_binding, dict):
-            return None, []
-        approved_raw = self.kb_binding.get("approved_kb_ids") or []
-        approved_set = {str(kid) for kid in approved_raw if kid}
-        effective_ids = [kid for kid in requested_kb_ids if kid in approved_set]
-        if not effective_ids:
-            return None, []
-        bound_ctx = self._resolve_bound_kb_context(self.kb_binding)
-        if bound_ctx is None:
-            return None, []
-        visible_ids = [
-            kid for kid in effective_ids if kb_visible_to_context(kid, bound_ctx)
-        ]
-        if not visible_ids:
-            return None, []
-        base_kb_tool = tool_registry.get("search_knowledge_base")
-        if base_kb_tool is None:
-            return None, []
-        delegate_kb_tool: BaseTool = base_kb_tool
-        allowed_ids = frozenset(visible_ids)
-        evaluator_ref = self
-        binding_snapshot = dict(self.kb_binding)
-
-        class _BoundKBSearchTool(BaseTool):
-            name = "search_knowledge_base"
-            description = getattr(
-                delegate_kb_tool, "description", "Search an authorized knowledge base."
-            )
-            category = getattr(delegate_kb_tool, "category", "web")
+        class _RunKBSearchTool(BaseTool):
+            name = KBSearchTool.name
+            description = KBSearchTool.description
+            category = KBSearchTool.category
             input_model = KBSearchInput
-            reads = _KnowledgeBaseReads()
 
             def execute(self, params, context) -> ToolResult:
-                kb_id = str(getattr(params, "kb_id", ""))
-                if kb_id not in allowed_ids:
-                    self.reads.refused = True
+                try:
+                    found = knowledge.search(params.kb_id, params.query, params.top_k)
+                except KeyError:
                     return ToolResult.permission_denied(
-                        f"Knowledge base '{kb_id}' is not authorized for this evaluation."
+                        f"Knowledge base '{params.kb_id}' is not one of this evaluation."
                     )
-                search = self.reads.begin(kb_id)
-                live_ctx = evaluator_ref._resolve_bound_kb_context(binding_snapshot)
-                if live_ctx is None or not kb_visible_to_context(kb_id, live_ctx):
-                    return ToolResult.permission_denied(
-                        f"Knowledge base '{kb_id}' is not accessible."
+                except Exception as error:
+                    logger.warning(
+                        "agent_eval_kb_search_failed", error_type=type(error).__name__
                     )
-                result = delegate_kb_tool.execute(params, live_ctx)
-                self.reads.end(search, result)
-                return result
+                    return ToolResult.error(NOT_SEARCHED, error_code="KB_SEARCH_ERROR")
+                return search_result(params.query, params.kb_id, found)
 
-        return _BoundKBSearchTool(), visible_ids
+        return _RunKBSearchTool()
 
     def _build_tool_context(self):
         """Build a fail-closed ToolContext from stored org/workspace/user IDs."""
@@ -4288,10 +4102,6 @@ class AgentEvaluator:
 
         result_value = parsed["result"]
         explanation = parsed.get("explanation", "")
-        # Whoever reads the verdict must know what it does not rest on.
-        kb_missing = agent_result.get("_kb_missing")
-        if kb_missing and isinstance(explanation, str):
-            explanation = f"{explanation} {kb_missing}".strip()
 
         if self._output_type in ("score", "numeric"):
             try:

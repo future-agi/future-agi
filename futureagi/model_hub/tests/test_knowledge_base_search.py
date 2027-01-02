@@ -18,7 +18,7 @@ from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings import embedding_manager
 from conftest import _ch_test_native_port, _open_ch_test_native_client
 from model_hub.models.choices import StatusType
-from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from model_hub.models.develop_dataset import Dataset, Files, KnowledgeBaseFile, Row
 from model_hub.services.knowledge_base_search import (
     Contents,
     Passage,
@@ -175,8 +175,10 @@ def test_pieces_without_readable_text_are_no_text(store, organization, changed):
 
 def test_rows_of_a_dataset_count_once_the_base_is_filled(store, organization):
     """Rows have no file, so the status of the knowledge base decides."""
+    dataset = Dataset.no_workspace_objects.create(name="d", organization=organization)
+    row = Row.objects.create(dataset=dataset, order=0)
     kb = _base(organization, PROCESSING)
-    _store(store, kb, uuid.uuid4(), "row", source_dataset_id=str(uuid.uuid4()))
+    _store(store, kb, row.pk, "row", source_dataset_id=str(dataset.pk))
     assert _texts(kb) == []
 
     for status in (COMPLETED, StatusType.PARTIAL_COMPLETED.value):
@@ -190,7 +192,7 @@ def test_rows_of_a_dataset_count_once_the_base_is_filled(store, organization):
 
 
 def test_a_base_with_thousands_of_files_can_be_searched(store, organization):
-    """Their IDs alone are longer than a statement may be by default."""
+    """Only the files of the passages are looked up, not all of them."""
     kb = _base(organization)
     files = Files.objects.bulk_create(
         [Files(name=f"{n}.txt", status=COMPLETED) for n in range(8_000)]
@@ -248,16 +250,16 @@ def test_a_file_that_is_being_removed_is_not_completed_by_its_upload(organizatio
 def test_what_a_base_holds_is_told_by_its_files(organization):
     """A file that is being removed, or is gone, is neither ready nor missing."""
     kb = _base(organization, PROCESSING)
-    ready = _file(kb)
+    _file(kb)
     _file(kb, PROCESSING)
     _file(kb, StatusType.NOT_STARTED.value)
     _file(kb, FAILED, name="scan.pdf")
     _file(kb, DELETING)
     _file(kb, COMPLETED, deleted=True)
 
-    _, contents = contents_of(str(kb.pk))
+    contents = contents_of(str(kb.pk))
 
-    assert contents == Contents((str(ready.pk),), 2, ("scan.pdf",), rows=True)
+    assert contents == Contents(1, 2, 1, ("scan.pdf",), may_hold_rows=True)
     assert contents.still_reading == (
         "The knowledge base is still being read in: 1 of 4 files is ready."
     )
@@ -273,18 +275,24 @@ def test_a_file_that_was_given_up_does_not_block_the_base_for_ever(organization)
     old = _file(kb, PROCESSING, name="given-up.pdf")
     _file(kb, PROCESSING)
     Files.objects.filter(pk=old.pk).update(
-        updated_at=timezone.now() - timedelta(hours=4)
+        updated_at=timezone.now() - timedelta(hours=13)
     )
 
-    _, contents = contents_of(str(kb.pk))
+    contents = contents_of(str(kb.pk))
 
-    assert (contents.in_work, contents.failed) == (1, ("given-up.pdf",))
+    assert (contents.in_work, contents.failed_names) == (1, ("given-up.pdf",))
+
+    # A job may wait for its worker for twelve hours.
+    Files.objects.filter(pk=old.pk).update(
+        updated_at=timezone.now() - timedelta(hours=11)
+    )
+    assert contents_of(str(kb.pk)).in_work == 2
 
     empty = _base(organization, PROCESSING)
     KnowledgeBaseFile.no_workspace_objects.filter(pk=empty.pk).update(
-        size=900, updated_at=timezone.now() - timedelta(hours=4)
+        size=900, updated_at=timezone.now() - timedelta(hours=13)
     )
-    assert contents_of(str(empty.pk))[1] == Contents()
+    assert contents_of(str(empty.pk)) == Contents()
 
 
 @pytest.mark.parametrize(
@@ -304,16 +312,16 @@ def test_a_base_without_files_is_told_by_its_own_status(
     kb = _base(organization, status)
     KnowledgeBaseFile.no_workspace_objects.filter(pk=kb.pk).update(size=size)
 
-    _, contents = contents_of(str(kb.pk))
+    contents = contents_of(str(kb.pk))
 
-    assert (contents.filling, contents.rows) == (filling, rows)
+    assert (contents.filling, contents.may_hold_rows) == (filling, rows)
     assert bool(contents.still_reading) is filling
 
 
 def test_many_missing_files_are_counted_and_long_names_shortened():
     names = ("n" * 200, "line\nbreak.pdf", *(f"{n}.pdf" for n in range(6)))
 
-    missing = Contents(failed=names).missing
+    missing = Contents(failed=8, failed_names=names[:5]).missing
 
     assert "n" * 80 + "..." in missing and "n" * 81 not in missing
     assert "line break.pdf, 0.pdf, 1.pdf, 2.pdf, 3 more." in missing
@@ -366,6 +374,30 @@ def test_text_from_before_is_shown_and_marked(store, organization):
     [passage] = closest_passages(str(kb.pk), "question", 5).passages
 
     assert (passage.text, passage.exact) == ("Discount 5", False)
+
+
+def test_rows_that_were_deleted_since_are_not_shown(store, organization, monkeypatch):
+    dataset = Dataset.no_workspace_objects.create(name="d", organization=organization)
+    kept, gone = (Row.objects.create(dataset=dataset, order=n) for n in range(2))
+    kb = _base(organization)
+    for row, text in ((kept, "kept < 5"), (gone, "gone > 5")):
+        _index(monkeypatch, kb, row.pk, text, dataset=str(dataset.pk))
+    assert set(_texts(kb)) == {"kept < 5", "gone > 5"}
+
+    Row.objects.filter(pk=gone.pk).update(deleted=True)
+
+    assert _texts(kb) == ["kept < 5"]
+
+
+def test_finished_text_is_found_behind_many_unfinished_pieces(store, organization):
+    """The nearest hundred are of a file that is not ready."""
+    kb = _base(organization)
+    unfinished = _file(kb, FAILED)
+    for number in range(100):
+        _store(store, kb, unfinished.pk, f"unfinished {number}", 0.1)
+    _store(store, kb, _file(kb).pk, "finished", 0.9)
+
+    assert _texts(kb, limit=5) == ["finished"]
 
 
 def test_a_file_that_is_read_again_loses_its_earlier_pieces(

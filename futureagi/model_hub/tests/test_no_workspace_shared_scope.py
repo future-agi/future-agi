@@ -11,11 +11,10 @@ import pytest
 from django.db.models import Q
 from django.http import Http404
 
-from ai_tools.base import ToolContext, ToolResult
+from ai_tools.base import ToolContext
 from ai_tools.tools.context.search import _owner_scope
 from ai_tools.tools.evaluations.evaluate_with_agent import _source_is_visible
-from ai_tools.tools.web.kb_search import KBSearchInput, kb_visible_to_context
-from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+from ai_tools.tools.web.kb_search import kb_visible_to_context
 from model_hub.services.prompt_metrics import _get_prompt_template_for_metrics
 from model_hub.utils.workspace_scope import (
     _resolve_scope,
@@ -198,73 +197,3 @@ def test_ai_tools_owner_scope_kb_and_source_visibility_fail_closed():
     ) as mock_ch_exists:
         assert _source_is_visible("trace", str(uuid.uuid4()), member_ctx) is False
         mock_ch_exists.assert_not_called()
-
-
-def test_evaluator_bound_kb_tool_enforces_allowlist_and_revalidates_workspace_grant():
-    org_a = _make_org(uuid.uuid4())
-    ws_2 = _make_ws(uuid.uuid4(), org_a, is_default=False)
-    kb_allowed = str(uuid.uuid4())
-    kb_other = str(uuid.uuid4())
-
-    evaluator_no_binding = AgentEvaluator(
-        rule_prompt="Check KB",
-        output_type="Pass/Fail",
-        organization_id=str(org_a.id),
-        knowledge_base_id=kb_allowed,
-    )
-    tool_none, ids_none = evaluator_no_binding._build_bound_kb_tool([kb_allowed])
-    assert tool_none is None
-    assert ids_none == []
-
-    user = _make_user(member_orgs=[org_a], workspaces=[ws_2])
-    binding = {
-        "actor_id": str(user.id),
-        "organization_id": str(org_a.id),
-        "workspace_id": str(ws_2.id),
-        "approved_kb_ids": [kb_allowed],
-    }
-    evaluator = AgentEvaluator(
-        rule_prompt="Check KB",
-        output_type="Pass/Fail",
-        organization_id=str(org_a.id),
-        workspace_id=str(ws_2.id),
-        user_id=str(user.id),
-        knowledge_base_id=kb_allowed,
-        kb_binding=binding,
-    )
-    bound_ctx = ToolContext(user=user, organization=org_a, workspace=ws_2)
-    base_tool = MagicMock()
-    base_tool.description = "Search KB"
-    base_tool.category = "web"
-    base_tool.execute.return_value = ToolResult(content="matched chunk")
-
-    with (
-        patch.object(evaluator, "_resolve_bound_kb_context", return_value=bound_ctx),
-        patch("ai_tools.tools.web.kb_search.kb_visible_to_context", return_value=True),
-        patch("ai_tools.registry.registry.get", return_value=base_tool),
-    ):
-        bound_tool, visible_ids = evaluator._build_bound_kb_tool([kb_allowed, kb_other])
-        assert bound_tool is not None
-        assert visible_ids == [kb_allowed]
-
-        # Unapproved KB ID is refused without invoking base_tool.execute.
-        denied_other = bound_tool.execute(
-            KBSearchInput(query="q", kb_id=kb_other), bound_ctx
-        )
-        assert denied_other.is_error is True
-        base_tool.execute.assert_not_called()
-
-        # Approved KB ID runs when binding is still valid.
-        ok = bound_tool.execute(KBSearchInput(query="q", kb_id=kb_allowed), bound_ctx)
-        assert ok.is_error is False
-        assert ok.content == "matched chunk"
-        base_tool.execute.assert_called_once()
-
-    # Revoking workspace access at execution blocks retrieval.
-    base_tool.execute.reset_mock()
-    with patch.object(evaluator, "_resolve_bound_kb_context", return_value=None):
-        revoked_res = bound_tool.execute(
-            KBSearchInput(query="q", kb_id=kb_allowed), bound_ctx
-        )
-        assert revoked_res.is_error is True
-        base_tool.execute.assert_not_called()

@@ -61,6 +61,16 @@ class UpstreamWithoutModelError(UpstreamUnavailableError):
     error."""
 
 
+class KnowledgeBaseNotReadError(UpstreamUnavailableError):
+    """Raised instead of a verdict when an evaluation has a knowledge base and no
+    passage of it reached the judge. Nothing is booked for such a run."""
+
+    code = "knowledge_base_not_read"
+
+    def __init__(self, told: str):
+        super().__init__("no document of the knowledge base was read", told=told)
+
+
 # What a person reads when the model of an evaluation gave no answer. Trying
 # again is suggested only where it can help.
 EVAL_MODEL_NOT_ANSWERING = (
@@ -71,6 +81,9 @@ EVAL_MODEL_NOT_ANSWERING = (
 EVAL_MODEL_AT_ITS_LIMIT = (
     "The rate limit of the judge's model was reached. Wait a moment and run the "
     "evaluation again."
+)
+NO_DOCUMENT_READ = (
+    "This eval has a knowledge base, but no document was read, so there is no verdict."
 )
 KB_NOT_SEARCHED = (
     "The knowledge base of this evaluation could not be searched, so there is no "
@@ -84,8 +97,8 @@ KB_WITHOUT_TEXT = (
 # Follows the sentence that says how far a knowledge base has been read in.
 KB_RUN_AGAIN = "There is no result yet. Run the evaluation again when it is ready."
 PROTECT_TIMED_OUT = (
-    "Protect did not answer in time, so there is no result. Try again in a few "
-    "minutes. If it happens again, its model server is down."
+    "Protect took too long to answer, so there is no result. Try again in a few "
+    "minutes."
 )
 PROTECT_NOT_REACHED = (
     "Protect is not available right now: its model server could not be reached. "
