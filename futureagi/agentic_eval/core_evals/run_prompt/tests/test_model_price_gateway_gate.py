@@ -150,7 +150,7 @@ class TestFrontierCatalogAdditions:
         assert "gpt-6.3-astra-healthcare" not in chat_names
 
     def test_qwen3_8_27b_openrouter_pricing_is_not_shadowed_by_direct_provider(self):
-        # OpenRouter bare/prefixed qwen/qwen3.8-27b must keep its OpenRouter rate (/opt/homebrew/bin/zsh.42/.00).
+        # OpenRouter bare/prefixed qwen/qwen3.8-27b must keep its OpenRouter rate ($0.42/$3.00).
         for model_name in ("qwen/qwen3.8-27b", "openrouter/qwen/qwen3.8-27b"):
             pricing = get_model_pricing(model_name)
             assert pricing is not None
