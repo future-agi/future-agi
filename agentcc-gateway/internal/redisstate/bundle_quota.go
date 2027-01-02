@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -1493,19 +1494,27 @@ type BundleCampaignLimitsUpdate struct {
 	Reason              string
 }
 
+// MaxCampaignOverrideHorizon bounds how far in the future a dynamic promo
+// expiry override may be placed relative to Redis TIME.
+const MaxCampaignOverrideHorizon = 365 * 24 * time.Hour
+
 // SetCampaignLimits validates and atomically persists dynamic campaign cap and
-// expiry overrides into Redis without restarting the gateway.
-func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleCampaignLimitsUpdate) error {
+// expiry overrides into Redis without restarting the gateway, returning the
+// post-write live BundleCampaignUsageSnapshot from the same Redis call.
+func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleCampaignLimitsUpdate) (BundleCampaignUsageSnapshot, error) {
 	reason := strings.TrimSpace(update.Reason)
-	if reason == "" || len(reason) > 256 {
-		return fmt.Errorf("%w: reason is required (1..256 chars)", ErrInvalidBundleRequest)
+	if reason == "" || utf8.RuneCountInString(reason) > 256 || len(reason) > 1024 {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: reason is required (1..256 chars, <=1024 bytes)", ErrInvalidBundleRequest)
 	}
-	if !update.Reset &&
-		update.PromoCapMicros == nil &&
-		update.TasteCapMicros == nil &&
-		update.TasteDailyCapMicros == nil &&
-		update.PromoExpiresAtUnix == nil {
-		return fmt.Errorf("%w: at least one campaign limit override or reset=true is required", ErrInvalidBundleRequest)
+	hasOverride := update.PromoCapMicros != nil ||
+		update.TasteCapMicros != nil ||
+		update.TasteDailyCapMicros != nil ||
+		update.PromoExpiresAtUnix != nil
+	if update.Reset && hasOverride {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: reset=true cannot be combined with cap or expiry overrides", ErrInvalidBundleRequest)
+	}
+	if !update.Reset && !hasOverride {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: at least one campaign limit override or reset=true is required", ErrInvalidBundleRequest)
 	}
 	checkCap := func(name string, v *int64) error {
 		if v == nil {
@@ -1517,30 +1526,69 @@ func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleC
 		return nil
 	}
 	if err := checkCap("promo_cap_micros", update.PromoCapMicros); err != nil {
-		return err
+		return BundleCampaignUsageSnapshot{}, err
 	}
 	if err := checkCap("taste_cap_micros", update.TasteCapMicros); err != nil {
-		return err
+		return BundleCampaignUsageSnapshot{}, err
 	}
 	if err := checkCap("taste_daily_cap_micros", update.TasteDailyCapMicros); err != nil {
-		return err
+		return BundleCampaignUsageSnapshot{}, err
 	}
 	if update.PromoExpiresAtUnix != nil && *update.PromoExpiresAtUnix <= 0 {
-		return fmt.Errorf("%w: promo_expires_at must be a positive UTC timestamp", ErrInvalidBundleRequest)
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: promo_expires_at must be a positive UTC timestamp", ErrInvalidBundleRequest)
+	}
+
+	envFrozen := 0
+	if promoEnvFrozen() {
+		envFrozen = 1
 	}
 
 	var invalidErr error
+	var out []any
 	err := s.run(ctx, func(opCtx context.Context, rdb redis.UniversalClient) error {
 		if update.Reset {
-			return rdb.Del(opCtx, s.campaignOverridesKey()).Err()
+			if e := rdb.Del(opCtx, s.campaignOverridesKey()).Err(); e != nil {
+				return e
+			}
+			var e error
+			out, e = bundleCampaignSnapshotScript.Run(opCtx, rdb, s.globalKeys(), envFrozen).Slice()
+			return e
 		}
 		nowTime, e := rdb.Time(opCtx).Result()
 		if e != nil {
 			return e
 		}
 		nowUTC := nowTime.UTC()
-		if update.PromoExpiresAtUnix != nil && *update.PromoExpiresAtUnix <= nowUTC.Unix() {
-			invalidErr = fmt.Errorf("%w: promo_expires_at must be in the future", ErrInvalidBundleRequest)
+		if update.PromoExpiresAtUnix != nil {
+			if *update.PromoExpiresAtUnix <= nowUTC.Unix() {
+				invalidErr = fmt.Errorf("%w: promo_expires_at must be in the future", ErrInvalidBundleRequest)
+				return nil
+			}
+			if *update.PromoExpiresAtUnix > nowUTC.Add(MaxCampaignOverrideHorizon).Unix() {
+				invalidErr = fmt.Errorf("%w: promo_expires_at must be within 365 days", ErrInvalidBundleRequest)
+				return nil
+			}
+		}
+		existing, e := rdb.HGetAll(opCtx, s.campaignOverridesKey()).Result()
+		if e != nil {
+			return e
+		}
+		effTasteCap := s.tasteCapMicros
+		if v, perr := strconv.ParseInt(strings.TrimSpace(existing["taste_cap_micros"]), 10, 64); perr == nil && v > 0 {
+			effTasteCap = v
+		}
+		if update.TasteCapMicros != nil {
+			effTasteCap = *update.TasteCapMicros
+		}
+		effTasteDailyCap := s.tasteDailyMicros
+		if v, perr := strconv.ParseInt(strings.TrimSpace(existing["taste_daily_cap_micros"]), 10, 64); perr == nil && v > 0 {
+			effTasteDailyCap = v
+		}
+		if update.TasteDailyCapMicros != nil {
+			effTasteDailyCap = *update.TasteDailyCapMicros
+		}
+		if effTasteDailyCap > effTasteCap {
+			invalidErr = fmt.Errorf("%w: taste_daily_cap_micros (%d) must be <= taste_cap_micros (%d)", ErrInvalidBundleRequest, effTasteDailyCap, effTasteCap)
 			return nil
 		}
 		fields := []any{
@@ -1559,15 +1607,39 @@ func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleC
 		if update.PromoExpiresAtUnix != nil {
 			fields = append(fields, "promo_expires_at_sec", strconv.FormatInt(*update.PromoExpiresAtUnix, 10))
 		}
-		return rdb.HSet(opCtx, s.campaignOverridesKey(), fields...).Err()
+		if e := rdb.HSet(opCtx, s.campaignOverridesKey(), fields...).Err(); e != nil {
+			return e
+		}
+		out, e = bundleCampaignSnapshotScript.Run(opCtx, rdb, s.globalKeys(), envFrozen).Slice()
+		return e
 	})
 	if invalidErr != nil {
-		return invalidErr
+		return BundleCampaignUsageSnapshot{}, invalidErr
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
 	}
-	return nil
+	snap, err := s.parseCampaignUsageSnapshot(out)
+	if err != nil {
+		return BundleCampaignUsageSnapshot{}, err
+	}
+	if update.Reset {
+		slog.Info("bundle campaign limits reset",
+			"reason", reason,
+			"promo_cap_micros", snap.PromoCapMicros,
+			"taste_cap_micros", snap.TasteCapMicros,
+			"taste_daily_cap_micros", snap.TasteDayCapMicros,
+		)
+	} else {
+		slog.Info("bundle campaign limits updated",
+			"reason", reason,
+			"promo_cap_micros", snap.PromoCapMicros,
+			"taste_cap_micros", snap.TasteCapMicros,
+			"taste_daily_cap_micros", snap.TasteDayCapMicros,
+			"promo_expires_at_override", snap.PromoExpiresAtOverride,
+		)
+	}
+	return snap, nil
 }
 
 // EffectivePromoExpiry returns max(seatExpiryUnix, overrideExpiryUnix) when
@@ -1940,6 +2012,10 @@ func (s *BundleQuotaStore) CampaignUsageSnapshot(ctx context.Context) (BundleCam
 	if err != nil {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
 	}
+	return s.parseCampaignUsageSnapshot(out)
+}
+
+func (s *BundleQuotaStore) parseCampaignUsageSnapshot(out []any) (BundleCampaignUsageSnapshot, error) {
 	if len(out) != 4 {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: invalid campaign snapshot reply len %d", ErrBundleQuotaUnavailable, len(out))
 	}

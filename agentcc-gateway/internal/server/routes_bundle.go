@@ -791,8 +791,27 @@ func (s *Server) buildBundleUsageResponse(
 	filterModel string,
 ) (BundleUsageResponse, error) {
 	now := s.bundleQuota.ServerTime(ctx)
-	periodKey := catalog.BundlePeriodKey(now, isPromo)
-	weekKey, weekResetsAt := catalog.BundleWeekWindowForSchedule(now, isPromo, s.bundlePolicies.PromoTranches())
+	promoExpiresAt := ""
+	var effPromoExpTime time.Time
+	if isPromo {
+		if strings.TrimSpace(promoExpOverride) != "" {
+			promoExpiresAt = strings.TrimSpace(promoExpOverride)
+		} else if s.bundlePromoExpiresAt != "" {
+			promoExpiresAt = s.bundlePromoExpiresAt
+		}
+		if promoExpiresAt != "" {
+			if parsed, perr := time.Parse(time.RFC3339, promoExpiresAt); perr == nil {
+				effPromoExpTime = parsed.UTC()
+				if effUnix, eerr := s.bundleQuota.EffectivePromoExpiry(ctx, parsed.UTC().Unix()); eerr == nil && effUnix > parsed.UTC().Unix() {
+					effPromoExpTime = time.Unix(effUnix, 0).UTC()
+					promoExpiresAt = effPromoExpTime.Format(time.RFC3339)
+				}
+			}
+		}
+	}
+	tranches := s.bundlePolicies.PromoTranches()
+	periodKey := catalog.BundlePeriodKeyForSchedule(now, isPromo, tranches)
+	weekKey, weekResetsAt := catalog.BundleWeekWindowForScheduleWithExpiry(now, isPromo, tranches, effPromoExpTime)
 	dayKey := now.Format("2006-01-02")
 
 	q := redisstate.BundleUsageQuery{
@@ -902,21 +921,6 @@ func (s *Server) buildBundleUsageResponse(
 			autoChargeAfterPromo = pol.AutoChargeAfterPromo
 		}
 		zdrVerified = pol.HasOSSPool()
-	}
-	promoExpiresAt := ""
-	if isPromo {
-		if strings.TrimSpace(promoExpOverride) != "" {
-			promoExpiresAt = strings.TrimSpace(promoExpOverride)
-		} else if s.bundlePromoExpiresAt != "" {
-			promoExpiresAt = s.bundlePromoExpiresAt
-		}
-		if promoExpiresAt != "" {
-			if parsed, perr := time.Parse(time.RFC3339, promoExpiresAt); perr == nil {
-				if effUnix, eerr := s.bundleQuota.EffectivePromoExpiry(ctx, parsed.UTC().Unix()); eerr == nil && effUnix > parsed.UTC().Unix() {
-					promoExpiresAt = time.Unix(effUnix, 0).UTC().Format(time.RFC3339)
-				}
-			}
-		}
 	}
 
 	return BundleUsageResponse{
@@ -1154,16 +1158,12 @@ func (s *Server) handleBundleCampaignLimits(w http.ResponseWriter, r *http.Reque
 		Reset:               req.Reset,
 		Reason:              req.Reason,
 	}
-	if err := s.bundleQuota.SetCampaignLimits(r.Context(), update); err != nil {
+	snap, err := s.bundleQuota.SetCampaignLimits(r.Context(), update)
+	if err != nil {
 		if errors.Is(err, redisstate.ErrInvalidBundleRequest) {
 			models.WriteError(w, models.ErrBadRequest("invalid_campaign_limit", err.Error()))
 			return
 		}
-		models.WriteError(w, bundleQuotaUnavailableError())
-		return
-	}
-	snap, err := s.bundleQuota.CampaignUsageSnapshot(r.Context())
-	if err != nil {
 		models.WriteError(w, bundleQuotaUnavailableError())
 		return
 	}

@@ -1254,8 +1254,18 @@ func (h *Handlers) admitBundleInference(ctx context.Context, r *http.Request, rc
 	}
 
 	nonce := newBundleNonce(rc.RequestID)
-	periodKey := catalog.BundlePeriodKey(now, pol.IsPromo)
-	weekKey, weekResetsAt := catalog.BundleWeekWindowForSchedule(now, pol.IsPromo, h.bundlePolicies.PromoTranches())
+	tranches := h.bundlePolicies.PromoTranches()
+	var effPromoExpTime time.Time
+	if pol.IsPromo && !pol.IsTasteTier && promoExpiresAtUnix > 0 {
+		effPromoExpTime = time.Unix(promoExpiresAtUnix, 0).UTC()
+		if lastEnd, hasTranche := catalog.LastPromoTrancheEnd(tranches); hasTranche && !now.UTC().Before(lastEnd) && h.bundleQuota != nil {
+			if effUnix, eErr := h.bundleQuota.EffectivePromoExpiry(ctx, promoExpiresAtUnix); eErr == nil && effUnix > 0 {
+				effPromoExpTime = time.Unix(effUnix, 0).UTC()
+			}
+		}
+	}
+	periodKey := catalog.BundlePeriodKeyForSchedule(now, pol.IsPromo, tranches)
+	weekKey, weekResetsAt := catalog.BundleWeekWindowForScheduleWithExpiry(now, pol.IsPromo, tranches, effPromoExpTime)
 	dayKey := now.Format("2006-01-02")
 
 	allowSlowLane := ent.Interactive && catalog.IsOSSBundleClass(spec.Class) && pol.AllowSlowLane && !pol.IsTasteTier && !pol.IsPromo

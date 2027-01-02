@@ -3079,11 +3079,14 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 		{"unknown_field", `{"promo_cap_usd":20000,"extra":1,"reason":"bad"}`},
 		{"trailing_json", `{"promo_cap_usd":20000,"reason":"bad"}{}`},
 		{"missing_reason", `{"promo_cap_usd":20000}`},
+		{"reset_with_override", `{"reset":true,"promo_cap_usd":20000,"reason":"bad"}`},
 		{"zero_cap", `{"promo_cap_usd":0,"reason":"bad"}`},
 		{"negative_cap", `{"taste_cap_usd":-5,"reason":"bad"}`},
 		{"over_ceiling", `{"promo_cap_usd":10000001,"reason":"bad"}`},
+		{"daily_gt_taste_default", `{"taste_daily_cap_usd":2500,"reason":"bad"}`},
 		{"bad_expiry", `{"promo_expires_at":"not-a-date","reason":"bad"}`},
 		{"past_expiry", `{"promo_expires_at":"2030-06-09T00:00:00Z","reason":"bad"}`},
+		{"over_365d_expiry", `{"promo_expires_at":"2032-01-01T00:00:00Z","reason":"bad"}`},
 	} {
 		if rec := postLimits(adminTok, tc.body); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: status=%d want 400; body=%s", tc.name, rec.Code, rec.Body.String())
@@ -3103,6 +3106,9 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 		camp.TasteCapMicros != 4_000_000_000 || camp.TasteDayCapMicros != 250_000_000 ||
 		camp.PromoExpiresAtOverride != promoExp1 || camp.OverrideReason != "expand capacity" {
 		t.Fatalf("unexpected campaign snapshot: %+v", camp)
+	}
+	if recBadPartial := postLimits(adminTok, `{"taste_daily_cap_usd":4500,"reason":"too high"}`); recBadPartial.Code != http.StatusBadRequest {
+		t.Fatalf("partial taste_daily_cap_usd > retained taste_cap_usd: status=%d want 400; body=%s", recBadPartial.Code, recBadPartial.Body.String())
 	}
 
 	// 4. GET /v1/bundle/usage reports extended promo_expires_at, zdr_verified=true on OSS pools & top-level,

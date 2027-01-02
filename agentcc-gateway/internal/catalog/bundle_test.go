@@ -229,8 +229,10 @@ func TestBundleCatalog_AntiModelConfusionAndExclusions(t *testing.T) {
 	}
 	frontierPolicy := BundleTierPolicy{
 		AllowedClasses: map[BundleModelClass]bool{
-			BundleClassOSSFlash: true,
-			BundleClassFrontier: true,
+			BundleClassOSSFlash:    true,
+			BundleClassOSSFlagship: true,
+			BundleClassOSSPremium:  true,
+			BundleClassFrontier:    true,
 		},
 	}
 	for _, tc := range valid {
@@ -690,5 +692,42 @@ func TestBundleCatalog_ClampChatRequestEqualizesDualMaxTokenFields(t *testing.T)
 	if res.MaxTokens != 512 || *req.MaxCompletionTokens != 512 || *req.MaxTokens != 512 {
 		t.Fatalf("expected dual max-token fields equalized to 512, got res=%d mct=%d mt=%d",
 			res.MaxTokens, *req.MaxCompletionTokens, *req.MaxTokens)
+	}
+}
+
+func TestBundleCatalog_ExtendedPromoRetainsLastTrancheAndMonthBucket(t *testing.T) {
+	t1Start := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1End := time.Date(2030, 1, 16, 0, 0, 0, 0, time.UTC)
+	t2Start := time.Date(2030, 1, 16, 0, 0, 0, 0, time.UTC)
+	t2End := time.Date(2030, 1, 31, 0, 0, 0, 0, time.UTC)
+	tranches := []BundlePromoTranche{
+		{ID: "tranche-2", Start: t2Start, End: t2End},
+		{ID: "tranche-1", Start: t1Start, End: t1End},
+	}
+
+	// Extended past final tranche end across a month boundary (into Feb 2030).
+	extendedNow := time.Date(2030, 2, 5, 12, 0, 0, 0, time.UTC)
+	extendedExp := time.Date(2030, 2, 20, 0, 0, 0, 0, time.UTC)
+
+	wk, resetsAt := BundleWeekWindowForScheduleWithExpiry(extendedNow, true, tranches, extendedExp)
+	if wk != "tranche-2:promo" || !resetsAt.Equal(extendedExp) {
+		t.Fatalf("extended promo week window = (%q, %s), want (tranche-2:promo, %s)", wk, resetsAt, extendedExp)
+	}
+	wkDefault, resetsDefault := BundleWeekWindowForSchedule(extendedNow, true, tranches)
+	if wkDefault != "tranche-2:promo" || !resetsDefault.Equal(t2End) {
+		t.Fatalf("extended promo default window = (%q, %s), want (tranche-2:promo, %s)", wkDefault, resetsDefault, t2End)
+	}
+	period := BundlePeriodKeyForSchedule(extendedNow, true, tranches)
+	if period != "2030-01:promo" {
+		t.Fatalf("extended promo period key = %q, want 2030-01:promo", period)
+	}
+
+	// Paid epoch and in-window promo behave normally.
+	if got := BundlePeriodKeyForSchedule(extendedNow, false, tranches); got != "2030-02:paid" {
+		t.Fatalf("paid period key = %q, want 2030-02:paid", got)
+	}
+	inT1 := time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
+	if got, gotEnd := BundleWeekWindowForScheduleWithExpiry(inT1, true, tranches, extendedExp); got != "tranche-1:promo" || !gotEnd.Equal(t1End) {
+		t.Fatalf("in-tranche week window = (%q, %s), want (tranche-1:promo, %s)", got, gotEnd, t1End)
 	}
 }

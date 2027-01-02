@@ -1611,16 +1611,44 @@ func (g *DatacenterIPGate) Check(ipStr string, asn uint32, hasVerifiedFE1 bool) 
 // Weekly Non-Carryover Tranche Windows
 // ---------------------------------------------------------------------------
 
-// BundleWeekWindowForSchedule returns the epoch-scoped non-carryover weekly
-// tranche identifier ("<window>:promo" vs "<window>:paid") and exact UTC reset
-// timestamp for now, so promotional weekly spend NEVER collides with or blocks
-// a paid week.
+func lastValidPromoTranche(tranches []BundlePromoTranche) (BundlePromoTranche, bool) {
+	var last BundlePromoTranche
+	found := false
+	for _, tr := range tranches {
+		if tr.ID == "" || !tr.End.After(tr.Start) {
+			continue
+		}
+		if !found || tr.End.UTC().After(last.End.UTC()) {
+			last = BundlePromoTranche{
+				ID:    tr.ID,
+				Start: tr.Start.UTC(),
+				End:   tr.End.UTC(),
+			}
+			found = true
+		}
+	}
+	return last, found
+}
+
+// LastPromoTrancheEnd returns the latest UTC end timestamp among valid
+// configured promotional tranches.
+func LastPromoTrancheEnd(tranches []BundlePromoTranche) (time.Time, bool) {
+	last, ok := lastValidPromoTranche(tranches)
+	if !ok {
+		return time.Time{}, false
+	}
+	return last.End.UTC(), true
+}
+
+// BundleWeekWindowForScheduleWithExpiry returns the epoch-scoped non-carryover
+// weekly tranche identifier ("<window>:promo" vs "<window>:paid") and exact UTC
+// reset timestamp for now.
 //
-// When isPromo is true and now falls within an operator-configured tranche
-// [tranche.Start, tranche.End), returns "<tranche.ID>:promo" and tranche.End.
-// Otherwise returns the standard ISO Monday UTC week "week-YYYY-MM-DD:<epoch>"
-// and the exact next Monday 00:00:00Z reset timestamp.
-func BundleWeekWindowForSchedule(now time.Time, isPromo bool, tranches []BundlePromoTranche) (string, time.Time) {
+// When isPromo is true and now has passed the final configured tranche's End
+// (e.g., an extended promotional campaign), it stays pinned to
+// "<lastTranche.ID>:promo" instead of falling back to ISO-week buckets so no
+// fresh weekly allowance is granted, and resets at max(lastTranche.End, effectivePromoExpiry).
+func BundleWeekWindowForScheduleWithExpiry(now time.Time, isPromo bool, tranches []BundlePromoTranche, effectivePromoExpiry time.Time) (string, time.Time) {
 	u := now.UTC()
 	epoch := "paid"
 	if isPromo {
@@ -1630,10 +1658,44 @@ func BundleWeekWindowForSchedule(now time.Time, isPromo bool, tranches []BundleP
 				return fmt.Sprintf("%s:promo", tr.ID), tr.End.UTC()
 			}
 		}
+		if last, ok := lastValidPromoTranche(tranches); ok && !u.Before(last.End.UTC()) {
+			resetsAt := last.End.UTC()
+			if eff := effectivePromoExpiry.UTC(); eff.After(resetsAt) {
+				resetsAt = eff
+			}
+			return fmt.Sprintf("%s:promo", last.ID), resetsAt
+		}
 	}
 	offset := (int(u.Weekday()) + 6) % 7 // days since Monday
 	mon := time.Date(u.Year(), u.Month(), u.Day()-offset, 0, 0, 0, 0, time.UTC)
 	return fmt.Sprintf("week-%04d-%02d-%02d:%s", mon.Year(), mon.Month(), mon.Day(), epoch), mon.AddDate(0, 0, 7)
+}
+
+// BundleWeekWindowForSchedule returns the epoch-scoped non-carryover weekly
+// tranche identifier ("<window>:promo" vs "<window>:paid") and exact UTC reset
+// timestamp for now, so promotional weekly spend NEVER collides with or blocks
+// a paid week.
+//
+// When isPromo is true and now falls within an operator-configured tranche
+// [tranche.Start, tranche.End), returns "<tranche.ID>:promo" and tranche.End.
+// When now is at or after the final configured tranche's End, stays pinned to
+// "<lastTranche.ID>:promo". Otherwise returns the standard ISO Monday UTC week
+// "week-YYYY-MM-DD:<epoch>" and the exact next Monday 00:00:00Z reset timestamp.
+func BundleWeekWindowForSchedule(now time.Time, isPromo bool, tranches []BundlePromoTranche) (string, time.Time) {
+	return BundleWeekWindowForScheduleWithExpiry(now, isPromo, tranches, time.Time{})
+}
+
+// BundlePeriodKeyForSchedule returns the monthly period & epoch scope key
+// "<YYYY-MM>:<epoch>". When isPromo is true and now has passed the final
+// configured tranche's End, it stays pinned to BundlePeriodKey(lastTranche.Start, true)
+// so extending a promo across a month boundary never grants a fresh monthly allowance.
+func BundlePeriodKeyForSchedule(now time.Time, isPromo bool, tranches []BundlePromoTranche) string {
+	if isPromo {
+		if last, ok := lastValidPromoTranche(tranches); ok && !now.UTC().Before(last.End.UTC()) {
+			return BundlePeriodKey(last.Start, true)
+		}
+	}
+	return BundlePeriodKey(now, isPromo)
 }
 
 // BundleWeekTrancheWindow returns the epoch-scoped standard ISO Monday UTC week

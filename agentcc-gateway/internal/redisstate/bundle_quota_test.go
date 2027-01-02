@@ -1206,6 +1206,8 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 	int64Ptr := func(v int64) *int64 { return &v }
 	pastExp := cur.Add(-time.Minute).Unix()
 	futureExp := cur.Add(48 * time.Hour).Unix()
+	tooFarExp := cur.Add(366 * 24 * time.Hour).Unix()
+	longMultiByteReason := strings.Repeat("é", 257)
 
 	// Validation guards fail closed with ErrInvalidBundleRequest.
 	for _, tc := range []struct {
@@ -1213,12 +1215,17 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 		upd  BundleCampaignLimitsUpdate
 	}{
 		{"empty_reason", BundleCampaignLimitsUpdate{PromoCapMicros: int64Ptr(2_000_000), Reason: "  "}},
+		{"long_reason", BundleCampaignLimitsUpdate{PromoCapMicros: int64Ptr(2_000_000), Reason: longMultiByteReason}},
 		{"no_fields", BundleCampaignLimitsUpdate{Reason: "noop"}},
+		{"reset_with_override", BundleCampaignLimitsUpdate{Reset: true, PromoCapMicros: int64Ptr(2_000_000), Reason: "bad"}},
 		{"zero_cap", BundleCampaignLimitsUpdate{PromoCapMicros: int64Ptr(0), Reason: "bad"}},
 		{"over_max_cap", BundleCampaignLimitsUpdate{PromoCapMicros: int64Ptr(MaxCampaignCapMicros + 1), Reason: "bad"}},
 		{"past_expiry", BundleCampaignLimitsUpdate{PromoExpiresAtUnix: int64Ptr(pastExp), Reason: "bad"}},
+		{"over_365d_expiry", BundleCampaignLimitsUpdate{PromoExpiresAtUnix: int64Ptr(tooFarExp), Reason: "bad"}},
+		{"daily_gt_taste_direct", BundleCampaignLimitsUpdate{TasteCapMicros: int64Ptr(1_000_000), TasteDailyCapMicros: int64Ptr(1_000_001), Reason: "bad"}},
+		{"daily_gt_taste_default", BundleCampaignLimitsUpdate{TasteDailyCapMicros: int64Ptr(600_000), Reason: "bad"}},
 	} {
-		if err := store.SetCampaignLimits(ctx, tc.upd); !errors.Is(err, ErrInvalidBundleRequest) {
+		if _, err := store.SetCampaignLimits(ctx, tc.upd); !errors.Is(err, ErrInvalidBundleRequest) {
 			t.Fatalf("%s: expected ErrInvalidBundleRequest, got %v", tc.name, err)
 		}
 	}
@@ -1246,19 +1253,22 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 		t.Fatalf("expected campaign_cap_exhausted before override, got res=%+v err=%v", rDeny, err)
 	}
 
-	// Raise caps and extend cutoff dynamically.
-	if err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
+	// Raise caps and extend cutoff dynamically; snapshot returned atomically in same call.
+	snap, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
 		PromoCapMicros:      int64Ptr(5_000_000),
 		TasteCapMicros:      int64Ptr(2_000_000),
 		TasteDailyCapMicros: int64Ptr(400_000),
 		PromoExpiresAtUnix:  int64Ptr(futureExp),
 		Reason:              "scale campaign capacity",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("SetCampaignLimits failed: %v", err)
 	}
-	snap, err := store.CampaignUsageSnapshot(ctx)
-	if err != nil {
-		t.Fatalf("CampaignUsageSnapshot failed: %v", err)
+	if _, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
+		TasteDailyCapMicros: int64Ptr(2_500_000),
+		Reason:              "exceeds retained taste cap",
+	}); !errors.Is(err, ErrInvalidBundleRequest) {
+		t.Fatalf("partial taste_daily_cap > retained taste_cap must fail ErrInvalidBundleRequest, got %v", err)
 	}
 	if snap.PromoCapMicros != 5_000_000 || snap.ConfiguredPromoCapMicros != 1_000_000 ||
 		snap.TasteCapMicros != 2_000_000 || snap.ConfiguredTasteCapMicros != 500_000 ||
@@ -1299,12 +1309,9 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 	}
 
 	// Reset removes override hash and reverts to configured caps.
-	if err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{Reset: true, Reason: "restore defaults"}); err != nil {
-		t.Fatalf("SetCampaignLimits reset failed: %v", err)
-	}
-	afterReset, err := store.CampaignUsageSnapshot(ctx)
+	afterReset, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{Reset: true, Reason: "restore defaults"})
 	if err != nil {
-		t.Fatalf("CampaignUsageSnapshot after reset failed: %v", err)
+		t.Fatalf("SetCampaignLimits reset failed: %v", err)
 	}
 	if afterReset.PromoCapMicros != 1_000_000 || afterReset.PromoExpiresAtOverride != "" || afterReset.OverrideReason != "" {
 		t.Fatalf("unexpected snapshot after reset: %+v", afterReset)
