@@ -252,6 +252,7 @@ jobs:
       shards: ${{ steps.shards.outputs.matrix }}
       test_matrix: ${{ steps.shards.outputs.test_matrix }}
       internal: ${{ steps.overlay.outputs.internal }}
+      ee_sha: ${{ steps.ee.outputs.resolved-sha }}
       pytest_workers: ${{ steps.workers.outputs.count }}
     steps:
       - uses: actions/checkout@v4
@@ -542,6 +543,31 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.draft
         run: |
           echo "::notice title=Draft pull request::Backend Tests Pass fails and the backend suites are skipped while this pull request is a draft. Mark it ready for review to start the full run."
+      # One EE commit for the whole run. Its branch moves while shards wait for
+      # a runner: when each took the head at its own start, a merge there gave
+      # them different code and terminal parity refused the run. A re-run of
+      # failed jobs keeps this answer; "Re-run all jobs" picks anew.
+      - name: Mark an internal run of the backend suite
+        if: steps.overlay.outputs.internal == 'true' && steps.filter.outputs.backend == 'true'
+        run: echo "IS_INTERNAL_RUN=true" >> "$GITHUB_ENV"
+      - name: Derive the release pointer (internal runs only)
+        id: release-pointer
+        if: env.IS_INTERNAL_RUN == 'true'
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I .github/scripts/release-pointer.py
+      - name: Pick the EE commit for this run (internal runs only)
+        id: ee
+        if: env.IS_INTERNAL_RUN == 'true'
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
+        with:
+          token: ${{ secrets.EE_REPO_READ_TOKEN }}
+          branch: ${{ github.head_ref || github.ref_name }}
+          base-ref: ${{ github.base_ref || 'dev' }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
   update-safety:
     name: OSS migrations and unattended update safety
@@ -1041,7 +1067,8 @@ jobs:
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
-          sha: ${{ vars.EE_SHA }}
+          sha: ${{ needs.changes.outputs.ee_sha }}
+          require-sha: "true" # never a branch: the changes job picks once
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a

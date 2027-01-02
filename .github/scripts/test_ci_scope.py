@@ -2384,8 +2384,8 @@ class CandidateScope(unittest.TestCase):
             and s is not off_pool_guard
         ]
         self.assertEqual(
-            len(token_steps), 3
-        )  # shards, independent control, cloud suite
+            len(token_steps), 4
+        )  # the run's one pick, shards, independent control, cloud suite
         guards = [
             next(
                 line.strip()
@@ -2394,7 +2394,7 @@ class CandidateScope(unittest.TestCase):
             )
             for s in token_steps
         ]
-        self.assertEqual(guards, ["if: env.IS_INTERNAL_RUN == 'true'"] * 3)
+        self.assertEqual(guards, ["if: env.IS_INTERNAL_RUN == 'true'"] * 4)
         for step in token_steps:
             self.assertRegex(
                 step,
