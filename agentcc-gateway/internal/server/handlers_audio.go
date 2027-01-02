@@ -194,7 +194,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider (BYOK-first, then managed fallback when eligible).
-	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, req.Model)
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
 	if err != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 		return
@@ -208,7 +208,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == billingManaged {
-		if v := h.checkEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
 			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
 		}
@@ -421,7 +421,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider (BYOK-first, then managed fallback when eligible).
-	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, req.Model)
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
 	if err != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 		return
@@ -435,7 +435,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == billingManaged {
-		if v := h.checkEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
 			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
 		}
@@ -622,7 +622,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider (BYOK-first, then managed fallback when eligible).
-	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, req.Model)
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
 	if err != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 		return
@@ -636,7 +636,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == billingManaged {
-		if v := h.checkEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
 			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
 		}
@@ -892,7 +892,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider (BYOK-first, then managed fallback when eligible).
-	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, req.Model)
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
 	if err != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 		return
@@ -906,7 +906,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rc.Metadata["billing_mode"] == billingManaged {
-		if v := h.checkEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
 			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
 		}

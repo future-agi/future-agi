@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
@@ -232,4 +234,81 @@ func (h *Handlers) autoManagedProvider(ctx context.Context, rc *models.RequestCo
 	}
 	rc.Provider = d.ProviderID
 	return p, true
+}
+
+// resolveNonChatProvider resolves a provider for non-chat endpoints
+// (embeddings, images, audio, rerank, and the post-org/pool fallback in
+// /v1/responses) while preserving three invariants:
+//   - Internal/operator keys skip org provider overrides and use the global
+//     operator provider when available (falling back to resolveOrgProvider
+//     only if the global registry does not serve the model).
+//   - Non-chat routes never apply chat-only org.ModelMap aliases
+//     (host == "" && upstream != model).
+//   - Customer keys (orgProvidersOnly) check the org's own BYOK providers
+//     first (preserving org build errors and key provider ACL denials) before
+//     connected account pools and managed-credit fallback.
+func (h *Handlers) resolveNonChatProvider(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, tryPool bool) (providers.Provider, string, error) {
+	var resting *models.APIError
+	var deniedCount int
+	var firstDeniedID string
+	if h.orgProvidersOnly(ctx, rc) && orgID != "" {
+		allowedCSV := ""
+		if rc != nil && rc.Metadata != nil {
+			allowedCSV = rc.Metadata[metaKeyAllowedProviders]
+		}
+		if orgCfg != nil && h.orgProviderCache != nil {
+			p, providerID, upstream, host, dCount, dID, err := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, allowedCSV, rc.Flags.AdmissionDryRun != nil)
+			deniedCount, firstDeniedID = dCount, dID
+			if p != nil && !(host == "" && upstream != model) {
+				rc.Provider = providerID
+				rc.Metadata["org_provider"] = "true"
+				rc.Metadata["org_provider_model_match"] = model
+				rc.Metadata["billing_mode"] = billingBYOK
+				noteOrgUpstreamModel(rc, model, host)
+				return p, upstream, nil
+			}
+			if err != nil {
+				return nil, "", orgProviderError(model, providerID, err)
+			}
+			if deniedCount > 0 {
+				return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+			}
+		}
+		if tryPool {
+			if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
+				errors.As(err, &resting)
+				var mayFallBack *accountsRestingError
+				if !errors.As(err, &mayFallBack) {
+					return nil, "", err
+				}
+			} else if ok {
+				return p, upstream, nil
+			}
+		}
+	}
+	provider, upstreamModel, err := h.resolveProvider(withAccountsResting(ctx, resting), rc, orgCfg, model)
+	if err != nil {
+		if !h.orgProvidersOnly(ctx, rc) && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, model); orgP != nil {
+				rc.Provider = providerID
+				rc.Metadata["org_provider"] = "true"
+				return orgP, upstream, nil
+			}
+		}
+		if deniedCount > 0 {
+			var apiErr *models.APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+				return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+			}
+		}
+		var apiErr *models.APIError
+		if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+			return nil, "", resting
+		}
+		return nil, "", err
+	}
+	if rc.Metadata["billing_mode"] != billingManaged && shouldApplyOrgProviderOverride(rc) {
+		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
+	}
+	return provider, upstreamModel, nil
 }

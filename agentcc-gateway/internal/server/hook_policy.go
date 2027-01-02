@@ -91,6 +91,25 @@ func (h *Handlers) checkEligibility(rc *models.RequestContext, orgCfg *tenant.Or
 	return nil
 }
 
+// checkManagedModalityEligibility enforces the same eligibility verdict and
+// endpoint-set/data-policy pinning as checkEligibility for single-shot non-chat
+// modalities (embeddings, images, audio, rerank) that do not run a model
+// fallback chain.
+func (h *Handlers) checkManagedModalityEligibility(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, selected ...providers.Provider) *Verdict {
+	h.observeHookAt(hookCheckEligibility, rc, providerID, model)
+	judged := orgCfg
+	if h.platformRunServedBy(rc, orgCfg, providerID) {
+		judged = orgCfg.WithoutProviderRules()
+	}
+	v := h.judge(rc, judged, providerID, model, rc.Model, false, selected...)
+	if !v.OK {
+		return refusal(&v)
+	}
+	h.applyVerdict(rc, &v)
+	h.noteEndedModel(rc, orgCfg, providerID, model)
+	return nil
+}
+
 // checkAutoCandidate is checkEligibility for one auto candidate, which takes
 // nothing from the verdict, since it may not be chosen. model is the model
 // the candidate is sent upstream as, on which every rule but the key's model

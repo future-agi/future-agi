@@ -77,6 +77,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	dispatched := false
 	permitted := make(map[string]bool) // by provider, the targets judged so far
 	managedVerdicts := make(map[string]eligibility.Verdict)
+	appliedProvider, appliedModel := rc.Provider, ""
 	var lastRefusal *models.APIError
 	// refuseTarget excludes target id, which may not serve model. When no
 	// target may, the caller is answered with the last refusal, which gives
@@ -111,6 +112,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		}
 		return sent
 	}
+	appliedModel = sent
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
@@ -263,8 +265,12 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			holds[id] = hold
 		}
 		if v, ok := managedVerdicts[id]; ok {
-			h.applyVerdict(rc, &v)
-			h.noteEndedModel(rc, orgCfg, id, modelFor(modelOverride))
+			hopModel := modelFor(modelOverride)
+			if id != appliedProvider || hopModel != appliedModel {
+				h.applyVerdict(rc, &v)
+				h.noteEndedModel(rc, orgCfg, id, hopModel)
+				appliedProvider, appliedModel = id, hopModel
+			}
 		}
 		return lease, nil
 	})

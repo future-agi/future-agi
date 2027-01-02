@@ -290,7 +290,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !accountSelected {
-			provider, upstreamModel, err = h.resolveProviderWithOrgFallback(withAccountsResting(ctx, resting), rc, orgID, orgCfg, req.Model)
+			provider, upstreamModel, err = h.resolveNonChatProvider(withAccountsResting(ctx, resting), rc, orgID, orgCfg, req.Model, false)
 			if err != nil {
 				var apiErr *models.APIError
 				if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
@@ -443,6 +443,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 			return
 		}
+		h.fixFallbackRoute(rc)
 		if v := h.checkEligibility(rc, orgCfg, rc.Provider, sentModel, provider); v != nil {
 			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
