@@ -180,4 +180,24 @@ describe("pickFallbackInputColumn", () => {
       PLACEHOLDER_INPUT_COLUMN,
     );
   });
+
+  it("excludes evaluation and other non-mappable origins in mixed schemas", () => {
+    expect(
+      pickFallbackInputColumn([
+        { name: "context_relevance", origin_type: "evaluation", role: null },
+        { name: "body", origin_type: "OTHERS", role: null },
+      ]),
+    ).toBe("body");
+    expect(
+      pickFallbackInputColumn([
+        { name: "body", origin_type: "OTHERS", role: null },
+        { name: "prompt_score", origin_type: "evaluation", role: null },
+      ]),
+    ).toBe("body");
+    expect(
+      pickFallbackInputColumn([
+        { name: "context_relevance", origin_type: "evaluation", role: null },
+      ]),
+    ).toBe(PLACEHOLDER_INPUT_COLUMN);
+  });
 });
