@@ -459,8 +459,8 @@
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none. Re-pinned again after a session fixture that imports the URL conf before the first test; it has no ClickHouse statement. Re-pinned again after removing the removed gated-schema flag from the two test v2 schema apply calls; it adds no ClickHouse statement and changes none.",
-      "sha256": "634b9264becde93a80d7af859b39e43fc5b34bd6641adec0983d52e2472f66d8"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none. Re-pinned again after a session fixture that imports the URL conf before the first test; it has no ClickHouse statement. Re-pinned again after removing the removed gated-schema flag from the two test v2 schema apply calls; it adds no ClickHouse statement and changes none. Re-pinned again after owned test database teardown also clears cached v2 clients; it adds no ClickHouse statement and changes none.",
+      "sha256": "30f34c1ea77648ec3a9bcb1c70c4183b7b0a8489af387fbcdab98b7d30e27add"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",

@@ -593,6 +593,31 @@ def _ch_test_native_client(**kwargs) -> Iterator:
         client.disconnect()
 
 
+_CH_V2_CLIENT_RESETS: tuple[tuple[str, str], ...] = (
+    ("tracer.services.clickhouse.v2.curated_writer", "_reset_client"),
+    ("tracer.services.clickhouse.v2.end_user_dict_reader", "_reset_client"),
+    (
+        "tracer.services.clickhouse.v2.property_catalog.connection",
+        "reset_property_catalog_read_client",
+    ),
+    ("tracer.services.clickhouse.v2.query_service", "reset_v2_query_client"),
+    ("tracer.services.clickhouse.v2.saved_tags_writer", "_reset_client"),
+    ("tracer.services.clickhouse.v2.trace_session_dict_reader", "_reset_client"),
+    ("tracer.services.clickhouse.v2.trace_writer", "_reset_client"),
+)
+
+
+def _reset_ch_v2_clients() -> None:
+    """Clear loaded CH v2 client singletons so dropped test DBs never leak."""
+    for module_name, reset_name in _CH_V2_CLIENT_RESETS:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        reset = getattr(module, reset_name, None)
+        if reset is not None:
+            reset()
+
+
 @contextmanager
 def _ch_test_owned_database(
     prefix: str, *, environ: Mapping[str, str] = os.environ
@@ -605,7 +630,10 @@ def _ch_test_owned_database(
         try:
             yield database
         finally:
-            admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+            try:
+                admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+            finally:
+                _reset_ch_v2_clients()
 
 
 def _open_ch_test_http_client(
