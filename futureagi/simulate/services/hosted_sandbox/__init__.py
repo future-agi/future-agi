@@ -39,7 +39,6 @@ from .guest_files import (
     read_file_head,
 )
 from .orphan_reconciler import (
-    reconcile_orphaned_sandboxes,
     renew_active_sandbox_lease,
 )
 
@@ -68,7 +67,6 @@ __all__ = [
     "SandboxSnapshotInfo",
     "SandboxSummary",
     "effective_e2b_lease_ttl",
-    "reconcile_orphaned_sandboxes",
     "renew_active_sandbox_lease",
     "clear_sandbox_provider_cache",
     "get_sandbox_provider",
