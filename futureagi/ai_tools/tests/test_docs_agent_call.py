@@ -6,6 +6,7 @@ be asked in any of these cases.
 
 import importlib.util
 import json
+import time
 from unittest.mock import Mock
 
 import httpx
@@ -123,7 +124,14 @@ def test_sessions_the_service_forgot_are_renewed(service, status):
 @pytest.mark.parametrize("tool", TOOLS)
 @pytest.mark.parametrize("reply", [_result, _sse])
 @pytest.mark.parametrize(
-    "result", [{"content": []}, {}, {"content": [{"type": "text", "text": ""}]}]
+    "result",
+    [
+        {},
+        {"content": []},
+        {"content": [{"type": "text", "text": ""}]},
+        {"content": [{"type": "text", "text": " \n\t"}]},
+        {"content": [{"type": "text", "text": ""}, {"type": "text", "text": " "}]},
+    ],
 )
 def test_an_empty_result_is_a_failure(service, tool, reply, result):
     service.replies = [reply(result)]
@@ -132,6 +140,48 @@ def test_an_empty_result_is_a_failure(service, tool, reply, result):
 
     assert answer.is_error is True
     assert "empty reply" in answer.content
+
+
+def _stream(chunks):
+    headers = {"content-type": "text/event-stream"}
+    return httpx.Response(200, content=chunks, headers=headers)
+
+
+def test_a_service_that_only_keeps_the_connection_alive_is_left(service, monkeypatch):
+    monkeypatch.setattr(_proxy, "CALL_SECONDS", 0.2)
+    sent = []
+
+    def keepalives():
+        for n in range(1000):
+            sent.append(n)
+            time.sleep(0.01)
+            yield b": keepalive\n\n"
+
+    service.replies = [_stream(keepalives())]
+
+    result = TOOLS["ask"]()
+
+    assert result.is_error is True
+    assert "did not answer in time" in result.content
+    assert len(sent) < 100
+
+
+def test_a_reply_without_end_is_left(service, monkeypatch):
+    monkeypatch.setattr(_proxy, "MAX_REPLY_BYTES", 1000)
+    sent = []
+
+    def endless():
+        while len(sent) < 1000:
+            sent.append(1)
+            yield b"data: " + b"x" * 100
+
+    service.replies = [_stream(endless())]
+
+    result = TOOLS["search"]()
+
+    assert result.is_error is True
+    assert "could not be read" in result.content
+    assert len(sent) < 20
 
 
 @pytest.mark.parametrize(

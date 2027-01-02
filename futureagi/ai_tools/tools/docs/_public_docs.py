@@ -40,6 +40,12 @@ INDEX_RETRY_SECONDS = 5 * 60
 # unless the same short list comes twice in a row.
 MIN_PAGES = 200
 MIN_SHARE_OF_LAST = 0.5
+# About five times the real list: longest heading 90 characters, longest entry
+# 830, 2,430 entries, 0.7 million characters.
+MAX_HEADING_CHARS = 500
+MAX_ENTRY_CHARS = 4_000
+MAX_ENTRIES = 12_000
+MAX_INDEXED_CHARS = 3_500_000
 MAX_RESULTS = 20
 MAX_PAGE_CHARS = 40_000
 
@@ -55,28 +61,45 @@ class _PageIndex:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._next_fetch = 0.0
+        # Cleared while one caller loads the list.
+        self._loaded = threading.Event()
+        self._loaded.set()
+        self._refused: set[str] = set()
         self.pages: dict[str, DocsPage] = {}
         self.search = PageSearch([])
-        self._refused: set[str] = set()
 
     def refresh(self) -> None:
+        """Load the list when it is due. One caller does, and the others go on
+        with the last list. Only without any list they wait for the first one."""
         with self._lock:
-            if time.monotonic() < self._next_fetch:
-                return
-            pages = _parse_index((_fetch(INDEX_URL) or "").splitlines())
-            enough = len(pages) >= MIN_PAGES
-            shorter = len(pages) < len(self.pages) * MIN_SHARE_OF_LAST
-            good = enough and (not shorter or pages.keys() == self._refused)
-            self._refused = set(pages) if enough and not good else set()
-            if good:
-                self.pages, self.search = pages, PageSearch(pages.values())
-            elif pages:
+            due = time.monotonic() >= self._next_fetch
+            if due:
+                self._next_fetch = time.monotonic() + INDEX_RETRY_SECONDS
+                self._loaded.clear()
+        if not due:
+            if not self.pages:
+                self._loaded.wait(FETCH_TIMEOUT_SECONDS + 1)
+            return
+        try:
+            self._load()
+        finally:
+            self._loaded.set()
+
+    def _load(self) -> None:
+        pages = _parse_index((_fetch(INDEX_URL) or "").splitlines())
+        enough = len(pages) >= MIN_PAGES
+        shorter = len(pages) < len(self.pages) * MIN_SHARE_OF_LAST
+        if not enough or (shorter and pages.keys() != self._refused):
+            if pages:
                 logger.warning(
                     "public_docs_list_refused", pages=len(pages), last=len(self.pages)
                 )
-            self._next_fetch = time.monotonic() + (
-                INDEX_TTL_SECONDS if good else INDEX_RETRY_SECONDS
-            )
+            self._refused = set(pages) if enough else set()
+            return
+        search = PageSearch(pages.values())
+        with self._lock:
+            self.pages, self.search, self._refused = pages, search, set()
+            self._next_fetch = time.monotonic() + INDEX_TTL_SECONDS
 
 
 _index = _PageIndex()
@@ -93,6 +116,8 @@ def _fetch(url: str) -> str | None:
             max_bytes=MAX_FETCH_BYTES,
             allowed_hosts={DOCS_HOST},
             allowed_schemes={"https"},
+            # The site has more IPv6 addresses than are tried.
+            resolver_order=True,
         )
         response.raise_for_status()
     except (ValueError, OSError, HTTPError) as e:
@@ -102,20 +127,38 @@ def _fetch(url: str) -> str | None:
 
 
 def _parse_index(lines: Iterable[str]) -> dict[str, DocsPage]:
-    """Every page of the list by its path, with the headings it stands under."""
+    """Every page of the list by its path, with the headings it stands under.
+
+    Empty when the list is larger than any real one. Each page keeps a copy of
+    its headings, so the limits are checked before anything is built.
+    """
     pages = {}
     part = section = ""
+    entries = size = 0
     for line in map(str.strip, lines):
+        heading = line.startswith(("## ", "### "))
+        if not heading and not line.startswith("- ["):
+            continue
+        entries += not heading
+        if (
+            len(line) > (MAX_HEADING_CHARS if heading else MAX_ENTRY_CHARS)
+            or entries > MAX_ENTRIES
+            or size > MAX_INDEXED_CHARS
+        ):
+            logger.warning("public_docs_list_too_large", entries=entries, size=size)
+            return {}
         if line.startswith("## "):
             # "Monitor: Trace, debug and alert": the name, not its description.
             part, section = line[3:].split(":")[0], ""
-        elif line.startswith("### "):
+        elif heading:
             section = line[4:]
         elif match := _INDEX_LINE.match(line):
             path = match["path"].strip("/")
-            pages[path] = DocsPage(
+            page = DocsPage(
                 match["title"], path, match["summary"] or "", f"{part} {section}"
             )
+            pages[path] = page
+            size += len(line) + len(page.section)
     return pages
 
 

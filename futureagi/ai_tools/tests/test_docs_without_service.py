@@ -4,6 +4,9 @@ Only the network is replaced: DOCS_AGENT_URL is not set, as on a self-hosted
 install, and the public docs site answers from ``site``.
 """
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from ai_tools.base import ToolContext
@@ -185,6 +188,88 @@ def test_a_much_shorter_list_must_come_twice_in_a_row(
 
     assert ("Setup alerts" in content) is not believed
     assert len(site.requested) == 1 + len(answers)
+
+
+def _big_list(limit):
+    """A list that goes over one limit and is fine otherwise."""
+    entries = [f"- [Page {n}]({BASE}/docs/big/{n}): Words." for n in range(300)]
+    if limit == "heading":
+        entries.insert(0, "## " + "h" * _public_docs.MAX_HEADING_CHARS)
+    elif limit == "entry":
+        entries.append(f"- [x]({BASE}/docs/x): " + "s" * _public_docs.MAX_ENTRY_CHARS)
+    elif limit == "entries":
+        entries *= _public_docs.MAX_ENTRIES // 300 + 1
+    else:
+        # Each heading and entry is short enough, but every entry copies both.
+        name = "h" * (_public_docs.MAX_HEADING_CHARS - 10)
+        entries = [f"## {name}", f"### {name}"] + [
+            f"- [Page {n}]({BASE}/docs/big/{n}): Words." for n in range(6000)
+        ]
+    return "\n".join(entries)
+
+
+@pytest.mark.parametrize("limit", ["heading", "entry", "entries", "text"])
+def test_a_list_over_a_limit_is_a_failed_refresh(site, monkeypatch, limit):
+    now = [1000.0]
+    monkeypatch.setattr(_public_docs.time, "monotonic", lambda: now[0])
+    assert "Setup alerts" in _search().content
+
+    site[f"{BASE}/llms.txt"] = _big_list(limit)
+    for _ in range(2):  # also when the same one comes again
+        now[0] += _public_docs.INDEX_TTL_SECONDS
+        assert "Setup alerts" in _search().content
+    assert len(site.requested) == 3
+
+
+def test_a_huge_heading_over_many_entries_builds_nothing(monkeypatch):
+    built = []
+    monkeypatch.setattr(_public_docs, "DocsPage", lambda *page: built.append(page))
+    entries = [f"- [Page {n}]({BASE}/docs/{n}): Words." for n in range(2000)]
+
+    assert _public_docs._parse_index(["### " + "h" * 1024 * 1024, *entries]) == {}
+    assert built == []
+
+
+def _in_threads(calls):
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return [done.result(timeout=10) for done in [pool.submit(c) for c in calls]]
+
+
+def test_a_slow_refresh_holds_up_no_lookup(site, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(_public_docs.time, "monotonic", lambda: now[0])
+    _search()
+    now[0] += _public_docs.INDEX_TTL_SECONDS
+    answer, started, finish = (
+        _public_docs.safe_fetch,
+        threading.Event(),
+        threading.Event(),
+    )
+
+    def slow(url, **options):
+        started.set()
+        assert finish.wait(10)
+        return answer(url, **options)
+
+    monkeypatch.setattr(_public_docs, "safe_fetch", slow)
+    with ThreadPoolExecutor(1) as pool:
+        refreshing = pool.submit(_search)
+        assert started.wait(10)
+        # The refresh hangs, and the last list answers at once.
+        results = _in_threads([_search] * 4)
+        assert not refreshing.done()
+        finish.set()
+        results.append(refreshing.result(timeout=10))
+
+    assert all("Setup alerts" in result.content for result in results)
+    assert len(site.requested) == 2
+
+
+def test_the_first_lookups_wait_for_one_download(site):
+    results = _in_threads([_search] * 5)
+
+    assert all("Setup alerts" in result.content for result in results)
+    assert site.requested == [f"{BASE}/llms.txt"]
 
 
 def test_a_first_list_that_is_too_short_is_not_used(site):

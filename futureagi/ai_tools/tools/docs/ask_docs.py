@@ -21,9 +21,10 @@ class AskDocsTool(BaseTool):
     uses_database = False
     name = "ask_docs"
     description = (
-        "Ask a question about the Future AGI platform and get a detailed "
-        "answer from the documentation. Returns AI-generated answers with "
-        "source references."
+        "Ask a question about the Future AGI platform. Returns an answer from "
+        "the documentation with its sources or, on an install without a "
+        "documentation service, the pages that fit best: read them with "
+        "get_docs_page before you answer."
     )
     category = "docs"
     input_model = AskDocsInput
