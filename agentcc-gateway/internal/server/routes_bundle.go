@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -496,6 +497,7 @@ func (s *Server) registerBundleAdminRoutes(adminRouter *Router) {
 	adminRouter.Handle("POST", "/-/oss-routing/mode", s.handleOSSRoutingSetMode)
 	adminRouter.Handle("POST", "/-/bundle/freeze", s.handleBundlePromoFreeze)
 	adminRouter.Handle("POST", "/-/bundle/revoke", s.handleBundleRevoke)
+	adminRouter.Handle("POST", "/-/bundle/campaign-limits", s.handleBundleCampaignLimits)
 	adminRouter.Handle("GET", "/-/bundle/usage", s.handleAdminBundleUsage)
 	adminRouter.Handle("GET", "/-/bundle/campaign-usage", s.handleAdminBundleCampaignUsage)
 }
@@ -690,7 +692,7 @@ func entitlementFromPlatformMetadata(r *http.Request, md map[string]string, hasF
 
 // handleAdminBundleUsage serves GET /-/bundle/usage for control-plane & EE
 // services (protected by checkAdminAuth).
-// Query params: subject, org_id, user_id, tier, promo, model, account_age_days.
+// Query params: subject, org_id, user_id, tier, promo, promo_expires_at, model, account_age_days.
 func (s *Server) handleAdminBundleUsage(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
@@ -748,7 +750,16 @@ func (s *Server) handleAdminBundleUsage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	resp, err := s.buildBundleUsageResponse(r.Context(), subject, orgID, polPtr, rawTier, isPromo, "", filterModel)
+	promoExpOverride := ""
+	if rawExp := strings.TrimSpace(q.Get("promo_expires_at")); rawExp != "" {
+		parsedExp, err := time.Parse(time.RFC3339, rawExp)
+		if err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_promo_expires_at", "promo_expires_at must be RFC3339"))
+			return
+		}
+		promoExpOverride = parsedExp.UTC().Format(time.RFC3339)
+	}
+	resp, err := s.buildBundleUsageResponse(r.Context(), subject, orgID, polPtr, rawTier, isPromo, promoExpOverride, filterModel)
 	if err != nil {
 		if errors.Is(err, redisstate.ErrInvalidBundleRequest) {
 			models.WriteError(w, models.ErrBadRequest("invalid_bundle_query", "Invalid subject or org_id format"))
@@ -776,6 +787,7 @@ func (s *Server) handleAdminBundleCampaignUsage(w http.ResponseWriter, r *http.R
 		models.WriteError(w, bundleQuotaUnavailableError())
 		return
 	}
+	snap.PromoTranchesConfigured = s.bundlePolicies != nil && len(s.bundlePolicies.PromoTranches()) > 0
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -789,8 +801,24 @@ func (s *Server) buildBundleUsageResponse(
 	filterModel string,
 ) (BundleUsageResponse, error) {
 	now := s.bundleQuota.ServerTime(ctx)
-	periodKey := catalog.BundlePeriodKey(now, isPromo)
-	weekKey, weekResetsAt := catalog.BundleWeekWindowForSchedule(now, isPromo, s.bundlePolicies.PromoTranches())
+	promoExpiresAt := ""
+	var seatExpTime time.Time
+	if isPromo {
+		if strings.TrimSpace(promoExpOverride) != "" {
+			promoExpiresAt = strings.TrimSpace(promoExpOverride)
+		} else if s.bundlePromoExpiresAt != "" {
+			promoExpiresAt = s.bundlePromoExpiresAt
+		}
+		if promoExpiresAt != "" {
+			if parsed, perr := time.Parse(time.RFC3339, promoExpiresAt); perr == nil {
+				seatExpTime = parsed.UTC()
+				promoExpiresAt = seatExpTime.Format(time.RFC3339)
+			}
+		}
+	}
+	tranches := s.bundlePolicies.PromoTranches()
+	periodKey := catalog.BundlePeriodKeyForSchedule(now, isPromo, tranches)
+	weekKey, weekResetsAt := catalog.BundleWeekWindowForScheduleWithExpiry(now, isPromo, tranches, seatExpTime)
 	dayKey := now.Format("2006-01-02")
 
 	q := redisstate.BundleUsageQuery{
@@ -865,7 +893,7 @@ func (s *Server) buildBundleUsageResponse(
 				UsedUSD:      microsToUSD(snap.FrontierUsedMicros),
 				UsagePct:     pct,
 				Badge:        pol.ModelBadge("frontier", snap.SlowLaneActive),
-				ZDRVerified:  true,
+				ZDRVerified:  false,
 			})
 		}
 	}
@@ -899,15 +927,7 @@ func (s *Server) buildBundleUsageResponse(
 			promoLabel = pol.PromoLabel
 			autoChargeAfterPromo = pol.AutoChargeAfterPromo
 		}
-		zdrVerified = true
-	}
-	promoExpiresAt := ""
-	if isPromo {
-		if strings.TrimSpace(promoExpOverride) != "" {
-			promoExpiresAt = strings.TrimSpace(promoExpOverride)
-		} else if s.bundlePromoExpiresAt != "" {
-			promoExpiresAt = s.bundlePromoExpiresAt
-		}
+		zdrVerified = pol.HasOSSPool()
 	}
 
 	return BundleUsageResponse{
@@ -1058,6 +1078,115 @@ func (s *Server) handleBundlePromoFreeze(w http.ResponseWriter, r *http.Request)
 		"frozen": req.Frozen,
 		"reason": req.Reason,
 	})
+}
+
+const maxBundleCampaignCapUSD = 10_000_000
+
+// handleBundleCampaignLimits handles POST /-/bundle/campaign-limits behind
+// checkAdminAuth so operators can raise or reset global promotional/taste caps
+// and extend campaign expiry live in Redis without restarting the gateway.
+func (s *Server) handleBundleCampaignLimits(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if s.bundleQuota == nil {
+		models.WriteError(w, bundleQuotaUnavailableError())
+		return
+	}
+	var req struct {
+		PromoCapUSD       *float64 `json:"promo_cap_usd"`
+		TasteCapUSD       *float64 `json:"taste_cap_usd"`
+		TasteDailyCapUSD  *float64 `json:"taste_daily_cap_usd"`
+		MaxCombinedCapUSD *float64 `json:"max_combined_cap_usd"`
+		PromoExpiresAt    *string  `json:"promo_expires_at"`
+		Reset             bool     `json:"reset"`
+		Reason            string   `json:"reason"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Unexpected trailing content in JSON body"))
+		return
+	}
+
+	usdToMicros := func(name string, v *float64) (*int64, *models.APIError) {
+		if v == nil {
+			return nil, nil
+		}
+		if math.IsNaN(*v) || math.IsInf(*v, 0) || *v <= 0 || *v > maxBundleCampaignCapUSD {
+			return nil, models.ErrBadRequest("invalid_campaign_limit", name+" must be a finite number > 0 and <= 10000000")
+		}
+		micros := int64(math.Round(*v * 1_000_000))
+		if micros <= 0 || micros > redisstate.MaxCampaignCapMicros {
+			return nil, models.ErrBadRequest("invalid_campaign_limit", name+" must resolve to a positive micro amount <= 10000000000000")
+		}
+		return &micros, nil
+	}
+	promoMicros, apiErr := usdToMicros("promo_cap_usd", req.PromoCapUSD)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	tasteMicros, apiErr := usdToMicros("taste_cap_usd", req.TasteCapUSD)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	tasteDailyMicros, apiErr := usdToMicros("taste_daily_cap_usd", req.TasteDailyCapUSD)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	maxCombinedMicros, apiErr := usdToMicros("max_combined_cap_usd", req.MaxCombinedCapUSD)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
+	var promoExpUnix *int64
+	if req.PromoExpiresAt != nil {
+		if s.bundlePolicies == nil || len(s.bundlePolicies.PromoTranches()) == 0 {
+			models.WriteError(w, models.ErrBadRequest("promo_tranches_required", "promo_expires_at override requires configured promo_tranches schedule"))
+			return
+		}
+		raw := strings.TrimSpace(*req.PromoExpiresAt)
+		if raw == "" {
+			models.WriteError(w, models.ErrBadRequest("invalid_promo_expires_at", "promo_expires_at must be a non-empty RFC3339 timestamp"))
+			return
+		}
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_promo_expires_at", "promo_expires_at must be RFC3339"))
+			return
+		}
+		unix := parsed.UTC().Unix()
+		promoExpUnix = &unix
+	}
+
+	update := redisstate.BundleCampaignLimitsUpdate{
+		PromoCapMicros:       promoMicros,
+		TasteCapMicros:       tasteMicros,
+		TasteDailyCapMicros:  tasteDailyMicros,
+		MaxCombinedCapMicros: maxCombinedMicros,
+		PromoExpiresAtUnix:   promoExpUnix,
+		Reset:                req.Reset,
+		Reason:               req.Reason,
+	}
+	snap, err := s.bundleQuota.SetCampaignLimits(r.Context(), update)
+	if err != nil {
+		if errors.Is(err, redisstate.ErrInvalidBundleRequest) {
+			models.WriteError(w, models.ErrBadRequest("invalid_campaign_limit", err.Error()))
+			return
+		}
+		models.WriteError(w, bundleQuotaUnavailableError())
+		return
+	}
+	snap.PromoTranchesConfigured = s.bundlePolicies != nil && len(s.bundlePolicies.PromoTranches()) > 0
+	writeJSON(w, http.StatusOK, snap)
 }
 
 // handleBundleRevoke handles POST /-/bundle/revoke behind checkAdminAuth so

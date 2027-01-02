@@ -1254,8 +1254,13 @@ func (h *Handlers) admitBundleInference(ctx context.Context, r *http.Request, rc
 	}
 
 	nonce := newBundleNonce(rc.RequestID)
-	periodKey := catalog.BundlePeriodKey(now, pol.IsPromo)
-	weekKey, weekResetsAt := catalog.BundleWeekWindowForSchedule(now, pol.IsPromo, h.bundlePolicies.PromoTranches())
+	tranches := h.bundlePolicies.PromoTranches()
+	var seatExpTime time.Time
+	if pol.IsPromo && !pol.IsTasteTier && promoExpiresAtUnix > 0 {
+		seatExpTime = time.Unix(promoExpiresAtUnix, 0).UTC()
+	}
+	periodKey := catalog.BundlePeriodKeyForSchedule(now, pol.IsPromo, tranches)
+	weekKey, weekResetsAt := catalog.BundleWeekWindowForScheduleWithExpiry(now, pol.IsPromo, tranches, seatExpTime)
 	dayKey := now.Format("2006-01-02")
 
 	allowSlowLane := ent.Interactive && catalog.IsOSSBundleClass(spec.Class) && pol.AllowSlowLane && !pol.IsTasteTier && !pol.IsPromo
@@ -1536,11 +1541,13 @@ func (h *Handlers) admitBundleInference(ctx context.Context, r *http.Request, rc
 		})
 	}
 
+	capturedTranches := tranches
+	capturedSeatExpTime := seatExpTime
 	h.bundleSettleHooks.Store(capturedNonce, func() {
 		settleFn()
-		nowPost := quotaStore.Now()
-		pKeyPost := catalog.BundlePeriodKey(nowPost, capturedPol.IsPromo)
-		wkPost, wkResetPost := catalog.BundleWeekWindowForSchedule(nowPost, capturedPol.IsPromo, h.bundlePolicies.PromoTranches())
+		nowPost := quotaStore.ServerTime(context.Background())
+		pKeyPost := catalog.BundlePeriodKeyForSchedule(nowPost, capturedPol.IsPromo, capturedTranches)
+		wkPost, wkResetPost := catalog.BundleWeekWindowForScheduleWithExpiry(nowPost, capturedPol.IsPromo, capturedTranches, capturedSeatExpTime)
 		h.populateBundleHeaders(context.Background(), rc, capturedSubject, capturedOrgID, capturedPol, capturedSpec, capturedFunding, redisstate.BundleStatusOK, nowPost, pKeyPost, wkPost, wkResetPost)
 	})
 

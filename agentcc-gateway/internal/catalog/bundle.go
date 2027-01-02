@@ -461,7 +461,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CacheReadRateUSD:     "0.000000003",
 		CacheWriteRateUSD:    "0.00000015",
 		ReasoningRateUSD:     "0.00000060",
-		Aliases:              []string{"deepseek/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4.1-flash", "deepseek-v4-1-flash"},
+		Aliases:              []string{"deepseek/deepseek-v4.1-flash", "deepseek-ai/deepseek-v4.1-flash", "deepseek-v4-1-flash", "deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017", "deepseek-ai/deepseek-v4.1-flash-1017"},
 	},
 	"glm-5.3": {
 		CanonicalID:       "glm-5.3",
@@ -509,7 +509,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-opus-5.5",
 		DisplayName:       "Claude Opus 5.5",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000400",
@@ -523,7 +523,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-opus-5.6",
 		DisplayName:       "Claude Opus 5.6",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000400",
@@ -537,7 +537,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-fable-5",
 		DisplayName:       "Claude Fable 5",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00001000",
@@ -551,7 +551,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-fable-5-1",
 		DisplayName:       "Claude Fable 5.1",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00001000",
@@ -565,7 +565,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "claude-fable-5-2",
 		DisplayName:       "Claude Fable 5.2",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00001000",
@@ -579,7 +579,7 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "gpt-6.3-astra",
 		DisplayName:       "GPT-6.3 Astra",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000800",
@@ -593,21 +593,35 @@ var bundleModels = map[string]BundleModelSpec{
 		CanonicalID:       "gemini-3-pro",
 		DisplayName:       "Gemini 3 Pro",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
-		PromptRateUSD:     "0.00000250",
-		CompletionRateUSD: "0.00001000",
-		CacheReadRateUSD:  "0.00000025",
-		CacheWriteRateUSD: "0.00000250",
-		ReasoningRateUSD:  "0.00001000",
+		PromptRateUSD:     "0.00000200",
+		CompletionRateUSD: "0.00001200",
+		CacheReadRateUSD:  "0.00000020",
+		CacheWriteRateUSD: "0.00000200",
+		ReasoningRateUSD:  "0.00001200",
 		Aliases:           []string{"google/gemini-3-pro", "gemini/gemini-3-pro"},
+	},
+	"grok-4.7": {
+		CanonicalID:       "grok-4.7",
+		DisplayName:       "Grok 4.7",
+		Class:             BundleClassFrontier,
+		ZDRVerified:       false,
+		OffPeakFactor:     1.0,
+		EvalFlexFactor:    1.0,
+		PromptRateUSD:     "0.00000200",
+		CompletionRateUSD: "0.00000600",
+		CacheReadRateUSD:  "0.00000050",
+		CacheWriteRateUSD: "0.00000200",
+		ReasoningRateUSD:  "0.00000600",
+		Aliases:           []string{"x-ai/grok-4.7", "xai/grok-4.7"},
 	},
 	"grok-5": {
 		CanonicalID:       "grok-5",
 		DisplayName:       "Grok 5",
 		Class:             BundleClassFrontier,
-		ZDRVerified:       true,
+		ZDRVerified:       false,
 		OffPeakFactor:     1.0,
 		EvalFlexFactor:    1.0,
 		PromptRateUSD:     "0.00000300",
@@ -651,8 +665,13 @@ func BundleModels() []BundleModelSpec {
 }
 
 // AllowsModel reports whether this policy is permitted to fund spec.
+// OSS bundle classes strictly require ZDR verification; Frontier models remain
+// subject to gateway body-stripping ZDR controls without claiming upstream ZDR.
 func (p BundleTierPolicy) AllowsModel(spec BundleModelSpec) bool {
-	if spec.Class == BundleClassExcluded || !spec.ZDRVerified {
+	if spec.Class == BundleClassExcluded {
+		return false
+	}
+	if IsOSSBundleClass(spec.Class) && !spec.ZDRVerified {
 		return false
 	}
 	return p.AllowedClasses[spec.Class]
@@ -1592,6 +1611,71 @@ func (g *DatacenterIPGate) Check(ipStr string, asn uint32, hasVerifiedFE1 bool) 
 // Weekly Non-Carryover Tranche Windows
 // ---------------------------------------------------------------------------
 
+func lastValidPromoTranche(tranches []BundlePromoTranche) (BundlePromoTranche, bool) {
+	var last BundlePromoTranche
+	found := false
+	for _, tr := range tranches {
+		if tr.ID == "" || !tr.End.After(tr.Start) {
+			continue
+		}
+		if !found || tr.End.UTC().After(last.End.UTC()) {
+			last = BundlePromoTranche{
+				ID:    tr.ID,
+				Start: tr.Start.UTC(),
+				End:   tr.End.UTC(),
+			}
+			found = true
+		}
+	}
+	return last, found
+}
+
+// LastPromoTrancheEnd returns the latest UTC end timestamp among valid
+// configured promotional tranches.
+func LastPromoTrancheEnd(tranches []BundlePromoTranche) (time.Time, bool) {
+	last, ok := lastValidPromoTranche(tranches)
+	if !ok {
+		return time.Time{}, false
+	}
+	return last.End.UTC(), true
+}
+
+// BundleWeekWindowForScheduleWithExpiry returns the epoch-scoped non-carryover
+// weekly tranche identifier ("<window>:promo" vs "<window>:paid") and exact UTC
+// reset timestamp for now.
+//
+// When isPromo is true and now is inside or past the final configured tranche
+// (e.g., an extended promotional campaign), it stays pinned to
+// "<lastTranche.ID>:promo" instead of falling back to ISO-week buckets so no
+// fresh weekly allowance is granted, and resets at max(lastTranche.End, effectivePromoExpiry).
+func BundleWeekWindowForScheduleWithExpiry(now time.Time, isPromo bool, tranches []BundlePromoTranche, effectivePromoExpiry time.Time) (string, time.Time) {
+	u := now.UTC()
+	epoch := "paid"
+	if isPromo {
+		epoch = "promo"
+		last, hasLast := lastValidPromoTranche(tranches)
+		for _, tr := range tranches {
+			if tr.ID != "" && !u.Before(tr.Start.UTC()) && u.Before(tr.End.UTC()) {
+				resetsAt := tr.End.UTC()
+				if hasLast && resetsAt.Equal(last.End.UTC()) && !effectivePromoExpiry.IsZero() && effectivePromoExpiry.UTC().After(resetsAt) {
+					resetsAt = effectivePromoExpiry.UTC()
+				}
+				return fmt.Sprintf("%s:promo", tr.ID), resetsAt
+			}
+		}
+		if hasLast && !u.Before(last.End.UTC()) {
+			resetsAt := last.End.UTC()
+			if !effectivePromoExpiry.IsZero() && effectivePromoExpiry.UTC().After(resetsAt) {
+				resetsAt = effectivePromoExpiry.UTC()
+			}
+			return fmt.Sprintf("%s:promo", last.ID), resetsAt
+		}
+	}
+	offset := (int(u.Weekday()) + 6) % 7 // days since Monday
+	mon := time.Date(u.Year(), u.Month(), u.Day()-offset, 0, 0, 0, 0, time.UTC)
+	return fmt.Sprintf("week-%04d-%02d-%02d:%s", mon.Year(), mon.Month(), mon.Day(), epoch), mon.AddDate(0, 0, 7)
+}
+
 // BundleWeekWindowForSchedule returns the epoch-scoped non-carryover weekly
 // tranche identifier ("<window>:promo" vs "<window>:paid") and exact UTC reset
 // timestamp for now, so promotional weekly spend NEVER collides with or blocks
@@ -1599,22 +1683,24 @@ func (g *DatacenterIPGate) Check(ipStr string, asn uint32, hasVerifiedFE1 bool) 
 //
 // When isPromo is true and now falls within an operator-configured tranche
 // [tranche.Start, tranche.End), returns "<tranche.ID>:promo" and tranche.End.
-// Otherwise returns the standard ISO Monday UTC week "week-YYYY-MM-DD:<epoch>"
-// and the exact next Monday 00:00:00Z reset timestamp.
+// When now is at or after the final configured tranche's End, stays pinned to
+// "<lastTranche.ID>:promo". Otherwise returns the standard ISO Monday UTC week
+// "week-YYYY-MM-DD:<epoch>" and the exact next Monday 00:00:00Z reset timestamp.
 func BundleWeekWindowForSchedule(now time.Time, isPromo bool, tranches []BundlePromoTranche) (string, time.Time) {
-	u := now.UTC()
-	epoch := "paid"
+	return BundleWeekWindowForScheduleWithExpiry(now, isPromo, tranches, time.Time{})
+}
+
+// BundlePeriodKeyForSchedule returns the monthly period & epoch scope key
+// "<YYYY-MM>:<epoch>". When isPromo is true and now has passed the final
+// configured tranche's End, it stays pinned to BundlePeriodKey(lastTranche.Start, true)
+// so extending a promo across a month boundary never grants a fresh monthly allowance.
+func BundlePeriodKeyForSchedule(now time.Time, isPromo bool, tranches []BundlePromoTranche) string {
 	if isPromo {
-		epoch = "promo"
-		for _, tr := range tranches {
-			if tr.ID != "" && !u.Before(tr.Start.UTC()) && u.Before(tr.End.UTC()) {
-				return fmt.Sprintf("%s:promo", tr.ID), tr.End.UTC()
-			}
+		if last, ok := lastValidPromoTranche(tranches); ok && !now.UTC().Before(last.End.UTC()) {
+			return BundlePeriodKey(last.Start, true)
 		}
 	}
-	offset := (int(u.Weekday()) + 6) % 7 // days since Monday
-	mon := time.Date(u.Year(), u.Month(), u.Day()-offset, 0, 0, 0, 0, time.UTC)
-	return fmt.Sprintf("week-%04d-%02d-%02d:%s", mon.Year(), mon.Month(), mon.Day(), epoch), mon.AddDate(0, 0, 7)
+	return BundlePeriodKey(now, isPromo)
 }
 
 // BundleWeekTrancheWindow returns the epoch-scoped standard ISO Monday UTC week

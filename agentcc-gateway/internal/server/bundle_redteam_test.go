@@ -1101,6 +1101,7 @@ func TestBundleUsage_SelfHostedDefaultGatedOff(t *testing.T) {
 		{http.MethodGet, "/-/bundle/usage?subject=u1", ""},
 		{http.MethodGet, "/-/bundle/campaign-usage", ""},
 		{http.MethodPost, "/-/bundle/freeze", `{"frozen":true}`},
+		{http.MethodPost, "/-/bundle/campaign-limits", `{"promo_cap_usd":100000,"reason":"test"}`},
 		{http.MethodGet, "/-/oss-routing/status", ""},
 		{http.MethodPost, "/-/oss-routing/mode", `{"mode":"hybrid"}`},
 	} {
@@ -1522,7 +1523,7 @@ func TestBundleUsage_429WindowExhaustionHeadersAndRetryAfter(t *testing.T) {
 			Subject:        "u-wk-full",
 			Tier:           testTierB,
 			IsPromo:        true,
-			PromoExpiresAt: "2028-02-01T00:00:00Z",
+			PromoExpiresAt: "2028-01-08T00:00:00Z",
 			AuthMethod:     "tui_jwt",
 			Surface:        "omega_tui",
 			Interactive:    true,

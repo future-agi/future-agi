@@ -214,12 +214,26 @@ func TestBundleCatalog_AntiModelConfusionAndExclusions(t *testing.T) {
 		{"parasail/glm-5.3", "glm-5.3", BundleClassOSSFlagship},
 		{"moonshotai/kimi-k3.1-pro", "kimi-k3.1-pro", BundleClassOSSFlagship},
 		{"deepseek/deepseek-v4.1-flash", "deepseek-v4.1-flash", BundleClassOSSFlash},
+		{"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", BundleClassOSSFlash},
+		{"deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", BundleClassOSSFlash},
+		{"deepseek-ai/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", BundleClassOSSFlash},
 		{"nebius/glm-5.4", "glm-5.4", BundleClassOSSPremium},
 		{"anthropic/claude-opus-5.5", "claude-opus-5.5", BundleClassFrontier},
 		{"claude-fable-5", "claude-fable-5", BundleClassFrontier},
 		{"openai/gpt-6.3-astra", "gpt-6.3-astra", BundleClassFrontier},
 		{"google/gemini-3-pro", "gemini-3-pro", BundleClassFrontier},
+		{"grok-4.7", "grok-4.7", BundleClassFrontier},
+		{"x-ai/grok-4.7", "grok-4.7", BundleClassFrontier},
+		{"xai/grok-4.7", "grok-4.7", BundleClassFrontier},
 		{"x-ai/grok-5", "grok-5", BundleClassFrontier},
+	}
+	frontierPolicy := BundleTierPolicy{
+		AllowedClasses: map[BundleModelClass]bool{
+			BundleClassOSSFlash:    true,
+			BundleClassOSSFlagship: true,
+			BundleClassOSSPremium:  true,
+			BundleClassFrontier:    true,
+		},
 	}
 	for _, tc := range valid {
 		spec, ok := ClassifyBundleModel(tc.raw)
@@ -229,6 +243,17 @@ func TestBundleCatalog_AntiModelConfusionAndExclusions(t *testing.T) {
 		if IsOSSBundleClass(spec.Class) && (!spec.ZDRVerified || spec.OffPeakFactor != 0.5 || spec.EvalFlexFactor != 0.5) {
 			t.Errorf("OSS model %q missing ZDR or 0.5x factors: %+v", tc.raw, spec)
 		}
+		if spec.Class == BundleClassFrontier && spec.ZDRVerified {
+			t.Errorf("Frontier model %q must report ZDRVerified=false: %+v", tc.raw, spec)
+		}
+		if !frontierPolicy.AllowsModel(spec) {
+			t.Errorf("policy allowing %q unexpectedly rejected spec %+v", tc.raw, spec)
+		}
+	}
+	// OSS models MUST still require ZDRVerified=true.
+	unverifiedOSS := BundleModelSpec{CanonicalID: "glm-5.3-flash", Class: BundleClassOSSFlash, ZDRVerified: false}
+	if frontierPolicy.AllowsModel(unverifiedOSS) {
+		t.Fatal("AllowsModel must reject OSS model when ZDRVerified is false")
 	}
 
 	attacks := []string{
@@ -537,6 +562,9 @@ func TestBundleCatalog_VerifiedDec312026RateCardAndAntiAliasing(t *testing.T) {
 		{"claude-fable-5-1", "claude-fable-5-1", "0.00001000", "0.00005000", "0.00000100", "0.00001250"},
 		{"claude-fable-5-2", "claude-fable-5-2", "0.00001000", "0.00005000", "0.00000100", "0.00001250"},
 		{"gpt-6.3-astra", "gpt-6.3-astra", "0.00000800", "0.00004000", "0.00000080", "0.00000800"},
+		{"gemini-3-pro", "gemini-3-pro", "0.00000200", "0.00001200", "0.00000020", "0.00000200"},
+		{"grok-4.7", "grok-4.7", "0.00000200", "0.00000600", "0.00000050", "0.00000200"},
+		{"grok-5", "grok-5", "0.00000300", "0.00001500", "0.00000030", "0.00000300"},
 		{"kimi-k3.1-pro", "kimi-k3.1-pro", "0.00000200", "0.00001000", "0.00000020", "0.00000200"},
 		{"glm-5.3", "glm-5.3", "0.00000140", "0.00000440", "0.00000026", "0.00000140"},
 		{"glm-5.4", "glm-5.4", "0.00000140", "0.00000440", "0.00000026", "0.00000140"},
@@ -664,5 +692,47 @@ func TestBundleCatalog_ClampChatRequestEqualizesDualMaxTokenFields(t *testing.T)
 	if res.MaxTokens != 512 || *req.MaxCompletionTokens != 512 || *req.MaxTokens != 512 {
 		t.Fatalf("expected dual max-token fields equalized to 512, got res=%d mct=%d mt=%d",
 			res.MaxTokens, *req.MaxCompletionTokens, *req.MaxTokens)
+	}
+}
+
+func TestBundleCatalog_ExtendedPromoRetainsLastTrancheAndMonthBucket(t *testing.T) {
+	t1Start := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1End := time.Date(2030, 1, 16, 0, 0, 0, 0, time.UTC)
+	t2Start := time.Date(2030, 1, 16, 0, 0, 0, 0, time.UTC)
+	t2End := time.Date(2030, 1, 31, 0, 0, 0, 0, time.UTC)
+	tranches := []BundlePromoTranche{
+		{ID: "tranche-2", Start: t2Start, End: t2End},
+		{ID: "tranche-1", Start: t1Start, End: t1End},
+	}
+
+	// Extended past final tranche end across a month boundary (into Feb 2030).
+	extendedNow := time.Date(2030, 2, 5, 12, 0, 0, 0, time.UTC)
+	extendedExp := time.Date(2030, 2, 20, 0, 0, 0, 0, time.UTC)
+
+	wk, resetsAt := BundleWeekWindowForScheduleWithExpiry(extendedNow, true, tranches, extendedExp)
+	if wk != "tranche-2:promo" || !resetsAt.Equal(extendedExp) {
+		t.Fatalf("extended promo week window = (%q, %s), want (tranche-2:promo, %s)", wk, resetsAt, extendedExp)
+	}
+	wkDefault, resetsDefault := BundleWeekWindowForSchedule(extendedNow, true, tranches)
+	if wkDefault != "tranche-2:promo" || !resetsDefault.Equal(t2End) {
+		t.Fatalf("extended promo default window = (%q, %s), want (tranche-2:promo, %s)", wkDefault, resetsDefault, t2End)
+	}
+	period := BundlePeriodKeyForSchedule(extendedNow, true, tranches)
+	if period != "2030-01:promo" {
+		t.Fatalf("extended promo period key = %q, want 2030-01:promo", period)
+	}
+
+	// Paid epoch and in-window promo behave normally.
+	if got := BundlePeriodKeyForSchedule(extendedNow, false, tranches); got != "2030-02:paid" {
+		t.Fatalf("paid period key = %q, want 2030-02:paid", got)
+	}
+	inT1 := time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
+	if got, gotEnd := BundleWeekWindowForScheduleWithExpiry(inT1, true, tranches, extendedExp); got != "tranche-1:promo" || !gotEnd.Equal(t1End) {
+		t.Fatalf("in-tranche week window = (%q, %s), want (tranche-1:promo, %s)", got, gotEnd, t1End)
+	}
+	// Inside the final configured tranche, an extended seat expiry reports the extended reset timestamp.
+	inFinal := time.Date(2030, 1, 20, 0, 0, 0, 0, time.UTC)
+	if got, gotEnd := BundleWeekWindowForScheduleWithExpiry(inFinal, true, tranches, extendedExp); got != "tranche-2:promo" || !gotEnd.Equal(extendedExp) {
+		t.Fatalf("in-final-tranche extended week window = (%q, %s), want (tranche-2:promo, %s)", got, gotEnd, extendedExp)
 	}
 }
