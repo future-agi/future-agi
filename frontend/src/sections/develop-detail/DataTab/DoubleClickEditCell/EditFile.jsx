@@ -8,38 +8,20 @@ import { LoadingButton } from "@mui/lab";
 import DeleteMediaDialog from "./ConfirmDelete";
 import ReplaceMediaDialog from "./ReplaceMediaDialog";
 import _ from "lodash";
-import {
-  getFileType,
-  MAX_DOCUMENT_FILE_SIZE,
-  normalizeDocumentDataUrl,
-  storedDocumentNameOf,
-  toPreviewableDocumentUrl,
-} from "../../../common/DevelopCellRenderer/CellRenderers/common";
-import { documentMetaOf } from "./mediaEditorRoute";
-import { usePdfPreviewStoreShallow } from "src/utils/CommonStores/pdfPreviewStore";
-import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
+import { getFileType } from "../../../common/DevelopCellRenderer/CellRenderers/common";
 
 const getTempFileData = (tempFile) => {
-  if (!tempFile) {
-    return { type: "", name: "" };
-  }
   if (tempFile instanceof File) {
-    const ext = tempFile.name.includes(".")
-      ? tempFile.name.split(".").pop()
-      : "";
     return {
-      type: _.upperCase(getFileType(ext)),
-      name: tempFile.name,
+      type: _.upperCase(tempFile?.name.split(".").pop()),
+      name: tempFile?.name,
+    };
+  } else {
+    return {
+      type: _.upperCase(tempFile.split(".").pop()),
+      name: tempFile.split("/").pop(),
     };
   }
-  if (typeof tempFile === "string") {
-    const meta = documentMetaOf(tempFile);
-    return {
-      type: _.upperCase(meta.fileType),
-      name: meta.fileName,
-    };
-  }
-  return { type: "", name: "" };
 };
 
 export default function EditFile({ params, onClose, onCellValueChanged }) {
@@ -47,84 +29,30 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [openReplaceDialog, setOpenReplaceDialog] = useState(false);
   const [tempFile, setTempFile] = useState(null);
-  const setOpenPreviewPdfDrawer = usePdfPreviewStoreShallow(
-    (state) => state.setOpenPreviewPdfDrawer,
-  );
 
-  const cellValueInfos =
-    params?.data?.[params?.column?.colId]?.value_infos ||
-    params?.valueInfos ||
-    null;
-  const storedName = storedDocumentNameOf(cellValueInfos);
   const {
-    fileName: paramFileName = "",
+    fileName = "",
     fileType = "",
     setFileName = () => {},
     setFileType = () => {},
   } = params;
-  const fileName = storedName || paramFileName;
 
   const handleClose = () => {
     onClose();
     setTempFile(null);
   };
 
-  const handlePreview = () => {
-    if (tempFile instanceof File) {
-      const meta = getTempFileData(tempFile);
-      setOpenPreviewPdfDrawer({
-        isPublic: false,
-        name: meta.name,
-        type: getFileType(meta.type),
-        url: URL.createObjectURL(tempFile),
-      });
-      return;
-    }
-    const rawTarget = typeof tempFile === "string" ? tempFile : params?.value;
-    const previewUrl =
-      safeDocumentUrl(rawTarget) ||
-      safeDocumentUrl(cellValueInfos?.document_url) ||
-      safeDocumentUrl(cellValueInfos?.documentUrl) ||
-      toPreviewableDocumentUrl(rawTarget);
-    const meta = tempFile
-      ? getTempFileData(tempFile)
-      : { name: fileName, type: fileType };
-    setOpenPreviewPdfDrawer({
-      isPublic: false,
-      name: meta.name || fileName,
-      type: getFileType(meta.type || fileType),
-      url: previewUrl,
-    });
-  };
-
   const onSubmit = (e) => {
     e.preventDefault();
 
     try {
-      // Case 2: No new file selected, just closing/saving current state
-      if (!tempFile) {
-        handleClose();
-        return;
-      }
-
       // Case 1: User selected a new file (tempFile exists)
       const { name, type } = getTempFileData(tempFile);
       if (tempFile instanceof File) {
-        if (tempFile.size > MAX_DOCUMENT_FILE_SIZE) {
-          enqueueSnackbar("File size must be below 10 MB", {
-            variant: "error",
-          });
-          return;
-        }
         // Process the file to base64
         const reader = new FileReader();
-        reader.onload = () => {
-          const rawResult = reader.result;
-          if (typeof rawResult !== "string" || !rawResult) {
-            enqueueSnackbar("Error reading file", { variant: "error" });
-            return;
-          }
-          const base64String = normalizeDocumentDataUrl(rawResult, name);
+        reader.onloadend = () => {
+          const base64String = reader.result;
 
           // Update cell with new file
           onCellValueChanged({
@@ -137,6 +65,8 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
               setFileType(getFileType(type));
             },
           });
+
+          // Update filename and file type
 
           handleClose();
         };
@@ -152,15 +82,14 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
           ...params,
           newValue: tempFile,
           fileName: name,
-          onSuccess: () => {
-            enqueueSnackbar("File has been updated", { variant: "success" });
-            setFileName(name);
-            setFileType(getFileType(type));
-          },
         });
 
+        setFileName(name);
+        setFileType(getFileType(type));
         handleClose();
-      } else {
+      }
+      // Case 2: No new file selected, just closing/saving current state
+      else {
         handleClose();
       }
     } catch (err) {
@@ -179,32 +108,17 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
     handleClose();
   };
 
-  const hasExistingOrTemp = Boolean(tempFile || fileName || params?.value);
-  const canPreview = Boolean(tempFile || params?.value);
   const actionButtons = [
-    ...(canPreview
-      ? [
-          {
-            icon: "/assets/icons/ic_preveiew.svg",
-            title: "Preview",
-            action: handlePreview,
-          },
-        ]
-      : []),
     {
-      icon: "/assets/icons/components/ic_replace.svg",
-      title: hasExistingOrTemp ? "Replace" : "Upload",
+      icon: "ic_replace",
+      title: "Replace",
       action: () => setOpenReplaceDialog(true),
     },
-    ...(hasExistingOrTemp
-      ? [
-          {
-            icon: "/assets/icons/components/ic_delete.svg",
-            title: "Delete",
-            action: () => setIsDeleteDialogOpen(true),
-          },
-        ]
-      : []),
+    {
+      icon: "ic_delete",
+      title: "Delete",
+      action: () => setIsDeleteDialogOpen(true),
+    },
   ];
 
   const buttonStyles = {
@@ -264,12 +178,10 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
             <Stack direction={"column"} gap={theme.spacing(0.25)}>
               <Typography
                 variant="s2"
-                color={hasExistingOrTemp ? "text.primary" : "text.secondary"}
+                color={"text.primary"}
                 fontWeight={"fontWeightMedium"}
               >
-                {tempFile
-                  ? getTempFileData(tempFile)?.name
-                  : fileName || "No file uploaded"}
+                {tempFile ? getTempFileData(tempFile)?.name : fileName}
               </Typography>
               <Typography
                 variant="s3"
@@ -278,9 +190,7 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
               >
                 {tempFile
                   ? getTempFileData(tempFile)?.type
-                  : fileType
-                    ? _.upperCase(fileType)
-                    : ""}
+                  : _.upperCase(fileType)}
               </Typography>
             </Stack>
             <Box sx={{ display: "flex", gap: 1, ml: "auto", mt: -1 }}>
@@ -288,8 +198,12 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
                 <LoadingButton
                   key={index}
                   size="small"
-                  type="button"
-                  startIcon={<SvgColor src={button.icon} sx={iconStyles} />}
+                  startIcon={
+                    <SvgColor
+                      src={`/assets/icons/components/${button.icon}.svg`}
+                      sx={iconStyles}
+                    />
+                  }
                   onClick={button?.action}
                   sx={buttonStyles}
                 >
@@ -303,6 +217,7 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
           <LoadingButton
             variant="contained"
             type="submit"
+            onClick={onSubmit}
             size="medium"
             sx={{
               backgroundColor: "primary.main",
@@ -331,7 +246,6 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
         fileType="file"
       />
       <ReplaceMediaDialog
-        type={hasExistingOrTemp ? "replace" : "upload"}
         open={openReplaceDialog}
         onClose={() => setOpenReplaceDialog(false)}
         onUpload={(value) => {

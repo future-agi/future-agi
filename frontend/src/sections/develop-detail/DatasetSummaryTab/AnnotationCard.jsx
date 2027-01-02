@@ -3,6 +3,7 @@ import { Box, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import { ShowComponent } from "src/components/show";
 import EmptyCard from "./EmptyCard";
+import { useRunAnnotationsStore } from "../states";
 import AnnotatorPerformace from "./AnnotatorPerformace";
 import SvgColor from "src/components/svg-color";
 import AnnotationsChartsRenderer from "./AnnotationsChartsRenderer";
@@ -83,6 +84,7 @@ const AnnotationCard = (props) => {
     showHeader = true,
     hideEmpty = false,
   } = props;
+  const { setOpenRunAnnotations } = useRunAnnotationsStore();
   const { dataset } = useParams();
 
   const activeDatasetId = datasetId || dataset;
@@ -220,16 +222,13 @@ const AnnotationCard = (props) => {
       </ShowComponent>
       <ShowComponent condition={isEmpty && !hideEmpty}>
         <EmptyCard
-          tab="annotation"
-          targetTab="data"
-          actionLabel="Go to data"
-          requireEditPermission={false}
-          showAction={Boolean(setCurrentTab)}
+          tab={"annotation"}
           setCurrentTab={setCurrentTab}
+          action={() => setOpenRunAnnotations(true)}
           datasetId={datasetId}
           icon="/assets/icons/summary/empty-annotation.svg"
           title="No annotation labels added"
-          description="Select rows in the Data tab to send them to a review queue and view annotation scores here"
+          description="To review annotation scores and better understand your data, add annotation labels"
         />
       </ShowComponent>
     </Box>

@@ -85,7 +85,7 @@ export function buildCellContextMenu(
       items.push({
         name: `Exclude “${text}”`,
         icon: ICON(SVG.exclude),
-        action: () => handlers.exclude(colId, value, colDef),
+        action: () => handlers.exclude(colId, value),
       });
     }
   } else if (isDataCol && hasValue && isEvalCol(colDef)) {

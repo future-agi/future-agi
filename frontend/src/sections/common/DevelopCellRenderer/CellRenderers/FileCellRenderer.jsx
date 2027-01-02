@@ -15,25 +15,10 @@ import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
 import { enqueueSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
 import {
-  acceptedFilesForDataset,
   extractFilenameFromDataURL,
   getFileType,
   getFileTypeFromMime,
-  isAllowedDocumentFile,
-  legacyDocumentMimeOf,
-  MAX_DOCUMENT_FILE_SIZE,
-  normalizeDocumentDataUrl,
-  storedDocumentNameOf,
-  toPreviewableDocumentUrl,
 } from "./common";
-
-const extensionOfPath = (val) => {
-  if (typeof val !== "string" || !val) return "";
-  const clean = val.split(/[?#]/)[0];
-  const leaf = clean.split("/").pop() || "";
-  if (!leaf.includes(".")) return "";
-  return leaf.split(".").pop().toLowerCase();
-};
 
 const documentMetaOf = (val) => {
   if (typeof val !== "string" || !val) return { fileName: "", fileType: "" };
@@ -45,17 +30,9 @@ const documentMetaOf = (val) => {
       ),
     };
   }
-  const clean = val.split(/[?#]/)[0];
-  const rawLeaf = clean.split("/").pop() || val;
-  let fileName = rawLeaf;
-  try {
-    fileName = decodeURIComponent(rawLeaf);
-  } catch {
-    fileName = rawLeaf;
-  }
   return {
-    fileName,
-    fileType: getFileType(extensionOfPath(clean)),
+    fileName: val.split("/").pop() || val,
+    fileType: getFileType(val.split(".").pop()),
   };
 };
 import ReplaceMediaDialog from "../../../develop-detail/DataTab/DoubleClickEditCell/ReplaceMediaDialog";
@@ -63,21 +40,23 @@ import { getFileIcon } from "../../../knowledge-base/sheet-view/icons";
 
 import { usePdfPreviewStoreShallow } from "src/utils/CommonStores/pdfPreviewStore";
 const validateFileSize = (file) => {
-  if (file.size > MAX_DOCUMENT_FILE_SIZE) {
+  const maxSize = 10 * 1024 * 1024; // 10MB for documents
+  if (file.size > maxSize) {
     enqueueSnackbar("File size must be below 10 MB", { variant: "error" });
     return false;
   }
   return true;
 };
 
+const allowedTypes = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword",
+  "text/plain",
+];
+
 const validateFileType = (file) => {
-  if (!isAllowedDocumentFile(file)) {
-    enqueueSnackbar("File must be PDF, DOCX, DOC, or TXT format", {
-      variant: "error",
-    });
-    return false;
-  }
-  return true;
+  return allowedTypes.includes(file.type);
 };
 
 const FileCellRenderer = ({
@@ -106,9 +85,6 @@ const FileCellRenderer = ({
       ? value
       : safeDocumentUrl(value),
   );
-  const storedDocName = storedDocumentNameOf(valueInfos);
-  const legacyDocMime = legacyDocumentMimeOf(valueInfos);
-
   useEffect(() => {
     if (value) {
       if (typeof value === "string" && value.startsWith("data:")) {
@@ -120,24 +96,23 @@ const FileCellRenderer = ({
         setFileType(meta.fileType);
       } else if (typeof value === "string") {
         const meta = documentMetaOf(value);
-        const urlExt = extensionOfPath(value);
-        const storedExt = extensionOfPath(storedDocName);
-        let resolvedType = meta.fileType;
-        if (acceptedFilesForDataset.includes(urlExt)) {
-          resolvedType = urlExt;
-        } else if (acceptedFilesForDataset.includes(storedExt)) {
-          resolvedType = storedExt;
-        } else if (legacyDocMime) {
-          resolvedType = getFileType(getFileTypeFromMime(legacyDocMime));
+        setFileName(meta.fileName);
+        setFileType(meta.fileType);
+        if (!value?.startsWith("data:")) {
+          if (
+            valueInfos?.documentName &&
+            value?.split(".")?.pop()?.includes("/")
+          ) {
+            const mimeMatch = valueInfos?.documentName.match(/data:([^;]+)/);
+            if (mimeMatch) {
+              const mimeType = mimeMatch[1];
+              setFileType(getFileType(getFileTypeFromMime(mimeType)));
+            }
+          }
         }
-        setFileName(storedDocName || meta.fileName);
-        setFileType(resolvedType);
       }
-    } else {
-      setFileName("");
-      setFileType("");
     }
-  }, [value, storedDocName, legacyDocMime]);
+  }, [value, valueInfos?.documentName]);
 
   const processFile = (file) => {
     if (typeof file === "string") {
@@ -151,25 +126,18 @@ const FileCellRenderer = ({
     if (!validateFileSize(file) || !validateFileType(file)) {
       return;
     }
+    if (file?.name) {
+      setFileName(file?.name);
+    }
+
     const reader = new FileReader();
-    reader.onload = () => {
-      const rawResult = reader.result;
-      if (typeof rawResult !== "string" || !rawResult) {
-        enqueueSnackbar("Error reading file", { variant: "error" });
-        return;
-      }
-      if (file?.name) {
-        setFileName(file.name);
-      }
-      const base64String = normalizeDocumentDataUrl(rawResult, file?.name);
+    reader.onloadend = () => {
+      const base64String = reader.result;
       onCellValueChanged({
         ...params,
         newValue: base64String,
         fileName: file?.name,
       });
-    };
-    reader.onerror = () => {
-      enqueueSnackbar("Error reading file", { variant: "error" });
     };
     reader.readAsDataURL(file);
   };
@@ -213,35 +181,29 @@ const FileCellRenderer = ({
     }
   };
 
+  const handleFileClick = (e) => {
+    e.stopPropagation();
+    if (setFileUrl) {
+      setFileUrl(value);
+    }
+  };
+
   const theme = useTheme();
   const setOpenPreviewPdfDrawer = usePdfPreviewStoreShallow(
     (state) => state.setOpenPreviewPdfDrawer,
   );
   const onPreviewClick = () => {
-    const resolvedUrl =
-      safeDocumentUrl(valueInfos?.document_url) ||
-      safeDocumentUrl(valueInfos?.documentUrl) ||
-      safeDocumentUrl(value) ||
-      toPreviewableDocumentUrl(value);
     setOpenPreviewPdfDrawer({
       isPublic: false,
       name: fileName,
       type: fileType,
       // The dataset and experiment APIs return snake_case document metadata.
-      // Keep the older camelCase shape readable, with the cell URL or staged
-      // blob URL as fallback.
-      url: resolvedUrl,
+      // Keep the older camelCase shape readable, with the cell URL as fallback.
+      url:
+        safeDocumentUrl(valueInfos?.document_url) ||
+        safeDocumentUrl(valueInfos?.documentUrl) ||
+        safeDocumentUrl(value),
     });
-  };
-
-  const handleFileClick = (e) => {
-    e.stopPropagation();
-    window.__fileClick = true;
-    if (setFileUrl) {
-      setFileUrl(value);
-      return;
-    }
-    onPreviewClick();
   };
 
   return (
@@ -325,8 +287,9 @@ const FileCellRenderer = ({
                   ) : null}
                 </Typography>
               </Box>
-              {(dataset || experimentId) && value && (
+              {experimentId && value && (
                 <Box
+                  role="presentation"
                   className="icon-actions"
                   sx={{
                     position: "absolute",
@@ -342,8 +305,37 @@ const FileCellRenderer = ({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <IconButton
-                    size="small"
-                    aria-label="preview"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      window["__fileClick"] = true;
+                      onPreviewClick();
+                    }}
+                  >
+                    <SvgColor
+                      sx={{ width: 14, color: "text.primary" }}
+                      src="/assets/icons/ic_preveiew.svg"
+                    />
+                  </IconButton>
+                </Box>
+              )}
+              {dataset && value && editable && (
+                <Box
+                  role="presentation"
+                  className="icon-actions"
+                  sx={{
+                    position: "absolute",
+                    top: 4,
+                    right: 4,
+                    display: "flex",
+                    height: "30px",
+                    opacity: 0,
+                    backgroundColor: theme.palette.background.paper,
+                    borderRadius: "4px",
+                    padding: "2px",
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <IconButton
                     onClick={(e) => {
                       e.stopPropagation();
                       window.__fileClick = true;
@@ -355,53 +347,51 @@ const FileCellRenderer = ({
                       src="/assets/icons/ic_preveiew.svg"
                     />
                   </IconButton>
-                  {dataset && editable && (
-                    <>
-                      <IconButton
-                        size="small"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          window.__fileClick = true;
-                          onEditCell?.({
-                            fileName,
-                            fileType,
-                            setFileName,
-                            setFileType,
-                          });
-                        }}
-                        aria-label="edit"
-                      >
-                        <SvgColor
-                          src={`/assets/icons/ic_edit.svg`}
-                          sx={{
-                            width: 14,
-                            height: 14,
-                            color: theme.palette.text.primary,
-                            pointerEvents: "none",
-                          }}
-                        />
-                      </IconButton>
+                  <IconButton
+                    size="small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      window.__fileClick = true;
+                      onEditCell?.({
+                        fileName,
+                        fileType,
+                        setFileName,
+                        setFileType,
+                      });
+                    }}
+                    aria-label="edit"
+                  >
+                    <SvgColor
+                      src={`/assets/icons/ic_edit.svg`}
+                      sx={{
+                        width: 14,
+                        height: 14,
+                        color: theme.palette.text.primary,
+                        PointerEvents: "none",
+                      }}
+                    />
+                  </IconButton>
 
-                      <IconButton
-                        size="small"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          window.__fileClick = true;
-                          setShowDeleteDialog(true);
+                  {value && (
+                    <IconButton
+                      size="small"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.__fileClick = true;
+                        setShowDeleteDialog(true);
+                      }}
+                      aria-label="delete"
+                    >
+                      <SvgColor
+                        src={"/assets/icons/components/ic_delete.svg"}
+                        sx={{
+                          width: 14,
+                          height: 14,
+                          color: theme.palette.text.primary,
+                          PointerEvents: "none",
                         }}
-                        aria-label="delete"
-                      >
-                        <SvgColor
-                          src={"/assets/icons/components/ic_delete.svg"}
-                          sx={{
-                            width: 14,
-                            height: 14,
-                            color: theme.palette.text.primary,
-                            pointerEvents: "none",
-                          }}
-                        />
-                      </IconButton>
-                    </>
+                      />
+                    </IconButton>
                   )}
                 </Box>
               )}
@@ -437,20 +427,14 @@ const FileCellRenderer = ({
                   >
                     <Typography
                       variant="s3"
-                      component="button"
-                      type="button"
+                      component="label"
+                      htmlFor="file-upload"
                       onClick={(e) => {
                         e.stopPropagation();
                         window.__fileClick = true;
                         setOpenMediaUpload(true);
                       }}
-                      sx={{
-                        border: 0,
-                        p: 0,
-                        bgcolor: "transparent",
-                        color: "primary.main",
-                        cursor: "pointer",
-                      }}
+                      sx={{ color: "primary.main", cursor: "pointer" }}
                     >
                       Upload file
                     </Typography>

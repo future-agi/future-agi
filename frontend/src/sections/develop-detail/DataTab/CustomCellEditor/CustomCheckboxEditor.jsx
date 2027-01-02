@@ -3,33 +3,23 @@ import PropTypes from "prop-types";
 import React, { useEffect } from "react";
 
 const CustomCheckboxEditor = (props) => {
-  const { value, onValueChange } = props;
+  const { value, onValueChange, stopEditing } = props;
   const handleChange = (event) => {
     event.stopPropagation();
     event.preventDefault();
     onValueChange(event.target.checked);
-    props.stopEditing();
+    stopEditing();
   };
 
   useEffect(() => {
-    const handleEscape = (e) => {
-      if (e.key === "Escape") {
-        props.stopEditing();
-      }
+    const handleEscape = () => {
+      stopEditing();
     };
     window.addEventListener("keydown", handleEscape);
     return () => {
       window.removeEventListener("keydown", handleEscape);
     };
-  }, [props]);
-  const normalized =
-    typeof value === "string" ? value.trim().toLowerCase() : value;
-  const isChecked =
-    normalized === true ||
-    normalized === "true" ||
-    normalized === "passed" ||
-    normalized === "yes" ||
-    normalized === "1";
+  }, [stopEditing]);
   return (
     <Box
       sx={{
@@ -40,14 +30,17 @@ const CustomCheckboxEditor = (props) => {
       }}
     >
       <Box>
-        <Checkbox checked={isChecked} onChange={handleChange} />
+        <Checkbox
+          checked={value === "true" || value === "Passed" || value === true}
+          onChange={handleChange}
+        />
       </Box>
     </Box>
   );
 };
 
 CustomCheckboxEditor.propTypes = {
-  value: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]),
+  value: PropTypes.bool,
   onValueChange: PropTypes.func,
   stopEditing: PropTypes.func,
 };

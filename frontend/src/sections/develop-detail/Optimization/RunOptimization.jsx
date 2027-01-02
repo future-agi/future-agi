@@ -193,9 +193,7 @@ const RunOptimizationForm = ({
         enqueueSnackbar("Optimization created successfully", {
           variant: "success",
         });
-        queryClient.invalidateQueries({
-          queryKey: ["dataset-optimization-runs"],
-        });
+        queryClient.invalidateQueries(["dataset-optimization-runs"]);
         refreshGrid(null, true);
         reset();
         const optimizationId = response?.data?.result?.id || response?.data?.id;
@@ -206,9 +204,7 @@ const RunOptimizationForm = ({
       },
       onError: (error) => {
         enqueueSnackbar(
-          error?.response?.data?.result ||
-            error?.response?.data?.message ||
-            "Failed to create optimization",
+          error?.response?.data?.message || "Failed to create optimization",
           { variant: "error" },
         );
       },
@@ -480,7 +476,7 @@ const RunOptimization = () => {
     useRunOptimizationStore();
   const navigate = useNavigate();
 
-  const allColumns = useDatasetColumnConfig(datasetId, false, open);
+  const allColumns = useDatasetColumnConfig(datasetId);
 
   // Filter columns to only show RUN_PROMPT columns for optimization
   const columnOptions = useMemo(() => {

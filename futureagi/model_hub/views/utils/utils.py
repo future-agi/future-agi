@@ -1,5 +1,5 @@
 import re
-from typing import Any, Literal, Union
+from typing import Literal, Union
 
 import structlog
 
@@ -155,24 +155,8 @@ def replace_uuids_in_messages(messages: list, uuid_to_name: dict) -> list:
 
 # Validation functions for file/media URLs
 
-SUPPORTED_DOCUMENT_MIME_TYPES = frozenset(
-    {
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.ms-excel",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "application/vnd.ms-powerpoint",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "text/plain",
-        "application/rtf",
-        "text/rtf",
-        "text/csv",
-    }
-)
-
 # File type configurations
-FILE_TYPE_CONFIG: dict[str, dict[str, Any]] = {
+FILE_TYPE_CONFIG = {
     "image": {
         # .svg intentionally excluded -- SVG can embed <script>, so it's a stored-XSS vector once rendered inline (TH-5648 follow-up).
         "extensions": (
@@ -185,7 +169,6 @@ FILE_TYPE_CONFIG: dict[str, dict[str, Any]] = {
             ".ico",
         ),
         "content_type_prefix": "image/",
-        "allowed_content_types": frozenset(),
         "check_content_type": True,
         "rejected_content_types": {"image/svg+xml"},
     },
@@ -196,6 +179,7 @@ FILE_TYPE_CONFIG: dict[str, dict[str, Any]] = {
             ".docx",
             ".txt",
             ".rtf",
+            ".odt",
             ".xls",
             ".xlsx",
             ".ppt",
@@ -203,8 +187,7 @@ FILE_TYPE_CONFIG: dict[str, dict[str, Any]] = {
             ".csv",
         ),
         "content_type_prefix": None,
-        "allowed_content_types": SUPPORTED_DOCUMENT_MIME_TYPES,
-        "check_content_type": True,
+        "check_content_type": False,
         "rejected_content_types": set(),
     },
     "audio": {
@@ -220,7 +203,6 @@ FILE_TYPE_CONFIG: dict[str, dict[str, Any]] = {
             ".ape",
         ),
         "content_type_prefix": "audio/",
-        "allowed_content_types": frozenset(),
         "check_content_type": True,
         "rejected_content_types": set(),
     },
@@ -282,9 +264,7 @@ def validate_file_url(
         raise ValueError(
             f"URL content-type '{content_type}' is not an allowed {file_type} type."
         )
-    prefix = config["content_type_prefix"]
-    allowed_types = config.get("allowed_content_types", frozenset())
-    if (prefix and content_type.startswith(prefix)) or content_type in allowed_types:
+    if content_type.startswith(config["content_type_prefix"]):
         return
 
     # Server gave no useful type signal — fall back to extension. An
@@ -299,10 +279,9 @@ def validate_file_url(
             )
         return
 
-    expected = f"'{prefix}*'" if prefix else f"a supported {file_type} content-type"
     raise ValueError(
         f"URL does not appear to be a {file_type}: content-type '{content_type}' "
-        f"is not {expected}"
+        f"is not '{config['content_type_prefix']}*'"
     )
 
 

@@ -56,7 +56,6 @@ const MIME_BY_EXT = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   odt: "application/vnd.oasis.opendocument.text",
   rtf: "application/rtf",
-  txt: "text/plain",
 };
 const KIND_BY_EXT = Object.fromEntries(
   Object.entries(EXT).flatMap(([kind, exts]) => exts.map((e) => [e, kind])),
@@ -123,37 +122,13 @@ function fromDataUri(s) {
 }
 
 /** A URL string (by extension) → MediaRef, or null. */
-function fromUrl(s, forcedKind, fileName) {
-  if (s.startsWith("data:")) {
-    const parsed = fromDataUri(s);
-    return parsed && fileName && !parsed.name
-      ? { ...parsed, name: fileName }
-      : parsed;
-  }
+function fromUrl(s, forcedKind) {
+  if (s.startsWith("data:")) return fromDataUri(s);
   if (!looksLikeUrl(s)) return null;
-  const ext = extOf(s) ?? (fileName ? extOf(fileName) : null);
+  const ext = extOf(s);
   const kind = forcedKind ?? KIND_BY_EXT[ext];
   if (!kind) return null;
-  return ref(
-    kind,
-    s,
-    MIME_BY_EXT[ext],
-    fileName ? { name: fileName } : undefined,
-  );
-}
-
-const NON_PDF_DOC_EXT = /\.(docx?|rtf|xlsx?|pptx?|txt|md|csv|odt)$/i;
-
-/** True when a document ref should show an inline PDF preview (including
- * extensionless S3 document URLs whose MIME is unknown). */
-export function isInlinePdfRef(item) {
-  if (!item || item.kind !== "document") return false;
-  if (item.mime === "application/pdf") return true;
-  const lowerName = String(item.name ?? "").toLowerCase();
-  if (lowerName.endsWith(".pdf")) return true;
-  if (NON_PDF_DOC_EXT.test(lowerName)) return false;
-  if (item.mime && item.mime !== "application/octet-stream") return false;
-  return true;
+  return ref(kind, s, MIME_BY_EXT[ext]);
 }
 
 const tryJson = (s) => {
@@ -276,7 +251,7 @@ const single = (list) =>
  * @param {{columnType?: string}} [opts]
  * @returns {object|object[]|null}  MediaRef, MediaRef[] (2+), or null
  */
-export function mediaRefOf(value, { columnType, fileName } = {}) {
+export function mediaRefOf(value, { columnType } = {}) {
   const forced = COLUMN_KIND[columnType] ?? null;
   if (value == null || value === "") return null;
   const call = callOf(value);
@@ -294,8 +269,8 @@ export function mediaRefOf(value, { columnType, fileName } = {}) {
   if (typeof value === "string") {
     const s = value.trim();
     const parsed = tryJson(s);
-    if (parsed !== undefined) return mediaRefOf(parsed, { columnType, fileName });
-    return fromUrl(s, forced, fileName);
+    if (parsed !== undefined) return mediaRefOf(parsed, { columnType });
+    return fromUrl(s, forced);
   }
   if (Array.isArray(value)) {
     if (conversationOf(value)) {
@@ -307,9 +282,7 @@ export function mediaRefOf(value, { columnType, fileName } = {}) {
     }
     const refs = value
       .map((v) =>
-        typeof v === "string"
-          ? fromUrl(v.trim(), forced, fileName)
-          : fromPart(v, forced),
+        typeof v === "string" ? fromUrl(v.trim(), forced) : fromPart(v, forced),
       )
       .filter(Boolean);
     return single(refs);
@@ -318,7 +291,7 @@ export function mediaRefOf(value, { columnType, fileName } = {}) {
     const part = fromPart(value, forced);
     if (part) return part;
     if (typeof value.url === "string" && forced)
-      return fromUrl(value.url, forced, fileName);
+      return fromUrl(value.url, forced);
   }
   return null;
 }

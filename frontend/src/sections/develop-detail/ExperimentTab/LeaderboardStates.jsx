@@ -188,9 +188,10 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
   const navigate = useNavigate();
   const requirementId = useId();
   const auth = useOptionalAuth();
-  const canEdit = !auth?.role
-    ? true
-    : Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][auth.role]);
+  const canEdit =
+    auth === null
+      ? true
+      : Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][auth.role]);
   const runReason = canEdit && !access.can.run ? access.reason("run") : null;
   const accessReason = !canEdit ? "Viewers can't run experiments" : runReason;
   const { kind, dataset } = useDatasetKind(datasetId);
@@ -219,11 +220,6 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
         : null;
   const runDisabled =
     Boolean(runBlockedReason) || !canEdit || !access.can.run;
-  // Fail closed when ACL is denied or unavailable; only stay open while loading.
-  const accessExplicitlyDenied =
-    access.status !== "loading" && !access.can.run;
-  const sourceCardsDisabled =
-    !canEdit || accessExplicitlyDenied || rowsProcessing || hasNoRows;
   const showAddRows = hasNoRows && canEdit && access.can.run;
   const goToData = () => {
     if (onGoToData) onGoToData();
@@ -235,7 +231,6 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
   // (stepCardsFor); a card the server refuses takes no key.
   useEffect(() => {
     const onKey = (e) => {
-      if (sourceCardsDisabled) return;
       if (e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
       const t = e.target;
       if (t?.isContentEditable || t?.closest?.("input, textarea, select"))
@@ -251,7 +246,7 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [kind, openSource, availability, sourceCardsDisabled]);
+  }, [kind, openSource, availability]);
   return (
     <Stack
       data-testid="experiments-empty"
@@ -363,28 +358,15 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
           </Stack>
         </Stack>
       ) : null}
-      <Box
-        sx={{
-          maxWidth: 1040,
-          width: "100%",
-          ...(sourceCardsDisabled ? { opacity: 0.65 } : {}),
-        }}
-        aria-disabled={sourceCardsDisabled || undefined}
-      >
+      <Box sx={{ maxWidth: 1040, width: "100%" }}>
         <SourceCards
           datasetKind={kind}
           wide
           query={query}
           onQuery={setQuery}
           searchRef={searchRef}
-          onPickCard={(cardId) => {
-            if (sourceCardsDisabled) return;
-            openSource({ cardId });
-          }}
-          onPickEntry={(entryId) => {
-            if (sourceCardsDisabled) return;
-            openSource({ entryId });
-          }}
+          onPickCard={(cardId) => openSource({ cardId })}
+          onPickEntry={(entryId) => openSource({ entryId })}
           onRunInApp={
             primaryCardId && !runDisabled
               ? () => openSource({ cardId: primaryCardId })

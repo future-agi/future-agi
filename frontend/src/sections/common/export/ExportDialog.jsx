@@ -272,7 +272,7 @@ function DatasetExportContent({
   const [rowsChoice, setRowsChoice] = useState("all");
   const [generated, setGenerated] = useState(true);
   const [rowMetadata, setRowMetadata] = useState(false);
-  const [safeForSpreadsheets, setSafeForSpreadsheets] = useState(true);
+  const [safeForSpreadsheets, setSafeForSpreadsheets] = useState(false);
   const [roles, setRoles] = useState(null);
   const [system, setSystem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -371,12 +371,6 @@ function DatasetExportContent({
   const splitId = rowsChoice.startsWith("split:") ? rowsChoice.slice(6) : null;
   const useFilter = rowsChoice === "filter" && hasFilter;
   const [progress, setProgress] = useState(null);
-  const filterKey = useFilter
-    ? JSON.stringify([appliedFilters, currentFilter.search ?? ""])
-    : "";
-  useEffect(() => {
-    setProgress(null);
-  }, [open, datasetId, version?.id, rowsChoice, filterKey]);
   const rowsQ = useQuery({
     // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, rowsChoice, and serialized filter/search state
     queryKey: [
@@ -385,11 +379,12 @@ function DatasetExportContent({
       datasetId,
       version?.id ?? "latest",
       rowsChoice,
-      filterKey,
+      useFilter
+        ? JSON.stringify([appliedFilters, currentFilter.search ?? ""])
+        : "",
     ],
-    queryFn: () => {
-      setProgress(null);
-      return fetchDatasetRows({
+    queryFn: () =>
+      fetchDatasetRows({
         datasetId,
         version,
         isLatest,
@@ -397,8 +392,7 @@ function DatasetExportContent({
         filters: useFilter ? appliedFilters : null,
         search: useFilter ? currentFilter.search ?? "" : "",
         onProgress: (done, total) => setProgress({ done, total }),
-      });
-    },
+      }),
     enabled:
       open &&
       choiceReady &&
@@ -552,37 +546,21 @@ function DatasetExportContent({
       />
     </Stack>
   ) : file ? (
-    lineCount === 0 ? (
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        data-testid="export-empty-reason"
-      >
-        {isMessages && rows.length > 0
-          ? "No rows have both a user message and an expected answer for this format."
-          : useFilter
-            ? "No rows match the current filter."
-            : splitName
-              ? `No rows in split ${splitName}.`
-              : "This dataset has no rows to download."}
+    <Stack gap={0.25} sx={{ minWidth: 0 }}>
+      <Typography typography="s2" data-testid="export-size">
+        {`${fmtCount(lineCount, "row")} · about ${sizeText(byteLength(file.data))}`}
       </Typography>
-    ) : (
-      <Stack gap={0.25} sx={{ minWidth: 0 }}>
-        <Typography typography="s2" data-testid="export-size">
-          {`${fmtCount(lineCount, "row")} · about ${sizeText(byteLength(file.data))}`}
-        </Typography>
-        <Typography
-          typography="s3"
-          color="text.secondary"
-          noWrap
-          title={file.name}
-          sx={{ fontFamily: "monospace" }}
-          data-testid="export-file-name"
-        >
-          {file.name}
-        </Typography>
-      </Stack>
-    )
+      <Typography
+        typography="s3"
+        color="text.secondary"
+        noWrap
+        title={file.name}
+        sx={{ fontFamily: "monospace" }}
+        data-testid="export-file-name"
+      >
+        {file.name}
+      </Typography>
+    </Stack>
   ) : null;
 
   return (
@@ -610,7 +588,7 @@ function DatasetExportContent({
         />
       </Box>
       <Stack direction="row" gap={2}>
-        {versioned && versions.length > 0 && (
+        {versioned && (
           <FormControl size="small" sx={{ flex: 1 }}>
             <Typography sx={labelSx}>Version</Typography>
             <Select

@@ -143,18 +143,8 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   });
   const asOf = asOfVersion != null && (liveRowsHeld || isAsOf);
   const isSyntheticDataset = Boolean(
-    tableData?.data?.result?.synthetic_dataset ??
-      tableData?.data?.result?.syntheticDataset,
+    tableData?.data?.result?.synthetic_dataset,
   );
-  const isSyntheticGenerating =
-    isSyntheticDataset &&
-    (!processingComplete ||
-      ((tableData?.data?.result?.synthetic_dataset_status ??
-        tableData?.data?.result?.dataset_config?.synthetic_generation_status) !==
-        "failed" &&
-        (tableData?.data?.result?.synthetic_dataset_percentage ??
-          tableData?.data?.result?.syntheticDatasetPercentage ??
-          100) < 100));
   // Keep both response spellings conservative: either processing flag blocks writes.
   const processingData = Boolean(
     tableData?.data?.result?.is_processing_data ||
@@ -238,7 +228,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     asOf ||
     !tableData ||
     processingData ||
-    isSyntheticGenerating ||
+    (isSyntheticDataset && !processingComplete) ||
     !canUpdate ||
     accessEditOff;
   const runReason = !writeOff && accessRunOff ? accessRunReason : "";
@@ -601,10 +591,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         readOnly={asOf}
         onClose={() => setAddRowDrawerOpen(false)}
       />
-      <AddColumnDrawer
-        hideScenarioFeatures={hideScenarioFeatures}
-        disabled={writeOff}
-      />
+      <AddColumnDrawer hideScenarioFeatures={hideScenarioFeatures} />
       <SyntheticSummaryDrawer />
       <DatasetExportDialog
         open={Boolean(exportOpen)}

@@ -166,7 +166,7 @@ describe("Delete on the dataset page", () => {
       "3 experiments on this dataset will be deleted too.",
     );
     const confirm = within(dialog).getByRole("button", { name: "Delete" });
-    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
     await waitFor(() =>
       expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(
@@ -183,36 +183,15 @@ describe("Delete on the dataset page", () => {
     );
   });
 
-  it("disables Delete while dependency checks are still loading", async () => {
-    let resolveRuns;
-    mocks.get.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveRuns = resolve;
-        }),
-    );
-    mocks.items = [rowOf(1)];
-    const dialog = openDelete();
-    const confirm = within(dialog).getByRole("button", { name: "Delete" });
-    expect(confirm).toBeDisabled();
-    fireEvent.click(confirm);
-    expect(mocks.remove).not.toHaveBeenCalled();
-
-    resolveRuns({ data: { status: true, result: { count: 0 } } });
-    await waitFor(() => expect(confirm).toBeEnabled());
-  });
-
-  it("says that experiments go along when the list read has no count", async () => {
+  it("says that experiments go along when the list read has no count", () => {
     mocks.items = [];
     const dialog = openDelete();
     expect(dialog).toHaveTextContent(
       "Any experiments on this dataset will be deleted too.",
     );
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole("button", { name: "Delete" }),
-      ).toBeEnabled(),
-    );
+    expect(
+      within(dialog).getByRole("button", { name: "Delete" }),
+    ).toBeEnabled();
   });
 
   it("says nothing about experiments on a dataset without any", () => {

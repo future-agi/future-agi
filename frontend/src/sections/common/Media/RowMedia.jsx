@@ -8,30 +8,25 @@ import { Box, Button } from "@mui/material";
 import Iconify from "src/components/iconify";
 import MediaValue from "./MediaValue";
 import { columnMediaType, mediaCellKind } from "./mediaModel";
-import { isInlinePdfRef, mediaRefOf } from "./mediaRef";
+import { mediaRefOf } from "./mediaRef";
 
 export const ROW_MEDIA_MAX = 240;
 const OPEN_MAX = 480;
 const CAPTION = 28; // the `640 × 480 · alt` line under a fitted image
 // Kinds fitted to the block's height: they always grow when expanded.
-const FITTED = new Set(["image", "video"]);
-const pdfInline = () =>
-  typeof navigator === "undefined" || navigator.pdfViewerEnabled !== false;
+const FITTED = new Set(["image", "video", "document"]);
 
 export default function RowMedia({
   value,
   dataType,
-  fileName,
   maxHeight = ROW_MEDIA_MAX,
 }) {
   const kind = mediaCellKind(value, dataType);
   const ref =
     kind === "media"
-      ? mediaRefOf(value, { columnType: columnMediaType(dataType), fileName })
+      ? mediaRefOf(value, { columnType: columnMediaType(dataType) })
       : null;
-  const firstRef = Array.isArray(ref) ? ref[0] : ref;
-  const fitted =
-    FITTED.has(firstRef?.kind) || (isInlinePdfRef(firstRef) && pdfInline());
+  const fitted = FITTED.has((Array.isArray(ref) ? ref[0] : ref)?.kind);
   const innerRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [tall, setTall] = useState(false);
@@ -70,8 +65,6 @@ export default function RowMedia({
             value={value}
             size="row"
             columnType={columnMediaType(dataType)}
-            fileName={fileName}
-            inlineUnknownPdf={open}
             maxHeight={open ? OPEN_MAX : maxHeight - CAPTION}
           />
         </Box>
@@ -117,6 +110,5 @@ export default function RowMedia({
 RowMedia.propTypes = {
   value: PropTypes.any,
   dataType: PropTypes.string,
-  fileName: PropTypes.string,
   maxHeight: PropTypes.number,
 };

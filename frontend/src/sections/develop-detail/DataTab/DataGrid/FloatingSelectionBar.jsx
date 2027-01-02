@@ -255,14 +255,13 @@ export default function FloatingSelectionBar({ children }) {
         width: "fit-content",
         bottom: host ? 52 : "calc(var(--fa-fab-gutter, 0px) + 56px)",
         zIndex: 6,
-        maxWidth: { xs: "calc(100% - 16px)", sm: "calc(100% - 64px)" },
+        maxWidth: { xs: "calc(100% - 16px)", sm: "calc(100% - 96px)" },
         px: 1,
-        py: 0.5,
         border: "1px solid",
         borderColor: "divider",
         "& > *": { border: "0 !important", m: "0 !important" },
         // Every action stays whole: the row and the action group inside it
-        // wrap onto more lines cleanly without overlapping at 1280px.
+        // wrap onto more lines instead of clipping or scrolling sideways.
         "& > div": {
           display: "flex",
           flexWrap: "wrap",
@@ -275,22 +274,11 @@ export default function FloatingSelectionBar({ children }) {
         // The action group takes the room left beside "Download all rows…"
         // and wraps inside it, never narrower than its widest action.
         "& > div > .MuiStack-root": {
-          flex: "1 1 auto",
+          flex: "1 1 0",
           minWidth: "min-content",
           maxWidth: "100%",
-          flexWrap: "wrap",
-          gap: 0.5,
-          rowGap: 0.5,
-          py: 0.25,
-          "& > *": { marginLeft: "0 !important" },
-          "& .MuiDivider-vertical": { alignSelf: "center", height: 18 },
         },
-        "& .MuiButton-root": {
-          whiteSpace: "nowrap",
-          flexShrink: 0,
-          px: 0.75,
-          minWidth: "auto",
-        },
+        "& .MuiButton-root": { whiteSpace: "nowrap", flexShrink: 0 },
       }}
     >
       {children}

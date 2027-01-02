@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,8 +12,6 @@ from django.http import Http404
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
 from model_hub.views.develop_dataset import DeleteColumnView
 from model_hub.views.run_prompt import DatasetRunPromptStatsView
 from model_hub.views.scores import ScoreViewSet
@@ -24,13 +21,8 @@ from tfc.constants.roles import OrganizationRoles
 class TestDeleteColumnStatusCode:
     def test_missing_dataset_or_column_raises_http404_not_500(self):
         rf = APIRequestFactory()
-        org_id = uuid.uuid4()
-        request: Any = rf.delete("/model-hub/develops/ds/delete_column/col/")
+        request = rf.delete("/model-hub/develops/ds/delete_column/col/")
         request.user = MagicMock(is_authenticated=True)
-        request.organization = Organization(id=org_id)
-        request.workspace = Workspace(
-            id=uuid.uuid4(), organization_id=org_id, is_default=True
-        )
 
         view = DeleteColumnView()
         with (

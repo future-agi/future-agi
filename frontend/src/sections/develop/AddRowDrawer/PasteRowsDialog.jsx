@@ -39,7 +39,6 @@ import {
   SKIP,
   addLabel,
   blockedReason,
-  columnTypeProblem,
   defaultMapping,
   mappedRows,
   mappingSummary,
@@ -153,25 +152,18 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
     { page_size: 1, current_page_index: 0 },
   );
   const schema = detail?.dataset_config?.schema ?? null;
-  const previewMapped = useMemo(
-    () => mappedRows(parsed.rows, headers, mapping, {}),
-    [parsed.rows, headers, mapping],
-  );
   const rejected = useMemo(
-    () => schemaRejected(previewMapped, columns, schema),
-    [previewMapped, columns, schema],
+    () =>
+      schemaRejected(
+        mappedRows(parsed.rows, headers, mapping, {}),
+        columns,
+        schema,
+      ),
+    [parsed.rows, headers, mapping, columns, schema],
   );
   const rejectedSet = useMemo(
     () => new Set(rejected.map((r) => r.index)),
     [rejected],
-  );
-  const acceptedPreviewRows = useMemo(
-    () => previewMapped.filter((_, i) => !rejectedSet.has(i)),
-    [previewMapped, rejectedSet],
-  );
-  const typeProblem = useMemo(
-    () => columnTypeProblem(acceptedPreviewRows, columns),
-    [acceptedPreviewRows, columns],
   );
   const n = parsed.rows.length - rejected.length;
   const summary = mappingSummary(headers, mapping, columns);
@@ -182,8 +174,7 @@ const PasteRowsDialog = ({ open, onClose, datasetId }) => {
       ? "Row metadata cannot be saved here. Map metadata fields to columns or Skip."
       : rejected.length && !n
         ? "Every pasted row breaks the schema"
-        : typeProblem ||
-          blockedReason({ text, error: parsed.error, n, summary }));
+        : blockedReason({ text, error: parsed.error, n, summary }));
 
   const add = async () => {
     if (reason || busy) return;

@@ -17,7 +17,6 @@ import { KeyCap } from "src/sections/common/RowPanel/ShortcutSheet";
 import { fmtCount } from "src/sections/common/format/fmt";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import { endpoints } from "src/utils/axios";
-import { parseDate } from "../common";
 import { usesClassicDatasetWrites } from "../dataAccessGate";
 import {
   editStats,
@@ -25,10 +24,8 @@ import {
   validateEdit,
   validateYamlEdit,
 } from "./editValue";
-import { MEDIA_TYPES } from "../Versions/versionedCellEdit";
 
 const JSON_TYPES = new Set(["json", "array"]);
-const MEDIA_TYPE_SET = new Set(MEDIA_TYPES);
 
 /**
  * Inline editor for one row field (PRODUCT-SPEC §3.4 Editing): multiline
@@ -44,30 +41,8 @@ const MEDIA_TYPE_SET = new Set(MEDIA_TYPES);
 const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   const theme = useTheme();
   const isJson = JSON_TYPES.has(dataType);
-  const isMedia = MEDIA_TYPE_SET.has(dataType);
   const initial = useMemo(() => {
     if (value == null) return "";
-    if (dataType === "boolean") {
-      const normalized = String(value).trim().toLowerCase();
-      if (!normalized) return "";
-      if (["true", "1", "yes", "passed"].includes(normalized)) return "true";
-      if (["false", "0", "no", "failed"].includes(normalized)) return "false";
-      return "";
-    }
-    if (dataType === "datetime") {
-      const raw = String(value).trim();
-      if (!raw) return "";
-      const canonical = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)$/.exec(
-        raw,
-      );
-      if (canonical) return `${canonical[1]}T${canonical[2]}`;
-      const parsed = parseDate(raw);
-      if (parsed) {
-        const pad = (n) => String(n).padStart(2, "0");
-        return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
-      }
-      return raw;
-    }
     if (isJson && typeof value === "string") {
       try {
         return JSON.stringify(JSON.parse(value), null, 2);
@@ -76,30 +51,25 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
       }
     }
     return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  }, [value, isJson, dataType]);
+  }, [value, isJson]);
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const applying = useRef(false);
   const [format, setFormat] = useState("json");
   const check =
     isJson && format === "yaml"
-      ? validateYamlEdit(draft, dataType)
+      ? validateYamlEdit(draft)
       : validateEdit(draft, dataType);
   const switchFormat = (next) => {
     if (!next || next === format) return;
-    if (!draft.trim()) {
-      setDraft("");
-      setFormat(next);
-      return;
-    }
     if (next === "yaml") {
       const ok = validateEdit(draft, dataType);
-      setDraft(ok.ok && ok.value ? toYamlText(ok.value) : draft);
+      setDraft(ok.ok ? toYamlText(ok.value || "null") : draft);
     } else {
-      const ok = validateYamlEdit(draft, dataType);
-      if (ok.ok && ok.value) {
+      const ok = validateYamlEdit(draft);
+      if (ok.ok) {
         try {
-          setDraft(JSON.stringify(JSON.parse(ok.value), null, 2));
+          setDraft(JSON.stringify(JSON.parse(ok.value || "null"), null, 2));
         } catch {
           // keep the draft
         }
@@ -109,11 +79,10 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   };
   const inputRef = useRef(null);
   const rootRef = useRef(null);
-  // Opening an editor brings its footer (validity, Apply) cleanly into view
-  // above any bottom-right floating FAB.
+  // Opening an editor brings its footer (validity, Apply) into view.
   useEffect(() => {
     const t = setTimeout(
-      () => rootRef.current?.scrollIntoView?.({ block: "center" }),
+      () => rootRef.current?.scrollIntoView?.({ block: "nearest" }),
       160,
     );
     return () => clearTimeout(t);
@@ -121,7 +90,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   const stats = editStats(draft, isJson && format === "json" ? dataType : "");
 
   const apply = async () => {
-    if (isMedia || !check.ok || applying.current) return;
+    if (!check.ok || applying.current) return;
     applying.current = true;
     setSaving(true);
     try {
@@ -148,23 +117,12 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (!saving) onCancel();
+      onCancel();
     }
   };
 
   let input;
-  if (isMedia) {
-    input = (
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        data-testid="field-editor-media-notice"
-        sx={{ py: 0.5 }}
-      >
-        {`This ${dataType} field cannot be edited as plain text. Use the table cell editor to upload, replace, or remove media.`}
-      </Typography>
-    );
-  } else if (isJson) {
+  if (isJson) {
     const lines = Math.max(6, draft.split("\n").length + 1);
     input = (
       <Stack gap={0.75}>
@@ -224,7 +182,6 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
         sx={{ width: 160 }}
         autoFocus
       >
-        <MenuItem value="">Empty</MenuItem>
         <MenuItem value="true">True</MenuItem>
         <MenuItem value="false">False</MenuItem>
       </TextField>
@@ -245,7 +202,6 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
         minRows={typed === "text" ? 3 : undefined}
         maxRows={typed === "text" ? 400 : undefined}
         type={typed}
-        inputProps={typed === "datetime-local" ? { step: 1 } : undefined}
         size="small"
         value={draft}
         placeholder={typed === "text" ? "Type the value" : undefined}
@@ -270,7 +226,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   }
 
   return (
-    <Stack gap={1} ref={rootRef} sx={{ scrollMarginBottom: 88 }}>
+    <Stack gap={1} ref={rootRef} sx={{ scrollMarginBottom: 12 }}>
       {input}
       <Stack direction="row" alignItems="center" gap={1}>
         <Stack
@@ -337,7 +293,6 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
           size="small"
           variant="text"
           color="inherit"
-          disabled={saving}
           onClick={onCancel}
           endIcon={
             <Box component="span" sx={{ display: "inline-flex", opacity: 0.8 }}>
@@ -352,7 +307,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
           size="small"
           variant="contained"
           color="primary"
-          disabled={isMedia || !check.ok || saving}
+          disabled={!check.ok || saving}
           onClick={apply}
           endIcon={
             <Box component="span" sx={{ display: "inline-flex", opacity: 0.8 }}>

@@ -74,13 +74,7 @@ const DatasetOptimizationRunList = ({
     return params;
   }, [datasetId, columnId, pageLimit]);
 
-  const {
-    data: hasData,
-    isLoading: isCheckingData,
-    isError: isCheckError,
-    error: checkError,
-    refetch: refetchCheck,
-  } = useQuery({
+  const { data: hasData, isLoading: isCheckingData } = useQuery({
     queryKey: ["dataset-optimization-runs", datasetId, columnId, pageLimit, 1],
     queryFn: () =>
       axios.get(endpoints.develop.datasetOptimization.list, {
@@ -94,7 +88,6 @@ const DatasetOptimizationRunList = ({
       return total > 0;
     },
     staleTime: 30 * 1000,
-    retry: false,
   });
 
   const dataSource = useMemo(
@@ -251,38 +244,6 @@ const DatasetOptimizationRunList = ({
       >
         <ContentSkeleton variant="rows" />
       </Box>
-    );
-  }
-
-  if (isCheckError) {
-    const status = checkError?.response?.status ?? checkError?.statusCode;
-    const detail =
-      checkError?.response?.data?.detail ||
-      checkError?.response?.data?.result ||
-      checkError?.response?.data?.message ||
-      checkError?.message ||
-      "Failed to load optimization runs.";
-    return (
-      <EmptyLayout
-        icon="/assets/icons/navbar/ic_dash_tasks.svg"
-        title={
-          status === 403
-            ? "Optimization is unavailable"
-            : "Couldn't load optimization runs"
-        }
-        description={detail}
-        action={
-          status === 403 ? null : (
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => refetchCheck()}
-            >
-              Retry
-            </Button>
-          )
-        }
-      />
     );
   }
 

@@ -4,10 +4,7 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { copyToClipboard } from "src/utils/utils";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
-import {
-  useDevelopSelectedRowsStore,
-  useRunExperimentStore,
-} from "src/sections/develop-detail/states";
+import { useRunExperimentStore } from "src/sections/develop-detail/states";
 import { rowViewKeys } from "src/api/develop/row-view";
 import { notify } from "src/sections/common/ux/toast";
 import { useChangeSetStore } from "../Versions/changeSetStore";
@@ -145,21 +142,10 @@ export default function useRowActions({
     );
   }, [columns, row, rowId, label, changeSet, copiesNow, datasetId, afterWrite]);
 
-  const clearDeletedRowSelection = useCallback(() => {
-    gridApi?.current?.getRowNode?.(rowId)?.setSelected?.(false);
-    const sel = useDevelopSelectedRowsStore.getState();
-    if (sel.toggledNodes.includes(rowId)) {
-      useDevelopSelectedRowsStore.setState({
-        toggledNodes: sel.toggledNodes.filter((id) => id !== rowId),
-      });
-    }
-  }, [gridApi, rowId]);
-
   // RV#42: the caller confirms first; Undo (10 s) takes back only the
   // delete, never the row's other pending edits.
   const removePending = () => {
     changeSet.addOp({ op: "delete_rows", row_ids: [rowId] });
-    clearDeletedRowSelection();
     notify(`${label} deleted · saved with the next version`, {
       key: "row-delete",
       undo: {
@@ -198,7 +184,6 @@ export default function useRowActions({
         }
         return deleteRowsClassic({ datasetId, rowIds: [rowId] }).then(
           () => {
-            clearDeletedRowSelection();
             afterWrite();
             onDeleted?.();
             notify(`${label} deleted`, {
@@ -217,16 +202,7 @@ export default function useRowActions({
     },
     // removePending reads changeSet, rowId, label and datasetId.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      classic,
-      deletesNow,
-      datasetId,
-      rowId,
-      label,
-      afterWrite,
-      changeSet,
-      clearDeletedRowSelection,
-    ],
+    [classic, deletesNow, datasetId, rowId, label, afterWrite, changeSet],
   );
 
   const selectInGrid = useCallback(() => {

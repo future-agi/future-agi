@@ -156,45 +156,21 @@ class TestStorageCallSites:
 
 
 class TestMissingAudioExtra:
-    def test_upload_audio_to_s3_duration_handles_missing_av_gracefully(self):
-        """Without the `audio` extra (PyAV), WAV files compute duration via
-        stdlib ``wave`` and native MP3 uploads succeed with duration=None
-        instead of failing with raw pip install instructions."""
-        import io
-        import wave
-
+    def test_upload_audio_to_s3_duration_names_the_extra(self):
+        """Without the `audio` extra (the default image), the duration step
+        used to report every file as corrupted."""
         from tfc.utils.lazy_extras import _MissingExtra
-
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(8000)
-            wf.writeframes(b"\x00\x00" * 4000)
-        wav_b64 = "data:audio/wav;base64," + base64.b64encode(buf.getvalue()).decode()
 
         with (
             patch.object(storage, "av", _MissingExtra("av", "audio")),
-            patch.object(storage, "get_storage_client", return_value=MagicMock()),
-            patch.object(storage, "ensure_bucket"),
-            patch.object(
-                storage,
-                "get_object_url",
-                side_effect=lambda bucket, key: f"https://storage.test/{bucket}/{key}",
-            ),
+            pytest.raises(ValueError) as caught,
         ):
-            wav_url, wav_dur = storage.upload_audio_to_s3_duration(
-                wav_b64, object_key="audio/ds/clip1"
+            storage.upload_audio_to_s3_duration(
+                base64.b64encode(b"RIFF....WAVE").decode()
             )
-            mp3_url, mp3_dur = storage.upload_audio_to_s3_duration(
-                "data:audio/mpeg;base64," + base64.b64encode(b"ID3mp3data").decode(),
-                object_key="audio/ds/clip2",
-            )
-
-        assert wav_url.endswith("/audio/ds/clip1.wav")
-        assert wav_dur == pytest.approx(0.5, abs=0.01)
-        assert mp3_url.endswith("/audio/ds/clip2.mp3")
-        assert mp3_dur is None
+        message = str(caught.value)
+        assert "optional `audio` dependency group" in message
+        assert "corrupted" not in message
 
     def test_upload_audio_to_s3_duration_dict_input_names_the_extra(self):
         """A Hugging Face audio column (array + sampling_rate) is written to

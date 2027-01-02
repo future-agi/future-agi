@@ -59,7 +59,6 @@ const PromptCard = ({
   datasetIndex,
   splitIds,
   version,
-  showAction,
 }) => {
   const { dataset } = useParams();
   const setOpenRunPrompt = useRunPromptStoreShallow((s) => s.setOpenRunPrompt);
@@ -228,7 +227,6 @@ const PromptCard = ({
           tab={"prompts"}
           setCurrentTab={setCurrentTab}
           action={() => setOpenRunPrompt(true)}
-          showAction={showAction}
           datasetId={datasetId}
           icon="/assets/icons/summary/empty-prompt.svg"
           title="No prompts added"
@@ -248,5 +246,4 @@ PromptCard.propTypes = {
   datasetIndex: PropTypes.number,
   splitIds: PropTypes.array,
   version: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-  showAction: PropTypes.bool,
 };

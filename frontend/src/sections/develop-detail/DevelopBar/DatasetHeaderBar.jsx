@@ -837,15 +837,9 @@ export default function DatasetHeaderBar({
             item ?? { id: dataset, name },
             deleteDialogOptions,
           )}
-          busy={deleting}
-          confirmDisabled={
-            deleteDeps.loading ||
-            headerDeleteProps(item ?? { id: dataset, name }).confirmDisabled
-          }
           onConfirm={async () => {
             if (
               deleting ||
-              deleteDeps.loading ||
               headerDeleteProps(item ?? { id: dataset, name }).confirmDisabled
             )
               return;

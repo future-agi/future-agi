@@ -515,7 +515,6 @@ const RowPanelShell = ({
           minHeight: 0,
           overflow: "auto",
           position: "relative",
-          pb: "calc(var(--fa-fab-gutter, 0px) + 72px)",
           transition: "opacity 120ms",
           opacity: bodyBusy ? 0.55 : 1,
         }}

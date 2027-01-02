@@ -81,12 +81,6 @@ vi.mock("src/api/develop/dataset-versions", async (importOriginal) => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "Owner", user: {} }),
 }));
-vi.mock("src/sections/common/Access/useDatasetAccess", () => ({
-  default: () => ({
-    can: { edit: true, download: true, run: true },
-    reason: () => "",
-  }),
-}));
 // Event and property names read as themselves, so a test can tell them apart.
 vi.mock("src/utils/Mixpanel", () => {
   const names = new Proxy({}, { get: (_target, key) => key });

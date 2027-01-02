@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { LoadingButton } from "@mui/lab";
-import { Box, DialogActions, useTheme } from "@mui/material";
+import { Box, DialogActions } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
@@ -21,7 +21,6 @@ const editorOptions = {
 };
 
 const EditJson = ({ params, onClose, onCellValueChanged }) => {
-  const muiTheme = useTheme();
   const {
     control,
     reset,
@@ -36,9 +35,9 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
       z.object({
         jsonData: z
           .string()
+          .min(1, "JSON field is required")
           .refine(
             (val) => {
-              if (!val.trim()) return true;
               try {
                 JSON.parse(val);
                 return true;
@@ -52,7 +51,6 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
             },
           )
           .transform((val) => {
-            if (!val.trim()) return "";
             try {
               return JSON.parse(val);
             } catch {
@@ -82,15 +80,12 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
   return (
     <Box
       sx={{
-        px: 1.5,
+        paddingX: "20px",
         display: "flex",
         flexDirection: "column",
         gap: "10px",
         marginTop: "-2px",
-        width: "min(510px, calc(100vw - 56px))",
-        maxWidth: "100%",
-        boxSizing: "border-box",
-        color: "text.primary",
+        width: "553px",
       }}
       component="form"
       onSubmit={handleSubmit(onSubmit)}
@@ -100,7 +95,7 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
           <FileUploader setValue={setValue} />
           <FormCodeEditor
             height="250px"
-            defaultLanguage="json"
+            defaultLanguage="python"
             options={{
               ...editorOptions,
               lineNumbers: "on", // Keeps line numbers visible
@@ -108,7 +103,7 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
               lineNumbersMinChars: 2, // Adds space between the numbers and the text
               glyphMargin: false, // Disables extra margin (if not needed for debugging icons)
             }}
-            theme={muiTheme.palette.mode === "dark" ? "vs-dark" : "xcode-default"}
+            theme="xcode-default"
             language="json"
             control={control}
             fieldName="jsonData"
@@ -127,8 +122,8 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
         sx={{
           display: "flex",
           justifyContent: "flex-end",
-          px: 0,
-          gap: 1,
+          marginRight: "-20px",
+          marginTop: "-15px",
         }}
       >
         <LoadingButton
@@ -136,7 +131,9 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
           size="small"
           onClick={handleClose}
           sx={{
-            minWidth: 84,
+            width: "90px",
+            fontsize: "14px",
+            marginRight: "-5px",
           }}
         >
           Cancel
@@ -145,9 +142,10 @@ const EditJson = ({ params, onClose, onCellValueChanged }) => {
           variant="contained"
           color="primary"
           type="submit"
+          // fullWidth
           size="small"
           loading={false}
-          sx={{ minWidth: 84 }}
+          sx={{ width: "90px" }}
         >
           Save
         </LoadingButton>
