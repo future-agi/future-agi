@@ -91,7 +91,7 @@ query_dashboard_metrics:
   description: >
     Return latency, cost, token, error, count or eval values over time from traces, datasets or simulations, optionally split by model, project or an attribute. Names come from list_dashboard_metrics. Latency counts whole requests (root spans); for every span, or for one-off totals and rankings, use run_sql. query_status pending means the values are not ready and the same call has to be repeated; it does not mean there is no data. Every series has one value per time bucket, so few series and wide buckets keep the answer small.
   keywords:
-    [p95 latency, cost trend, error rate, pass rate chart, token volume, traffic per year, compare
+    [p95 latency, cost trend, cost by model, error rate, pass rate chart, token volume, traffic per year, compare
      months, average per user, slow requests, total spend]
   drop: [allow_sampled]
   params:
