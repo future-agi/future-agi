@@ -7510,13 +7510,11 @@ class UpdateCellValueView(APIView):
                     if not isinstance(new_value, str):
                         new_value = self._convert_to_base64(request)
 
-                    # Handle empty image value
+                    # Reject failed conversion after the explicit clear check.
                     if not new_value or (
                         isinstance(new_value, str) and new_value.strip() == ""
                     ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
+                        return self._gm.bad_request("Invalid image value")
                     else:
                         image_key = f"images/{dataset_id}/{uuid.uuid4()}"
                         image_url = upload_image_to_s3(
@@ -7530,10 +7528,6 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request("Invalid image value")
 
             elif column_data_type == DataTypeChoices.AUDIO.value:
@@ -7575,23 +7569,19 @@ class UpdateCellValueView(APIView):
                         if not isinstance(value_infos, dict):
                             value_infos = {}
                         value_infos["audio_url"] = audio_url
-                        cell.value_infos = json.dumps(value_infos)
-                        cell.status = CellStatus.PASS.value
-                        cell.value = audio_url
                         if duration:
                             existing_metadata["audio_duration_seconds"] = float(
                                 duration
                             )
                         else:
                             existing_metadata.pop("audio_duration_seconds", None)
+                        cell.value_infos = json.dumps(value_infos)
+                        cell.status = CellStatus.PASS.value
+                        cell.value = audio_url
                         cell.column_metadata = existing_metadata
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request(str(e))
 
             elif column_data_type == DataTypeChoices.DOCUMENT.value:
@@ -7601,13 +7591,11 @@ class UpdateCellValueView(APIView):
                     new_value = self._convert_file_to_base64(request)
                     logger.info("GOT DOCUMENT BASE64")
 
-                    # Handle empty document value
+                    # Keep the saved document when path conversion fails.
                     if not new_value or (
                         isinstance(new_value, str) and new_value.strip() == ""
                     ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
+                        return self._gm.bad_request(get_error_message("INVALID_URL"))
                     else:
                         doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
                         doc_url = upload_document_to_s3(
@@ -7628,10 +7616,6 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request(str(e))
 
             elif column_data_type == DataTypeChoices.IMAGES.value:
@@ -7675,10 +7659,6 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR uploading images: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request("Invalid images value")
 
             else:
