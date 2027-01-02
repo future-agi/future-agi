@@ -3,19 +3,41 @@
 Uses a session pool to amortize the MCP initialize handshake across calls.
 Each session is a lightweight string ID — the pool just avoids re-initializing
 on every single tool call while staying safe for concurrent use.
+
+A self-hosted install has no such server. "Nobody is there" is therefore told
+apart from "somebody is there and something is wrong": only the first one lets
+the tools use the public list of pages instead.
 """
 
 import json
 import os
+import socket
+import time
 from collections import deque
+from typing import Any
 
+import httpcore
 import httpx
 import structlog
+from django.conf import settings
+
+from tfc.ee_loader import is_cloud_env
+from tfc.utils.ssrf_guard import run_before_deadline
+from tfc.utils.ssrf_httpx import _install_backend
 
 logger = structlog.get_logger(__name__)
 
-DOCS_AGENT_URL = os.environ.get("DOCS_AGENT_URL", "http://docs-agent:3002/mcp")
+# Compose files pass an empty value when the variable is not set.
+DOCS_AGENT_URL = os.environ.get("DOCS_AGENT_URL") or "http://docs-agent:3002/mcp"
 DOCS_AGENT_API_KEY = os.environ.get("DOCS_AGENT_API_KEY", "")
+
+# One budget for everything a call does. Falcon gives up on a tool after 30
+# seconds, and nothing may work on for an answer that nobody reads.
+CALL_SECONDS = 25
+# To look up the name and connect. The server is on the same network.
+CONNECT_SECONDS = 2
+# So long an unreachable server is left alone, in each process.
+RETRY_SECONDS = 3 * 60
 
 
 class MCPSessionPool:
@@ -42,6 +64,94 @@ class MCPSessionPool:
 
 
 _pool = MCPSessionPool()
+_next_try = 0.0
+
+
+class _DeadlineStream(httpcore.NetworkStream):
+    """A connection whose every read and write ends at the deadline of the call.
+
+    The timeouts of an HTTP client hold for one read. A server that sends a few
+    bytes now and then would never run into them.
+    """
+
+    def __init__(self, stream: httpcore.NetworkStream, deadline: float) -> None:
+        self._stream = stream
+        self._deadline = deadline
+
+    def _left(self, error: type[Exception]) -> float:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise error("The time for this call is over.")
+        return left
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._stream.read(max_bytes, self._left(httpcore.ReadTimeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._stream.write(buffer, self._left(httpcore.WriteTimeout))
+
+    def close(self) -> None:
+        self._stream.close()
+
+    def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        left = self._left(httpcore.ConnectTimeout)
+        stream = self._stream.start_tls(ssl_context, server_hostname, left)
+        return _DeadlineStream(stream, self._deadline)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._stream.get_extra_info(info)
+
+
+class _DeadlineBackend(httpcore.NetworkBackend):
+    """Connects within CONNECT_SECONDS and knows whether anybody answered."""
+
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
+        self._inner = httpcore.SyncBackend()
+        self.connected = False
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        deadline = min(self._deadline, time.monotonic() + CONNECT_SECONDS)
+        error: Exception = httpcore.ConnectTimeout("No connection in time.")
+        try:
+            # The lookup has no timeout of its own, so only the wait for it ends.
+            found = run_before_deadline(
+                socket.getaddrinfo, (host, port, 0, socket.SOCK_STREAM), deadline
+            )
+        except (OSError, UnicodeError) as e:  # TimeoutError is an OSError
+            raise httpcore.ConnectError(f"{host} was not found: {e}") from e
+        for *_, address in found:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                stream = self._inner.connect_tcp(
+                    address[0], port, left, local_address, socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                error = e
+                continue
+            self.connected = True
+            return _DeadlineStream(stream, self._deadline)
+        raise error
+
+
+def _open_client(backend: _DeadlineBackend) -> httpx.Client:
+    transport = httpx.HTTPTransport()
+    _install_backend(transport, backend)
+    return httpx.Client(transport=transport, timeout=CALL_SECONDS)
 
 
 def _headers(session_id=None):
@@ -86,6 +196,10 @@ def _initialize(client):
 
 class DocsAgentToolError(Exception):
     """The docs agent replied, but reported the tool call as failed."""
+
+
+class DocsAgentFault(Exception):
+    """The docs agent is there, but the call to it failed. Fit to be shown."""
 
 
 def _text_of(result):
@@ -137,49 +251,69 @@ def _parse_response(resp):
     return _text_of(result) or json.dumps(result)
 
 
+def _fault(error: Exception) -> DocsAgentFault:
+    if isinstance(error, httpx.HTTPStatusError):
+        what = f"answered with HTTP {error.response.status_code}"
+    elif isinstance(error, httpx.TimeoutException):
+        what = "did not answer in time"
+    elif isinstance(error, httpx.TransportError):
+        what = "broke off the connection"
+    else:
+        what = "sent a reply that could not be read"
+    return DocsAgentFault(f"the documentation service {what}")
+
+
+def _nobody_there(error: Exception) -> None:
+    """Leave the server alone for a while, and say so once and not every time."""
+    global _next_try
+    _next_try = time.monotonic() + RETRY_SECONDS
+    # Future AGI Cloud has this server, so there it is a fault.
+    cloud = is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", None))
+    log = logger.error if cloud else logger.warning
+    log("docs_agent_unavailable", url=DOCS_AGENT_URL, error=str(error))
+
+
 def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
     """Call a tool on the docs-agent MCP server.
 
     Acquires a session from the pool (or creates one), makes the call,
     and returns the session to the pool for reuse.
+
+    Returns None only when no server can be reached at the address. Everything
+    else that goes wrong is raised: DocsAgentToolError when the tool failed, and
+    DocsAgentFault when the server did.
     """
+    if time.monotonic() < _next_try:
+        return None
+    backend = _DeadlineBackend(time.monotonic() + CALL_SECONDS)
     session_id = _pool.acquire()
+    call = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": arguments},
+    }
 
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with _open_client(backend) as client:
             # Initialize if no pooled session available
             if not session_id:
                 session_id = _initialize(client)
 
-            resp = client.post(
-                DOCS_AGENT_URL,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {"name": tool_name, "arguments": arguments},
-                },
-                headers=_headers(session_id),
-            )
+            resp = client.post(DOCS_AGENT_URL, json=call, headers=_headers(session_id))
 
             # Session expired — discard, create fresh, retry
             if resp.status_code == 400:
                 _pool.discard(session_id)
                 session_id = _initialize(client)
-
                 resp = client.post(
-                    DOCS_AGENT_URL,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 2,
-                        "method": "tools/call",
-                        "params": {"name": tool_name, "arguments": arguments},
-                    },
-                    headers=_headers(session_id),
+                    DOCS_AGENT_URL, json=call, headers=_headers(session_id)
                 )
 
             resp.raise_for_status()
             result = _parse_response(resp)
+            if not result:
+                raise DocsAgentToolError("Documentation service sent an empty reply.")
 
             # Return session to pool for reuse
             _pool.release(session_id)
@@ -190,11 +324,11 @@ def call_docs_agent(tool_name: str, arguments: dict) -> str | None:
         # report the upstream message as an error instead of "unavailable".
         _pool.release(session_id)
         raise
-    except httpx.ConnectError:
-        logger.warning("docs_agent_unavailable", url=DOCS_AGENT_URL)
-        return None
     except Exception as e:
-        logger.error("docs_agent_call_failed", error=str(e))
         # Don't return broken session to pool
         _pool.discard(session_id)
-        return None
+        never_there = isinstance(e, httpx.ConnectError | httpx.ConnectTimeout)
+        if never_there and not backend.connected:
+            _nobody_there(e)
+            return None
+        raise _fault(e) from e
