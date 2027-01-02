@@ -189,6 +189,13 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				}
 			}
 			if apiKey == nil {
+				// Unauthenticated RFC 8628 device-code login routes: global ip_acl
+				// already ran above, non-canonical spellings are rejected, and any
+				// presented bad/scoped key is still refused.
+				if rawKey == "" && r.Method == http.MethodPost && IsPublicDeviceAuthPath(r.URL.Path) {
+					next.ServeHTTP(w, r)
+					return
+				}
 				// No gateway key includes an empty key: MCP's own sign-in
 				// check must still issue its discovery challenge. Only that
 				// endpoint may decide an unknown bearer, and its caller's
@@ -358,6 +365,14 @@ func WithAuthorizationOf(ctx, from context.Context) context.Context {
 // its canonical form so no spelling of a /v1 path escapes a /v1 gate.
 func isV1Path(p string) bool {
 	return strings.HasPrefix(httppath.Canonical(p), "/v1/")
+}
+
+// IsPublicDeviceAuthPath reports whether p is literally one of the two
+// unauthenticated RFC 8628 device authorization grant endpoints
+// (/v1/auth/device/start or /v1/auth/device/poll). Non-canonical spellings
+// (such as //v1/auth/device/start) return false so they remain rejected.
+func IsPublicDeviceAuthPath(p string) bool {
+	return p == "/v1/auth/device/start" || p == "/v1/auth/device/poll"
 }
 
 // GenAIRoot is the root of the native Google GenAI API (/v1beta/models/...).

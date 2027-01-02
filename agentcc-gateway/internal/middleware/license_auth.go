@@ -73,7 +73,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			// native Google API is gated as /v1 is, its token read as its
 			// handler reads its key.
 			genAI := isGenAIPath(r.URL.Path)
-			if !cfg.Enabled || !(genAI || isV1Path(r.URL.Path)) {
+			if !cfg.Enabled || (r.Method == http.MethodPost && IsPublicDeviceAuthPath(r.URL.Path)) || !(genAI || isV1Path(r.URL.Path)) {
 				next.ServeHTTP(w, r)
 				return
 			}

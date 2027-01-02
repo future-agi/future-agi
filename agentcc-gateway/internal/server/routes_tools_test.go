@@ -242,7 +242,131 @@ func TestToolsRoutesHaveTheOrganizationsOwnTools(t *testing.T) {
 		}
 	}
 
-	if text, _ := ask(http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{}}`, http.StatusNotFound); !strings.Contains(text, "is a tool of your organization") || !strings.Contains(text, "/mcp") {
-		t.Errorf("execute says %s", text)
+	text, execFields := ask(http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{}}`, http.StatusOK)
+	if string(execFields["ok"]) != "true" || string(execFields["source"]) != `"mcp"` || !strings.Contains(text, `"text":"ok"`) {
+		t.Errorf("live org tool execute got %s", text)
 	}
+}
+
+type stubCredResolver struct {
+	resolve func(*mcp.CallContext) (*mcp.AuthOverride, *mcp.Denial)
+}
+
+func (r stubCredResolver) Resolve(cc *mcp.CallContext) (*mcp.AuthOverride, *mcp.Denial) {
+	return r.resolve(cc)
+}
+
+type stubToolGuard struct {
+	blockInput bool
+}
+
+func (g stubToolGuard) CheckPre(toolName, serverID string, args map[string]interface{}) string {
+	if g.blockInput {
+		return "blocked by test firewall"
+	}
+	return ""
+}
+
+func (g stubToolGuard) CheckPost(toolName, serverID string, result *mcp.ToolCallResult) string {
+	return ""
+}
+
+func TestToolsExecuteMCPModesDryRunGetSchemaAuthRequiredGuardrailAndIsolation(t *testing.T) {
+	srv := newCrossOrgServer(t)
+	m := srv.MCP()
+
+	// 1. get_schema=true returns inputSchema for caller's org tool without calling upstream.
+	schemaRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","get_schema":true}`, "Bearer key-org-a")
+	if schemaRec.Code != http.StatusOK {
+		t.Fatalf("get_schema status=%d body=%s", schemaRec.Code, schemaRec.Body.String())
+	}
+	var schemaResp map[string]any
+	if err := json.Unmarshal(schemaRec.Body.Bytes(), &schemaResp); err != nil {
+		t.Fatal(err)
+	}
+	if schemaResp["ok"] != true || schemaResp["source"] != "mcp" || schemaResp["server_id"] != "github" {
+		t.Fatalf("unexpected get_schema payload: %+v", schemaResp)
+	}
+
+	// 2. get_schema=true falls back to catalog for catalog-only tools.
+	catSchemaRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"gmail__get_message","get_schema":true}`, "Bearer key-org-a")
+	if catSchemaRec.Code != http.StatusOK || !strings.Contains(catSchemaRec.Body.String(), `"source":"catalog"`) || !strings.Contains(catSchemaRec.Body.String(), `"input_schema"`) {
+		t.Fatalf("catalog get_schema got %d %s", catSchemaRec.Code, catSchemaRec.Body.String())
+	}
+
+	// 3. dry_run=true validates org MCP tool without executing upstream.
+	dryRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{},"dry_run":true}`, "Bearer key-org-a")
+	if dryRec.Code != http.StatusOK {
+		t.Fatalf("dry_run status=%d body=%s", dryRec.Code, dryRec.Body.String())
+	}
+	var dryResp map[string]any
+	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryResp); err != nil {
+		t.Fatal(err)
+	}
+	if dryResp["ok"] != true || dryResp["dry_run"] != true || dryResp["validated"] != true || dryResp["source"] != "mcp" {
+		t.Fatalf("unexpected dry_run payload: %+v", dryResp)
+	}
+
+	// 4. Cross-org isolation: org-b key MUST NOT see or execute org-a's github__search.
+	crossRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{}}`, "Bearer key-org-b")
+	if crossRec.Code != http.StatusNotFound {
+		t.Fatalf("cross-org execute status=%d want 404 body=%s", crossRec.Code, crossRec.Body.String())
+	}
+
+	// 5. Catalog tool not connected in org with dry_run=false returns structured 403 auth_required.
+	catUnlinked := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"gmail__get_message","arguments":{"id":"m1"},"dry_run":false}`, "Bearer key-org-a")
+	if catUnlinked.Code != http.StatusForbidden {
+		t.Fatalf("unlinked catalog live execute status=%d want 403 body=%s", catUnlinked.Code, catUnlinked.Body.String())
+	}
+	var unlinkedResp map[string]any
+	if err := json.Unmarshal(catUnlinked.Body.Bytes(), &unlinkedResp); err != nil {
+		t.Fatal(err)
+	}
+	if unlinkedResp["code"] != "auth_required" || unlinkedResp["app_id"] != "gmail" || unlinkedResp["next_command"] != "fagi link gmail" {
+		t.Fatalf("unexpected unlinked auth_required payload: %+v", unlinkedResp)
+	}
+
+	// 6. Upstream per-user/shared OAuth auth_required denial returns 401 structured auth_required with connect_url & next_command.
+	origDeps := *m.Deps()
+	deps := origDeps
+	deps.CredentialResolver = stubCredResolver{
+		resolve: func(cc *mcp.CallContext) (*mcp.AuthOverride, *mcp.Denial) {
+			return nil, mcp.AuthRequired(cc.Upstream.ServerID, mcp.AuthReasonNoToken, "https://app.futureagi.com/agentcc/mcp/connect/github/start/?binding=tok")
+		},
+	}
+	m.SetDeps(deps)
+	authReqRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{}}`, "Bearer key-org-a")
+	if authReqRec.Code != http.StatusUnauthorized {
+		t.Fatalf("auth_required status=%d want 401 body=%s", authReqRec.Code, authReqRec.Body.String())
+	}
+	var arResp map[string]any
+	if err := json.Unmarshal(authReqRec.Body.Bytes(), &arResp); err != nil {
+		t.Fatal(err)
+	}
+	if arResp["code"] != "auth_required" || arResp["app_id"] != "github" ||
+		arResp["connect_url"] != "https://app.futureagi.com/agentcc/mcp/connect/github/start/?binding=tok" ||
+		arResp["next_command"] != "fagi link github" {
+		t.Fatalf("unexpected auth_required payload: %+v", arResp)
+	}
+
+	// 7. no_user_identity auth_required returns 403.
+	deps.CredentialResolver = stubCredResolver{
+		resolve: func(cc *mcp.CallContext) (*mcp.AuthOverride, *mcp.Denial) {
+			return nil, mcp.AuthRequired(cc.Upstream.ServerID, mcp.AuthReasonNoUserIdentity, "")
+		},
+	}
+	m.SetDeps(deps)
+	noUserRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{}}`, "Bearer key-org-a")
+	if noUserRec.Code != http.StatusForbidden || !strings.Contains(noUserRec.Body.String(), `"code":"auth_required"`) {
+		t.Fatalf("no_user_identity status=%d body=%s", noUserRec.Code, noUserRec.Body.String())
+	}
+	m.SetDeps(origDeps)
+
+	// 8. Guardrail block stops live execution through the MCP chain with 403.
+	m.SetGuard(stubToolGuard{blockInput: true})
+	guardRec := serve(srv, http.MethodPost, "/v1/tools/execute", `{"tool":"github__search","arguments":{"q":"drop"}}`, "Bearer key-org-a")
+	if guardRec.Code != http.StatusForbidden {
+		t.Fatalf("guardrail block status=%d want 403 body=%s", guardRec.Code, guardRec.Body.String())
+	}
+	m.SetGuard(nil)
 }

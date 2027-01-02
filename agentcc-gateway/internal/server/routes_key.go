@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/keyscope"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
@@ -27,6 +30,7 @@ func (s *Server) registerKeyRoutes(router *Router) {
 	// with the limits implementation; the router redirects /-/ paths to the
 	// dedicated admin listener when one is configured.
 	router.Handle("GET", "/-/orgs/{org_id}/limits/usage", s.adminCanonicalLimitsUsage)
+	s.registerDeviceAuthRoutes(router)
 }
 
 // authenticateCallerKey resolves the authenticated API key from KeyAuth middleware
@@ -116,6 +120,197 @@ type callerKeyInfo struct {
 	Budget           *callerKeyBudget       `json:"budget,omitempty"`
 	AdmissionCap     *callerKeyAdmissionCap `json:"admission_cap,omitempty"`
 	Bundle           *callerKeyBundle       `json:"bundle,omitempty"`
+	MCP              *callerKeyMCP          `json:"mcp,omitempty"`
+}
+
+type callerKeyMCPVirtualServer struct {
+	ID          string `json:"id,omitempty"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Endpoint    string `json:"endpoint"`
+	Mode        string `json:"mode,omitempty"`
+	Default     bool   `json:"default,omitempty"`
+}
+
+type callerKeyMCPConnectedApp struct {
+	ServerID       string `json:"server_id"`
+	AppID          string `json:"app_id,omitempty"`
+	CredentialMode string `json:"credential_mode,omitempty"`
+	Enabled        bool   `json:"enabled"`
+}
+
+type callerKeyMCP struct {
+	Enabled              bool                        `json:"enabled"`
+	Endpoint             string                      `json:"endpoint,omitempty"`
+	DefaultVirtualServer string                      `json:"default_virtual_server,omitempty"`
+	VirtualServers       []callerKeyMCPVirtualServer `json:"virtual_servers"`
+	ConnectedApps        []callerKeyMCPConnectedApp  `json:"connected_apps"`
+}
+
+func (s *Server) publicMCPEndpoint() string {
+	ep := "/mcp"
+	if s != nil && s.cfg != nil {
+		ep = mcpEndpoint(s.cfg)
+		if pub := strings.TrimRight(strings.TrimSpace(s.cfg.MCP.PublicURL), "/"); pub != "" {
+			return pub + ep
+		}
+	}
+	return ep
+}
+
+func parseCommaGroups(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if g := strings.TrimSpace(part); g != "" {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func catalogAppIDFromRef(catalogRef, fallback string) string {
+	ref := strings.TrimSpace(catalogRef)
+	if ref != "" {
+		if app, _, ok := strings.Cut(ref, "/"); ok && strings.TrimSpace(app) != "" {
+			return strings.TrimSpace(app)
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func (s *Server) callerMCPDiscovery(orgID, keyID, userID string, groups []string, keyMeta map[string]string) *callerKeyMCP {
+	info := &callerKeyMCP{
+		Enabled:        false,
+		VirtualServers: []callerKeyMCPVirtualServer{},
+		ConnectedApps:  []callerKeyMCPConnectedApp{},
+	}
+	if s == nil || s.cfg == nil || !s.cfg.MCP.Enabled || s.mcp == nil {
+		return info
+	}
+	mcpPath := mcpEndpoint(s.cfg)
+	if len(keyMeta) > 0 {
+		if sc := keyscope.Parse(keyMeta); !sc.Allows(http.MethodPost, mcpPath, mcpPath) {
+			return info
+		}
+	}
+	endpoint := s.publicMCPEndpoint()
+	var orgCfg *tenant.OrgConfig
+	if s.TenantStore != nil && strings.TrimSpace(orgID) != "" {
+		orgCfg = s.TenantStore.Get(strings.TrimSpace(orgID))
+	}
+	if orgCfg != nil && orgCfg.MCP != nil {
+		if !orgCfg.MCP.Enabled {
+			return info
+		}
+		info.Enabled = true
+		info.Endpoint = endpoint
+
+		principal := vserver.Principal{
+			KeyID:  strings.TrimSpace(keyID),
+			UserID: strings.TrimSpace(userID),
+			Groups: groups,
+		}
+
+		defaultSlug := ""
+		defaultID := ""
+		if defVS, ok := orgCfg.MCPDefaultVirtualServer(principal.KeyID); ok && vserver.Usable(defVS.Access, principal) {
+			defaultSlug = defVS.Slug
+			defaultID = defVS.ID
+			if defVS.Slug != "" {
+				info.DefaultVirtualServer = defVS.Slug
+			} else if defVS.ID != "" {
+				info.DefaultVirtualServer = defVS.ID
+			}
+		}
+
+		slugs := make([]string, 0, len(orgCfg.MCP.VirtualServers))
+		for slug, rawVS := range orgCfg.MCP.VirtualServers {
+			if rawVS != nil {
+				slugs = append(slugs, slug)
+			}
+		}
+		sort.Strings(slugs)
+
+		allowedServers := map[string]bool{}
+		allowAllOrgServers := false
+		for _, slug := range slugs {
+			vs, ok := orgCfg.MCPVirtualServer(slug)
+			if !ok || !vserver.Usable(vs.Access, principal) {
+				continue
+			}
+			pathSeg := vs.ID
+			if pathSeg == "" {
+				pathSeg = vs.Slug
+			}
+			isDefault := (defaultSlug != "" && vs.Slug == defaultSlug) || (defaultID != "" && vs.ID == defaultID)
+			info.VirtualServers = append(info.VirtualServers, callerKeyMCPVirtualServer{
+				ID:          vs.ID,
+				Slug:        vs.Slug,
+				Title:       vs.Title,
+				Description: vs.Description,
+				Endpoint:    endpoint + "/v/" + url.PathEscape(pathSeg),
+				Mode:        vs.Mode,
+				Default:     isDefault,
+			})
+			if len(vs.Members) == 0 {
+				allowAllOrgServers = true
+			} else {
+				for _, member := range vs.Members {
+					m := strings.TrimSpace(member)
+					if m == "*" {
+						allowAllOrgServers = true
+						continue
+					}
+					if srvName, _, hasAcct := strings.Cut(m, "@"); hasAcct {
+						m = strings.TrimSpace(srvName)
+					}
+					if m != "" {
+						allowedServers[m] = true
+					}
+				}
+			}
+		}
+		if len(slugs) == 0 && orgCfg.MCP.Access != nil && strings.EqualFold(strings.TrimSpace(orgCfg.MCP.Access.Default), "allow") {
+			allowAllOrgServers = true
+		}
+
+		serverIDs := make([]string, 0, len(orgCfg.MCP.Servers))
+		for srvID := range orgCfg.MCP.Servers {
+			serverIDs = append(serverIDs, srvID)
+		}
+		sort.Strings(serverIDs)
+		for _, srvID := range serverIDs {
+			srvCfg, ok := orgCfg.MCPServer(srvID)
+			if !ok || !srvCfg.Enabled {
+				continue
+			}
+			if !allowAllOrgServers && !allowedServers[srvID] {
+				continue
+			}
+			info.ConnectedApps = append(info.ConnectedApps, callerKeyMCPConnectedApp{
+				ServerID:       srvID,
+				AppID:          catalogAppIDFromRef(srvCfg.CatalogRef, srvID),
+				CredentialMode: srvCfg.CredentialMode,
+				Enabled:        srvCfg.Enabled,
+			})
+		}
+		return info
+	}
+
+	// Static/fallback MCP server (no org MCP config present).
+	staticOrg := ""
+	if s.mcp.Registry() != nil {
+		staticOrg = s.mcp.Registry().StaticOrg()
+	}
+	if staticOrg == "" || staticOrg == strings.TrimSpace(orgID) {
+		info.Enabled = true
+		info.Endpoint = endpoint
+	}
+	return info
 }
 
 // getCallerKeyHandler handles GET /v1/key, returning non-secret metadata,
@@ -161,6 +356,7 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 				AuthMethod:     "tui_jwt",
 				Surface:        redisstate.SurfaceOmegaTUI,
 			},
+			MCP: s.callerMCPDiscovery(orgID, tuiKey.ID, userID, parseCommaGroups(md["bundle_groups"]), md),
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -195,6 +391,7 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		DeniedTools:      key.DeniedTools,
 		MCPAllowedTools:  mcpAllowed,
 		MCPDeniedTools:   mcpDenied,
+		MCP:              s.callerMCPDiscovery(id.OrgID, id.KeyID, id.UserID, nil, key.Metadata),
 	}
 
 	if key.IsManaged() {

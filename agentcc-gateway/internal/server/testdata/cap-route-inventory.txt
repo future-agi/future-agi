@@ -275,3 +275,7 @@ unsupported POST /agentcc/account-pools/{id}/refresh
 unsupported GET /v1/account-pools/{id}/limit-reset
 unsupported POST /v1/account-pools/{id}/refresh
 admin POST /-/account-pools/{id}/limit-reset/consume
+admin POST /-/auth/device/approve
+admin POST /-/auth/device/deny
+public POST /v1/auth/device/poll
+public POST /v1/auth/device/start

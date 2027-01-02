@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,6 +102,7 @@ type BundleEntitlement struct {
 	AccountAgeDays         int
 	EvalFlex               bool
 	Interactive            bool
+	Groups                 []string
 }
 
 func tuiSessionRevokedError() *models.APIError {
@@ -501,19 +503,22 @@ func verifyTUIJWTWithReason(r *http.Request, secret string, now time.Time) (Bund
 		return BundleEntitlement{}, false, nil
 	}
 	var claims struct {
-		Sub                  string `json:"sub"`
-		OrgID                string `json:"org_id"`
-		UserID               string `json:"user_id"`
-		BundleTier           string `json:"bundle_tier"`
-		BundlePromo          bool   `json:"bundle_promo"`
-		PromoExpiresAt       string `json:"promo_expires_at"`
-		BundlePromoExpiresAt string `json:"bundle_promo_expires_at"`
-		BillingMode          string `json:"billing_mode"`
-		AccountAgeDays       int    `json:"account_age_days"`
-		AuthMethod           string `json:"auth_method"`
-		Fam                  string `json:"fam"`
-		Exp                  int64  `json:"exp"`
-		Nbf                  int64  `json:"nbf"`
+		Iss                  string   `json:"iss"`
+		Sub                  string   `json:"sub"`
+		OrgID                string   `json:"org_id"`
+		UserID               string   `json:"user_id"`
+		BundleTier           string   `json:"bundle_tier"`
+		BundlePromo          bool     `json:"bundle_promo"`
+		PromoExpiresAt       string   `json:"promo_expires_at"`
+		BundlePromoExpiresAt string   `json:"bundle_promo_expires_at"`
+		BillingMode          string   `json:"billing_mode"`
+		AccountAgeDays       int      `json:"account_age_days"`
+		AuthMethod           string   `json:"auth_method"`
+		Fam                  string   `json:"fam"`
+		Groups               []string `json:"groups"`
+		Iat                  int64    `json:"iat"`
+		Exp                  int64    `json:"exp"`
+		Nbf                  int64    `json:"nbf"`
 	}
 	if json.Unmarshal(payloadBytes, &claims) != nil {
 		return BundleEntitlement{}, false, nil
@@ -523,6 +528,12 @@ func verifyTUIJWTWithReason(r *http.Request, secret string, now time.Time) (Bund
 		return BundleEntitlement{}, false, nil
 	}
 	if claims.Nbf > 0 && nowUnix < claims.Nbf-5 {
+		return BundleEntitlement{}, false, nil
+	}
+	if claims.Iat > 0 && claims.Iat > nowUnix+30 {
+		return BundleEntitlement{}, false, nil
+	}
+	if wantIss := strings.TrimSpace(os.Getenv("AGENTCC_TUI_JWT_ISSUER")); wantIss != "" && strings.TrimSpace(claims.Iss) != wantIss {
 		return BundleEntitlement{}, false, nil
 	}
 	if strings.TrimSpace(claims.BundleTier) == "" {
@@ -566,6 +577,7 @@ func verifyTUIJWTWithReason(r *http.Request, secret string, now time.Time) (Bund
 		BillingModeSet: bmSet,
 		AccountAgeDays: claims.AccountAgeDays,
 		Interactive:    true,
+		Groups:         sanitizeTUIGroups(claims.Groups),
 	}, true, nil
 }
 
@@ -720,6 +732,21 @@ func (h *Handlers) bundleOSSFailover(rc *models.RequestContext, targets []routin
 	return routing.NewFailover(cfg, tr, retryer, cbReg)
 }
 
+func sanitizeTUIGroups(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, g := range raw {
+		g = strings.TrimSpace(g)
+		if g == "" || len(g) > 128 || strings.ContainsAny(g, ", \t\r\n{}") {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
 func isNonV1BundleGuardedPath(p string) bool {
 	if p == "/a2a" || strings.HasPrefix(p, "/a2a/") ||
 		p == "/mcp" || strings.HasPrefix(p, "/mcp/") ||
@@ -753,7 +780,7 @@ func bundleEndpointGuard(h *Handlers, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if isV1 && capPublicDiscovery(r.Method, p) && r.URL.RawPath == "" {
+		if isV1 && (middleware.IsPublicDeviceAuthPath(p) || (capPublicDiscovery(r.Method, p) && r.URL.RawPath == "")) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -767,7 +794,19 @@ func bundleEndpointGuard(h *Handlers, next http.Handler) http.Handler {
 		rc := models.AcquireRequestContext()
 		setAuthMetadataFromRequest(rc, r)
 		var apiErr *models.APIError
-		if isNonV1 {
+		if authpkg.BundleTUIPrincipal(r.Context()) != nil && isTUIJWTMCPOrToolsPath(nil, p) {
+			// Verified Omega TUI / CLI login sessions are admitted on MCP, /v1/tools/*,
+			// and /v1/connectors/{serverId}/proxy unless their seat is inactive. Static
+			// bundle_only API keys remain excluded below.
+			if ent, ok := h.resolveBundleEntitlement(r, rc); ok && strings.EqualFold(strings.TrimSpace(string(ent.Tier)), "inactive") {
+				apiErr = &models.APIError{
+					Status:  http.StatusForbidden,
+					Type:    models.ErrTypePermission,
+					Code:    "bundle_seat_inactive",
+					Message: "Model bundle seat is inactive or revoked",
+				}
+			}
+		} else if isNonV1 {
 			if ent, ok := h.resolveBundleEntitlement(r, rc); ok {
 				if strings.EqualFold(strings.TrimSpace(string(ent.Tier)), "inactive") {
 					apiErr = &models.APIError{

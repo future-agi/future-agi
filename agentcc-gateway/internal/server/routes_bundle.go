@@ -15,6 +15,7 @@ import (
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -266,12 +267,63 @@ func (s *Server) tuiJWTSecret(cfg *config.Config) string {
 	return tuiSecret
 }
 
+// isConnectorProxyPath reports whether canonical path p matches
+// /v1/connectors/{serverId}/proxy with a single non-empty serverId segment.
+func isConnectorProxyPath(p string) bool {
+	if !strings.HasPrefix(p, "/v1/connectors/") || !strings.HasSuffix(p, "/proxy") {
+		return false
+	}
+	mid := strings.TrimSuffix(strings.TrimPrefix(p, "/v1/connectors/"), "/proxy")
+	return mid != "" && !strings.Contains(mid, "/")
+}
+
+// isTUIJWTMCPOrToolsPath reports whether rawPath is an MCP, tools discovery/
+// execution, or connector-proxy route admitted for verified TUI/CLI login JWTs.
+func isTUIJWTMCPOrToolsPath(cfg *config.Config, rawPath string) bool {
+	if rawPath == "" {
+		return false
+	}
+	p := httppath.Canonical(rawPath)
+	switch p {
+	case "/v1/tools", "/v1/tools/search", "/v1/tools/execute":
+		return true
+	}
+	if isConnectorProxyPath(p) {
+		return true
+	}
+	if cfg == nil || cfg.MCP.Enabled {
+		ep := "/mcp"
+		if cfg != nil {
+			ep = httppath.Canonical(mcpEndpoint(cfg))
+		}
+		if p == ep || p == ep+"/sse" || p == ep+"/messages" || strings.HasPrefix(p, ep+"/v/") {
+			return true
+		}
+	}
+	return false
+}
+
+// isTUIJWTAdmittedPath reports whether rawPath accepts an HS256-verified
+// Omega TUI / CLI session JWT.
+func isTUIJWTAdmittedPath(cfg *config.Config, rawPath string) bool {
+	if rawPath == "" {
+		return false
+	}
+	p := httppath.Canonical(rawPath)
+	switch p {
+	case "/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1/bundle/usage", "/v1/key", "/v1/models":
+		return true
+	}
+	return isTUIJWTMCPOrToolsPath(cfg, p)
+}
+
 // tuiJWTAuthMiddleware validates HS256-signed TUI session JWTs on admitted
-// bundle routes (inference + CLI read/status routes) before KeyAuthScoped so
-// TUI sessions authenticate cleanly even when cfg.Auth.Enabled is true (without
-// elevating to delegated privileges). When a verified JWT carries a "fam"
-// (token family ID) claim, revocation in Redis ({bundle_global}:revoked_tui_fam:<fam>)
-// is enforced immediately with fail-closed semantics on Redis error.
+// bundle routes (inference + CLI read/status + MCP + tools + connector proxy)
+// before KeyAuthScoped so TUI/CLI sessions authenticate cleanly even when
+// cfg.Auth.Enabled is true (without elevating to delegated privileges). When a
+// verified JWT carries a "fam" (token family ID) claim, revocation in Redis
+// ({bundle_global}:revoked_tui_fam:<fam>) is enforced immediately with
+// fail-closed semantics on Redis error.
 func (s *Server) tuiJWTAuthMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 	tuiSecret := s.tuiJWTSecret(cfg)
 	return func(next http.Handler) http.Handler {
@@ -279,75 +331,90 @@ func (s *Server) tuiJWTAuthMiddleware(cfg *config.Config) func(http.Handler) htt
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if authpkg.DelegatedPrincipal(r.Context()) == nil && r.URL != nil {
-				switch r.URL.Path {
-				case "/v1/chat/completions", "/v1/messages", "/v1/responses", "/v1/bundle/usage", "/v1/key", "/v1/models":
-					now := time.Now().UTC()
-					if s.bundleQuota != nil {
-						now = s.bundleQuota.Now()
-					}
-					if ent, ok, invalidErr := verifyTUIJWTWithReason(r, tuiSecret, now); invalidErr != nil {
-						writeBundleEndpointRefusal(w, r, invalidErr)
+			if authpkg.DelegatedPrincipal(r.Context()) == nil && r.URL != nil && isTUIJWTAdmittedPath(cfg, r.URL.Path) {
+				now := time.Now().UTC()
+				if s.bundleQuota != nil {
+					now = s.bundleQuota.Now()
+				}
+				if ent, ok, invalidErr := verifyTUIJWTWithReason(r, tuiSecret, now); invalidErr != nil {
+					writeBundleEndpointRefusal(w, r, invalidErr)
+					return
+				} else if ok {
+					if ent.TokenFamilyID == "" {
+						writeBundleEndpointRefusal(w, r, tuiSessionInvalidError())
 						return
-					} else if ok {
-						if ent.TokenFamilyID == "" {
+					}
+					if isTUIJWTMCPOrToolsPath(cfg, r.URL.Path) {
+						if ent.SeatMissing || ent.OrgID == "" || ent.UserID == "" {
 							writeBundleEndpointRefusal(w, r, tuiSessionInvalidError())
 							return
 						}
-						if s.bundleQuota == nil {
-							if s.bundleActive {
-								writeBundleEndpointRefusal(w, r, bundleQuotaUnavailableError())
-								return
-							}
-						} else {
-							revoked, err := s.bundleQuota.IsTUIFamilyRevoked(r.Context(), ent.TokenFamilyID)
-							if err != nil {
-								writeBundleEndpointRefusal(w, r, bundleQuotaUnavailableError())
-								return
-							}
-							if revoked {
-								writeBundleEndpointRefusal(w, r, tuiSessionRevokedError())
-								return
-							}
+						if strings.EqualFold(strings.TrimSpace(string(ent.Tier)), "inactive") {
+							writeBundleEndpointRefusal(w, r, &models.APIError{
+								Status:  http.StatusForbidden,
+								Type:    models.ErrTypePermission,
+								Code:    "bundle_seat_inactive",
+								Message: "Model bundle seat is inactive or revoked",
+							})
+							return
 						}
-						md := map[string]string{
-							"org_id":             ent.OrgID,
-							"user_id":            ent.UserID,
-							metaBundleTier:       string(ent.Tier),
-							metaBundleSeatUserID: ent.UserID,
-							"bundle_auth_method": "tui_jwt",
-						}
-						if ent.IsPromo {
-							md[metaBundlePromo] = "true"
-						}
-						if ent.PromoExpiresAt != "" {
-							md[metaBundlePromoExpiresAt] = ent.PromoExpiresAt
-						}
-						if ent.BillingModeSet {
-							md["billing_mode"] = ent.BillingMode.String()
-						}
-						if ent.AccountAgeDays > 0 {
-							md["bundle_account_age_days"] = strconv.Itoa(ent.AccountAgeDays)
-						}
-						if ent.TokenFamilyID != "" {
-							md[metaBundleTokenFamily] = ent.TokenFamilyID
-						}
-						var expPtr *time.Time
-						if !ent.TokenExpiresAt.IsZero() {
-							t := ent.TokenExpiresAt
-							expPtr = &t
-						}
-						principal := &authpkg.APIKey{
-							ID:        "tui_" + ent.Subject,
-							Name:      "tui-session",
-							Owner:     ent.UserID,
-							Source:    "tui_jwt",
-							Status:    "active",
-							ExpiresAt: expPtr,
-							Metadata:  md,
-						}
-						r = r.WithContext(authpkg.WithBundleTUIPrincipal(r.Context(), principal))
 					}
+					if s.bundleQuota == nil {
+						if s.bundleActive {
+							writeBundleEndpointRefusal(w, r, bundleQuotaUnavailableError())
+							return
+						}
+					} else {
+						revoked, err := s.bundleQuota.IsTUIFamilyRevoked(r.Context(), ent.TokenFamilyID)
+						if err != nil {
+							writeBundleEndpointRefusal(w, r, bundleQuotaUnavailableError())
+							return
+						}
+						if revoked {
+							writeBundleEndpointRefusal(w, r, tuiSessionRevokedError())
+							return
+						}
+					}
+					md := map[string]string{
+						"org_id":             ent.OrgID,
+						"user_id":            ent.UserID,
+						metaBundleTier:       string(ent.Tier),
+						metaBundleSeatUserID: ent.UserID,
+						"bundle_auth_method": "tui_jwt",
+					}
+					if ent.IsPromo {
+						md[metaBundlePromo] = "true"
+					}
+					if ent.PromoExpiresAt != "" {
+						md[metaBundlePromoExpiresAt] = ent.PromoExpiresAt
+					}
+					if ent.BillingModeSet {
+						md["billing_mode"] = ent.BillingMode.String()
+					}
+					if ent.AccountAgeDays > 0 {
+						md["bundle_account_age_days"] = strconv.Itoa(ent.AccountAgeDays)
+					}
+					if ent.TokenFamilyID != "" {
+						md[metaBundleTokenFamily] = ent.TokenFamilyID
+					}
+					if len(ent.Groups) > 0 {
+						md["bundle_groups"] = strings.Join(ent.Groups, ",")
+					}
+					var expPtr *time.Time
+					if !ent.TokenExpiresAt.IsZero() {
+						t := ent.TokenExpiresAt
+						expPtr = &t
+					}
+					principal := &authpkg.APIKey{
+						ID:        "tui_" + ent.Subject,
+						Name:      "tui-session",
+						Owner:     ent.UserID,
+						Source:    "tui_jwt",
+						Status:    "active",
+						ExpiresAt: expPtr,
+						Metadata:  md,
+					}
+					r = r.WithContext(authpkg.WithBundleTUIPrincipal(r.Context(), principal))
 				}
 			}
 			next.ServeHTTP(w, r)
