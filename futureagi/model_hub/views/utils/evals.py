@@ -1155,9 +1155,8 @@ def run_eval_func(
             logger.info(
                 "error_localizer_dispatch",
                 log_id=api_call_log_row.log_id,
-                value=value,
-                params=param_values,
-                reason=response.get("reason"),
+                eval_template_id=str(template.id),
+                input_count=len(mappings),
             )
             trigger_error_localization_for_playground(
                 eval_template=template,
