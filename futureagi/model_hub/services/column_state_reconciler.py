@@ -334,7 +334,9 @@ def _probe_column_workflow_state(
             else None
         )
         batch_meta_matches = (
-            not coord_wf_id or not batch_coord_wf_id or batch_coord_wf_id == coord_wf_id
+            bool(coord_wf_id)
+            and bool(batch_coord_wf_id)
+            and batch_coord_wf_id == coord_wf_id
         )
         raw_batches = (
             cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY) if batch_meta_matches else None

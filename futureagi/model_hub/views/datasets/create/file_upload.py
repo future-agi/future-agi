@@ -65,6 +65,7 @@ from model_hub.services.file_media_dispatch import (
     MEDIA_BATCH_WORKFLOW_IDS_KEY,
     MEDIA_DISPATCHED_CELL_IDS_KEY,
     MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY,
+    MEDIA_EXPIRE_FRESHNESS_GRACE,
     MEDIA_FAILURE_MESSAGE,
     _is_read_only_transaction,
     dispatch_import_media,
@@ -461,12 +462,99 @@ def _finalize_media_columns(dataset_id, column_ids=None):
 _MAX_RECORDED_DISPATCHED_CELL_IDS = 5000
 
 
+def _persist_media_batch_tracking(
+    dataset_id,
+    *,
+    coordinator_wf_id: str | None,
+    batch_count_delta: int = 0,
+    batch_count_floor: int = 0,
+    batch_workflow_ids: list[str] | tuple[str, ...] = (),
+    dispatched_cell_ids: list[str] | tuple[str, ...] = (),
+) -> None:
+    """Persist coordinator batch metadata under the ``Dataset`` row lock.
+
+    Called BEFORE ``process_media_batch.delay(...)`` so even a ``.delay()``
+    timeout leaves attempted cells protected, and again in ``finally:`` to
+    record returned child batch workflow IDs (or explicit ``0`` when no batches
+    were attempted).
+    """
+    with force_primary(), transaction.atomic(using="default"):
+        locked_ds = (
+            Dataset.no_workspace_objects.using("default")
+            .select_for_update(of=("self",), no_key=True)
+            .filter(id=dataset_id, deleted=False)
+            .first()
+        )
+        if locked_ds is None:
+            return
+        cfg = (
+            dict(locked_ds.dataset_config)
+            if isinstance(locked_ds.dataset_config, dict)
+            else {}
+        )
+        existing_coord = cfg.get(MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY)
+        same_coordinator = (
+            not coordinator_wf_id
+            or not existing_coord
+            or existing_coord == coordinator_wf_id
+        )
+        existing_ids = cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY) if same_coordinator else []
+        merged_ids = list(existing_ids) if isinstance(existing_ids, list) else []
+        for wf_id in batch_workflow_ids:
+            if wf_id not in merged_ids:
+                merged_ids.append(wf_id)
+
+        raw_prev_count = cfg.get(MEDIA_BATCH_COUNT_KEY) if same_coordinator else None
+        prev_count = (
+            raw_prev_count
+            if isinstance(raw_prev_count, int)
+            and not isinstance(raw_prev_count, bool)
+            and raw_prev_count >= 0
+            else 0
+        )
+        cfg[MEDIA_BATCH_WORKFLOW_IDS_KEY] = merged_ids
+        cfg[MEDIA_BATCH_COUNT_KEY] = max(
+            prev_count + max(0, int(batch_count_delta)),
+            max(0, int(batch_count_floor)),
+            len(merged_ids),
+        )
+        if coordinator_wf_id:
+            cfg[MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY] = coordinator_wf_id
+
+        existing_dispatched = (
+            cfg.get(MEDIA_DISPATCHED_CELL_IDS_KEY) if same_coordinator else []
+        )
+        truncated = bool(
+            same_coordinator and cfg.get(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY)
+        )
+        merged_dispatched = (
+            list(existing_dispatched) if isinstance(existing_dispatched, list) else []
+        )
+        seen_dispatched = set(merged_dispatched)
+        for cid in dispatched_cell_ids:
+            if cid not in seen_dispatched:
+                if len(merged_dispatched) >= _MAX_RECORDED_DISPATCHED_CELL_IDS:
+                    truncated = True
+                    break
+                seen_dispatched.add(cid)
+                merged_dispatched.append(cid)
+        cfg[MEDIA_DISPATCHED_CELL_IDS_KEY] = merged_dispatched
+        if truncated:
+            cfg[MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY] = True
+        else:
+            cfg.pop(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY, None)
+
+        locked_ds.dataset_config = cfg
+        locked_ds.save(update_fields=["dataset_config"])
+
+
 def _fail_running_media_cells(
     dataset_id,
     *,
     cell_ids=None,
     exclude_cell_ids=None,
     expected_cell_state: dict[str, tuple[Any, Any]] | None = None,
+    coordinator_failure_marker: bool = False,
     reason=MEDIA_FAILURE_MESSAGE,
 ):
     """Flip still-RUNNING media cells to ERROR and finalize affected columns.
@@ -475,9 +563,12 @@ def _fail_running_media_cells(
     ``default`` and enforces freshness/snapshot protection:
     - When ``expected_cell_state`` is provided (in-process batch failure), only
       cells still ``RUNNING`` with identical ``(value, updated_at)`` are updated.
-    - Otherwise (out-of-band failure marker), enforces ``cell.updated_at < anchor``
-      from the locked Dataset's ``file_media_dispatch_last_retriggered_at`` /
-      ``file_processing_completed_at`` so newer concurrent writes are never clobbered.
+    - Otherwise (out-of-band failure marker), ALWAYS enforces a freshness cutoff:
+      ``file_media_dispatch_last_retriggered_at`` / ``file_processing_completed_at``
+      from the locked Dataset, falling back to ``now - MEDIA_EXPIRE_FRESHNESS_GRACE``.
+    - When ``coordinator_failure_marker=True``, reads batch tracking metadata
+      under the ``Dataset`` lock and fails closed (skips bulk-failing) whenever
+      ownership or dispatched-cell tracking is missing, mismatched, or truncated.
     """
     now = timezone.now()
     affected_column_ids: set = set()
@@ -485,19 +576,75 @@ def _fail_running_media_cells(
         locked_ds = (
             Dataset.no_workspace_objects.using("default")
             .select_for_update(of=("self",), no_key=True)
-            .filter(id=dataset_id)
+            .filter(id=dataset_id, deleted=False)
             .first()
         )
-        updated_before = None
-        if expected_cell_state is None and locked_ds is not None:
-            cfg = (
-                locked_ds.dataset_config
-                if isinstance(locked_ds.dataset_config, dict)
-                else {}
+        cfg = (
+            locked_ds.dataset_config
+            if locked_ds is not None and isinstance(locked_ds.dataset_config, dict)
+            else {}
+        )
+        effective_exclude_ids = list(exclude_cell_ids) if exclude_cell_ids else []
+        if coordinator_failure_marker:
+            if locked_ds is None:
+                return
+            raw_coord = cfg.get("file_media_dispatch_workflow_id")
+            coord_wf_id = (
+                raw_coord.strip()
+                if isinstance(raw_coord, str) and raw_coord.strip()
+                else None
             )
-            updated_before = _media_parse_iso_dt(
-                cfg.get("file_media_dispatch_last_retriggered_at")
-            ) or _media_parse_iso_dt(cfg.get("file_processing_completed_at"))
+            raw_batch_coord = cfg.get(MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY)
+            batch_coord_wf_id = (
+                raw_batch_coord.strip()
+                if isinstance(raw_batch_coord, str) and raw_batch_coord.strip()
+                else None
+            )
+            batch_count = cfg.get(MEDIA_BATCH_COUNT_KEY)
+            dispatched_cell_ids = cfg.get(MEDIA_DISPATCHED_CELL_IDS_KEY)
+            dispatched_truncated = bool(
+                cfg.get(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY)
+            )
+
+            batch_count_int: int | None = (
+                batch_count
+                if isinstance(batch_count, int)
+                and not isinstance(batch_count, bool)
+                and batch_count >= 0
+                else None
+            )
+            coord_matches = not coord_wf_id or (
+                bool(batch_coord_wf_id) and batch_coord_wf_id == coord_wf_id
+            )
+            if (
+                batch_count_int is None
+                or not coord_matches
+                or dispatched_truncated
+                or (
+                    batch_count_int > 0
+                    and not (
+                        isinstance(dispatched_cell_ids, list) and dispatched_cell_ids
+                    )
+                )
+            ):
+                logger.warning(
+                    "dataset_media_uploads_failed_skipping_ambiguous_or_dispatched",
+                    dataset_id=str(dataset_id),
+                    batch_count=batch_count,
+                    coord_matches=coord_matches,
+                    dispatched_truncated=dispatched_truncated,
+                )
+                return
+            if isinstance(dispatched_cell_ids, list) and dispatched_cell_ids:
+                effective_exclude_ids.extend(dispatched_cell_ids)
+
+        updated_before = None
+        if expected_cell_state is None:
+            updated_before = (
+                _media_parse_iso_dt(cfg.get("file_media_dispatch_last_retriggered_at"))
+                or _media_parse_iso_dt(cfg.get("file_processing_completed_at"))
+                or (now - MEDIA_EXPIRE_FRESHNESS_GRACE)
+            )
 
         media_col_ids = list(
             Column.no_workspace_objects.using("default")
@@ -525,8 +672,8 @@ def _fail_running_media_cells(
         )
         if cell_ids is not None:
             qs = qs.filter(id__in=list(cell_ids))
-        if exclude_cell_ids:
-            qs = qs.exclude(id__in=list(exclude_cell_ids))
+        if effective_exclude_ids:
+            qs = qs.exclude(id__in=effective_exclude_ids)
         if updated_before is not None:
             qs = qs.filter(updated_at__lt=updated_before)
         running_cells = list(
@@ -1147,13 +1294,12 @@ def process_media_uploads(dataset_id):
 
         # Split cells into batches via keyset pagination (id__gt=last_cell_id)
         # so cells completing mid-loop never shift offsets and skip rows.
-        # Persist spawned batch workflow IDs, coordinator ID, and dispatched cell
-        # IDs in finally so the reconciler and failure marker never clobber
-        # already-launched child batches.
+        # Record attempted batch cell IDs & increment batch_count BEFORE calling
+        # .delay() so even a .delay() timeout protects potentially queued batches,
+        # and persist returned batch workflow IDs in finally.
         batch_size = 40
         batch_tasks = []
         batch_workflow_ids: list[str] = []
-        dispatched_cell_ids: list[str] = []
         coordinator_wf_id = _current_temporal_workflow_id()
         last_cell_id = None
         batch_index = 0
@@ -1173,10 +1319,19 @@ def process_media_uploads(dataset_id):
                 last_cell_id = batch_cell_ids[-1]
                 batch_index += 1
 
+                # Persist cell ownership and incremented count BEFORE .delay() so
+                # a timeout after Temporal accepted the workflow never leaves cells
+                # unprotected against mark_media_uploads_failed or reconciler fast-fail.
+                _persist_media_batch_tracking(
+                    dataset_id,
+                    coordinator_wf_id=coordinator_wf_id,
+                    batch_count_delta=1,
+                    dispatched_cell_ids=[str(cid) for cid in batch_cell_ids],
+                )
+
                 # Fire batch processing task
                 task = process_media_batch.delay(dataset_id, batch_cell_ids)
                 batch_tasks.append(task)
-                dispatched_cell_ids.extend(str(cid) for cid in batch_cell_ids)
                 wf_id = getattr(task, "id", None)
                 if isinstance(wf_id, str) and wf_id.strip():
                     batch_workflow_ids.append(wf_id.strip())
@@ -1187,85 +1342,12 @@ def process_media_uploads(dataset_id):
                     cell_count=len(batch_cell_ids),
                 )
         finally:
-            with force_primary(), transaction.atomic(using="default"):
-                locked_ds = (
-                    Dataset.no_workspace_objects.using("default")
-                    .select_for_update(of=("self",), no_key=True)
-                    .filter(id=dataset_id, deleted=False)
-                    .first()
-                )
-                if locked_ds is not None:
-                    cfg = (
-                        dict(locked_ds.dataset_config)
-                        if isinstance(locked_ds.dataset_config, dict)
-                        else {}
-                    )
-                    existing_coord = cfg.get(MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY)
-                    same_coordinator = (
-                        not coordinator_wf_id
-                        or not existing_coord
-                        or existing_coord == coordinator_wf_id
-                    )
-                    existing_ids = (
-                        cfg.get(MEDIA_BATCH_WORKFLOW_IDS_KEY)
-                        if same_coordinator
-                        else []
-                    )
-                    merged_ids = (
-                        list(existing_ids) if isinstance(existing_ids, list) else []
-                    )
-                    for wf_id in batch_workflow_ids:
-                        if wf_id not in merged_ids:
-                            merged_ids.append(wf_id)
-
-                    prev_count = (
-                        int(cfg.get(MEDIA_BATCH_COUNT_KEY) or 0)
-                        if same_coordinator
-                        and isinstance(cfg.get(MEDIA_BATCH_COUNT_KEY), int)
-                        else 0
-                    )
-                    cfg[MEDIA_BATCH_WORKFLOW_IDS_KEY] = merged_ids
-                    cfg[MEDIA_BATCH_COUNT_KEY] = max(
-                        prev_count,
-                        len(batch_tasks),
-                        len(merged_ids),
-                    )
-                    if coordinator_wf_id:
-                        cfg[MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY] = coordinator_wf_id
-
-                    existing_dispatched = (
-                        cfg.get(MEDIA_DISPATCHED_CELL_IDS_KEY)
-                        if same_coordinator
-                        else []
-                    )
-                    truncated = bool(
-                        same_coordinator
-                        and cfg.get(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY)
-                    )
-                    merged_dispatched = (
-                        list(existing_dispatched)
-                        if isinstance(existing_dispatched, list)
-                        else []
-                    )
-                    seen_dispatched = set(merged_dispatched)
-                    for cid in dispatched_cell_ids:
-                        if cid not in seen_dispatched:
-                            if (
-                                len(merged_dispatched)
-                                >= _MAX_RECORDED_DISPATCHED_CELL_IDS
-                            ):
-                                truncated = True
-                                break
-                            seen_dispatched.add(cid)
-                            merged_dispatched.append(cid)
-                    cfg[MEDIA_DISPATCHED_CELL_IDS_KEY] = merged_dispatched
-                    if truncated:
-                        cfg[MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY] = True
-                    else:
-                        cfg.pop(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY, None)
-
-                    locked_ds.dataset_config = cfg
-                    locked_ds.save(update_fields=["dataset_config"])
+            _persist_media_batch_tracking(
+                dataset_id,
+                coordinator_wf_id=coordinator_wf_id,
+                batch_count_floor=len(batch_tasks),
+                batch_workflow_ids=batch_workflow_ids,
+            )
 
         logger.info(
             "file_upload_media_batches_dispatched",
@@ -1286,51 +1368,18 @@ def process_media_uploads(dataset_id):
 def mark_media_uploads_failed(dataset_id):
     """Settle ONLY unbatched running media cells when coordinator retries exhaust.
 
-    Never touches cells already dispatched to queued child batch workflows; those
-    cells belong to their child batch workflows and ``mark_media_batch_failed``.
+    Reads batch ownership/dispatched-cell tracking inside the ``Dataset`` row
+    lock and fails closed whenever metadata is missing, mismatched, or truncated
+    so already-launched child batches are never clobbered.
     """
-    with force_primary():
-        ds = (
-            Dataset.no_workspace_objects.using("default")
-            .filter(id=dataset_id, deleted=False)
-            .only("id", "dataset_config")
-            .first()
-        )
-    cfg = (
-        ds.dataset_config
-        if ds is not None and isinstance(ds.dataset_config, dict)
-        else {}
-    )
-    batch_count = cfg.get(MEDIA_BATCH_COUNT_KEY)
-    dispatched_cell_ids = cfg.get(MEDIA_DISPATCHED_CELL_IDS_KEY)
-    dispatched_truncated = bool(cfg.get(MEDIA_DISPATCHED_CELL_IDS_TRUNCATED_KEY))
-
-    if dispatched_truncated or (
-        isinstance(batch_count, int)
-        and batch_count > 0
-        and not (isinstance(dispatched_cell_ids, list) and dispatched_cell_ids)
-    ):
-        logger.warning(
-            "dataset_media_uploads_failed_skipping_cell_clobber_batches_dispatched",
-            dataset_id=str(dataset_id),
-            batch_count=batch_count,
-        )
-        return
-
-    exclude_ids = (
-        dispatched_cell_ids
-        if isinstance(dispatched_cell_ids, list) and dispatched_cell_ids
-        else None
-    )
     _fail_running_media_cells(
         dataset_id,
-        exclude_cell_ids=exclude_ids,
+        coordinator_failure_marker=True,
         reason=MEDIA_FAILURE_MESSAGE,
     )
     logger.warning(
         "dataset_media_uploads_job_died_marked_failed",
         dataset_id=str(dataset_id),
-        excluded_dispatched_cells=len(exclude_ids) if exclude_ids else 0,
     )
 
 
@@ -1393,7 +1442,7 @@ def process_media_batch(dataset_id, cell_ids):
         # snapshot expected value/updated_at so delayed uploads never clobber
         # a concurrent user edit or already-settled cell.
         serialized_cells = []
-        expected_cell_state: dict[str, tuple[Any, Any]] = {}
+        batch_expected_state: dict[str, tuple[Any, Any]] = {}
         for cell in batch:
             serialized_cells.append(
                 {
@@ -1403,7 +1452,8 @@ def process_media_batch(dataset_id, cell_ids):
                     "data_type": cell.column.data_type,
                 }
             )
-            expected_cell_state[str(cell.id)] = (cell.value, cell.updated_at)
+            batch_expected_state[str(cell.id)] = (cell.value, cell.updated_at)
+        expected_cell_state = batch_expected_state
 
         # Step 1: Upload all media files in parallel
         upload_results = {}
@@ -1474,7 +1524,7 @@ def process_media_batch(dataset_id, cell_ids):
             cells_to_update = []
             for cell in locked_cells:
                 cell_id_str = str(cell.id)
-                expected = expected_cell_state.get(cell_id_str)
+                expected = batch_expected_state.get(cell_id_str)
                 if expected is None:
                     continue
                 expected_value, expected_updated_at = expected
