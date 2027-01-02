@@ -1,0 +1,181 @@
+# Contributor License Agreement check for outside pull requests.
+#
+# The person who opens a pull request and the linked primary author of each
+# commit in it sign CLA.md personally, by posting one exact line as a comment.
+# The verdict is the `CLA` commit status on the pull request's head commit, plus
+# a bot comment. The rules, the signature ledger and their tests are in
+# .github/scripts/cla-bot.mjs and .github/scripts/cla-bot.test.mjs.
+#
+# GitHub runs both events from the default branch's copy of this file, so an
+# edit here takes effect once it reaches main. The checkout is that same trusted
+# revision: the pull request's code is never checked out or run, and its data is
+# only read through the API.
+#
+# Skipped: pull requests opened by organization members, by collaborators with
+# write, maintain or admin access, and by bots. Not asked: commit authors who are
+# bots, public organization members or such collaborators. GitHub reports a member
+# whose membership is private as a CONTRIBUTOR, so the conditions below let them
+# through and the script looks up their repository permission. When that lookup
+# fails the status is an error: nobody is skipped on a guess.
+#
+# A green status is not final clearance. Before the merge a maintainer confirms
+# by hand every author and rights holder the check cannot see: co-authors named
+# in trailers, employers and clients, and outside commits in a skipped pull
+# request. Do this privately where details are sensitive (legal@futureagi.com).
+#
+# Both jobs run only while the repository variable CLA_BOT_ENABLED is `true`.
+# Without it this file does nothing on main. Setting it is the last setup step,
+# and any other value, or deleting it, turns the bot off again. Statuses and
+# comments already published stay as they are.
+#
+# One-time setup. First, before this file reaches main, create the cla-signatures
+# branch with one file, signatures/v1.0/cla.json, holding exactly
+#
+#   {
+#     "schemaVersion": 1,
+#     "claVersion": "1.0",
+#     "signedContributors": []
+#   }
+#
+# Then protect the branch against deletion and force pushes, and let
+# GITHUB_TOKEN push to it. The script never creates the branch or the file: when
+# either is missing the status is an error, because an empty replacement would
+# hide earlier signatures. Restore a lost ledger from Git, do not start again.
+#
+# Last, once this file is on main and everything above is done, set the
+# repository variable CLA_BOT_ENABLED to `true`, then comment `recheck` on the
+# outside pull requests that are already open.
+#
+# New terms: raise the version in CLA.md, CONTRIBUTING.md, cla-bot.mjs, its test
+# and this file together, and add the new version's empty ledger file first.
+# Runs that still hold the old CLA.md stop without publishing. Afterwards comment
+# `recheck` on the open pull requests, which keep their old status until then.
+#
+# A signature is read one last time just before it is saved. GitHub cannot
+# freeze a comment while Git is written, so an edit or deletion in the moment
+# between that read and the write comes too late. A failed signing is repeated
+# with a new comment; a workflow rerun never signs. A comment that a GitHub App
+# posted in someone's name neither signs nor starts a check.
+name: CLA
+
+on:
+  pull_request_target:
+    # edited: only a new base branch counts, because it changes the commit list.
+    # closed: other open pull requests may share the commit and wait for this one.
+    # That commit is the one in the event, even when this one was reopened since.
+    types: [opened, reopened, synchronize, edited, closed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  # Never writes to the repository. It also runs when someone comments `recheck`.
+  cla-check:
+    name: CLA check
+    # The list allows for a stray space or line break around the word, and the
+    # comparison ignores case. RECHECK_BODIES in the script is the same list.
+    if: >-
+      github.repository == 'future-agi/future-agi' &&
+      vars.CLA_BOT_ENABLED == 'true' &&
+      ((github.event_name == 'pull_request_target' &&
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+      github.event.pull_request.user.type != 'Bot' &&
+      !contains(fromJSON('["MEMBER", "OWNER"]'), github.event.pull_request.author_association)) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.issue.user.type != 'Bot' &&
+      !contains(fromJSON('["MEMBER", "OWNER"]'), github.event.issue.author_association) &&
+      github.event.comment.performed_via_github_app == null &&
+      contains(fromJSON('["recheck", "recheck ", " recheck", "recheck\n", "recheck\r\n"]'), github.event.comment.body)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # GitHub keeps one waiting run per group, and a newer one replaces it. For one
+    # pull request that is fine: each run reads it again and recomputes the whole
+    # verdict. A close is different. Only its event names the commit that others
+    # may share, and the pull request can be reopened on another one. So closes
+    # wait in a group per commit, where every run answers for that same commit.
+    concurrency:
+      group: >-
+        cla-check-${{ github.event.action == 'closed' &&
+        format('closed-{0}', github.event.pull_request.head.sha) ||
+        github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read # the trusted checkout and the signature ledger
+      pull-requests: write # the bot comment
+      statuses: write # the CLA status on the head commit
+    steps:
+      - name: Check out the trusted script and agreement
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/scripts/cla-bot.mjs
+            /CLA.md
+          sparse-checkout-cone-mode: false
+      - name: Check who has signed
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const path = require('node:path')
+            const { pathToFileURL } = require('node:url')
+            const script = path.join(process.env.GITHUB_WORKSPACE, '.github/scripts/cla-bot.mjs')
+            const { runClaCheck } = await import(pathToFileURL(script).href)
+            await runClaCheck({ github, context, core })
+
+  # The only job that can write to the repository: it saves the signature.
+  cla-sign:
+    name: CLA sign
+    # contains() ignores case and surrounding text. The script accepts only the
+    # exact line, alone in the comment. A rerun replays the old comment, so only
+    # the first attempt may sign.
+    if: >-
+      github.repository == 'future-agi/future-agi' &&
+      vars.CLA_BOT_ENABLED == 'true' &&
+      github.event_name == 'issue_comment' &&
+      github.run_attempt == '1' &&
+      github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.issue.user.type != 'Bot' &&
+      !contains(fromJSON('["MEMBER", "OWNER"]'), github.event.issue.author_association) &&
+      github.event.comment.user.type != 'Bot' &&
+      github.event.comment.performed_via_github_app == null &&
+      contains(github.event.comment.body, 'I have read the Future AGI Contributor License Agreement (v1.0) and I hereby sign it.')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One ledger write at a time, across all pull requests. Without queue: max
+    # GitHub keeps a single waiting run and cancels the others, which would drop
+    # a signature. At most 100 runs wait; GitHub cancels any beyond that, and
+    # those people post the line again. The script also retries when the ledger
+    # changed underneath it. actionlint 1.7.7 does not know `queue` yet, so the
+    # report-only workflow lint lists it as an unexpected key.
+    concurrency:
+      group: cla-ledger-write
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write # commit the signature to the cla-signatures branch
+      pull-requests: write # the bot comment
+      statuses: write # the CLA status on the head commit
+    steps:
+      - name: Check out the trusted script and agreement
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/scripts/cla-bot.mjs
+            /CLA.md
+          sparse-checkout-cone-mode: false
+      - name: Record the signature
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const path = require('node:path')
+            const { pathToFileURL } = require('node:url')
+            const script = path.join(process.env.GITHUB_WORKSPACE, '.github/scripts/cla-bot.mjs')
+            const { runClaSign } = await import(pathToFileURL(script).href)
+            await runClaSign({ github, context, core })

@@ -231,6 +231,7 @@ cd frontend && yarn contracts:check
 - [ ] `yarn contracts:check` passes if API surface changed
 - [ ] I've updated the documentation where relevant
 - [ ] No hardcoded secrets, URLs, or PII
-- [ ] I've signed the [CLA](../CONTRIBUTING.md#contributor-license-agreement-cla)
+- [ ] I've identified all authors and rights holders, disclosed third-party and AI material, and checked my authority to submit this work (any change or doubt goes privately to legal@futureagi.com)
+- [ ] I've personally signed the CLA if required, or will sign when the bot links the agreement on this PR
 - [ ] PR title follows Conventional Commits
 - [ ] Linear issue is linked and updated with status
