@@ -16,7 +16,7 @@ import (
 var presetBaseURLs = map[string]string{
 	"groq":        "https://api.groq.com/openai",
 	"mistral":     "https://api.mistral.ai",
-	"together":    "https://api.together.xyz",
+	"together":    "https://api.together.ai",
 	"fireworks":   "https://api.fireworks.ai/inference",
 	"deepinfra":   "https://api.deepinfra.com",
 	"perplexity":  "https://api.perplexity.ai",
@@ -66,8 +66,11 @@ func TestProviderPresetLoadBeforeValidation(t *testing.T) {
 				}
 			} else {
 				wantPrefix := "/v1"
-				if kind == "deepinfra" {
+				switch kind {
+				case "deepinfra":
 					wantPrefix = "/v1/openai"
+				case "perplexity":
+					wantPrefix = ""
 				}
 				if p.APIPathPrefix == nil || *p.APIPathPrefix != wantPrefix {
 					t.Errorf("OpenAI preset %q path prefix = %v, want %q", kind, p.APIPathPrefix, wantPrefix)

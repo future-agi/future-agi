@@ -75,7 +75,7 @@ func offlineTestLookupIP(host string) ([]net.IP, error) {
 		"api.x.ai",
 		"api.cohere.com",
 		"api.perplexity.ai",
-		"api.together.xyz",
+		"api.together.ai",
 		"api.fireworks.ai":
 		return []net.IP{net.ParseIP("203.0.113.10")}, nil
 	default:

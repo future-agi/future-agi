@@ -1393,7 +1393,7 @@ func TestDirectCloudExampleConfig_ValidatesZeroErrorsAndCoversAll39Models(t *tes
 		"api.x.ai":                                {"93.184.216.34"},
 		"api.groq.com":                            {"93.184.216.34"},
 		"api.mistral.ai":                          {"93.184.216.34"},
-		"api.together.xyz":                        {"93.184.216.34"},
+		"api.together.ai":                         {"93.184.216.34"},
 		"api.fireworks.ai":                        {"93.184.216.34"},
 		"api.cohere.com":                          {"93.184.216.34"},
 		"api.perplexity.ai":                       {"93.184.216.34"},
