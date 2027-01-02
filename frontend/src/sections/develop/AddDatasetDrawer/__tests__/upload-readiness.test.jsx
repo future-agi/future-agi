@@ -62,7 +62,11 @@ vi.mock("src/components/hook-form", () => ({
     <button
       onClick={() => {
         const file = new File([mocks.content], mocks.filename);
-        file.text = async () => mocks.content;
+        // As a browser reads it: UTF-8, with a replacement for what is not.
+        file.text = async () =>
+          typeof mocks.content === "string"
+            ? mocks.content
+            : new TextDecoder().decode(mocks.content);
         onDrop([file]);
       }}
     >
@@ -321,6 +325,42 @@ describe("upload completion lifecycle", () => {
     expect(file.name).toBe("data.csv");
     expect(file.size).toBe(new Blob([mocks.content]).size);
     expect(await file.text()).toBe(mocks.content);
+  });
+
+  it("previews a CSV from Excel in Windows-1252 and sends the file as it is", async () => {
+    // "Name;Preis", "Müller;5 €"
+    mocks.content = Uint8Array.of(
+      ...[0x4e, 0x61, 0x6d, 0x65, 0x3b, 0x50, 0x72, 0x65, 0x69, 0x73, 0x0d],
+      ...[0x0a, 0x4d, 0xfc, 0x6c, 0x6c, 0x65, 0x72, 0x3b, 0x35, 0x20, 0x80],
+    );
+    await startUpload();
+
+    const preview = within(screen.getByRole("table", { name: "File preview" }));
+    expect(
+      preview.getAllByRole("cell").map((cell) => cell.textContent),
+    ).toEqual(["1", "Müller", "5 €"]);
+    const file = mocks.post.mock.calls[0][1].get("file");
+    expect(file.size).toBe(mocks.content.length);
+  });
+
+  it("does not import a CSV with characters it cannot read", async () => {
+    // "Name", a line break, "M", half a character of UTF-16 with its mark
+    mocks.content = Uint8Array.of(0xff, 0xfe, 0x4e, 0x00, 0x0a, 0x00, 0x4d);
+    render(modal());
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Import test" },
+    });
+    fireEvent.click(screen.getByText("Choose fixture"));
+
+    expect(
+      await screen.findByText(
+        "Couldn't read the file. Try saving it again as UTF-8.",
+      ),
+    ).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: /^Import/ });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 
   it("still imports readable JSONL records and explains skipped lines", async () => {

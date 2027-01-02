@@ -11,6 +11,7 @@ import pandas as pd
 import structlog
 
 from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
+from model_hub.utils.csv_text import CsvTextError, csv_text
 from model_hub.utils.spreadsheet_reader import (
     SpreadsheetError,
     bounded_rows,
@@ -330,74 +331,58 @@ class FileProcessor:
 
     @staticmethod
     def _read_csv_file(file_obj: Any) -> pd.DataFrame:
-        encodings = ["utf-8-sig", "utf-8", "latin1", "cp1252", "iso-8859-1"]
         fallback_delimiters = [",", "\t", ";", "|"]
 
-        for encoding in encodings:
+        raw_data = file_obj.read()
+        if isinstance(raw_data, bytes):
             try:
-                file_obj.seek(0)
-                raw_data = file_obj.read()
-                if isinstance(raw_data, bytes):
-                    raw_data = raw_data.decode(encoding)
-                elif isinstance(raw_data, str) and raw_data.startswith("\ufeff"):
-                    raw_data = raw_data.lstrip("\ufeff")
+                raw_data = csv_text(raw_data)
+            except CsvTextError as exc:
+                raise FileProcessingError(str(exc)) from exc
+        elif isinstance(raw_data, str) and raw_data.startswith("\ufeff"):
+            raw_data = raw_data.lstrip("\ufeff")
 
-                if "\x00" in raw_data:
-                    raise FileProcessingError(
-                        "File contains invalid NUL (\\x00) characters."
-                    )
-                if not raw_data.strip():
-                    raise FileProcessingError("The file contains no data")
+        if "\x00" in raw_data:
+            raise FileProcessingError("File contains invalid NUL (\\x00) characters.")
+        if not raw_data.strip():
+            raise FileProcessingError("The file contains no data")
 
-                candidates = [raw_data]
-                normalized = FileProcessor._normalize_smart_quotes(raw_data)
-                if normalized != raw_data:
-                    candidates.append(normalized)
+        candidates = [raw_data]
+        normalized = FileProcessor._normalize_smart_quotes(raw_data)
+        if normalized != raw_data:
+            candidates.append(normalized)
 
-                best_df: pd.DataFrame | None = None
-                best_cols = 0
-                max_row_count = 0
-                saw_wider_inconsistent = False
-                for candidate in candidates:
-                    df, cols, rows_seen, saw_wider = FileProcessor._try_parse_csv_text(
-                        candidate, fallback_delimiters
-                    )
-                    if df is not None and cols > best_cols:
-                        best_df = df
-                        best_cols = cols
-                    max_row_count = max(max_row_count, rows_seen)
-                    saw_wider_inconsistent = saw_wider_inconsistent or saw_wider
+        best_df: pd.DataFrame | None = None
+        best_cols = 0
+        max_row_count = 0
+        saw_wider_inconsistent = False
+        for candidate in candidates:
+            df, cols, rows_seen, saw_wider = FileProcessor._try_parse_csv_text(
+                candidate, fallback_delimiters
+            )
+            if df is not None and cols > best_cols:
+                best_df = df
+                best_cols = cols
+            max_row_count = max(max_row_count, rows_seen)
+            saw_wider_inconsistent = saw_wider_inconsistent or saw_wider
 
-                # A 1-column "success" on a file where some delimiter split
-                # the header into multiple columns is almost certainly a
-                # malformed multi-column file (e.g. rows with extra/missing
-                # cells), not a genuine single-column dataset. Surface the
-                # data-quality error instead of silently importing every line
-                # as one string.
-                if best_df is not None and not (
-                    best_cols == 1 and saw_wider_inconsistent
-                ):
-                    return best_df
+        # A 1-column "success" on a file where some delimiter split
+        # the header into multiple columns is almost certainly a
+        # malformed multi-column file (e.g. rows with extra/missing
+        # cells), not a genuine single-column dataset. Surface the
+        # data-quality error instead of silently importing every line
+        # as one string.
+        if best_df is not None and not (best_cols == 1 and saw_wider_inconsistent):
+            return best_df
 
-                if max_row_count == 0:
-                    raise FileProcessingError("The file contains no data")
-                if max_row_count == 1:
-                    raise FileProcessingError(
-                        "The file contains only a header row with no data."
-                    )
-                raise FileProcessingError(
-                    "Unable to detect delimiter correctly; rows have inconsistent column counts."
-                )
-            except UnicodeDecodeError:
-                continue
-            except FileProcessingError:
-                raise
-            except Exception as e:
-                logger.warning(f"Error reading CSV with encoding {encoding}: {str(e)}")
-                continue
-
+        if max_row_count == 0:
+            raise FileProcessingError("The file contains no data")
+        if max_row_count == 1:
+            raise FileProcessingError(
+                "The file contains only a header row with no data."
+            )
         raise FileProcessingError(
-            "Unable to read CSV file with any supported encoding or delimiter."
+            "Unable to detect delimiter correctly; rows have inconsistent column counts."
         )
 
     @staticmethod

@@ -179,11 +179,12 @@ def _csv_records(text, delimiter):
 def read_csv_import(file_obj, import_options):
     """Use the preview's supported separators and raw-before-smart-quote order."""
     from model_hub.services.file_import_json import JsonImportError, records_to_import
+    from model_hub.utils.csv_text import csv_text
 
     options = validate_import_options(import_options)
     file_obj.seek(0)
     raw = file_obj.read()
-    text = raw.decode("utf-8-sig", errors="replace") if isinstance(raw, bytes) else raw
+    text = csv_text(raw) if isinstance(raw, bytes) else raw
     normalized = re.sub("[“”„‟]", '"', text)
     candidates = [text] if normalized == text else [text, normalized]
     best: list[dict[str, Any]] = []
