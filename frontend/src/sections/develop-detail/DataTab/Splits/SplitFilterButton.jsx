@@ -126,8 +126,7 @@ const SplitFilterButtonInner = ({ datasetId, disabled, access }) => {
   const { role } = useSafeAuthContext();
   const roleCanEdit =
     !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  const aclCanEdit =
-    !access || access.status !== "ready" || access.can?.edit !== false;
+  const aclCanEdit = !access || access.can?.edit !== false;
   const canManageSplits = roleCanEdit && aclCanEdit;
   const manageDenyReason = !roleCanEdit
     ? viewerCant("manage splits")

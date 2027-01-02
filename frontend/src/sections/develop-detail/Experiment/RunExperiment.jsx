@@ -2361,7 +2361,9 @@ const RunExperiment = ({
   const roleBlocksRun =
     Boolean(safeRole) && !RolePermission.DATASETS[PERMISSIONS.UPDATE][safeRole];
   const aclBlocksRun =
-    datasetAccess?.status === "ready" && datasetAccess?.can?.run === false;
+    Boolean(datasetId) &&
+    datasetAccess?.status !== "loading" &&
+    datasetAccess?.can?.run === false;
   const runExperimentBlocked = roleBlocksRun || aclBlocksRun;
   const runExperimentBlockedReason = roleBlocksRun
     ? viewerCant("run experiments")

@@ -54,10 +54,7 @@ const OptimizationTrialRuns = ({ optimization }) => {
   );
   const roleAllowsPromote =
     !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  const aclAllowsPromote =
-    !w6?.dataset_id ||
-    access?.status === "loading" ||
-    access?.can?.edit !== false;
+  const aclAllowsPromote = !w6?.dataset_id || access?.can?.edit !== false;
   const canPromote = roleAllowsPromote && aclAllowsPromote;
   const promoteDenyReason = !roleAllowsPromote
     ? viewerCant("promote prompts")

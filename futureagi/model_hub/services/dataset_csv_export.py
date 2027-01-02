@@ -55,6 +55,7 @@ def ordered_export_columns_with_types(
     dataset: Dataset,
     *,
     columns_qs: QuerySet[Column] | None = None,
+    limit: int | None = None,
 ) -> list[tuple[uuid.UUID, str, str]]:
     """Return active export ``(column_id, name, data_type)`` tuples in column order."""
     qs = (
@@ -85,6 +86,9 @@ def ordered_export_columns_with_types(
     if dataset.source != DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value:
         qs = qs.exclude(source__in=_EXPERIMENT_COLUMN_SOURCES)
 
+    if limit is not None:
+        qs = qs[:limit]
+
     return [
         (col_id, col_name, col_data_type)
         for col_id, col_name, col_data_type in qs.values_list("id", "name", "data_type")
@@ -95,14 +99,42 @@ def ordered_export_columns(
     dataset: Dataset,
     *,
     columns_qs: QuerySet[Column] | None = None,
+    limit: int | None = None,
 ) -> list[tuple[uuid.UUID, str]]:
     """Return active export ``(column_id, name)`` pairs in dataset column order."""
     return [
         (col_id, col_name)
         for col_id, col_name, _data_type in ordered_export_columns_with_types(
-            dataset, columns_qs=columns_qs
+            dataset, columns_qs=columns_qs, limit=limit
         )
     ]
+
+
+def _utf8_safe_text(text: str) -> str:
+    """Repair valid UTF-16 surrogate pairs and replace lone surrogates for UTF-8."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _parse_persona_payload(text: str) -> str:
+    """Format PERSONA JSON or legacy Python dict repr strings cleanly as UTF-8 JSON."""
+    stripped = text.strip()
+    if not stripped.startswith("{"):
+        return text
+    parsed: object
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        try:
+            parsed = ast.literal_eval(stripped)
+        except (ValueError, SyntaxError, TypeError):
+            return text
+    if isinstance(parsed, (dict, list)):
+        return _utf8_safe_text(json.dumps(parsed, ensure_ascii=False))
+    return text
 
 
 def _format_csv_cell_value(
@@ -115,22 +147,18 @@ def _format_csv_cell_value(
     if cell_status == CellStatus.ERROR.value or value is None:
         return ""
     text = value if isinstance(value, str) else str(value)
-    if is_persona and text.strip().startswith("{"):
-        try:
-            parsed = ast.literal_eval(text)
-            if isinstance(parsed, (dict, list)):
-                text = json.dumps(parsed, ensure_ascii=False)
-        except (ValueError, SyntaxError, TypeError):
-            pass
+    if is_persona:
+        text = _parse_persona_payload(text)
+    text = _utf8_safe_text(text)
     if sanitize_cells:
-        return str(sanitize_csv_cell(text))
+        return _utf8_safe_text(str(sanitize_csv_cell(text)))
     return text
 
 
 def _encode_csv_row(values: Sequence[str]) -> bytes:
     buf = io.StringIO()
     csv.writer(buf, lineterminator="\n").writerow(values)
-    return buf.getvalue().encode("utf-8")
+    return _utf8_safe_text(buf.getvalue()).encode("utf-8")
 
 
 def _fetch_csv_batch(
@@ -182,7 +210,7 @@ def _fetch_csv_batch(
     last_row_id, last_row_order = row_batch[-1]
     next_cursor = (last_row_order, last_row_id)
     has_more = len(row_batch) == batch_size
-    return chunk_buf.getvalue().encode("utf-8"), next_cursor, has_more
+    return _utf8_safe_text(chunk_buf.getvalue()).encode("utf-8"), next_cursor, has_more
 
 
 def _stream_remaining_csv_chunks(

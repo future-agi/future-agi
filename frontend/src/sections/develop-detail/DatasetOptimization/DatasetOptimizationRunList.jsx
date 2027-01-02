@@ -46,7 +46,7 @@ const DatasetOptimizationRunList = ({
   );
   const canStartOptimization =
     Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]) &&
-    (!datasetId || access?.status === "loading" || access?.can?.run !== false);
+    (!datasetId || access?.can?.run !== false);
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const [page, setPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);

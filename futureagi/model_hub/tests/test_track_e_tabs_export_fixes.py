@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import uuid
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from django.db.models import Count, Q
+from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.models.choices import (
@@ -17,6 +20,9 @@ from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
 )
+from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
+from model_hub.models.develop_dataset import Dataset
+from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.services import dataset_csv_export, dataset_service
 from model_hub.services.dataset_csv_export import (
     MAX_EXPORT_FILENAME_STEM,
@@ -35,7 +41,11 @@ from model_hub.views.develop_dataset import (
 )
 
 
-def test_export_filename_sanitizes_dots_quotes_control_chars_and_caps_length():
+def _fake_dataset(**kwargs: Any) -> Dataset:
+    return cast(Dataset, SimpleNamespace(**kwargs))
+
+
+def test_export_filename_sanitizes_dots_quotes_control_chars_and_caps_length() -> None:
     assert export_filename("Streaming Export") == "Streaming Export.csv"
     assert (
         export_filename("report\r\nX-Injected: 1/bad") == "reportX-Injected: 1_bad.csv"
@@ -51,7 +61,7 @@ def test_export_filename_sanitizes_dots_quotes_control_chars_and_caps_length():
     assert len(long_name) == MAX_EXPORT_FILENAME_STEM + len(".csv")
 
 
-def test_format_csv_cell_value_blanks_errors_formats_persona_and_sanitizes():
+def test_format_csv_cell_value_blanks_errors_formats_persona_and_sanitizes() -> None:
     assert (
         _format_csv_cell_value(
             "Traceback: sensitive error",
@@ -108,31 +118,124 @@ def test_format_csv_cell_value_blanks_errors_formats_persona_and_sanitizes():
     )
 
 
-def test_ordered_export_columns_ignores_malformed_uuids_and_excludes_exp_cols():
+def test_persona_surrogate_json_and_legacy_literals_stream_without_truncation() -> None:
+    # json.dumps with ensure_ascii=True emits UTF-16 surrogate escapes (\ud83d\ude80).
+    surrogate_json = json.dumps({"name": "🚀", "city": "café"})
+    assert "\\ud83d\\ude80" in surrogate_json
+    formatted_json = _format_csv_cell_value(
+        surrogate_json,
+        cell_status=CellStatus.PASS.value,
+        is_persona=True,
+        sanitize_cells=True,
+    )
+    assert formatted_json == '{"name": "🚀", "city": "café"}'
+    assert formatted_json.encode("utf-8")
+
+    # Legacy Python literal with UTF-16 surrogate pair and lone surrogate codepoint.
+    legacy_pair = "{'name': '\\ud83d\\ude80'}"
+    assert (
+        _format_csv_cell_value(
+            legacy_pair,
+            cell_status=CellStatus.PASS.value,
+            is_persona=True,
+            sanitize_cells=True,
+        )
+        == '{"name": "🚀"}'
+    )
+    lone_surrogate = "{'bad': '\\ud800'}"
+    formatted_lone = _format_csv_cell_value(
+        lone_surrogate,
+        cell_status=CellStatus.PASS.value,
+        is_persona=True,
+        sanitize_cells=True,
+    )
+    assert formatted_lone == '{"bad": "\ufffd"}'
+    assert formatted_lone.encode("utf-8")
+
+    # Multi-batch streaming (chunk_size=1) with surrogate-escaped JSON in batch 2
+    # must emit every batch cleanly without raising UnicodeEncodeError.
+    col_persona = uuid.uuid4()
+    row_1 = uuid.uuid4()
+    row_2 = uuid.uuid4()
+    row_3 = uuid.uuid4()
+    row_batches = [[(row_1, 0)], [(row_2, 1)], [(row_3, 2)], []]
+    cell_batches = [
+        [(row_1, col_persona, "{'name': 'First'}", CellStatus.PASS.value)],
+        [(row_2, col_persona, surrogate_json, CellStatus.PASS.value)],
+        [(row_3, col_persona, lone_surrogate, CellStatus.PASS.value)],
+    ]
+    row_iter = iter(row_batches)
+    cell_iter = iter(cell_batches)
+
+    def make_row_qs(*_args: Any, **_kwargs: Any) -> MagicMock:
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.order_by.return_value = qs
+        qs.values_list.return_value = next(row_iter)
+        return qs
+
+    def make_cell_qs(*_args: Any, **_kwargs: Any) -> MagicMock:
+        qs = MagicMock()
+        qs.values_list.return_value = next(cell_iter)
+        return qs
+
+    ds = _fake_dataset(id=uuid.uuid4())
+    with (
+        patch.object(dataset_csv_export, "shown_rows", side_effect=lambda qs: qs),
+        patch.object(dataset_csv_export.Row.objects, "filter", side_effect=make_row_qs),
+        patch.object(
+            dataset_csv_export.Cell.objects, "filter", side_effect=make_cell_qs
+        ),
+    ):
+        chunks = list(
+            stream_dataset_csv_chunks(
+                ds,
+                [(col_persona, "persona")],
+                chunk_size=1,
+                sanitize_cells=True,
+                persona_column_ids={col_persona},
+            )
+        )
+
+    assert len(chunks) == 4  # header + 3 row batches
+    parsed = list(csv.reader(io.StringIO(b"".join(chunks).decode("utf-8"))))
+    assert parsed == [
+        ["persona"],
+        ['{"name": "First"}'],
+        ['{"name": "🚀", "city": "café"}'],
+        ['{"bad": "\ufffd"}'],
+    ]
+
+
+def test_ordered_export_columns_ignores_malformed_uuids_and_pushes_sql_limit() -> None:
     valid_id = uuid.uuid4()
     fake_qs = MagicMock()
     fake_qs.annotate.return_value = fake_qs
     fake_qs.order_by.return_value = fake_qs
     fake_qs.exclude.return_value = fake_qs
-    fake_qs.values_list.return_value = [
+    sliced_qs = MagicMock()
+    sliced_qs.values_list.return_value = [
         (valid_id, "prompt", DataTypeChoices.TEXT.value)
     ]
+    fake_qs.__getitem__.return_value = sliced_qs
 
-    ds = SimpleNamespace(
+    ds = _fake_dataset(
         id=uuid.uuid4(),
         column_order=["not-a-uuid", None, str(valid_id)],
         source=DatasetSourceChoices.BUILD.value,
     )
-    result = ordered_export_columns_with_types(ds, columns_qs=fake_qs)
+    result = ordered_export_columns_with_types(ds, columns_qs=fake_qs, limit=201)
     assert result == [(valid_id, "prompt", DataTypeChoices.TEXT.value)]
     fake_qs.annotate.assert_called_once()
     fake_qs.exclude.assert_called_once()
+    fake_qs.__getitem__.assert_called_once_with(slice(None, 201, None))
+    sliced_qs.values_list.assert_called_once_with("id", "name", "data_type")
 
     # All-invalid column_order falls back to simple order_by("id")
     fake_qs_invalid = MagicMock()
     fake_qs_invalid.order_by.return_value = fake_qs_invalid
     fake_qs_invalid.values_list.return_value = []
-    snap_ds = SimpleNamespace(
+    snap_ds = _fake_dataset(
         id=uuid.uuid4(),
         column_order=["bad-uuid"],
         source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
@@ -143,7 +246,7 @@ def test_ordered_export_columns_ignores_malformed_uuids_and_excludes_exp_cols():
     fake_qs_invalid.exclude.assert_not_called()
 
 
-def test_stream_dataset_csv_uses_shown_rows_and_formats_cells():
+def test_stream_dataset_csv_uses_shown_rows_and_formats_cells() -> None:
     col_text = uuid.uuid4()
     col_persona = uuid.uuid4()
     row_id = uuid.uuid4()
@@ -158,13 +261,13 @@ def test_stream_dataset_csv_uses_shown_rows_and_formats_cells():
         (row_id, col_persona, "{'role': 'buyer'}", CellStatus.PASS.value),
     ]
 
-    shown_calls = []
+    shown_calls: list[Any] = []
 
-    def fake_shown_rows(qs):
+    def fake_shown_rows(qs: Any) -> Any:
         shown_calls.append(qs)
         return row_qs
 
-    ds = SimpleNamespace(id=uuid.uuid4())
+    ds = _fake_dataset(id=uuid.uuid4())
     with (
         patch.object(dataset_csv_export, "shown_rows", side_effect=fake_shown_rows),
         patch.object(dataset_csv_export.Row.objects, "filter", return_value=row_qs),
@@ -188,9 +291,9 @@ def test_stream_dataset_csv_uses_shown_rows_and_formats_cells():
     ]
 
 
-def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key():
+def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key() -> None:
     factory = APIRequestFactory()
-    ds = SimpleNamespace(
+    ds = _fake_dataset(
         id=uuid.uuid4(),
         name="my-ds",
         organization_id=uuid.uuid4(),
@@ -200,14 +303,20 @@ def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key():
     specs = [(col_persona, "profile", DataTypeChoices.PERSONA.value)]
 
     for has_api_key, expected_sanitize in [(False, True), (True, False)]:
-        req = factory.get(f"/model-hub/develops/{ds.id}/download_dataset/")
+        req: Any = factory.get(f"/model-hub/develops/{ds.id}/download_dataset/")
         force_authenticate(req, user=user)
         if has_api_key:
             req.org_api_key = SimpleNamespace(type="org", id=uuid.uuid4())
 
-        captured = {}
+        captured: dict[str, Any] = {}
 
-        def fake_stream(dataset, columns, *, _cap=captured, **kwargs):
+        def fake_stream(
+            dataset: Any,
+            columns: Any,
+            *,
+            _cap: dict[str, Any] = captured,
+            **kwargs: Any,
+        ) -> Any:
             _cap["columns"] = columns
             _cap.update(kwargs)
             return iter((b"profile\n",))
@@ -241,7 +350,7 @@ def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key():
         assert captured["persona_column_ids"] == frozenset({col_persona})
 
 
-def test_dataset_split_export_filters_columns_and_blanks_error_cells():
+def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -> None:
     factory = APIRequestFactory()
     ds_id = uuid.uuid4()
     split_id = uuid.uuid4()
@@ -250,13 +359,13 @@ def test_dataset_split_export_filters_columns_and_blanks_error_cells():
     col_b = uuid.uuid4()
     user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
 
-    req = factory.get(
+    req: Any = factory.get(
         f"/model-hub/datasets/{ds_id}/splits/export/",
         {"split_id": str(split_id)},
     )
     force_authenticate(req, user=user)
 
-    ds = SimpleNamespace(id=ds_id, source=DatasetSourceChoices.BUILD.value)
+    ds = _fake_dataset(id=ds_id, source=DatasetSourceChoices.BUILD.value)
     split_obj = SimpleNamespace(
         id=split_id, name="train", color="info", description="", row_count=1
     )
@@ -317,6 +426,7 @@ def test_dataset_split_export_filters_columns_and_blanks_error_cells():
 
     assert resp.status_code == 200, getattr(resp, "data", resp.content)
     mock_ordered.assert_called_once()
+    assert mock_ordered.call_args.kwargs["limit"] == 201
     assert resp.data["result"]["rows"] == [
         {
             "row_id": str(row_id),
@@ -325,40 +435,51 @@ def test_dataset_split_export_filters_columns_and_blanks_error_cells():
     ]
 
 
-def test_optimization_create_starts_workflow_after_transaction_commits():
+def test_optimization_create_dispatch_commit_order_conditional_fail_and_lost_ack() -> (
+    None
+):
     events: list[str] = []
 
     class TrackingAtomic:
-        def __enter__(self):
+        def __enter__(self) -> TrackingAtomic:
             events.append("atomic_enter")
             return self
 
-        def __exit__(self, exc_type, exc_val, exc_tb):
+        def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
             events.append("atomic_exit")
-            return False
 
-    run_instance = MagicMock(id=uuid.uuid4())
+    run_instance = MagicMock(spec=OptimizeDataset)
+    run_instance.id = uuid.uuid4()
     serializer = MagicMock()
     serializer.is_valid.return_value = True
     serializer.instance = run_instance
     serializer.data = {"id": str(run_instance.id), "status": "pending"}
 
-    viewset = DatasetOptimizationViewSet()
+    viewset: Any = DatasetOptimizationViewSet()
     viewset.action = "create"
     viewset.get_serializer = MagicMock(return_value=serializer)
     viewset.perform_create = MagicMock(
         side_effect=lambda _s: events.append("perform_create")
     )
 
-    req = SimpleNamespace(
-        data={"optimizer_algorithm": "gepa"},
-        organization=SimpleNamespace(id=uuid.uuid4()),
+    req = cast(
+        Request,
+        SimpleNamespace(
+            data={"optimizer_algorithm": "gepa"},
+            organization=SimpleNamespace(id=uuid.uuid4()),
+        ),
     )
+    autocommit_conn = SimpleNamespace(settings_dict={"ATOMIC_REQUESTS": False})
 
+    # 1. Happy path: workflow starts strictly AFTER transaction.atomic() exits.
     with (
         patch(
             "model_hub.views.dataset_optimization.transaction.atomic",
             return_value=TrackingAtomic(),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=autocommit_conn,
         ),
         patch(
             "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
@@ -380,13 +501,20 @@ def test_optimization_create_starts_workflow_after_transaction_commits():
         "start_workflow",
     ]
 
-    # When workflow start fails after commit, run is marked failed and 400 returned.
+    # 2. Dispatch failure while still PENDING: conditional update fails run + steps -> 400.
     events.clear()
-    run_instance.mark_as_failed.reset_mock()
+    opt_qs = MagicMock()
+    opt_qs.update.return_value = 1
+    step_qs = MagicMock()
+    step_qs.update.return_value = 4
     with (
         patch(
             "model_hub.views.dataset_optimization.transaction.atomic",
             return_value=TrackingAtomic(),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=autocommit_conn,
         ),
         patch(
             "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
@@ -396,27 +524,113 @@ def test_optimization_create_starts_workflow_after_transaction_commits():
             "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
             side_effect=RuntimeError("temporal down"),
         ),
+        patch(
+            "model_hub.views.dataset_optimization.OptimizeDataset.no_workspace_objects.filter",
+            return_value=opt_qs,
+        ) as mock_opt_filter,
+        patch(
+            "model_hub.views.dataset_optimization.DatasetOptimizationStep.no_workspace_objects.filter",
+            return_value=step_qs,
+        ) as mock_step_filter,
     ):
         fail_resp = viewset.create(req)
 
     assert fail_resp.status_code == 400
-    assert events == [
-        "atomic_enter",
-        "perform_create",
-        "create_steps",
-        "atomic_exit",
-    ]
-    run_instance.mark_as_failed.assert_called_once()
+    assert (
+        mock_opt_filter.call_args.kwargs["status"] == OptimizeDataset.StatusType.PENDING
+    )
+    assert opt_qs.update.call_args.kwargs["status"] == OptimizeDataset.StatusType.FAILED
+    assert (
+        mock_step_filter.call_args.kwargs["status"]
+        == DatasetOptimizationStep.Status.PENDING
+    )
+    assert (
+        step_qs.update.call_args.kwargs["status"]
+        == DatasetOptimizationStep.Status.FAILED
+    )
+
+    # 3. Lost ack: worker already progressed run to RUNNING -> conditional update returns 0,
+    #    steps are NOT clobbered, and create returns 201!
+    lost_ack_qs = MagicMock()
+    lost_ack_qs.update.return_value = 0
+    lost_ack_qs.exists.return_value = True
+    step_qs_untouched = MagicMock()
+    with (
+        patch(
+            "model_hub.views.dataset_optimization.transaction.atomic",
+            return_value=TrackingAtomic(),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=autocommit_conn,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
+        ),
+        patch(
+            "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
+            side_effect=TimeoutError("ack lost"),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.OptimizeDataset.no_workspace_objects.filter",
+            return_value=lost_ack_qs,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.DatasetOptimizationStep.no_workspace_objects.filter",
+            return_value=step_qs_untouched,
+        ),
+    ):
+        lost_ack_resp = viewset.create(req)
+
+    assert lost_ack_resp.status_code == 201
+    step_qs_untouched.update.assert_not_called()
+
+    # 4. ATOMIC_REQUESTS=True defers workflow dispatch via transaction.on_commit.
+    atomic_conn = SimpleNamespace(settings_dict={"ATOMIC_REQUESTS": True})
+    on_commit_callbacks: list[Any] = []
+    started_after_commit: list[str] = []
+    with (
+        patch(
+            "model_hub.views.dataset_optimization.transaction.atomic",
+            return_value=TrackingAtomic(),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=atomic_conn,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.on_commit",
+            side_effect=on_commit_callbacks.append,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
+        ),
+        patch(
+            "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
+            side_effect=started_after_commit.append,
+        ),
+    ):
+        atomic_resp = viewset.create(req)
+        assert atomic_resp.status_code == 201
+        assert started_after_commit == []
+        assert len(on_commit_callbacks) == 1
+        on_commit_callbacks[0]()
+        assert started_after_commit == [str(run_instance.id)]
 
 
-def test_optimization_list_queryset_filters_deleted_trials_in_count():
+def test_optimization_list_queryset_filters_deleted_trials_in_count() -> None:
     viewset = DatasetOptimizationViewSet()
     viewset.action = "list"
     org = SimpleNamespace(id=uuid.uuid4())
-    viewset.request = SimpleNamespace(
-        organization=org,
-        workspace=SimpleNamespace(id=uuid.uuid4(), is_default=False, organization=org),
-        query_params={},
+    viewset.request = cast(
+        Request,
+        SimpleNamespace(
+            organization=org,
+            workspace=SimpleNamespace(
+                id=uuid.uuid4(), is_default=False, organization=org
+            ),
+            query_params={},
+        ),
     )
 
     fake_qs = MagicMock()
@@ -437,23 +651,26 @@ def test_optimization_list_queryset_filters_deleted_trials_in_count():
     assert trial_count_expr.filter == Q(trials__deleted=False)
 
 
-def test_delete_datasets_service_cascades_experiments_inside_atomic():
+def test_delete_datasets_service_cascades_experiments_inside_atomic() -> None:
     ds_id = uuid.uuid4()
     org = SimpleNamespace(id=uuid.uuid4())
-    fake_ds = SimpleNamespace(id=ds_id, name="Test DS")
+    fake_ds = _fake_dataset(id=ds_id, name="Test DS")
     fake_qs = MagicMock()
     fake_qs.__iter__.return_value = iter([fake_ds])
 
     events: list[str] = []
 
     class TrackingAtomic:
-        def __enter__(self):
+        def __enter__(self) -> TrackingAtomic:
             events.append("atomic_enter")
             return self
 
-        def __exit__(self, exc_type, exc_val, exc_tb):
+        def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
             events.append("atomic_exit")
-            return False
+
+    def fake_bulk_soft_delete(_qs: Any) -> int:
+        events.append("bulk_soft_delete")
+        return 1
 
     with (
         patch("django.db.transaction.atomic", return_value=TrackingAtomic()),
@@ -468,7 +685,7 @@ def test_delete_datasets_service_cascades_experiments_inside_atomic():
         patch.object(
             dataset_service,
             "bulk_soft_delete",
-            side_effect=lambda _qs: events.append("bulk_soft_delete") or 1,
+            side_effect=fake_bulk_soft_delete,
         ),
     ):
         res = dataset_service.delete_datasets(
@@ -485,8 +702,8 @@ def test_delete_datasets_service_cascades_experiments_inside_atomic():
     ]
 
 
-def test_cascade_signal_logs_exact_updated_experiment_count():
-    fake_ds = SimpleNamespace(id=uuid.uuid4())
+def test_cascade_signal_logs_exact_updated_experiment_count() -> None:
+    fake_ds = _fake_dataset(id=uuid.uuid4())
     fake_exp = SimpleNamespace(id=uuid.uuid4(), snapshot_dataset_id=None)
 
     fake_exps_qs = MagicMock()
@@ -525,10 +742,12 @@ def test_cascade_signal_logs_exact_updated_experiment_count():
     )
 
 
-def test_get_datasets_names_applies_visible_datasets_excludes_scenarios_and_orders():
+def test_get_datasets_names_applies_visible_datasets_excludes_scenarios_and_orders() -> (
+    None
+):
     factory = APIRequestFactory()
     user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
-    req = factory.get("/model-hub/develops/get-datasets-names/")
+    req: Any = factory.get("/model-hub/develops/get-datasets-names/")
     force_authenticate(req, user=user)
 
     base_qs = MagicMock()
@@ -564,7 +783,7 @@ def test_get_datasets_names_applies_visible_datasets_excludes_scenarios_and_orde
     visible_qs.order_by.assert_called_once_with("-updated_at", "name", "id")
 
 
-def test_version_changes_parent_skips_soft_deleted_predecessors():
+def test_version_changes_parent_skips_soft_deleted_predecessors() -> None:
     v1 = SimpleNamespace(id=uuid.uuid4(), deleted=False)
     v2_deleted = SimpleNamespace(id=uuid.uuid4(), deleted=True)
     v3 = SimpleNamespace(id=uuid.uuid4(), deleted=False)
@@ -579,7 +798,7 @@ def test_version_changes_parent_skips_soft_deleted_predecessors():
     qs.only.return_value = qs
     qs.first.return_value = v3
 
-    req = SimpleNamespace(validated_query_data={"against": "parent"})
+    req: Any = SimpleNamespace(validated_query_data={"against": "parent"})
 
     with (
         patch(

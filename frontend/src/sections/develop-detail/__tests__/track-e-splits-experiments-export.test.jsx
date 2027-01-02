@@ -3,10 +3,8 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
-  fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -23,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   createSplit: vi.fn(),
   openSource: vi.fn(),
   snack: vi.fn(),
+  access: {
+    can: { view: true, edit: true, run: true, manage: true, download: true },
+    status: "ready",
+    reason: () => null,
+  },
 }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -75,11 +78,7 @@ vi.mock("../DataTab/Splits/AssignSplitsMenu", () => ({
   SPLIT_NAME_RE: /^[a-z0-9._-]+$/,
 }));
 vi.mock("src/sections/common/Access/useDatasetAccess", () => ({
-  default: () => ({
-    can: { view: true, edit: true, run: true, manage: true, download: true },
-    status: "ready",
-    reason: () => null,
-  }),
+  default: () => mocks.access,
 }));
 
 import ManageSplitsDialog from "../DataTab/Splits/ManageSplitsDialog";
@@ -94,6 +93,11 @@ const theme = createTheme({ palette: palette("light") });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.access = {
+    can: { view: true, edit: true, run: true, manage: true, download: true },
+    status: "ready",
+    reason: () => null,
+  };
   useManageSplitsStore.setState({ open: false });
   setRealBackendForTests(null);
   setLaunchOverrideForTest(null);
@@ -130,6 +134,38 @@ describe("Track E Splits Viewer gate & Export fixes", () => {
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "Create split" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Training set" })).toBeNull();
+  });
+
+  it("ManageSplitsDialog fails closed when dataset access is unavailable", () => {
+    mocks.access = {
+      can: {
+        view: false,
+        edit: false,
+        run: false,
+        manage: false,
+        download: false,
+      },
+      status: "unavailable",
+      unavailable: true,
+      reason: () => "Access could not be verified.",
+    };
+    useManageSplitsStore.setState({ open: true });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <AuthContext.Provider value={{ authenticated: true, role: "Owner" }}>
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={client}>
+            <ManageSplitsDialog datasetId="ds-1" />
+          </QueryClientProvider>
+        </ThemeProvider>
+      </AuthContext.Provider>,
+    );
+
+    expect(screen.getByDisplayValue("train")).toBeDisabled();
+    expect(screen.getByLabelText("Delete train")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create split" })).toBeDisabled();
   });
 
   it("dedupeParquetColumns suffixes duplicate column labels and builds valid Parquet bytes", () => {

@@ -207,8 +207,7 @@ const ManageSplitsDialogBody = ({ datasetId, access }) => {
   const { role } = useSafeAuthContext();
   const roleCanEdit =
     !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  const aclCanEdit =
-    !access || access.status !== "ready" || access.can?.edit !== false;
+  const aclCanEdit = !access || access.can?.edit !== false;
   const canEdit = roleCanEdit && aclCanEdit;
   const editDenyReason = !roleCanEdit
     ? viewerCant("manage splits")

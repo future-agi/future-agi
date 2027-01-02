@@ -1,7 +1,7 @@
 import { Box, Typography } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import axios, { endpoints } from "src/utils/axios";
 import { DataTable, DataTablePagination } from "src/components/data-table";
@@ -31,10 +31,12 @@ const ExperimentTab = React.forwardRef(
 
     const debouncedSearch = useDebounce(experimentSearch, 400);
 
-    // Reset page when search changes
+    // Reset page and selection when dataset or search changes
     useEffect(() => {
       setPage(0);
-    }, [debouncedSearch]);
+      setRowSelection({});
+      setRowSelected?.([]);
+    }, [dataset, debouncedSearch, setRowSelected]);
 
     // ── Data fetching ────────────────────────────────────────────────
     const {
@@ -42,6 +44,7 @@ const ExperimentTab = React.forwardRef(
       error,
       isError,
       isLoading,
+      isPlaceholderData,
       isSuccess,
       refetch,
     } = useQuery({
@@ -56,9 +59,24 @@ const ExperimentTab = React.forwardRef(
           },
         }),
       select: (res) => res?.data,
-      placeholderData: keepPreviousData,
+      placeholderData: (previousData, previousQuery) => {
+        const [, prevDataset, , prevSearch] = previousQuery?.queryKey ?? [];
+        if (prevDataset !== dataset || prevSearch !== debouncedSearch) {
+          return undefined;
+        }
+        return previousData;
+      },
       refetchOnWindowFocus: false,
     });
+
+    // Clear selection while placeholder page rows are displayed so toolbar
+    // actions (Re-Run / Delete / Compare) cannot fire on stale rows.
+    useEffect(() => {
+      if (isPlaceholderData) {
+        setRowSelection({});
+        setRowSelected?.([]);
+      }
+    }, [isPlaceholderData, setRowSelected]);
 
     const rows = response?.results || [];
     const totalCount = response?.count || 0;
@@ -104,22 +122,24 @@ const ExperimentTab = React.forwardRef(
     // ── Selection sync ───────────────────────────────────────────────
     const handleRowSelectionChange = useCallback(
       (sel, selected) => {
+        if (isPlaceholderData) return;
         setRowSelection(sel);
         setRowSelected(selected);
       },
-      [setRowSelected],
+      [isPlaceholderData, setRowSelected],
     );
 
     // ── Row click → navigate ─────────────────────────────────────────
     const handleRowClick = useCallback(
       (row) => {
+        if (isPlaceholderData) return;
         trackEvent(Events.expSelected, {
           datasetId: row.dataset,
           experimentName: row.name,
         });
         navigate(classicExperimentPath(row, dataset));
       },
-      [dataset, navigate],
+      [dataset, isPlaceholderData, navigate],
     );
 
     // ── Columns (TanStack format → DataTable) ────────────────────────
@@ -174,8 +194,8 @@ const ExperimentTab = React.forwardRef(
           data={rows}
           isLoading={isLoading}
           rowCount={totalCount}
-          enableSelection
-          rowSelection={rowSelection}
+          enableSelection={!isPlaceholderData}
+          rowSelection={isPlaceholderData ? {} : rowSelection}
           selectionScope={[
             dataset,
             page,
@@ -184,7 +204,7 @@ const ExperimentTab = React.forwardRef(
             debouncedSearch,
           ]}
           onRowSelectionChange={handleRowSelectionChange}
-          onRowClick={handleRowClick}
+          onRowClick={isPlaceholderData ? undefined : handleRowClick}
           getRowId={(row) => row.id}
           emptyMessage={
             debouncedSearch

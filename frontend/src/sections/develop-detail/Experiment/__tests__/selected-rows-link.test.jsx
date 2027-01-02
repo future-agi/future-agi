@@ -95,7 +95,24 @@ async function load(search) {
 beforeEach(() => {
   vi.clearAllMocks();
   store().reset();
-  h.get.mockResolvedValue({ data: { status: true, result: {} } });
+  h.get.mockImplementation((url) => {
+    if (String(url).includes("/access/")) {
+      return Promise.resolve({
+        data: {
+          me: {
+            perms: {
+              view: true,
+              download: true,
+              edit: true,
+              run: true,
+              manage: true,
+            },
+          },
+        },
+      });
+    }
+    return Promise.resolve({ data: { status: true, result: {} } });
+  });
 });
 afterEach(() => {
   cleanup();
@@ -189,6 +206,19 @@ it("refuses ?new_experiment=1 and strips URL params for a Viewer", async () => {
       </QueryClientProvider>
     </AuthContext.Provider>,
   );
+  await waitFor(() => expect(h.snack).toHaveBeenCalled());
+  expect(store().openRunExperiment).toBe(false);
+  expect(window.location.search).toBe("?tab=data");
+});
+
+it("fails closed on ?new_experiment=1 when dataset access is unavailable", async () => {
+  h.get.mockImplementation((url) => {
+    if (String(url).includes("/access/")) {
+      return Promise.reject(new Error("Access check failed"));
+    }
+    return Promise.resolve({ data: { status: true, result: {} } });
+  });
+  await load("?tab=data&new_experiment=1");
   await waitFor(() => expect(h.snack).toHaveBeenCalled());
   expect(store().openRunExperiment).toBe(false);
   expect(window.location.search).toBe("?tab=data");

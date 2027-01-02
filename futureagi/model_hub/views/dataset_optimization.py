@@ -84,6 +84,36 @@ def _request_workspace_filter(request, field_name="column__dataset__workspace"):
     return Q(**{field_name: workspace})
 
 
+def _mark_pending_dispatch_failed(run_id, error_message: str) -> bool:
+    """Conditionally transition a still-PENDING run and its PENDING steps to FAILED.
+
+    Using a conditional ``status=PENDING`` update ensures a lost ack after
+    Temporal accepted the workflow never clobbers a worker that already moved
+    the run to RUNNING or COMPLETED.
+    """
+    now = timezone.now()
+    with transaction.atomic():
+        updated = OptimizeDataset.no_workspace_objects.filter(
+            id=run_id,
+            status=OptimizeDataset.StatusType.PENDING,
+            deleted=False,
+        ).update(
+            status=OptimizeDataset.StatusType.FAILED,
+            error_message=error_message,
+            updated_at=now,
+        )
+        if updated:
+            DatasetOptimizationStep.no_workspace_objects.filter(
+                optimization_run_id=run_id,
+                status=DatasetOptimizationStep.Status.PENDING,
+                deleted=False,
+            ).update(
+                status=DatasetOptimizationStep.Status.FAILED,
+                updated_at=now,
+            )
+    return bool(updated)
+
+
 class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     """
     ViewSet for Dataset Optimization Runs.
@@ -259,10 +289,51 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             with transaction.atomic():
                 self.perform_create(serializer)
                 run_instance = serializer.instance
+                if not isinstance(run_instance, OptimizeDataset):
+                    raise RuntimeError("Optimization serializer did not create a run.")
 
                 # Create optimization steps inside the same transaction so the
                 # worker sees both the run and its steps once committed.
                 create_dataset_optimization_steps(str(run_instance.id))
+
+            run_id = run_instance.id
+            run_id_str = str(run_id)
+            error_message = get_error_message("FAILED_TO_OPTIMISE_PROMPT")
+
+            # If an outer request transaction is still open (ATOMIC_REQUESTS),
+            # defer workflow dispatch until commit so the worker never races
+            # ahead of uncommitted DB state.
+            if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
+
+                def _dispatch_after_commit(
+                    opt_id_str: str = run_id_str,
+                    opt_id=run_id,
+                    fail_msg: str = error_message,
+                ) -> None:
+                    try:
+                        from tfc.temporal.dataset_optimization.client import (
+                            start_dataset_optimization_workflow,
+                        )
+
+                        start_dataset_optimization_workflow(opt_id_str)
+                    except Exception:
+                        logger.exception(
+                            "dataset_optimization_workflow_start_failed",
+                            optimization_id=opt_id_str,
+                        )
+                        try:
+                            _mark_pending_dispatch_failed(opt_id, fail_msg)
+                        except Exception:
+                            logger.exception(
+                                "dataset_optimization_mark_failed_error",
+                                optimization_id=opt_id_str,
+                            )
+
+                transaction.on_commit(_dispatch_after_commit)
+                return Response(
+                    serializer.data,
+                    status=status.HTTP_201_CREATED,
+                )
 
             # Start the Temporal workflow outside the transaction so the worker
             # cannot race ahead of an uncommitted DB transaction.
@@ -271,22 +342,36 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                     start_dataset_optimization_workflow,
                 )
 
-                start_dataset_optimization_workflow(str(run_instance.id))
-            except Exception as e:
+                start_dataset_optimization_workflow(run_id_str)
+            except Exception:
                 logger.exception(
-                    f"Failed to start Temporal workflow for DatasetOptimization {run_instance.id}: {e}"
+                    "dataset_optimization_workflow_start_failed",
+                    optimization_id=run_id_str,
                 )
                 try:
-                    run_instance.mark_as_failed(
-                        error_message=get_error_message("FAILED_TO_OPTIMISE_PROMPT")
-                    )
+                    marked_failed = _mark_pending_dispatch_failed(run_id, error_message)
                 except Exception:
                     logger.exception(
-                        f"Failed to mark DatasetOptimization {run_instance.id} as failed"
+                        "dataset_optimization_mark_failed_error",
+                        optimization_id=run_id_str,
                     )
-                return self._gm.bad_request(
-                    get_error_message("FAILED_TO_OPTIMISE_PROMPT")
-                )
+                    return self._gm.internal_server_error_response(error_message)
+                if (
+                    not marked_failed
+                    and OptimizeDataset.no_workspace_objects.filter(
+                        id=run_id,
+                        status__in=[
+                            OptimizeDataset.StatusType.RUNNING,
+                            OptimizeDataset.StatusType.COMPLETED,
+                        ],
+                        deleted=False,
+                    ).exists()
+                ):
+                    return Response(
+                        serializer.data,
+                        status=status.HTTP_201_CREATED,
+                    )
+                return self._gm.bad_request(error_message)
 
             return Response(
                 serializer.data,

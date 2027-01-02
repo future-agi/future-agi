@@ -178,7 +178,8 @@ class DatasetSplitExportView(APIView):
                     columns_qs=Column.no_workspace_objects.filter(
                         dataset=dataset, deleted=False
                     ),
-                )[:201]
+                    limit=201,
+                )
             )
             if (
                 len(row_ids) > 5000

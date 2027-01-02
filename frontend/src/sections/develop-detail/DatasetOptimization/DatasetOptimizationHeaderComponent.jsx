@@ -162,8 +162,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
   );
   const roleAllowsMutate =
     !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  const aclAllowsRun =
-    !datasetId || access?.status === "loading" || access?.can?.run !== false;
+  const aclAllowsRun = !datasetId || access?.can?.run !== false;
   const canManageRun = roleAllowsMutate && aclAllowsRun;
   const manageDenyReason = !roleAllowsMutate
     ? viewerCant("manage optimizations")

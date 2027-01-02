@@ -90,6 +90,7 @@ class DatasetVersionChangesView(APIView):
         index = by_id[str(target.id)]
         query = request.validated_query_data
         against = query["against"]
+        baseline: int | None
         if against == "parent":
             baseline = next(
                 (i for i in range(index - 1, -1, -1) if not versions[i].deleted),

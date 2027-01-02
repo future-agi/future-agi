@@ -219,12 +219,9 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
         : null;
   const runDisabled =
     Boolean(runBlockedReason) || !canEdit || !access.can.run;
-  // Wait for an explicit ACL denial before locking secondary SourceCards and
-  // 1..9 shortcuts (while role, row readiness, and ready ACL denials always block).
+  // Fail closed when ACL is denied or unavailable; only stay open while loading.
   const accessExplicitlyDenied =
-    access.status !== "loading" &&
-    access.status !== "unavailable" &&
-    !access.can.run;
+    access.status !== "loading" && !access.can.run;
   const sourceCardsDisabled =
     !canEdit || accessExplicitlyDenied || rowsProcessing || hasNoRows;
   const showAddRows = hasNoRows && canEdit && access.can.run;
