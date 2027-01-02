@@ -256,5 +256,30 @@ describe("Agent harness", () => {
     expect(screen.getByTestId("sdk-door-help").textContent).toContain(
       "--rows r1",
     );
+    cleanup();
+
+    // A dataset whose only column has role "expected" (even named "prompt") must never leak into INPUT_COLUMN.
+    window.history.replaceState({}, "", "/dashboard/develop/ds-1");
+    render(
+      <SourcePicker
+        {...props}
+        sdkContext={{
+          dataset: {
+            id: "ds-1",
+            name: "RefOnly",
+            sample: {
+              columns: [{ name: "prompt", role: "expected" }],
+              rows: [],
+            },
+          },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("source-card-harness"));
+    fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+    expect(screen.getByTestId("sdk-door-script").textContent).toContain(
+      'INPUT_COLUMN = "input"',
+    );
   });
 });

@@ -1548,7 +1548,15 @@ const RunExperimentForm = ({
         mappingColumns.find(
           (c) => String(c.role ?? "").toLowerCase() === "input",
         )?.name ??
-        inputColumnFor("input", mappingColumns)?.column ??
+        inputColumnFor(
+          "input",
+          mappingColumns.filter(
+            (c) =>
+              !/^(expected|output|answer|label|target|ground_truth|reference|gold)/i.test(
+                String(c.role ?? "").trim(),
+              ),
+          ),
+        )?.column ??
         null,
       // IT-R2 G1 P6: the voice config's estimate counts the same judges.
       judgeCount: judgesOf(values.userEvalMetrics ?? []).length,
