@@ -511,3 +511,111 @@ def test_context_without_user_or_workspace_gets_not_found(
     assert result.error_code == "NOT_FOUND"
     assert SENTENCE not in result.content
     embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def _named(name, tool_context, workspace, organization=None):
+    return KnowledgeBaseFile.objects.create(
+        name=name,
+        organization=organization or tool_context.organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+
+
+def _search_by(name, context):
+    return run_tool(
+        "search_knowledge_base", {"query": SENTENCE, "kb_id": name}, context
+    )
+
+
+@pytest.mark.parametrize("name", ["Reservoir Notes", "  reservoir NOTES "])
+def test_kb_is_found_by_its_name(indexed_kb, tool_context, embedding_manager, name):
+    """By name as by ID, and the chunks are read with the ID."""
+    caller = _member_context(tool_context, indexed_kb.kb.workspace)
+
+    result = _search_by(name, caller)
+
+    assert not result.is_error, result.content
+    assert SENTENCE in result.content
+    assert result.data["kb_id"] == str(indexed_kb.kb.id)
+    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
+    assert kwargs["eval_id"] == str(indexed_kb.kb.id)
+
+
+def test_kb_name_of_another_workspace_or_organization_is_not_found(
+    indexed_kb, other_organization_kbs, tool_context, embedding_manager
+):
+    """A name opens nothing that its ID does not open, and the answer names
+    only what the caller can see."""
+    workspace_a = _workspace(tool_context, "Workspace of the caller")
+    own = _named("Own Notes", tool_context, workspace_a)
+    caller = _member_context(tool_context, workspace_a)
+    hidden = [
+        indexed_kb.kb,
+        other_organization_kbs.no_workspace,
+        other_organization_kbs.default_workspace,
+    ]
+
+    for kb in hidden:
+        by_name, by_id = _search_by(kb.name, caller), _search_by(str(kb.id), caller)
+        for result, asked in ((by_name, kb.name), (by_id, str(kb.id))):
+            assert result.is_error
+            assert result.error_code == "NOT_FOUND"
+            assert result.data is None
+            assert own.name in result.content
+            told = result.content.replace(asked, "")
+            assert not [k for k in hidden if k.name in told or str(k.id) in told]
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def test_deleted_kb_is_not_found_by_its_name(tool_context, embedding_manager):
+    kb = _named("Old Notes", tool_context, tool_context.workspace)
+    KnowledgeBaseFile.no_workspace_objects.filter(pk=kb.pk).update(deleted=True)
+
+    result = _search_by("Old Notes", tool_context)
+
+    assert result.error_code == "NOT_FOUND"
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def test_context_without_any_access_learns_no_names(indexed_kb, tool_context):
+    """A caller who may search nowhere gets no list of names either."""
+    workspace_b = indexed_kb.kb.workspace
+    member = _member_context(tool_context, workspace_b)
+    _named("Default Notes", tool_context, tool_context.workspace)
+    context = ToolContext(
+        user=member.user, organization=member.organization, workspace=None
+    )
+
+    result = _search_by("Default Notes", context)
+
+    assert result.error_code == "NOT_FOUND"
+    assert "newest ones" not in result.content
+
+
+def test_two_kbs_with_one_name_are_both_named_and_none_is_searched(
+    tool_context, embedding_manager
+):
+    first, second = (
+        _named("Handbook", tool_context, tool_context.workspace) for _ in range(2)
+    )
+
+    result = _search_by("handbook", tool_context)
+
+    assert not result.is_error
+    assert str(first.id) in result.content and str(second.id) in result.content
+    assert "Ask the user" in result.content
+    assert {m["id"] for m in result.data["matches"]} == {str(first.id), str(second.id)}
+    assert result.data["results"] == []
+    embedding_manager.retrieve_rag_based_examples.assert_not_called()
+
+
+def test_exact_spelling_decides_between_two_kbs(tool_context, embedding_manager):
+    _named("handbook", tool_context, tool_context.workspace)
+    wanted = _named("Handbook", tool_context, tool_context.workspace)
+    embedding_manager.retrieve_rag_based_examples.return_value = []
+
+    result = _search_by("Handbook", tool_context)
+
+    assert result.data["kb_id"] == str(wanted.id)

@@ -6,7 +6,9 @@ relevant content chunks. Uses the EmbeddingManager + ClickHouse
 vector database internally.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -15,7 +17,14 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 
+if TYPE_CHECKING:
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+
 logger = structlog.get_logger(__name__)
+
+# How many knowledge bases an answer names, and how much of a long name.
+MAX_NAMED = 10
+MAX_NAME_CHARS = 80
 
 
 def _caller_has_organization_wide_access(
@@ -44,33 +53,29 @@ def _caller_holds_default_workspace_seat(
     return bool(user.can_access_workspace(default))
 
 
-def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
-    """Return whether the caller's organization and workspace can see the KB.
+def _search_scope(context: ToolContext) -> dict[str, Any] | None:
+    """The scope the caller may search in, or None when it may search nowhere.
 
-    Uses ``model_hub.services.knowledge_base_scope``. With a workspace, only
+    The arguments of ``model_hub.services.knowledge_base_scope``, the same for
+    a knowledge base named by its ID and by its name. With a workspace, only
     live knowledge bases usable from that active workspace of the organization
     are visible. Without a workspace, a context sees what the organization's
     active default workspace sees when its user may use that workspace, unless
     ``context.organization_wide`` explicitly grants organization-wide scope to
     an authorized caller.
     """
-    from model_hub.services.knowledge_base_scope import (
-        KnowledgeBaseUnavailable,
-        resolve_scoped_knowledge_base,
-    )
-
     organization = getattr(context, "organization", None)
     if organization is None:
-        return False
+        return None
     organization_id = getattr(organization, "pk", getattr(organization, "id", None))
     if organization_id is None:
-        return False
+        return None
 
     workspace = getattr(context, "workspace", None)
     if workspace is not None:
         workspace_id = getattr(workspace, "pk", getattr(workspace, "id", None))
         if workspace_id is None:
-            return False
+            return None
     else:
         workspace_id = None
     organization_wide = (
@@ -83,24 +88,112 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
         and not organization_wide
         and not _caller_holds_default_workspace_seat(context, organization_id)
     ):
+        return None
+    return {
+        "organization_id": organization_id,
+        "workspace_id": workspace_id,
+        "organization_wide": organization_wide,
+    }
+
+
+def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
+    """Return whether the caller's organization and workspace can see the KB."""
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        resolve_scoped_knowledge_base,
+    )
+
+    scope = _search_scope(context)
+    if scope is None:
         return False
     try:
-        resolve_scoped_knowledge_base(
-            kb_id,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            organization_wide=organization_wide,
-        )
+        resolve_scoped_knowledge_base(kb_id, **scope)
     except KnowledgeBaseUnavailable:
         return False
     return True
+
+
+def _newest(context: ToolContext, limit: int, **named: str) -> list[KnowledgeBaseFile]:
+    """The newest knowledge bases in the caller's scope that fit ``named``."""
+    from model_hub.services.knowledge_base_scope import knowledge_base_files_for_scope
+
+    scope = _search_scope(context)
+    if scope is None:
+        return []
+    visible = knowledge_base_files_for_scope(**scope).filter(**named)
+    return list(visible.order_by("-created_at")[:limit])
+
+
+def knowledge_bases_named(name: str, context: ToolContext) -> list[KnowledgeBaseFile]:
+    """The knowledge bases called ``name`` among those the caller can see.
+
+    One that is written exactly like ``name`` goes before one that differs in
+    upper and lower case only.
+    """
+    name = name.strip()
+    if not name:
+        return []
+    return _newest(context, MAX_NAMED, name=name) or _newest(
+        context, MAX_NAMED, name__iexact=name
+    )
+
+
+def _shown(name: str) -> str:
+    name = " ".join(name.split()).replace("`", "'")
+    return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS] + "..."
+
+
+def _which_one(params: KBSearchInput, found: list[KnowledgeBaseFile]) -> ToolResult:
+    """Several knowledge bases have the name: name them, the user decides."""
+    matches = [
+        {
+            "id": str(kb.pk),
+            "name": _shown(kb.name),
+            "created_at": kb.created_at.strftime("%Y-%m-%d %H:%M UTC"),
+            "files": kb.files.filter(deleted=False).count(),
+        }
+        for kb in found
+    ]
+    lines = [
+        f"- {kb['name']}: ID `{kb['id']}`, created {kb['created_at']}, "
+        f"{kb['files']} file(s)"
+        for kb in matches
+    ]
+    return ToolResult(
+        content=(
+            f"Nothing was searched: more than one knowledge base is called "
+            f"`{_shown(params.kb_id)}`.\n"
+            + "\n".join(lines)
+            + "\n\nAsk the user which one they mean, then search again with its ID."
+        ),
+        data={
+            "query": params.query,
+            "kb_id": None,
+            "results": [],
+            "matches": matches,
+        },
+    )
+
+
+def _none_found(params: KBSearchInput, context: ToolContext) -> ToolResult:
+    """No such ID or name here: say which knowledge bases there are instead."""
+    others = [f"`{_shown(kb.name)}`" for kb in _newest(context, MAX_NAMED)]
+    content = (
+        f"**Not Found:** No knowledge base with the ID or the name "
+        f"`{_shown(params.kb_id)}` was found in this workspace."
+    )
+    if others:
+        content += f" The newest ones here are: {', '.join(others)}."
+    return ToolResult(content=content, is_error=True, error_code="NOT_FOUND")
 
 
 class KBSearchInput(PydanticBaseModel):
     query: str = Field(
         description="Search query to find relevant content in the knowledge base"
     )
-    kb_id: str = Field(description="Knowledge base ID to search in")
+    kb_id: str = Field(
+        description="Knowledge base to search in: its ID, or its name if you have no ID"
+    )
     top_k: int = Field(
         default=5,
         ge=1,
@@ -123,8 +216,14 @@ class KBSearchTool(BaseTool):
 
     def execute(self, params: KBSearchInput, context: ToolContext) -> ToolResult:
         try:
-            if not kb_visible_to_context(params.kb_id, context):
-                return ToolResult.not_found("Knowledge base", params.kb_id)
+            kb_id = params.kb_id
+            if not kb_visible_to_context(kb_id, context):
+                found = knowledge_bases_named(kb_id, context)
+                if not found:
+                    return _none_found(params, context)
+                if len(found) > 1:
+                    return _which_one(params, found)
+                kb_id = str(found[0].pk)
 
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
@@ -133,7 +232,7 @@ class KBSearchTool(BaseTool):
             results = manager.retrieve_rag_based_examples(
                 query=params.query,
                 table_name="syn",
-                eval_id=params.kb_id,
+                eval_id=kb_id,
                 meta_data_col="chunk_text",
                 input_type="text",
                 top_k=params.top_k,
@@ -144,7 +243,7 @@ class KBSearchTool(BaseTool):
             if not results:
                 return ToolResult(
                     content=f"No relevant content found in knowledge base for: **{params.query}**",
-                    data={"query": params.query, "kb_id": params.kb_id, "results": []},
+                    data={"query": params.query, "kb_id": kb_id, "results": []},
                 )
 
             # Format results for LLM consumption
@@ -194,14 +293,14 @@ class KBSearchTool(BaseTool):
             if not result_data:
                 return ToolResult(
                     content=f"No relevant content found in knowledge base for: **{params.query}**",
-                    data={"query": params.query, "kb_id": params.kb_id, "results": []},
+                    data={"query": params.query, "kb_id": kb_id, "results": []},
                 )
 
             return ToolResult(
                 content="\n".join(lines),
                 data={
                     "query": params.query,
-                    "kb_id": params.kb_id,
+                    "kb_id": kb_id,
                     "results": result_data,
                 },
             )
