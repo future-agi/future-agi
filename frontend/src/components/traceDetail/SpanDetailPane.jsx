@@ -32,8 +32,13 @@ import {
   formatCost,
   formatTokenCount,
 } from "src/sections/projects/LLMTracing/formatters";
-import Markdown from "src/utils/safe-markdown";
 import remarkGfm from "remark-gfm";
+import MediaReference, { MediaAwareMarkdown } from "./MediaReference";
+import {
+  extractMediaRefs,
+  formatMediaRefsForSummary,
+  parseMediaRef,
+} from "./mediaRefUtils";
 import { format } from "date-fns";
 import {
   JsonView,
@@ -249,6 +254,10 @@ const ContentCard = ({
   }, [content]);
 
   const displayText = isJson ? jsonPretty : textContent;
+  const jsonMediaRefs = useMemo(
+    () => (isJson ? extractMediaRefs(textContent) : []),
+    [isJson, textContent],
+  );
   if (!displayText) return null;
   const isTruncated =
     previewLimit != null && displayText.length > previewLimit && !showAll;
@@ -359,6 +368,20 @@ const ContentCard = ({
               maxHeight={0}
               showAll={previewLimit != null ? showAll : undefined}
             />
+          ) : isJson && jsonMediaRefs.length > 0 ? (
+            /* JSON containing offloaded media — show resolved media above formatted JSON */
+            <Stack spacing={1}>
+              {jsonMediaRefs.map((token) => (
+                <MediaReference key={token} token={token} />
+              ))}
+              <CodeBlock
+                text={formatMediaRefsForSummary(jsonPretty)}
+                language="json"
+                bare
+                maxHeight={0}
+                showAll={previewLimit != null ? showAll : undefined}
+              />
+            </Stack>
           ) : (
             /* Plain text / Markdown (GFM table support) */
             <Box
@@ -387,7 +410,9 @@ const ContentCard = ({
                 },
               }}
             >
-              <Markdown remarkPlugins={[remarkGfm]}>{textContent}</Markdown>
+              <MediaAwareMarkdown remarkPlugins={[remarkGfm]}>
+                {textContent}
+              </MediaAwareMarkdown>
             </Box>
           )}
         </Box>
@@ -2952,21 +2977,26 @@ const AttrValueCell = ({
     );
   }
 
-  if (typeof value === "string" && value && path) {
-    if (isImageAttrPath(path)) {
-      return <ImageCard image={value} />;
+  if (typeof value === "string" && value) {
+    if (parseMediaRef(value)) {
+      return <MediaReference token={value} />;
     }
-    if (isAudioAttrPath(path)) {
-      return (
-        <AudioCellRenderer
-          value={value}
-          cacheKey={`${traceId}-${spanId}::${path}`}
-          getWaveSurferInstance={audioCache?.getWaveSurferInstance}
-          storeWaveSurferInstance={audioCache?.storeWaveSurferInstance}
-          updateWaveSurferInstance={audioCache?.updateWaveSurferInstance}
-          editable={false}
-        />
-      );
+    if (path) {
+      if (isImageAttrPath(path)) {
+        return <ImageCard image={value} />;
+      }
+      if (isAudioAttrPath(path)) {
+        return (
+          <AudioCellRenderer
+            value={value}
+            cacheKey={`${traceId}-${spanId}::${path}`}
+            getWaveSurferInstance={audioCache?.getWaveSurferInstance}
+            storeWaveSurferInstance={audioCache?.storeWaveSurferInstance}
+            updateWaveSurferInstance={audioCache?.updateWaveSurferInstance}
+            editable={false}
+          />
+        );
+      }
     }
   }
 
@@ -3059,8 +3089,9 @@ const AttrValueCell = ({
   const display = typeof value === "string" ? `"${value}"` : String(value);
   const sq = (_sq || "").trim().toLowerCase();
   const shouldHighlight = sq && display.toLowerCase().includes(sq);
+  const embeddedMedia = typeof value === "string" ? extractMediaRefs(value) : [];
 
-  return (
+  const textNode = (
     <Typography
       variant="caption"
       sx={{
@@ -3071,6 +3102,19 @@ const AttrValueCell = ({
     >
       {shouldHighlight ? <Highlight text={display} query={sq} /> : display}
     </Typography>
+  );
+
+  if (embeddedMedia.length === 0) {
+    return textNode;
+  }
+
+  return (
+    <Stack spacing={0.75}>
+      {textNode}
+      {embeddedMedia.map((token) => (
+        <MediaReference key={token} token={token} />
+      ))}
+    </Stack>
   );
 };
 

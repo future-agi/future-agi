@@ -1,19 +1,15 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { useObserveMediaUrl } from "src/api/project/observe-media";
+import Markdown from "src/utils/safe-markdown";
+import {
+  containsMediaRef,
+  parseMediaRef,
+  splitMediaRefSegments,
+} from "./mediaRefUtils";
 
-const REF_PATTERN =
-  /^@@@fi-media:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):([A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+):(\d+)@@@$/;
-
-/** `{id, mimeType, sizeBytes}` of an offloaded-media token, else null. */
-export function parseMediaRef(value) {
-  const match =
-    typeof value === "string" ? REF_PATTERN.exec(value.trim()) : null;
-  return match
-    ? { id: match[1], mimeType: match[2], sizeBytes: Number(match[3]) }
-    : null;
-}
+export { parseMediaRef };
 
 const frameSx = {
   display: "block",
@@ -23,7 +19,7 @@ const frameSx = {
   borderRadius: "4px",
 };
 
-/** An offloaded image or audio clip, resolved to a short-lived signed URL. */
+/** An offloaded image, audio clip, or video, resolved to a short-lived signed URL. */
 export default function MediaReference({ token }) {
   const ref = parseMediaRef(token);
   const { data, isError, isLoading } = useObserveMediaUrl(ref?.id);
@@ -33,6 +29,7 @@ export default function MediaReference({ token }) {
   // The pin belongs to one media id: a reference that changes its token
   // (the same component shown for another span) starts from its own URL.
   const [pinned, setPinned] = useState({ id: null, url: null });
+  const [failedImageUrl, setFailedImageUrl] = useState(null);
   useEffect(() => {
     if (ref?.id && data?.url)
       setPinned((current) =>
@@ -80,15 +77,77 @@ export default function MediaReference({ token }) {
       />
     );
   }
+  if (failedImageUrl === data.url) {
+    return (
+      <Typography variant="caption" color="text.secondary">
+        Media unavailable
+      </Typography>
+    );
+  }
   return (
     <Box
       component="img"
       src={data.url}
       alt="Image in this message"
       loading="lazy"
-      sx={{ ...frameSx, maxHeight: 240, objectFit: "contain" }}
+      referrerPolicy="no-referrer"
+      onError={() => setFailedImageUrl(data.url)}
+      sx={{
+        ...frameSx,
+        alignSelf: "flex-start",
+        maxHeight: 240,
+        objectFit: "contain",
+      }}
     />
   );
 }
 
 MediaReference.propTypes = { token: PropTypes.string.isRequired };
+
+/**
+ * Markdown renderer that resolves offloaded `@@@fi-media:...@@@` references
+ * inline while keeping fenced code blocks intact. When no token is present,
+ * renders plain `<Markdown>` with zero extra wrapper nodes.
+ */
+export function MediaAwareMarkdown({ children, ...markdownProps }) {
+  if (typeof children !== "string" || !containsMediaRef(children)) {
+    return <Markdown {...markdownProps}>{children}</Markdown>;
+  }
+  const segments = splitMediaRefSegments(children);
+  if (segments.length === 1 && segments[0].type === "media") {
+    return <MediaReference token={segments[0].token} />;
+  }
+  return (
+    <Stack spacing={1}>
+      {segments.map((segment, index) => {
+        if (segment.type === "media") {
+          return (
+            <MediaReference
+              key={`${index}-${segment.token}`}
+              token={segment.token}
+            />
+          );
+        }
+        if (segment.type === "fenced") {
+          return (
+            <Stack key={`fenced-${index}`} spacing={0.75}>
+              <Markdown {...markdownProps}>{segment.text}</Markdown>
+              {segment.tokens.map((token) => (
+                <MediaReference key={token} token={token} />
+              ))}
+            </Stack>
+          );
+        }
+        return (
+          <Markdown key={`text-${index}`} {...markdownProps}>
+            {segment.text}
+          </Markdown>
+        );
+      })}
+    </Stack>
+  );
+}
+
+MediaAwareMarkdown.propTypes = {
+  children: PropTypes.string,
+};

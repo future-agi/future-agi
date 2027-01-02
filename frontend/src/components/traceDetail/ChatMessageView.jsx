@@ -3,9 +3,10 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { MessageAttachments } from "src/components/attachments/SpanAttachments";
+import MediaReference, { MediaAwareMarkdown } from "./MediaReference";
+import { extractPartMediaRef } from "./mediaRefUtils";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
 import { nativePartText } from "src/components/traceDetailDrawer/DrawerRightRenderer/nativeGenAIMessages";
@@ -152,6 +153,7 @@ function normalizeMessage(msg) {
   const role = normalizeMessageRole(msg.role);
   // Keep tool calls, name and tool call id only when they are well typed.
   const message = { ...msg, role };
+  delete message.mediaTokens;
   Object.entries(MESSAGE_METADATA).forEach(([key, isValid]) => {
     if (message[key] != null && !isValid(message[key])) delete message[key];
   });
@@ -160,25 +162,75 @@ function normalizeMessage(msg) {
     if (typeof msg.content === "string")
       return { ...message, content: [msg.content] };
     if (Array.isArray(msg.content)) {
+      const content = [];
+      const mediaTokens = [];
+      msg.content.forEach((part) => {
+        const token = extractPartMediaRef(part);
+        if (token) {
+          mediaTokens.push(token);
+          const ownText =
+            part && typeof part === "object"
+              ? Object.getOwnPropertyDescriptor(part, "text")?.value
+              : undefined;
+          if (typeof ownText === "string" && ownText) {
+            content.push(ownText);
+          }
+          return;
+        }
+        content.push(nativePartText(part));
+      });
       return {
         ...message,
-        content: msg.content.map(nativePartText),
+        content,
+        ...(mediaTokens.length ? { mediaTokens } : {}),
       };
+    }
+    const singleToken = extractPartMediaRef(msg.content);
+    if (singleToken) {
+      return { ...message, content: [], mediaTokens: [singleToken] };
     }
     return { ...message, content: [serializeMessageValue(msg.content)] };
   }
   // Gemini format: {role, parts: [{text: "..."}]}
   if (msg.parts && Array.isArray(msg.parts)) {
-    const texts = msg.parts.map((p) => {
-      if (typeof p === "string") return p;
-      if (p && Object.hasOwn(p, "text")) return messageBlockText(p);
+    const content = [];
+    const mediaTokens = [];
+    msg.parts.forEach((p) => {
+      if (typeof p === "string") {
+        content.push(p);
+        return;
+      }
+      const token = extractPartMediaRef(p);
+      if (token) {
+        mediaTokens.push(token);
+        const ownText =
+          p && typeof p === "object"
+            ? Object.getOwnPropertyDescriptor(p, "text")?.value
+            : undefined;
+        if (typeof ownText === "string" && ownText) {
+          content.push(ownText);
+        }
+        return;
+      }
+      if (p && Object.hasOwn(p, "text")) {
+        content.push(messageBlockText(p));
+        return;
+      }
       const call = p?.functionCall || p?.function_call;
-      if (call)
-        return `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``;
+      if (call) {
+        content.push(
+          `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``,
+        );
+        return;
+      }
       // Native OTel GenAI text parts are {type: "text", content}.
-      return nativePartText(p);
+      content.push(nativePartText(p));
     });
-    return { ...message, content: texts };
+    return {
+      ...message,
+      content,
+      ...(mediaTokens.length ? { mediaTokens } : {}),
+    };
   }
   // The JSON body already shows any tool calls; do not render them twice.
   delete message.tool_calls;
@@ -213,6 +265,9 @@ const MessageCard = ({ message, position }) => {
   const role = normalizeMessageRole(message.role, "user");
   const style = getRoleStyle(role);
   const content = message.content;
+  const mediaTokens = Array.isArray(message.mediaTokens)
+    ? message.mediaTokens
+    : [];
   const toolCalls = message.tool_calls || message.toolCalls;
   const toolCallId = message.tool_call_id || message.toolCallId;
   const name = message.name;
@@ -279,37 +334,53 @@ const MessageCard = ({ message, position }) => {
       </Box>
 
       {/* Content */}
-      <Box
-        sx={{
-          px: 1.5,
-          py: 1,
-          // Message text at the UI default (12/18), like the rest of the
-          // drawer; markdown blocks inherit it rather than the 13px body.
-          fontSize: 11,
-          lineHeight: "16px",
-          color: "text.primary",
-          "& p, & li, & td, & th": {
-            fontSize: "inherit",
-            lineHeight: "inherit",
-          },
-          "& p": { m: 0 },
-          "& pre": {
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
+      {(textContent || mediaTokens.length === 0) && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            // Message text at the UI default (12/18), like the rest of the
+            // drawer; markdown blocks inherit it rather than the 13px body.
             fontSize: 11,
-          },
-        }}
-      >
-        {textContent ? (
-          <Markdown>{textContent}</Markdown>
-        ) : (
-          <Typography
-            sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
-          >
-            (empty)
-          </Typography>
-        )}
-      </Box>
+            lineHeight: "16px",
+            color: "text.primary",
+            "& p, & li, & td, & th": {
+              fontSize: "inherit",
+              lineHeight: "inherit",
+            },
+            "& p": { m: 0 },
+            "& pre": {
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+              fontSize: 11,
+            },
+          }}
+        >
+          {textContent ? (
+            <MediaAwareMarkdown>{textContent}</MediaAwareMarkdown>
+          ) : (
+            <Typography
+              sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
+            >
+              (empty)
+            </Typography>
+          )}
+        </Box>
+      )}
+
+      {/* Offloaded media references extracted from structured content parts */}
+      {mediaTokens.length > 0 && (
+        <Stack
+          data-search-skip="true"
+          aria-label="Offloaded message media"
+          spacing={1}
+          sx={{ px: 1.5, pt: textContent ? 0 : 1, pb: 1 }}
+        >
+          {mediaTokens.map((token, index) => (
+            <MediaReference key={`${index}-${token}`} token={token} />
+          ))}
+        </Stack>
+      )}
 
       {/* Images attached to this message. They come from the span view's
           SpanAttachmentsProvider; without one, nothing renders here. */}

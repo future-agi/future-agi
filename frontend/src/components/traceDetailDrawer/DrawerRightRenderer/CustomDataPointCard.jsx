@@ -15,6 +15,14 @@ import CellMarkdown from "src/sections/common/CellMarkdown";
 import CustomVideoPlayer from "src/components/VideoPlayer/CustomVideoPlayer";
 import TestAudioPlayer from "../../custom-audio/TestAudioPlayer";
 import ImageCard from "src/components/multimodal/ImageCard";
+import MediaReference, {
+  MediaAwareMarkdown,
+} from "src/components/traceDetail/MediaReference";
+import {
+  containsMediaRef,
+  extractPartMediaRef,
+  parseMediaRef,
+} from "src/components/traceDetail/mediaRefUtils";
 import Markdown from "src/utils/safe-markdown";
 import { serializeMessageValue } from "src/utils/message-text";
 import { isNativeToolPart, nativePartText } from "./nativeGenAIMessages";
@@ -43,43 +51,68 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
   //   return value?.cellValue;
   // }, [value?.cellValue, dataType]);
 
-  const { texts, toolMarkdown, images, audios, videos } = useMemo(() => {
-    const texts = [];
-    const toolMarkdown = new Map();
-    const images = [];
-    const audios = [];
-    const videos = [];
+  const { texts, toolMarkdown, mediaRefs, images, audios, videos } =
+    useMemo(() => {
+      const texts = [];
+      const toolMarkdown = new Map();
+      const mediaRefs = [];
+      const images = [];
+      const audios = [];
+      const videos = [];
 
-    if (typeof value?.cellValue === "string") {
-      return { texts: [value?.cellValue], images: [], audios: [], video: [] };
-    }
+      if (typeof value?.cellValue === "string") {
+        return {
+          texts: [value?.cellValue],
+          toolMarkdown,
+          mediaRefs,
+          images: [],
+          audios: [],
+          videos: [],
+        };
+      }
 
-    value?.cellValue?.forEach((item) => {
-      if (typeof item === "string") {
-        return texts.push(item);
-      }
-      if (isNativeToolPart(item)) {
-        // Raw and Copy keep the JSON; the Markdown tab shows it formatted.
-        const json = serializeMessageValue(item);
-        toolMarkdown.set(json, nativePartText(item));
-        return texts.push(json);
-      }
-      if (item.type === "text") {
-        texts.push(item.text);
-      } else if (item.type === "image") {
-        images.push(item.image);
-      } else if (item.type === "audio") {
-        audios.push(item.audio);
-      } else if (item.type === "video") {
-        videos.push({
-          src: item.video,
-          thumbnail: item["video.thumbnail"],
-        });
-      }
-    });
+      value?.cellValue?.forEach((item) => {
+        if (typeof item === "string") {
+          return texts.push(item);
+        }
+        if (isNativeToolPart(item)) {
+          // Raw and Copy keep the JSON; the Markdown tab shows it formatted.
+          const json = serializeMessageValue(item);
+          toolMarkdown.set(json, nativePartText(item));
+          return texts.push(json);
+        }
+        const mediaToken = extractPartMediaRef(item);
+        if (mediaToken) {
+          return mediaRefs.push(mediaToken);
+        }
+        if (item.type === "text") {
+          texts.push(item.text);
+        } else if (item.type === "image") {
+          if (parseMediaRef(item.image)) {
+            mediaRefs.push(item.image.trim());
+          } else {
+            images.push(item.image);
+          }
+        } else if (item.type === "audio") {
+          if (parseMediaRef(item.audio)) {
+            mediaRefs.push(item.audio.trim());
+          } else {
+            audios.push(item.audio);
+          }
+        } else if (item.type === "video") {
+          if (parseMediaRef(item.video)) {
+            mediaRefs.push(item.video.trim());
+          } else {
+            videos.push({
+              src: item.video,
+              thumbnail: item["video.thumbnail"],
+            });
+          }
+        }
+      });
 
-    return { texts, toolMarkdown, images, audios, videos };
-  }, [value?.cellValue]);
+      return { texts, toolMarkdown, mediaRefs, images, audios, videos };
+    }, [value?.cellValue]);
 
   return (
     <Box
@@ -144,7 +177,10 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
               gap: (theme) => theme.spacing(1),
             }}
           >
-            {texts.map((text) => {
+            {texts.map((text, idx) => {
+              if (parseMediaRef(text)) {
+                return <MediaReference key={`${idx}-${text}`} token={text} />;
+              }
               if (isJson(text)) {
                 return (
                   <CustomJsonViewer
@@ -163,6 +199,19 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
                 </Typography>
               );
             })}
+            <ShowComponent condition={mediaRefs.length > 0}>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: (theme) => theme.spacing(1),
+                }}
+              >
+                {mediaRefs.map((token, idx) => (
+                  <MediaReference key={`${idx}-${token}`} token={token} />
+                ))}
+              </Box>
+            </ShowComponent>
             <ShowComponent condition={images.length > 0}>
               <SingleImageViewerProvider>
                 <Box
@@ -224,7 +273,7 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
               variant="body2"
               sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
             >
-              {texts.map((text) => {
+              {texts.map((text, idx) => {
                 if (toolMarkdown?.has(text)) {
                   return (
                     <Box
@@ -235,6 +284,16 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
                       }}
                     >
                       <Markdown>{toolMarkdown.get(text)}</Markdown>
+                    </Box>
+                  );
+                }
+                if (containsMediaRef(text)) {
+                  return (
+                    <Box
+                      key={`${idx}-${text}`}
+                      sx={{ whiteSpace: "normal", "& p": { m: 0 } }}
+                    >
+                      <MediaAwareMarkdown>{text}</MediaAwareMarkdown>
                     </Box>
                   );
                 }
@@ -279,6 +338,20 @@ const CustomDataPointCard = ({ value, label, allowCopy = false }) => {
                 </Box>
               </ShowComponent>
             </Typography>
+            <ShowComponent condition={mediaRefs.length > 0}>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: (theme) => theme.spacing(1),
+                  mt: (theme) => theme.spacing(1),
+                }}
+              >
+                {mediaRefs.map((token, idx) => (
+                  <MediaReference key={`${idx}-${token}`} token={token} />
+                ))}
+              </Box>
+            </ShowComponent>
             <ShowComponent condition={images.length > 0}>
               <SingleImageViewerProvider>
                 <Box
