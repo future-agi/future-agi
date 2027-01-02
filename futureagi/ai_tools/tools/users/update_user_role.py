@@ -203,8 +203,11 @@ class UpdateUserRoleTool(BaseTool):
             return refusal.result
 
     def _update_role(self, params: UpdateUserRoleInput, org, actor) -> ToolResult:
+        from django.db.models import Q
+
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.services.member_role_service import legacy_owner_accounts_q
         from accounts.services.organization_access import (
             can_manage_member,
             target_membership_level,
@@ -214,17 +217,24 @@ class UpdateUserRoleTool(BaseTool):
         # Resolve under the first lock so every check sees the same home and
         # email. The locking read is scoped to this organization: an account
         # that is not a target here is neither locked nor waited on, and costs
-        # the same one statement as a missing one. It locks the account row
-        # alone, so the lock order stays the account first. Checked again
-        # under the lock, which may have waited on a change to the membership.
+        # the same one statement as a missing one. The actor and the legacy
+        # Owners are locked with it, in id order: the service below and the
+        # tools that take a member out lock the same accounts in that order, so
+        # none of them waits in a cycle. Only account rows, so the lock order
+        # stays the accounts first. Checked again under the lock, which may
+        # have waited on a change to the membership.
         targets = _role_targets(org)
-        try:
-            target_user = targets.select_for_update(no_key=True, of=("self",)).get(
-                id=params.user_id
+        accounts = (
+            User.objects.select_for_update(no_key=True, of=("self",))
+            .filter(
+                legacy_owner_accounts_q(org)
+                | Q(pk=actor.pk)
+                | Q(pk=params.user_id, pk__in=targets.values("pk"))
             )
-        except User.DoesNotExist:
-            return ToolResult.error("User not found.", error_code="NOT_FOUND")
-        if not targets.filter(id=target_user.id).exists():
+            .order_by("pk")
+        )
+        target_user = {account.pk: account for account in accounts}.get(params.user_id)
+        if target_user is None or not targets.filter(id=target_user.id).exists():
             return ToolResult.error("User not found.", error_code="NOT_FOUND")
 
         # Prevent changing own role to a lower level

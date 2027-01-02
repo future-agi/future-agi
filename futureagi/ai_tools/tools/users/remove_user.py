@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -34,6 +35,7 @@ class RemoveUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from accounts.services import workspace_members
         from accounts.services.gateway_key_refs import (
             revoke_member_gateway_keys_in_atomic,
             revoke_member_mcp_oauth_grants,
@@ -46,9 +48,11 @@ class RemoveUserTool(BaseTool):
             can_manage_member,
             is_organization_admin,
         )
+        from accounts.services.service_grants import revoke_person_grants
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
+            is_last_active_owner,
             revoke_user_sessions_in_atomic,
         )
         from ai_tools.tools.users._membership import (
@@ -82,7 +86,7 @@ class RemoveUserTool(BaseTool):
 
         # As DeactivateUserAPIView does: the memberships in this organization
         # go inactive (kept, so Reactivate can restore them), and the account
-        # goes off only when no other organization membership is active. Lock
+        # goes off only when its user is a member of no other organization. Lock
         # order: account rows -> organization memberships -> workspace seats.
         try:
             with transaction.atomic():
@@ -92,9 +96,10 @@ class RemoveUserTool(BaseTool):
                     target_user_id=params.user_id,
                     lock_invites=True,
                     lock_seats=True,
-                    include_owner_rows=False,
                 )
-                if not locked.active_by_id.get(actor.pk):
+                # Another change can have come first: see deactivate_user.
+                actor = User.objects.get(pk=actor.pk)
+                if not actor.is_active:
                     return ToolResult.error(
                         "You do not have permission to remove users. "
                         "Only Owner or Admin roles can remove users.",
@@ -135,8 +140,12 @@ class RemoveUserTool(BaseTool):
                         error_code="PERMISSION_DENIED",
                     )
 
-                revoke_user_sessions_in_atomic(target_user.id)
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+                if is_last_active_owner(target_user, org):
+                    return ToolResult.error(
+                        "The last Owner cannot be removed.",
+                        error_code="VALIDATION_ERROR",
+                    )
+
                 OrganizationInvite.cancel_pending_for(target_user, org)
                 removed_membership = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, organization=org
@@ -147,6 +156,17 @@ class RemoveUserTool(BaseTool):
                 if removed_membership is None and target_user.organization_id == org.id:
                     target_user.organization = None
                     target_user.save(update_fields=["organization"])
+                has_other_orgs = workspace_members.is_member_elsewhere(target_user, org)
+                # Sessions in other organizations stay while the account stays on.
+                sessions: dict[str, Any] = (
+                    {"organization_id": org.id, "include_unscoped": True}
+                    if has_other_orgs
+                    else {}
+                )
+                revoke_user_sessions_in_atomic(target_user.id, **sessions)
+                transaction.on_commit(
+                    lambda: clear_user_redis_cache(target_user.id, **sessions)
+                )
                 removed_ws_ids = list(
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user,
@@ -167,12 +187,6 @@ class RemoveUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=removed_ws_ids
                     )
-                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, is_active=True
-                ).exists() or (
-                    target_user.organization_id is not None
-                    and target_user.organization_id != org.id
-                )
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
@@ -182,6 +196,7 @@ class RemoveUserTool(BaseTool):
                     actor=actor,
                 )
                 revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
+                revoke_person_grants(target_user.id, org.id)
                 disabled_api_key_count = disable_member_org_keys_on_commit(
                     target_user.id, org
                 )
