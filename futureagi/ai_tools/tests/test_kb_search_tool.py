@@ -69,7 +69,7 @@ def test_kb_search_scopes_retrieval_by_tool_context_org(
         meta_data_col="chunk_text",
         input_type="text",
         top_k=3,
-        threshold=0.25,
+        threshold=kb_search.MAX_DISTANCE,
         filter_by={"organization_id": str(organization_id)},
     )
     assert not result.is_error
@@ -632,3 +632,23 @@ def test_exact_spelling_decides_between_two_kbs(tool_context, embedding_manager)
     result = _search_by("Handbook", tool_context)
 
     assert result.data["kb_id"] == str(wanted.id)
+
+
+def test_the_best_piece_has_the_highest_relevance(
+    indexed_kb, tool_context, embedding_manager
+):
+    """The store answers with distances, the nearest piece first."""
+    embedding_manager.retrieve_rag_based_examples.return_value = [
+        {"similarity": distance, "metadata": {"chunk_text": text}}
+        for distance, text in ((0.48, "near"), (0.66, "further"))
+    ]
+    caller = _member_context(tool_context, indexed_kb.kb.workspace)
+
+    result = _search(indexed_kb.kb, caller)
+
+    assert [round(r["score"], 2) for r in result.data["results"]] == [0.52, 0.34]
+    assert result.content.index("near") < result.content.index("further")
+    assert "(relevance: 0.52)" in result.content
+    _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
+    # A question about a document is seldom closer than 0.3 to its answer.
+    assert 0.78 <= kwargs["threshold"] < 0.85

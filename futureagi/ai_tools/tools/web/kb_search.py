@@ -28,6 +28,12 @@ logger = structlog.get_logger(__name__)
 MAX_NAMED = 10
 MAX_NAME_CHARS = 80
 
+# The largest cosine distance between a question and a piece of text that is
+# still an answer. Measured on five documentation pages: the best piece for 15
+# questions about them lies at 0.33 to 0.78, for unrelated questions at 0.85 and
+# more. A limit of 0.25 let only near copies of the question through.
+MAX_DISTANCE = 0.8
+
 
 def _caller_has_organization_wide_access(
     context: ToolContext, organization: Any
@@ -122,7 +128,9 @@ def _visible(context: ToolContext, **named: str) -> QuerySet[KnowledgeBaseFile] 
     scope = _search_scope(context)
     if scope is None:
         return None
-    visible = knowledge_base_files_for_scope(**scope).filter(**named)
+    visible: QuerySet[KnowledgeBaseFile] = knowledge_base_files_for_scope(
+        **scope
+    ).filter(**named)
     return visible.order_by("-created_at")
 
 
@@ -248,7 +256,7 @@ class KBSearchTool(BaseTool):
                 meta_data_col="chunk_text",
                 input_type="text",
                 top_k=params.top_k,
-                threshold=0.25,
+                threshold=MAX_DISTANCE,
                 filter_by={"organization_id": str(context.organization_id)},
             )
 
@@ -267,7 +275,8 @@ class KBSearchTool(BaseTool):
                 if isinstance(result, dict):
                     chunk_text = result.get("chunk_text", result.get("text", ""))
                     metadata = result.get("metadata", {})
-                    score = result.get("score", result.get("similarity", 0))
+                    # The store calls the distance "similarity": 0 is the best.
+                    score = result.get("score", 1 - result.get("similarity", 1))
                 elif isinstance(result, (list, tuple)) and len(result) >= 2:
                     chunk_text = (
                         result[0] if isinstance(result[0], str) else str(result[0])
