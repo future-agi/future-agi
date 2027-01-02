@@ -41,6 +41,11 @@ import {
   makeTrial,
 } from './fixtures';
 
+test.skip(
+  process.env.E2E_STACK === 'standalone' && liveViewExecutionMode() === LiveViewExecutionMode.STACK,
+  'Standalone settles preflight on save before the fixture can stage the session ID blocker',
+);
+
 const PASSED_SCENARIO_NAME = 'Invoice settlement status';
 const FAILED_SCENARIO_NAME = 'Refund above policy threshold';
 
