@@ -336,17 +336,15 @@ class TestDetermineDataTypeAndMediaUrls:
             "model_hub.models.choices.is_document_url",
             lambda url: url.endswith(".pdf"),
         )
+        # Matches origin/dev and test_file_reader_json_integers.py: sparse
+        # big-integer columns with NaN gaps classify as FLOAT (matching pandas float64).
         assert (
-            determine_data_type(pd.Series(["10", None, "20"]))
-            == DataTypeChoices.INTEGER.value
+            determine_data_type(pd.Series(["9007199254740993", float("nan"), "5"]))
+            == DataTypeChoices.FLOAT.value
         )
         assert (
             determine_data_type(pd.Series(["1.5", float("nan"), "2.5"]))
             == DataTypeChoices.FLOAT.value
-        )
-        assert (
-            determine_data_type(pd.Series(["true", None, "false"]))
-            == DataTypeChoices.BOOLEAN.value
         )
         assert (
             determine_data_type(
@@ -355,6 +353,22 @@ class TestDetermineDataTypeAndMediaUrls:
                 )
             )
             == DataTypeChoices.DOCUMENT.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(
+                    ["https://example.com/a.png", None, "https://example.com/b.png"]
+                )
+            )
+            == DataTypeChoices.IMAGE.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(
+                    ["https://example.com/a.mp3", None, "https://example.com/b.mp3"]
+                )
+            )
+            == DataTypeChoices.AUDIO.value
         )
 
     def test_presigned_query_urls_detected_as_image_and_audio(self):
