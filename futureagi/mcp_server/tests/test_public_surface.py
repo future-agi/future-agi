@@ -308,6 +308,43 @@ def test_search_finds_the_tool_for_plain_words(words, wanted):
     assert wanted in [tool["name"] for tool in found["tools"]]
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "evaluate a new model",
+        "test a model on my dataset",
+        "evaluating a new model",
+        "evaluated a new model",
+        "evaluating models on my dataset",
+        "model evaluation",
+        "model evaluations",
+        "testing models",
+        "tested models",
+    ],
+)
+def test_model_evaluation_finds_create_experiment_in_the_first_five(query):
+    found = run_search(Surface(), ALL_NAMES, {"query": query})
+    assert "create_experiment" in [tool["name"] for tool in found["tools"][:5]]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "cost by model",
+        "token usage by model",
+        "evaluate cost by model",
+        "token usage by model in the test project",
+        "latency by model for test traffic",
+        "latencies by model for test traffic",
+        "test my model provider connection",
+    ],
+)
+def test_model_usage_search_does_not_suggest_starting_an_experiment(query):
+    found = run_search(Surface(), ALL_NAMES, {"query": query})
+    assert found["tools"]
+    assert "create_experiment" not in [tool["name"] for tool in found["tools"]]
+
+
 def test_search_adds_the_tool_that_gives_the_id():
     query = {"query": "candidate patch diff to git apply locally"}
     found = [tool["name"] for tool in run_search(Surface(), ALL_NAMES, query)["tools"]]

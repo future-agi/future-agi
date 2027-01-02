@@ -94,6 +94,18 @@ def _words(text: str) -> list[str]:
     return [_stem(word) for word in _WORD.findall(text.lower()) if word not in _STOP]
 
 
+# Normalize both lists like the query. "Evaluate" and "evaluating" stem differently.
+_TRIALS = frozenset(
+    _words("evaluate evaluating evaluated evaluation test testing tested")
+)
+_NOT_TRIALS = frozenset(
+    _words(
+        "cost usage token latency spend spent price pricing "
+        "key provider gateway guardrail connection"
+    )
+)
+
+
 def access_of(tool: Mapping[str, Any]) -> str:
     """``read``, ``write`` or ``destructive``, from the tool's own hints."""
     hints = tool.get("annotations") or {}
@@ -128,6 +140,9 @@ def _score(
         spoken.add(stem)
         for other in _SYNONYMS.get(raw, ()) or _SYNONYMS.get(stem, ()):
             wanted.setdefault(_stem(other), 0.4)
+    # A test project or a provider connection check can also mention a model.
+    if "model" in spoken and spoken & _TRIALS and spoken.isdisjoint(_NOT_TRIALS):
+        wanted.setdefault("experiment", 0.6)
     total = len(indexed) or 1
     scored = []
     for tool, fields in indexed:
