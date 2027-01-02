@@ -1285,9 +1285,19 @@ def test_direct_bi_session_view_keeps_locale(scope):
             "mapContains(m, key)",
         ),
         (
+            "SELECT countDistinctIf(user_id, status = 'OK') FROM spans",
+            "Function countDistinctIf is not in the approved catalog.",
+            "use uniqExactIf(x, cond).",
+        ),
+        (
             "SELECT stddevPopIf(latency_ms, status = 'OK') FROM spans",
             "Function stddevPopIf is not in the approved catalog.",
-            "filter rows in WHERE or a CTE and use stddevpop(...)",
+            "filter rows in WHERE or a CTE and use stddevPop(...)",
+        ),
+        (
+            "SELECT uniqcombinedif(user_id, status = 'OK') FROM spans",
+            "Function uniqcombinedif is not in the approved catalog.",
+            "filter rows in WHERE or a CTE and use uniqCombined(...)",
         ),
     ],
 )
@@ -1299,6 +1309,8 @@ def test_refused_analytical_functions_name_input_and_give_hint(
     message = str(exc.value)
     assert message.startswith(expected_name)
     assert expected_hint in message
+    if "countDistinctIf" in sql:
+        assert "countIf(" not in message
     assert len(message) <= 300
 
 

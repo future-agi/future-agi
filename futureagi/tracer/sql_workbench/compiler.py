@@ -421,7 +421,7 @@ _FUNCTION_HINTS = {
     "array_join": "array expansion is not supported; use has(arr, value), arrayElement(arr, i), mapContains(m, key), or JSONExtract().",
     "countdistinct": "use count(DISTINCT x) or uniqExact(x).",
     "count_distinct": "use count(DISTINCT x) or uniqExact(x).",
-    "countdistinctif": "use uniqExactIf(x, cond) or countIf(cond).",
+    "countdistinctif": "use uniqExactIf(x, cond).",
     "groupuniqarrayarray": "use groupUniqArray(N)(x) with a size bound N <= 1000, or test membership with has(arr, value).",
     "grouparrayarray": "use groupArray(N)(x) with a size bound N <= 1000.",
     "arrayexists": "use has(arr, value), or match() / position() on strings.",
@@ -442,10 +442,31 @@ _FUNCTION_HINTS = {
 }
 
 
+_CANONICAL_AGG_NAMES = {
+    "anylast": "anyLast",
+    "argmin": "argMin",
+    "argmax": "argMax",
+    "uniqexact": "uniqExact",
+    "uniqcombined": "uniqCombined",
+    "quantileexact": "quantileExact",
+    "quantiletdigest": "quantileTDigest",
+    "stddevpop": "stddevPop",
+    "stddevsamp": "stddevSamp",
+    "varpop": "varPop",
+    "varsamp": "varSamp",
+    "avgweighted": "avgWeighted",
+    "grouparray": "groupArray",
+    "groupuniqarray": "groupUniqArray",
+    "topk": "topK",
+}
+
+
 def _display_function_name(name, raw_sql):
     if raw_sql:
         for spelling in _NORMALIZED_FUNCTION_SPELLINGS.get(name.lower(), ()):
-            match = re.search(rf"\b({re.escape(spelling)})\s*\(", raw_sql, re.IGNORECASE)
+            match = re.search(
+                rf"\b({re.escape(spelling)})\s*\(", raw_sql, re.IGNORECASE
+            )
             if match:
                 return match.group(1)
     return name
@@ -456,8 +477,9 @@ def _unapproved_function_message(name, raw_sql):
     lower = name.lower()
     hint = _FUNCTION_HINTS.get(lower)
     if hint is None and lower.endswith("if") and lower[:-2] in FUNCTIONS:
+        base_fn = _CANONICAL_AGG_NAMES.get(lower[:-2], name[:-2])
         hint = (
-            f"filter rows in WHERE or a CTE and use {lower[:-2]}(...); supported -If "
+            f"filter rows in WHERE or a CTE and use {base_fn}(...); supported -If "
             "aggregates are countIf, sumIf, avgIf, minIf, maxIf, uniqIf and uniqExactIf."
         )
     base = f"Function {display} is not in the approved catalog."

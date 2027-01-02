@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-CATALOG_VERSION = 1
+CATALOG_VERSION = 2
 EVAL_CANDIDATES_CTE = "__sql_eval_candidates"
 SOURCE_CTES = frozenset({EVAL_CANDIDATES_CTE})
 IDENTITY_SEMANTICS = "Raw storage identifiers: merged session/user identities are not consolidated. Joins and distinct counts may differ from Observe after an identity merge."

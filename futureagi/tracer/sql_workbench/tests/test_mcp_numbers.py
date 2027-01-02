@@ -122,10 +122,28 @@ def test_a_column_of_another_dataset_is_not_called_valid_here():
 def test_a_name_close_to_nothing_lists_the_columns():
     text = unknown("duration", "SELECT duration FROM spans")
     assert (
-        "Columns of spans: attrs_bool, attrs_number, attrs_string, cost, end_time" in text
+        "Columns of spans: attrs_bool, attrs_number, attrs_string, cost, end_time"
+        in text
     )
     assert "status_message" in text and "tags" in text
     assert len(text) <= SQLExecution._meta.get_field("error").max_length
+
+
+def test_unknown_column_shortens_prefix_and_omits_list_when_needed():
+    name = "totally_unknown_field_name"
+    shortened = unknown(name, f"SELECT {name} FROM spans")
+    prefix = f"Unknown column or alias `{name}`. Columns of spans: "
+    assert shortened.startswith(prefix)
+    assert "Check its spelling" not in shortened
+    assert len(shortened) <= SQLExecution._meta.get_field("error").max_length
+
+    joined = unknown(
+        name,
+        f"SELECT {name} FROM spans JOIN traces ON spans.trace_id = traces.id "
+        "JOIN eval_results ON spans.id = eval_results.span_id",
+    )
+    assert "Columns of " not in joined
+    assert len(joined) <= SQLExecution._meta.get_field("error").max_length
 
 
 def test_spans_catalog_exposes_status_message_tags_and_attrs_bool():

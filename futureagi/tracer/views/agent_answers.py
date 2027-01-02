@@ -378,7 +378,7 @@ def preview(value: Any, limit: int) -> Any:
             # Stored as JSON text: without this every quote is escaped twice.
             try:
                 return json.loads(value)
-            except ValueError:
+            except (ValueError, RecursionError):
                 return value
         return value
     half = limit // 2
@@ -661,16 +661,24 @@ _PROMPT_LABEL_KEYS = (
 )
 
 
+_MAX_METADATA_JSON_CHARS = 16_384
+
+
 def _scalar_attr(attrs: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
     for key in keys:
         value = attrs.get(key)
-        if value is None or isinstance(value, dict | list):
-            continue
         if isinstance(value, str):
             if not value.strip():
                 continue
-            return preview(value, 200)
-        return value
+            if len(value) <= 200:
+                return value
+            half = 100
+            return (
+                f"{value[:half]}… [{len(value) - 2 * half} characters left out] …"
+                f"{value[-half:]}"
+            )
+        if isinstance(value, bool | int | float):
+            return value
     return None
 
 
@@ -690,10 +698,12 @@ def _prompt_info(span: Mapping[str, Any]) -> dict[str, Any]:
 def _parse_metadata_value(value: Any) -> Any:
     if isinstance(value, str):
         stripped = value.strip()
-        if stripped and stripped[0] in '[{"':
+        if not stripped:
+            return ""
+        if stripped[0] in '[{"' and len(stripped) <= _MAX_METADATA_JSON_CHARS:
             try:
                 return json.loads(stripped)
-            except ValueError:
+            except (ValueError, RecursionError):
                 return value
     return value
 

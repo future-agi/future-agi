@@ -1454,6 +1454,95 @@ def test_compact_trace_falls_back_to_span_metadata():
     assert direct["trace"]["metadata"] == {"channel": "api"}
 
 
+def test_compact_trace_bounds_metadata_and_keeps_prompt_scalar():
+    from unittest.mock import patch
+
+    from tracer.views.agent_answers import compact_trace
+
+    start = datetime(2026, 12, 31, tzinfo=UTC)
+    deep_nested = "[" * 1500 + "]" * 1500
+    huge_json = json.dumps({"app_version": "v1.8", "pad": "x" * 20_000})
+    json_prompt_name = '{"template": "support"}'
+    long_prompt_version = "v" + "9" * 260
+    secret_value = "secret-value-never-returned"
+
+    with patch(
+        "tracer.views.agent_answers.json.loads",
+        side_effect=RecursionError("maximum recursion depth exceeded"),
+    ):
+        nested_answer = compact_trace(
+            {
+                "trace": {"id": "t1", "metadata": deep_nested},
+                "observation_spans": [
+                    {
+                        "observation_span": {
+                            "id": "0" * 16,
+                            "parent_span_id": None,
+                            "observation_type": "llm",
+                            "start_time": start,
+                            "span_attributes": {
+                                "gen_ai.prompt.template.name": json_prompt_name,
+                                "gen_ai.prompt.template.version": long_prompt_version,
+                                "customer.api_token": secret_value,
+                            },
+                        },
+                        "children": [],
+                    }
+                ],
+            }
+        )
+    assert nested_answer["trace"]["metadata"].startswith("[[[")
+    assert "characters left out" in nested_answer["trace"]["metadata"]
+
+    prompt_answer = compact_trace(
+        {
+            "trace": {"id": "t1b"},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "observation_type": "llm",
+                        "start_time": start,
+                        "span_attributes": {
+                            "gen_ai.prompt.template.name": json_prompt_name,
+                            "gen_ai.prompt.template.version": long_prompt_version,
+                            "customer.api_token": secret_value,
+                        },
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert prompt_answer["spans"][0]["prompt"]["name"] == json_prompt_name
+    assert isinstance(prompt_answer["spans"][0]["prompt"]["version"], str)
+    assert "characters left out" in prompt_answer["spans"][0]["prompt"]["version"]
+    assert prompt_answer["spans"][0]["attribute_names"] == ["customer.api_token"]
+    assert secret_value not in json.dumps(prompt_answer)
+
+    with patch("tracer.views.agent_answers.json.loads") as mock_loads:
+        huge_answer = compact_trace(
+            {
+                "trace": {"id": "t2", "metadata": "   "},
+                "observation_spans": [
+                    {
+                        "observation_span": {
+                            "id": "0" * 16,
+                            "parent_span_id": None,
+                            "start_time": start,
+                            "span_attributes": {"metadata": huge_json},
+                        },
+                        "children": [],
+                    }
+                ],
+            }
+        )
+        mock_loads.assert_not_called()
+    assert isinstance(huge_answer["trace"]["metadata"], str)
+    assert "characters left out" in huge_answer["trace"]["metadata"]
+
+
 def test_list_page_omits_total_rows_when_lower_bound():
     from tracer.views.agent_answers import TRACE, list_page
 
