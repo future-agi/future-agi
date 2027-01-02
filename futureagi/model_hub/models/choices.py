@@ -1248,34 +1248,27 @@ def determine_data_type(column_values):
                 return DataTypeChoices.ARRAY.value
         return DataTypeChoices.JSON.value
 
-    # 4. Preserve raw stringification (where nulls stringify to "None"/"nan")
-    # for primitive, datetime, array, and JSON checks (Steps 5, 8-10) so sparse
-    # big-integer columns stored as object strings with NaN gaps classify as
-    # FLOAT (matching pandas float64) and sparse columns with empty/null cells
-    # stay TEXT; drop nulls before stringifying only for media data URL and
-    # media URL checks (Steps 6-7) so sparse media columns do not fail on
-    # "None"/"nan".
-    raw_str_values = [v for v in column_values.astype(str).dropna() if v]
+    # 4. Convert to string for further checks
+    str_values = column_values.astype(str)
+    non_null_strs = [v for v in str_values.dropna() if v]
 
-    # Check if all values are comma-separated or JSON-string image URLs (multiple images)
-    # This must come AFTER Step 3 (native Python lists stay ARRAY) and BEFORE the array check
+    # Check if all values are comma-separated image URLs (multiple images)
+    # This must come BEFORE the array check to properly detect image arrays
     if _check_for_images(column_values):
         return DataTypeChoices.IMAGES.value
 
     # 5. Check for string representations of primitive types (from CSV)
     # Boolean strings: "true", "false", "True", "False", etc.
-    if _is_boolean_string_column(raw_str_values):
+    if _is_boolean_string_column(non_null_strs):
         return DataTypeChoices.BOOLEAN.value
 
     # Integer strings: "123", "456", etc.
-    if _is_integer_string_column(raw_str_values):
+    if _is_integer_string_column(non_null_strs):
         return DataTypeChoices.INTEGER.value
 
     # Float strings: "123.45", "67.89", etc.
-    if _is_float_string_column(raw_str_values):
+    if _is_float_string_column(non_null_strs):
         return DataTypeChoices.FLOAT.value
-
-    non_null_strs = [str(v) for v in non_null if str(v) != ""]
 
     # 6. Check for image/audio data URLs and base64
     if _check_media_strings(non_null_strs, "image"):
@@ -1292,15 +1285,15 @@ def determine_data_type(column_values):
         return _classify_url_column(non_null_strs)
 
     # 8. Datetime check with stricter validation (regex-based, not pd.to_datetime)
-    if _is_strict_datetime_column(raw_str_values):
+    if _is_strict_datetime_column(non_null_strs):
         return DataTypeChoices.DATETIME.value
 
     # 9. Array check - bracket syntax [a,b,c] - BEFORE JSON to catch simple arrays
-    if _is_array_column(raw_str_values):
+    if _is_array_column(non_null_strs):
         return DataTypeChoices.ARRAY.value
 
     # 10. JSON check - only for objects or arrays containing objects
-    if _all_valid_json_strings(raw_str_values):
+    if _all_valid_json_strings(non_null_strs):
         return DataTypeChoices.JSON.value
 
     return DataTypeChoices.TEXT.value  # Default to TEXT if none of the conditions match

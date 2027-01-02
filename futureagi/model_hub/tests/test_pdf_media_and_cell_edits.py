@@ -352,6 +352,24 @@ class TestDetermineDataTypeAndMediaUrls:
                     ["https://example.com/a.pdf", None, "https://example.com/b.pdf"]
                 )
             )
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(
+                    [
+                        "https://example.com/a.pdf",
+                        float("nan"),
+                        "https://example.com/b.pdf",
+                    ]
+                )
+            )
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(["https://example.com/a.pdf", "https://example.com/b.pdf"])
+            )
             == DataTypeChoices.DOCUMENT.value
         )
         assert (
