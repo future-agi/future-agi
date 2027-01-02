@@ -1,30 +1,29 @@
 """Documentation lookup for a server that cannot reach the documentation service.
 
 A self-hosted install has no such service. The public docs site publishes a list
-of its pages (llms.txt), so the search runs here, over that list. A question
-never leaves this server: the only requests are for the list itself and for a
-page that is on it.
+of its pages (llms.txt), so the search runs here, over that list. The requests
+made here are for the list itself and for a page that is on it. They carry
+nothing of the question.
 """
 
-import math
 import os
 import re
 import threading
 import time
-from collections import Counter
-from collections.abc import Collection
-from dataclasses import dataclass
-from functools import cached_property
+from collections.abc import Iterable
 
 import structlog
 from bs4 import BeautifulSoup
 from urllib3.exceptions import HTTPError
 
 from ai_tools.base import ToolResult
+from ai_tools.tools.docs._page_search import DocsPage, PageSearch
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
 
+# Errors name the host without "https://": Falcon takes links out of error texts
+# before the model reads them.
 DOCS_HOST = "docs.futureagi.com"
 DOCS_BASE = f"https://{DOCS_HOST}"
 INDEX_URL = f"{DOCS_BASE}/llms.txt"
@@ -36,61 +35,17 @@ MAX_FETCH_BYTES = 4 * 1024 * 1024
 INDEX_TTL_SECONDS = 6 * 60 * 60
 # After a failed download the next questions do not wait for it again.
 INDEX_RETRY_SECONDS = 5 * 60
+# The site has more than 2,000 pages. A much shorter list is a fault of the site,
+# for example an error page with a link in it, and must not replace a good one.
+MIN_PAGES = 200
+MIN_SHARE_OF_LAST = 0.5
 MAX_RESULTS = 20
 MAX_PAGE_CHARS = 40_000
 
 _INDEX_LINE = re.compile(
     rf"^- \[(?P<title>.+?)\]\({re.escape(DOCS_BASE)}/(?P<path>[^)\s]*)\)"
-    r"(?::\s*(?P<summary>.*))?$"
+    r"(?: \([^)]*\))?(?::\s*(?P<summary>.*))?$"
 )
-_WORD = re.compile(r"\w+")
-_STOP_WORDS = frozenset(
-    "a about an and any are as at be by can do does for from get have how i if in "
-    "into is it its me my no not of on or our should so that the their them then "
-    "there this to up use using want was we what when where which who why will "
-    "with you your".split()
-)
-# Where a word is found says how much the page is about it.
-_TITLE_WEIGHT, _PATH_WEIGHT, _SUMMARY_WEIGHT = 3.0, 2.0, 1.0
-# The usual BM25 constants: how fast more of one word stops counting, and how
-# much a long entry is held back.
-_SATURATION, _LENGTH_SHARE = 1.2, 0.6
-
-
-def _stem(word: str) -> str:
-    """One form for "alert", "alerts" and "alerting"; not a real stemmer."""
-    for ending in ("ing", "ed", "es", "s", "e"):
-        if word.endswith(ending) and len(word) - len(ending) >= 3:
-            return word[: -len(ending)]
-    return word
-
-
-def _words(text: str) -> set[str]:
-    return {_stem(w) for w in _WORD.findall(text.lower()) if w not in _STOP_WORDS}
-
-
-@dataclass(frozen=True)
-class DocsPage:
-    title: str
-    path: str
-    summary: str
-
-    @property
-    def url(self) -> str:
-        return f"{DOCS_BASE}/{self.path}"
-
-    @cached_property
-    def weights(self) -> dict[str, float]:
-        """The weight of every word of this entry, added up over its parts."""
-        weights: dict[str, float] = {}
-        for text, weight in (
-            (self.title, _TITLE_WEIGHT),
-            (self.path.removeprefix("docs/"), _PATH_WEIGHT),
-            (self.summary, _SUMMARY_WEIGHT),
-        ):
-            for word in _words(text):
-                weights[word] = weights.get(word, 0) + weight
-        return weights
 
 
 class _PageIndex:
@@ -98,18 +53,26 @@ class _PageIndex:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._pages: dict[str, DocsPage] = {}
         self._next_fetch = 0.0
+        self.pages: dict[str, DocsPage] = {}
+        self.search = PageSearch([])
 
-    def pages(self) -> dict[str, DocsPage]:
+    def refresh(self) -> None:
         with self._lock:
-            if time.monotonic() >= self._next_fetch:
-                pages = _download_index()
-                self._pages = pages or self._pages
-                self._next_fetch = time.monotonic() + (
-                    INDEX_TTL_SECONDS if pages else INDEX_RETRY_SECONDS
+            if time.monotonic() < self._next_fetch:
+                return
+            pages = _parse_index((_fetch(INDEX_URL) or "").splitlines())
+            needed = max(MIN_PAGES, len(self.pages) * MIN_SHARE_OF_LAST)
+            good = len(pages) >= needed
+            if good:
+                self.pages, self.search = pages, PageSearch(pages.values())
+            elif pages:
+                logger.warning(
+                    "public_docs_list_refused", pages=len(pages), needed=needed
                 )
-            return self._pages
+            self._next_fetch = time.monotonic() + (
+                INDEX_TTL_SECONDS if good else INDEX_RETRY_SECONDS
+            )
 
 
 _index = _PageIndex()
@@ -134,52 +97,37 @@ def _fetch(url: str) -> str | None:
     return str(response.content, "utf-8", errors="replace")
 
 
-def _download_index() -> dict[str, DocsPage]:
+def _parse_index(lines: Iterable[str]) -> dict[str, DocsPage]:
+    """Every page of the list by its path, with the headings it stands under."""
     pages = {}
-    for line in (_fetch(INDEX_URL) or "").splitlines():
-        match = _INDEX_LINE.match(line.strip())
-        if match:
+    part = section = ""
+    for line in map(str.strip, lines):
+        if line.startswith("## "):
+            # "Monitor: Trace, debug and alert": the name, not its description.
+            part, section = line[3:].split(":")[0], ""
+        elif line.startswith("### "):
+            section = line[4:]
+        elif match := _INDEX_LINE.match(line):
             path = match["path"].strip("/")
-            pages[path] = DocsPage(match["title"], path, match["summary"] or "")
+            pages[path] = DocsPage(
+                match["title"], path, match["summary"] or "", f"{part} {section}"
+            )
     return pages
 
 
-def _pages() -> dict[str, DocsPage]:
-    """Every page by its path, or nothing when the list cannot be read."""
+def _available() -> bool:
+    """Whether this server has a list of pages to search."""
     if os.environ.get(DISABLED_ENV, "").strip().lower() in {"1", "true", "yes", "on"}:
-        return {}
-    return _index.pages()
+        return False
+    _index.refresh()
+    return bool(_index.pages)
 
 
-def _best_pages(query: str, pages: Collection[DocsPage], limit: int) -> list[DocsPage]:
-    """BM25 over the entries of the list."""
-    wanted = _words(query)
-    found_in = Counter(word for page in pages for word in wanted & page.weights.keys())
-    usual_length = sum(len(page.weights) for page in pages) / len(pages)
-
-    def score(page: DocsPage) -> float:
-        length = 1 - _LENGTH_SHARE + _LENGTH_SHARE * len(page.weights) / usual_length
-        total = 0.0
-        for word in wanted & page.weights.keys():
-            # A word that many pages have says little about any of them.
-            n = found_in[word]
-            rarity = math.log(1 + (len(pages) - n + 0.5) / (n + 0.5))
-            weight = page.weights[word]
-            total += rarity * weight / (weight + _SATURATION * length)
-        return total
-
-    ranked = sorted(
-        ((score(page), page) for page in pages if wanted & page.weights.keys()),
-        key=lambda item: (-item[0], len(item[1].path), item[1].path),
-    )
-    return [page for _, page in ranked[:limit]]
-
-
-def _unreachable() -> ToolResult:
+def _no_access() -> ToolResult:
     return ToolResult(
         content=(
             "This server has no access to the Future AGI documentation. Open "
-            f"{DOCS_BASE} in a browser to read it."
+            f"{DOCS_HOST} in a browser to read it."
         ),
         is_error=True,
         error_code="SERVICE_UNAVAILABLE",
@@ -187,11 +135,10 @@ def _unreachable() -> ToolResult:
 
 
 def find_public_pages(query: str, limit: int = 5) -> ToolResult:
-    """The pages whose title, path or summary fit the query best."""
-    pages = _pages()
-    if not pages:
-        return _unreachable()
-    best = _best_pages(query, pages.values(), min(max(limit, 1), MAX_RESULTS))
+    """The pages whose title, section, path or summary fit the query best."""
+    if not _available():
+        return _no_access()
+    best = _index.search.best(query, min(max(limit, 1), MAX_RESULTS))
     if not best:
         return ToolResult(
             content=(
@@ -207,18 +154,21 @@ def find_public_pages(query: str, limit: int = 5) -> ToolResult:
         "summaries. Read a page with get_docs_page before you answer from it.\n",
     ]
     for i, page in enumerate(best, 1):
-        lines.append(f"### {i}. {page.title}\n**Link:** {page.url}")
+        lines.append(f"### {i}. {page.title}\n**Link:** {DOCS_BASE}/{page.path}")
         if page.summary:
             lines.append(f"\n{page.summary}\n")
     return ToolResult(content="\n".join(lines), data={"source": "docs-index"})
 
 
-def _listed_page(path: str, pages: dict[str, DocsPage]) -> DocsPage | None:
-    """The entry for a path or link, with or without its "docs/" and ".mdx"."""
+def _listed_page(path: str) -> DocsPage | None:
+    """The entry for a path or link, with or without its "docs/" and its ending."""
     path = re.sub(rf"^(https?://)?{re.escape(DOCS_HOST)}/?", "", path.strip())
     path = re.split(r"[?#]", path)[0].strip("/")
-    path = re.sub(r"(^|/)index$", "", re.sub(r"\.mdx?$", "", path))
-    return pages.get(path) or pages.get(f"docs/{path}".rstrip("/"))
+    name = re.sub(r"(^|/)index$", "", re.sub(r"\.mdx?$", "", path))
+    for known in (path, name, f"docs/{name}".rstrip("/"), f"{name}.md"):
+        if page := _index.pages.get(known):
+            return page
+    return None
 
 
 def _page_text(html: str) -> str:
@@ -254,32 +204,43 @@ def _page_text(html: str) -> str:
     return re.sub(r"\0(\d+)\0", lambda match: code[int(match[1])], text)
 
 
+def _read(page: DocsPage) -> str:
+    """The text of a page, or "" when it cannot be read."""
+    body = (_fetch(f"{DOCS_BASE}/{page.path}") or "").strip()
+    if not page.path.endswith(".md"):
+        return _page_text(body) if body else ""
+    # The reference files are Markdown already. HTML here is an error page.
+    return "" if body.startswith("<") else body
+
+
 def read_public_page(path: str) -> ToolResult:
     """One page of the docs site as Markdown.
 
     Only a page on the list is requested, so nothing a user wrote can end up in
     an address.
     """
-    pages = _pages()
-    if not pages:
-        return _unreachable()
-    page = _listed_page(path, pages)
+    if not _available():
+        return _no_access()
+    page = _listed_page(path)
     if page is None:
         return ToolResult(
             content=f"Page not found: {path}. Use search_docs to find the right path.",
             is_error=True,
             error_code="NOT_FOUND",
         )
-    html = _fetch(page.url)
-    text = _page_text(html) if html else ""
+    text = _read(page)
     if not text:
         return ToolResult(
-            content=f"This page could not be read from this server: {page.url}",
+            content=(
+                "This page could not be read from this server. Open "
+                f"{DOCS_HOST}/{page.path} in a browser."
+            ),
             is_error=True,
             error_code="SERVICE_UNAVAILABLE",
         )
+    url = f"{DOCS_BASE}/{page.path}"
     if len(text) > MAX_PAGE_CHARS:
-        text = f"{text[:MAX_PAGE_CHARS]}\n\n(The page is longer: {page.url})"
+        text = f"{text[:MAX_PAGE_CHARS]}\n\n(The page is longer: {url})"
     return ToolResult(
-        content=f"**Link:** {page.url}\n\n{text}", data={"source": "docs-site"}
+        content=f"**Link:** {url}\n\n{text}", data={"source": "docs-site"}
     )

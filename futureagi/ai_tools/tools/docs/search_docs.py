@@ -7,7 +7,11 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 from ai_tools.tools.docs._proxy import call_docs_agent
-from ai_tools.tools.docs._public_docs import DOCS_BASE, find_public_pages
+from ai_tools.tools.docs._public_docs import (
+    DOCS_BASE,
+    DOCS_HOST,
+    find_public_pages,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -101,7 +105,7 @@ class SearchDocsTool(BaseTool):
                 return ToolResult(
                     content=(
                         "Documentation search returned an unexpected reply. "
-                        "Visit https://docs.futureagi.com for help."
+                        f"Visit {DOCS_HOST} for help."
                     ),
                     is_error=True,
                     error_code="UPSTREAM_ERROR",
@@ -111,8 +115,7 @@ class SearchDocsTool(BaseTool):
             logger.error("search_docs_error", error=str(e))
             return ToolResult(
                 content=(
-                    f"Documentation search failed: {e}. "
-                    "Visit https://docs.futureagi.com for help."
+                    f"Documentation search failed: {e}. Visit {DOCS_HOST} for help."
                 ),
                 is_error=True,
             )

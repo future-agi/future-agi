@@ -25,7 +25,14 @@ INDEX = f"""# Future AGI Documentation
 - [Datasets [beta]]({BASE}/docs/dataset/overview): Rows and columns for your tests.
 - [Helm (Kubernetes)]({BASE}/docs/self-hosting/helm)
 - [Elsewhere](https://example.com/docs/alerts): Alerts of another site.
+
+## API Reference
+
+- [omega](https://docs.futureagi.com/reference/cli/omega.md) (CLI): The command line.
 """
+# The real list has more than 2,000 pages, and a short one is not believed.
+REST = [f"- [Filler {n}]({BASE}/docs/filler/{n}): Nothing." for n in range(400)]
+INDEX += "\n".join(REST)
 PAGE = """<html><body><nav>Site menu</nav><article data-pagefind-body>
 <nav data-pagefind-ignore>Home / Guides</nav>
 <header><h1>Setup alerts</h1><span class="sr-only" hidden>search words</span></header>
@@ -61,13 +68,12 @@ def site(monkeypatch):
     def refuse(request):
         raise httpx.ConnectError("Name or service not known", request=request)
 
-    real_client = httpx.Client
+    transport = httpx.MockTransport(refuse)
     monkeypatch.setattr(
-        _proxy.httpx,
-        "Client",
-        lambda **kwargs: real_client(transport=httpx.MockTransport(refuse), **kwargs),
+        _proxy, "_open_client", lambda backend: httpx.Client(transport=transport)
     )
     monkeypatch.setattr(_proxy, "_pool", _proxy.MCPSessionPool())
+    monkeypatch.setattr(_proxy, "_next_try", 0.0)
     monkeypatch.setattr(_public_docs, "safe_fetch", safe_fetch)
     monkeypatch.setattr(_public_docs, "_index", _public_docs._PageIndex())
     monkeypatch.delenv(_public_docs.DISABLED_ENV, raising=False)
@@ -149,8 +155,39 @@ def test_without_any_access_the_message_is_honest(site, call):
     assert result.is_error is True
     assert result.error_code == "SERVICE_UNAVAILABLE"
     assert "no access to the Future AGI documentation" in result.content
-    assert BASE in result.content
+    assert "docs.futureagi.com" in result.content
     assert "try again" not in result.content.lower()
+
+
+@pytest.mark.parametrize(
+    ("answer", "believed"),
+    [
+        (f"<html>Back soon. See\n- [Overview]({BASE}/docs): Home\n</html>", False),
+        ("\n".join(REST[:201]), False),  # less than half of the last one
+        ("\n".join(REST[:210]), True),
+    ],
+)
+def test_a_much_shorter_list_does_not_replace_a_good_one(
+    site, monkeypatch, answer, believed
+):
+    now = [1000.0]
+    monkeypatch.setattr(_public_docs.time, "monotonic", lambda: now[0])
+    assert "Setup alerts" in _search().content
+
+    site[f"{BASE}/llms.txt"] = answer
+    now[0] += _public_docs.INDEX_TTL_SECONDS
+    assert ("Setup alerts" in _search().content) is not believed
+
+    # A list that was refused is asked for again soon, a good one is not.
+    now[0] += _public_docs.INDEX_RETRY_SECONDS
+    _search()
+    assert len(site.requested) == (2 if believed else 3)
+
+
+def test_a_first_list_that_is_too_short_is_not_used(site):
+    site[f"{BASE}/llms.txt"] = "\n".join(REST[: _public_docs.MIN_PAGES - 1])
+
+    assert _search("filler").error_code == "SERVICE_UNAVAILABLE"
 
 
 def test_an_install_can_switch_the_public_site_off(site, monkeypatch):
@@ -235,6 +272,25 @@ def test_only_a_listed_page_is_requested(site, path):
     assert site.requested == [f"{BASE}/llms.txt"]
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["reference/cli/omega.md", "reference/cli/omega", f"{BASE}/reference/cli/omega.md"],
+)
+def test_a_reference_file_is_read_as_it_is(site, path):
+    site[f"{BASE}/reference/cli/omega.md"] = "# omega\n\n```bash\n  omega run\n```\n"
+
+    result = _read(path)
+
+    assert "Link:** https://docs.futureagi.com/reference/cli/omega.md" in result.content
+    assert result.content.endswith("# omega\n\n```bash\n  omega run\n```")
+
+
+def test_an_error_page_is_not_taken_for_a_reference_file(site):
+    site[f"{BASE}/reference/cli/omega.md"] = "<!DOCTYPE html><html>Busy</html>"
+
+    assert _read("reference/cli/omega.md").error_code == "SERVICE_UNAVAILABLE"
+
+
 @pytest.mark.parametrize("html", [None, "<html><body>Moved</body></html>"])
 def test_a_page_that_cannot_be_read_names_its_link(site, html):
     if html:
@@ -243,7 +299,7 @@ def test_a_page_that_cannot_be_read_names_its_link(site, html):
     result = _read("self-hosting/helm")
 
     assert result.is_error is True
-    assert f"{BASE}/docs/self-hosting/helm" in result.content
+    assert "docs.futureagi.com/docs/self-hosting/helm" in result.content
     assert "try again" not in result.content.lower()
 
 

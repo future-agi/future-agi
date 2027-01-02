@@ -5,7 +5,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 from ai_tools.tools.docs._proxy import call_docs_agent
-from ai_tools.tools.docs._public_docs import find_public_pages
+from ai_tools.tools.docs._public_docs import DOCS_HOST, find_public_pages
 
 logger = structlog.get_logger(__name__)
 
@@ -41,8 +41,7 @@ class AskDocsTool(BaseTool):
             logger.error("ask_docs_error", error=str(e))
             return ToolResult(
                 content=(
-                    f"Documentation query failed: {e}. "
-                    "Visit https://docs.futureagi.com for help."
+                    f"Documentation query failed: {e}. Visit {DOCS_HOST} for help."
                 ),
                 is_error=True,
             )

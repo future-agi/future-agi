@@ -5,7 +5,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 from ai_tools.tools.docs._proxy import call_docs_agent
-from ai_tools.tools.docs._public_docs import read_public_page
+from ai_tools.tools.docs._public_docs import DOCS_HOST, read_public_page
 
 logger = structlog.get_logger(__name__)
 
@@ -44,7 +44,7 @@ class GetPageTool(BaseTool):
             return ToolResult(
                 content=(
                     f"Failed to fetch documentation page: {e}. "
-                    "Visit https://docs.futureagi.com for help."
+                    f"Visit {DOCS_HOST} for help."
                 ),
                 is_error=True,
             )
