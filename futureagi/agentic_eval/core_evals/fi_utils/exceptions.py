@@ -69,9 +69,8 @@ EVAL_MODEL_NOT_ANSWERING = (
     "another model."
 )
 EVAL_MODEL_AT_ITS_LIMIT = (
-    "The model of this evaluation is at its rate limit or quota, so there is no "
-    "result. Try again in a few minutes. If the model runs on your own key, check "
-    "the limits of your provider account."
+    "The rate limit of the judge's model was reached. Wait a moment and run the "
+    "evaluation again."
 )
 KB_NOT_SEARCHED = (
     "The knowledge base of this evaluation could not be searched, so there is no "
