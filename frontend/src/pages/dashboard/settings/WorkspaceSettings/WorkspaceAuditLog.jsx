@@ -11,6 +11,7 @@ import {
 } from "react-router-dom";
 import {
   Alert,
+  AlertTitle,
   Box,
   Button,
   Chip,
@@ -24,6 +25,10 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import {
+  CONTACT_URL,
+  REASONS as UPGRADE_REASONS,
+} from "src/components/oss-upgrade-gate/constants";
 import { useAuthContext } from "src/auth/hooks";
 import { AuditLogPanel } from "src/sections/common/Audit/AuditDrawer";
 import { workspaceAuditScope } from "src/sections/common/Audit/auditModel";
@@ -194,10 +199,6 @@ export function OrganizationAuditLogPanel({
     isFetchNextPageError,
   } = useOrganizationAuditLogPages(queryParams);
 
-  // A plan check that could not run is also a 402 with upgrade_required; only
-  // this code means the plan has no audit logs, so only it drops the Retry.
-  const planLacksAuditLogs = isError && error?.code === "PLAN_FEATURE_MISSING";
-
   const loadedResults = useMemo(() => {
     const seen = new Set();
     const entries = [];
@@ -218,6 +219,31 @@ export function OrganizationAuditLogPanel({
       loadedResults.filter((entry) => matchesOrgAuditCategory(entry, category)),
     [loadedResults, category],
   );
+
+  // A failed entitlement lookup can also return 402. Keep Retry for those.
+  const denial = isError && error?.statusCode === 402 ? error.code : null;
+  const reason = UPGRADE_REASONS[denial];
+  if (denial === "EE_CODE_UNAVAILABLE" || reason?.toLicense) {
+    const link = reason.toLicense
+      ? { component: RouterLink, to: paths.dashboard.settings.eeLicenses }
+      : { href: CONTACT_URL, target: "_blank", rel: "noopener noreferrer" };
+    return (
+      <Box data-testid="organization-audit-log-panel">
+        <Alert
+          severity="info"
+          data-testid="org-audit-license-required"
+          action={
+            <Button size="small" color="inherit" {...link}>
+              {reason.label}
+            </Button>
+          }
+        >
+          <AlertTitle>A license is required to view the audit log</AlertTitle>
+          Your organization still records audit events. {reason.needs}
+        </Alert>
+      </Box>
+    );
+  }
 
   const loadMore = hasNextPage ? (
     <Box
@@ -296,7 +322,7 @@ export function OrganizationAuditLogPanel({
         <Typography variant="body2" color="text.secondary" sx={{ py: 3 }}>
           Loading organization audit log…
         </Typography>
-      ) : planLacksAuditLogs ? (
+      ) : denial === "PLAN_FEATURE_MISSING" ? (
         <Alert
           severity="info"
           sx={{ my: 2 }}

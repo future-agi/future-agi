@@ -12,10 +12,8 @@ from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
-from tfc.capabilities import service as capability_service
+from accounts.services.audit_log import check_audit_log_entitlement
 from tfc.constants.levels import Level
-from tfc.ee_gating import EEFeature, check_ee_feature
-from tfc.licensing.types import DeploymentLocation
 from tfc.utils.general_methods import GeneralMethods
 
 # The target of these events is a member or an invite.
@@ -101,15 +99,7 @@ class OrganizationAuditLogListAPIView(APIView):
                 "Only organization owners and admins can view audit logs."
             )
 
-        # Self-hosted admins read their own organization's log without a licence;
-        # on cloud the plan decides.
-        self_hosted = (
-            capability_service.is_configured()
-            and capability_service.get_deployment_location()
-            == DeploymentLocation.SELF_HOSTED
-        )
-        if not self_hosted:
-            check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
+        check_audit_log_entitlement(org)
 
         qs = (
             AuditLog.no_workspace_objects.filter(organization=org)

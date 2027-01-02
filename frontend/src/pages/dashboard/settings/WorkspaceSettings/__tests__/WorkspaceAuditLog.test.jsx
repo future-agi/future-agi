@@ -56,6 +56,7 @@ vi.mock("src/sections/common/Audit/AuditDrawer", () => ({
 }));
 
 import { handleError } from "src/utils/queryErrorHandler";
+import { CONTACT_URL } from "src/components/oss-upgrade-gate/constants";
 import WorkspaceAuditLog from "../WorkspaceAuditLog";
 
 function renderAt(initialEntry, routePath) {
@@ -437,6 +438,35 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
     expect(
       screen.queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["EE_CODE_UNAVAILABLE", "Talk to us", CONTACT_URL],
+    ["LICENSE_MISSING", "Manage license", "/dashboard/settings/ee-licenses"],
+    [
+      "LICENSE_FEATURE_MISSING",
+      "Manage license",
+      "/dashboard/settings/ee-licenses",
+    ],
+    ["LICENSE_EXPIRED", "Manage license", "/dashboard/settings/ee-licenses"],
+  ])("shows license guidance for %s", async (code, label, href) => {
+    mockAuthState.user = { organization_role: "Admin" };
+    mockAxiosGet.mockRejectedValue(refusedFeature(code, "Audit Logs"));
+
+    renderAt("/dashboard/settings/audit-log", "/dashboard/settings/audit-log");
+
+    const notice = await screen.findByTestId("org-audit-license-required");
+    expect(notice).toHaveTextContent(
+      "A license is required to view the audit log",
+    );
+    expect(notice).toHaveTextContent("still records audit events");
+    expect(screen.getByRole("link", { name: label })).toHaveAttribute(
+      "href",
+      href,
+    );
+    expect(screen.queryByText("Retry")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("org-audit-list")).not.toBeInTheDocument();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("keeps Retry when the plan check itself could not run, though that is a 402 too", async () => {

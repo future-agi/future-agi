@@ -26,7 +26,7 @@ INVITE_URL = "/accounts/organization/invite/"
 
 @pytest.fixture(autouse=True)
 def _plan_has_audit_logs():
-    with patch("accounts.views.audit_log_views.check_ee_feature"):
+    with patch("accounts.views.audit_log_views.check_audit_log_entitlement"):
         yield
 
 

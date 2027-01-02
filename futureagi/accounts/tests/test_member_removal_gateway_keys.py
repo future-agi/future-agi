@@ -603,7 +603,7 @@ class TestMemberRemovalAuditsEachGatewayKey:
         )
         assert resp.status_code == status.HTTP_200_OK, resp.json()
 
-        with patch("accounts.views.audit_log_views.check_ee_feature"):
+        with patch("accounts.views.audit_log_views.check_audit_log_entitlement"):
             page = auth_client.get(
                 "/accounts/organization/audit-logs/",
                 {"action": "gateway_api_key.revoked"},

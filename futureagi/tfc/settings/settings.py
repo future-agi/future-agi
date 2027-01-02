@@ -421,7 +421,7 @@ MIDDLEWARE = [
 ]
 if has_ee("ee.usage"):
     MIDDLEWARE.append("ee.usage.middleware.rate_limit.RateLimitMiddleware")
-    MIDDLEWARE.append("ee.usage.middleware.ee.EEFeatureMiddleware")
+    MIDDLEWARE.append("tfc.middleware.ee_features.ee_feature_middleware")
 MIDDLEWARE += [
     # "tfc.middleware.workspace_permissions.WorkspacePermissionMiddleware",
     # "tfc.middleware.workspace_permissions.WorkspaceCRUDMiddleware",
