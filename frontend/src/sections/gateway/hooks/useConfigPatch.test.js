@@ -675,6 +675,28 @@ describe("configWarningMessage", () => {
     expect(configWarningMessage("Plain warning")).toBe("Plain warning");
   });
 
+  it("names the setting before the server message or fallback code", () => {
+    const param = "  routing.rollout.routing.mirror  ";
+    const code = "routing_key_ignored";
+    const message = "stored, not supported; ignored";
+
+    expect(configWarningMessage({ param, code, message })).toBe(
+      "routing.rollout.routing.mirror: stored, not supported; ignored",
+    );
+    expect(configWarningMessage({ param, code })).toBe(
+      "routing.rollout.routing.mirror: routing_key_ignored",
+    );
+  });
+
+  it.each([undefined, null, "", "   ", 42])(
+    "leaves the message alone when the setting is %j",
+    (param) => {
+      expect(configWarningMessage({ param, message: "Read this." })).toBe(
+        "Read this.",
+      );
+    },
+  );
+
   it("describes a managed-models change from its code", () => {
     expect(
       configWarningMessage({
@@ -902,7 +924,14 @@ describe("useConfigPatch", () => {
         result: {
           version: 11,
           gateway_synced: true,
-          warnings: [{ code: "managed_models_change", from: true, to: false }],
+          warnings: [
+            { code: "managed_models_change", from: true, to: false },
+            {
+              code: "routing_key_not_enforced",
+              param: "routing.default_model",
+              message: "stored, not enforced in this release",
+            },
+          ],
         },
       },
     });
@@ -917,6 +946,10 @@ describe("useConfigPatch", () => {
 
     expect(snackbar).toHaveBeenCalledWith(
       expect.stringMatching(/Future AGI credits are now off/i),
+      expect.objectContaining({ variant: "warning" }),
+    );
+    expect(snackbar).toHaveBeenCalledWith(
+      "routing.default_model: stored, not enforced in this release",
       expect.objectContaining({ variant: "warning" }),
     );
   });
