@@ -189,6 +189,109 @@ describe("Ground Truth upload feedback", () => {
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
+  // "Frage;Antwort" and "Größe?;5 €" as Excel writes them in Germany.
+  const HEADER = [..."Frage;Antwort\r\n"].map((c) => c.charCodeAt(0));
+  const ROW = [0x47, 0x72, 0xf6, 0xdf, 0x65, 0x3f, 0x3b, 0x35, 0x20, 0x80];
+  const excelFile = (...bytes) =>
+    new File([Uint8Array.from(bytes)], "antworten.csv", { type: "text/csv" });
+
+  it("sends the rows of a CSV from Excel with every character", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { id: "gt-1" } } });
+    renderDrawer();
+
+    drop([excelFile(...HEADER, ...ROW)]);
+    const upload = await screen.findByRole("button", { name: "Upload" });
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.click(upload);
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      columns: ["Frage", "Antwort"],
+      data: [{ Frage: "Größe?", Antwort: "5 €" }],
+    });
+  });
+
+  it.each([
+    [
+      "a character it cannot read",
+      [...ROW, 0x81],
+      /^Line 2 of the file has a character that can't be read\./,
+    ],
+    [
+      "a row with a value too many",
+      [...ROW, 0x3b, 0x31],
+      /^CSV rows have inconsistent column counts.* Line 2: Expected 2 values, found 3\.$/,
+    ],
+  ])(
+    "says why a CSV with %s is not uploaded",
+    async (_case, bytes, message) => {
+      renderDrawer();
+
+      drop([excelFile(...HEADER, ...bytes)]);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+      expect(mocks.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it("says which names of repeated columns it changes, and uploads them so", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { id: "gt-1" } } });
+    renderDrawer();
+
+    drop([
+      new File(["input,note,note\nhi,a,b\n"], "answers.csv", {
+        type: "text/csv",
+      }),
+    ]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'The repeated ones are imported as "note_1".',
+    );
+    const upload = screen.getByRole("button", { name: "Upload" });
+    expect(upload).toBeEnabled();
+    fireEvent.click(upload);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      columns: ["input", "note", "note_1"],
+      data: [{ input: "hi", note: "a", note_1: "b" }],
+    });
+  });
+
+  it("names a column without a name by its place, as the server does", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { id: "gt-1" } } });
+    renderDrawer();
+
+    drop([
+      new File([",question, \n0,hi,x\n"], "pandas.csv", { type: "text/csv" }),
+    ]);
+    const upload = await screen.findByRole("button", { name: "Upload" });
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.click(upload);
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      columns: ["Column 1", "question", "Column 3"],
+      data: [{ "Column 1": "0", question: "hi", "Column 3": "x" }],
+    });
+  });
+
+  it("refuses a CSV over the row limit before it is sent", async () => {
+    renderDrawer();
+
+    drop([
+      new File(["input\n" + "hi\n".repeat(100_001)], "answers.csv", {
+        type: "text/csv",
+      }),
+    ]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "File import exceeds 100,000 rows.",
+    );
+    expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it("says a dropped JSON file is not valid JSON and keeps Upload disabled", async () => {
     renderDrawer();
 

@@ -55,9 +55,12 @@ import {
   guessRole,
   importBlockReason,
   parseImport,
+  readImportText,
   SAMPLE_CSV,
   SAMPLE_CSV_NAME,
+  UNREADABLE_FILE,
 } from "./importFile";
+import { CsvTextError } from "./csvText";
 
 /** Saves the sample CSV (no server round trip). */
 const downloadSampleCsv = () => {
@@ -198,8 +201,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
     setProblem(bad);
     setParsed(null);
     if (bad) return;
-    file
-      .text?.()
+    readImportText(file)
       .then((text) => {
         const p = parseImport(text, extOf(file.name));
         setRoles({});
@@ -209,8 +211,10 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
             "The file has no rows. Add a header line and at least one row.",
           );
       })
-      .catch(() =>
-        setProblem("Couldn't read the file. Try saving it again as UTF-8."),
+      .catch((error) =>
+        setProblem(
+          error instanceof CsvTextError ? error.message : UNREADABLE_FILE,
+        ),
       );
     field.onChange({
       file,

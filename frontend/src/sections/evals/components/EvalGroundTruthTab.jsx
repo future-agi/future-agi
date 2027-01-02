@@ -51,6 +51,14 @@ import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
+  CsvTextError,
+  readCsvFile,
+} from "src/sections/develop/AddDatasetDrawer/csvText";
+import {
+  parseImport,
+  UNREADABLE_FILE,
+} from "src/sections/develop/AddDatasetDrawer/importFile";
+import {
   createEmptyGroundTruthDatasetRead,
   readNextGroundTruthDatasetPage,
 } from "./ground_truth_dataset_pagination";
@@ -150,62 +158,24 @@ const shallowEqual = (a, b) => {
   return aKeys.every((k) => a[k] === b[k]);
 };
 
-// Minimal RFC 4180 CSV parser: comma-separated, double-quote escaped fields
-// (including embedded commas, newlines, and "" escapes). First row is the
-// header. Returns { columns, rows }, where rows are dicts keyed by header.
-const parseCsvText = (text) => {
-  const src = text.replace(/^\uFEFF/, "");
-  const records = [];
-  let field = "";
-  let row = [];
-  let inQuotes = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (src[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += c;
-      }
-      continue;
-    }
-    if (c === '"') {
-      inQuotes = true;
-    } else if (c === ",") {
-      row.push(field);
-      field = "";
-    } else if (c === "\n" || c === "\r") {
-      if (c === "\r" && src[i + 1] === "\n") i++;
-      row.push(field);
-      records.push(row);
-      field = "";
-      row = [];
-    } else {
-      field += c;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    records.push(row);
-  }
-  const nonEmpty = records.filter((r) => !(r.length === 1 && r[0] === ""));
-  if (nonEmpty.length === 0) return { columns: [], rows: [] };
-  const [header, ...body] = nonEmpty;
-  const columns = header.map((c) => c.trim());
-  const rows = body.map((r) => {
-    const obj = {};
-    columns.forEach((col, idx) => {
-      obj[col] = r[idx] ?? "";
-    });
-    return obj;
-  });
-  return { columns, rows };
+// A CSV as the dataset import reads it: the same encodings, separators and
+// refusals. Throws an Error whose message is for the user.
+const readCsvRows = async (file) => {
+  const { columns, records, problem, errors, warning } = parseImport(
+    await readCsvFile(file),
+    "csv",
+    { rejectMalformedCsv: true, renameRepeated: true, nameBlank: true },
+  );
+  if (problem)
+    throw new CsvTextError(
+      errors.length
+        ? `${problem} Line ${errors[0].line}: ${errors[0].message}.`
+        : problem,
+    );
+  return { columns, rows: records, warning };
 };
+const csvProblem = (error) =>
+  error instanceof CsvTextError ? error.message : UNREADABLE_FILE;
 
 // Explain a drop react-dropzone refused. String codes, not its ErrorCode
 // export, so module mocks that only stub useDropzone keep working.
@@ -256,7 +226,8 @@ export const UploadDrawer = ({
   const [variableMapping, setVariableMapping] = useState({});
   const [parsedColumns, setParsedColumns] = useState([]);
   const [dropError, setDropError] = useState("");
-  const [jsonError, setJsonError] = useState("");
+  const [fileError, setFileError] = useState("");
+  const [fileWarning, setFileWarning] = useState("");
   // The file whose preview read may still update state; a later drop,
   // removal or reset makes an in-flight read stale.
   const previewFile = useRef(null);
@@ -312,7 +283,8 @@ export const UploadDrawer = ({
     setVariableMapping({});
     setParsedColumns([]);
     setDropError("");
-    setJsonError("");
+    setFileError("");
+    setFileWarning("");
     previewFile.current = null;
     setDatasetSearch("");
     setSelectedDataset(null);
@@ -337,22 +309,23 @@ export const UploadDrawer = ({
     const f = accepted[0];
     previewFile.current = f;
     setDropError("");
-    setJsonError("");
+    setFileError("");
+    setFileWarning("");
     setParsedColumns([]);
     setFile(f);
     setName(f.name.replace(/\.(csv|xlsx?|json)$/i, ""));
     setStep(1);
 
-    if (f.name.endsWith(".csv")) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const firstLine = e.target.result.split("\n")[0];
-        const cols = firstLine
-          .split(",")
-          .map((c) => c.trim().replace(/^["']|["']$/g, ""));
-        setParsedColumns(cols);
-      };
-      reader.readAsText(f.slice(0, 4096));
+    if (f.name.toLowerCase().endsWith(".csv")) {
+      readCsvRows(f)
+        .then(({ columns, warning }) => {
+          if (previewFile.current !== f) return;
+          setParsedColumns(columns);
+          setFileWarning(warning ?? "");
+        })
+        .catch((error) => {
+          if (previewFile.current === f) setFileError(csvProblem(error));
+        });
     } else if (f.name.endsWith(".json")) {
       const reader = new FileReader();
       reader.onload = (e) => {
@@ -361,7 +334,7 @@ export const UploadDrawer = ({
         try {
           parsed = JSON.parse(e.target.result);
         } catch (err) {
-          setJsonError(invalidJsonMessage(err));
+          setFileError(invalidJsonMessage(err));
           return;
         }
         try {
@@ -396,20 +369,24 @@ export const UploadDrawer = ({
         // Parse client-side and send as JSON body so structured fields
         // (variable_mapping, role_mapping) travel as real objects rather
         // than JSON-encoded strings inside multipart.
-        const text = await file.text();
         let columns;
         let data;
         if (isCsv) {
-          const parsed = parseCsvText(text);
-          columns = parsed.columns;
-          data = parsed.rows;
+          try {
+            ({ columns, rows: data } = await readCsvRows(file));
+          } catch (error) {
+            const message = csvProblem(error);
+            setFileError(message);
+            enqueueSnackbar(message, { variant: "error" });
+            return;
+          }
         } else {
           let parsed;
           try {
-            parsed = JSON.parse(text);
+            parsed = JSON.parse(await file.text());
           } catch (parseErr) {
             const message = invalidJsonMessage(parseErr);
-            setJsonError(message);
+            setFileError(message);
             enqueueSnackbar(message, { variant: "error" });
             return;
           }
@@ -1025,7 +1002,7 @@ export const UploadDrawer = ({
                   p: 1.5,
                   borderRadius: "8px",
                   border: "1px solid",
-                  borderColor: jsonError ? "error.main" : "divider",
+                  borderColor: fileError ? "error.main" : "divider",
                 }}
               >
                 <Iconify
@@ -1055,21 +1032,25 @@ export const UploadDrawer = ({
                     setFile(null);
                     setStep(0);
                     setParsedColumns([]);
-                    setJsonError("");
+                    setFileError("");
+                    setFileWarning("");
                   }}
                 >
                   <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Box>
             )}
-            {step === 1 && jsonError && (
+            {step === 1 && fileError && (
               <Typography
                 role="alert"
                 variant="caption"
                 color="status.danger.fg"
               >
-                {jsonError}
+                {fileError}
               </Typography>
+            )}
+            {step === 1 && fileWarning && (
+              <Alert severity="warning">{fileWarning}</Alert>
             )}
 
             {step === 3 && selectedDataset && (
@@ -1332,7 +1313,7 @@ export const UploadDrawer = ({
               disabled={
                 !canEdit ||
                 (step === 1 && (!file || !name)) ||
-                (step === 1 && Boolean(jsonError)) ||
+                (step === 1 && Boolean(fileError)) ||
                 (step === 3 && (!selectedDataset || !name)) ||
                 (step === 3 &&
                   datasetRead.complete &&

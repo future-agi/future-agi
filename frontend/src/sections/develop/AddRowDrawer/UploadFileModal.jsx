@@ -60,6 +60,7 @@ import {
   fileProblem,
   guessRole,
   parseImport,
+  readImportText,
   ROLE_HINTS,
   ROLE_OPTIONS,
   SAMPLE_CSV,
@@ -263,7 +264,7 @@ const StagedUploadFileModal = ({
       return;
     }
     try {
-      const text = await file.text();
+      const text = await readImportText(file);
       setRoles({});
       setSource({ name: file.name, text });
     } catch (error) {

@@ -7239,6 +7239,7 @@ class GroundTruthUploadView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, template_id, *args, **kwargs):
+        from model_hub.services.file_import_limits import MAX_GROUND_TRUTH_ROWS
         from model_hub.services.ground_truth_service import GroundTruthService
         from model_hub.types import (
             GroundTruthUploadRequest,
@@ -7298,6 +7299,12 @@ class GroundTruthUploadView(APIView):
             data = payload.data
             variable_mapping = payload.variable_mapping
             role_mapping = payload.role_mapping
+
+        if len(data or []) > MAX_GROUND_TRUTH_ROWS:
+            return self._gm.bad_request(
+                f"Ground truth exceeds {MAX_GROUND_TRUTH_ROWS:,} rows. "
+                "Split the file into smaller uploads."
+            )
 
         gt = GroundTruthService.create_from_upload(
             eval_template=template,

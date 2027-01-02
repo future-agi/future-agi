@@ -19,9 +19,9 @@ MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024
 MAX_FILE_SIZE_MB = 25
 MAX_GROUND_TRUTH_FILE_BYTES = 50 * 1024 * 1024
-# Rows in one ground truth JSON body. The byte cap alone still admits millions of
-# tiny rows, so the JSON body takes the same row bound as a dataset file import.
-MAX_GROUND_TRUTH_JSON_ROWS = MAX_IMPORT_ROWS
+# Rows in one ground truth upload, as a JSON body or as a file. The byte cap alone still
+# admits millions of tiny rows, so both take the row bound of a dataset file import.
+MAX_GROUND_TRUTH_ROWS = MAX_IMPORT_ROWS
 # Deepest nesting of arrays and objects a JSON cell may hold when a dataset schema
 # validates it. Decoding or validating deeper values recurses past the interpreter
 # limit, so deeper values are refused before any cell is written.

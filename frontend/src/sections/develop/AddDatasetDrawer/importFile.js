@@ -1,5 +1,10 @@
 // File import (DL#1, DL#2): check, parse and pre-map a CSV / JSON / JSONL
 // file in the browser before upload. Pure; tested in __tests__.
+import { readBlobText } from "src/utils/readBlob";
+import { csvRecords, csvTable, LINE_END, readCsvFile } from "./csvText";
+
+export { csvRecords };
+
 export const MAX_BYTES = 25 * 1024 * 1024;
 export const ACCEPTED = Object.freeze(["csv", "json", "jsonl"]);
 export const PREVIEW_ROWS = 20;
@@ -27,246 +32,29 @@ export function fileProblem({ name, size }) {
   return null;
 }
 
+export const UNREADABLE_FILE =
+  "Couldn't read the file. Try saving it again as UTF-8.";
+
+/** The text of a chosen file, for the preview. */
+export const readImportText = async (file) =>
+  extOf(file.name) === "csv" ? readCsvFile(file) : readBlobText(file);
+
 /** One CSV line → cells (quotes, escaped quotes, commas inside quotes). */
 export function splitCsvLine(line) {
   return csvRecords(String(line ?? ""))[0]?.cells ?? [""];
 }
 
-/**
- * CSV text → records `[{line, cells}]` (1-based line where the record
- * starts). Quoted cells may hold delimiters, escaped quotes and line breaks;
- * a quote opens a cell only as its first character, as the server reads it
- * (`5" tall` is plain text). Blank lines are skipped. The default delimiter
- * remains a comma.
- */
-export function csvRecords(text, delimiter = ",") {
-  return scanCsv(text, delimiter).records;
-}
-
-function scanCsv(text, delimiter) {
-  const src = String(text ?? "");
-  const out = [];
-  let cells = [];
-  let cur = "";
-  let quoted = false;
-  let atStart = true;
-  let line = 1;
-  let start = 1;
-  let quoteLine = 1;
-  let any = false;
-  const endRecord = () => {
-    cells.push(cur);
-    if (any || cells.length > 1 || cur.trim() !== "")
-      out.push({ line: start, cells });
-    cells = [];
-    cur = "";
-    any = false;
-    atStart = true;
-  };
-  for (let i = 0; i < src.length; i += 1) {
-    const ch = src[i];
-    if (quoted) {
-      if (ch === '"' && src[i + 1] === '"') {
-        cur += '"';
-        i += 1;
-      } else if (ch === '"') quoted = false;
-      else {
-        if (ch === "\n") line += 1;
-        cur += ch;
-      }
-    } else if (ch === '"' && atStart) {
-      quoted = true;
-      quoteLine = line;
-      any = true;
-      atStart = false;
-    } else if (ch === delimiter) {
-      cells.push(cur);
-      cur = "";
-      any = true;
-      atStart = true;
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && src[i + 1] === "\n") i += 1;
-      endRecord();
-      line += 1;
-      start = line;
-    } else {
-      cur += ch;
-      atStart = false;
-    }
-  }
-  if (cur !== "" || cells.length || any) endRecord();
-  return { records: out, openQuoteLine: quoted ? quoteLine : null };
-}
-
-const CSV_DELIMITERS = [",", "\t", ";", "|"];
-
-/** The supported delimiter preferred by the hosted reader's csv.Sniffer. */
-function preferredCsvDelimiter(text) {
-  // Python samples characters, not UTF-16 code units. Stop before copying the
-  // rest of a potentially large upload.
-  let sample = "";
-  let length = 0;
-  for (const character of String(text ?? "")) {
-    if (length === 4096) break;
-    sample += character;
-    length += 1;
-  }
-
-  // Sniffer tries interior, leading, then trailing quoted-field boundaries.
-  // Count only supported delimiters from the first matching pattern; ties
-  // retain encounter order. A quote-only match supplies no delimiter.
-  const quoteBoundaries = [
-    /(?<delimiter>[^\p{L}\p{N}_\n"']) ?(?<quote>["']).*?\k<quote>\k<delimiter>/gsu,
-    /(?:^|\n)(?<quote>["']).*?\k<quote>(?<delimiter>[^\p{L}\p{N}_\n"']) ?/gsu,
-    /(?<delimiter>[^\p{L}\p{N}_\n"']) ?(?<quote>["']).*?\k<quote>(?:$|\n)/gsu,
-  ];
-  for (const boundary of quoteBoundaries) {
-    const matches = [...sample.matchAll(boundary)];
-    if (!matches.length) continue;
-    const counts = new Map();
-    for (const { groups } of matches) {
-      const { delimiter } = groups;
-      if (CSV_DELIMITERS.includes(delimiter))
-        counts.set(delimiter, (counts.get(delimiter) ?? 0) + 1);
-    }
-    let preferred = null;
-    let most = 0;
-    for (const [delimiter, count] of counts) {
-      if (count > most) {
-        preferred = delimiter;
-        most = count;
-      }
-    }
-    if (preferred) return preferred;
-    break;
-  }
-
-  // Without quoted-field evidence, use Sniffer's frequency modes in chunks
-  // of ten nonempty physical lines. Its unquoted ties prefer comma, then tab,
-  // then semicolon; pipe is the only other supported candidate.
-  const lines = sample.split("\n").filter(Boolean);
-  const frequencies = new Map(CSV_DELIMITERS.map((d) => [d, new Map()]));
-  const candidates = new Set();
-  for (let start = 0; start < lines.length; start += 10) {
-    const end = Math.min(start + 10, lines.length);
-    for (const delimiter of CSV_DELIMITERS) {
-      const counts = frequencies.get(delimiter);
-      for (let line = start; line < end; line += 1) {
-        const count = lines[line].split(delimiter).length - 1;
-        counts.set(count, (counts.get(count) ?? 0) + 1);
-      }
-    }
-    const modes = CSV_DELIMITERS.map((delimiter) => {
-      let frequency = 0;
-      let occurrences = 0;
-      for (const [count, total] of frequencies.get(delimiter)) {
-        if (total > occurrences) {
-          frequency = count;
-          occurrences = total;
-        }
-      }
-      return { delimiter, frequency, score: 2 * occurrences - end };
-    });
-    for (
-      let consistency = 1;
-      candidates.size === 0 && consistency >= 0.9;
-      consistency -= 0.01
-    ) {
-      for (const { delimiter, frequency, score } of modes) {
-        if (frequency > 0 && score / end >= consistency)
-          candidates.add(delimiter);
-      }
-    }
-    if (candidates.size === 1) return candidates.values().next().value;
-  }
-  return CSV_DELIMITERS.find((delimiter) => candidates.has(delimiter)) ?? null;
-}
-
-/**
- * True when the header has none of our separators and another one, such as `^`,
- * splits the file into even columns with every quote closed. The hosted reader
- * also tries one it guesses.
- */
-function readsWithOtherDelimiter(text) {
-  const header = text.split("\n", 1)[0];
-  if (CSV_DELIMITERS.some((delimiter) => header.includes(delimiter)))
-    return false;
-  const others = new Set(header.match(/[^\p{L}\p{N}\r"]/gu));
-  return [...others].some((delimiter) => {
-    const { records, openQuoteLine } = scanCsv(text, delimiter);
-    const width = records[0]?.cells.length ?? 0;
-    return (
-      openQuoteLine === null &&
-      records.length > 1 &&
-      width > 1 &&
-      records.every(({ cells }) => cells.length === width)
-    );
-  });
-}
-
-/**
- * Match the hosted reader's widest consistent parse for supported separators.
- * Keep width diagnostics when a ragged multi-column file would otherwise look
- * like a valid single-column file under an unrelated separator.
- */
-function csvImportRecords(text, rejectUnclosedQuote) {
-  let best = [];
-  let widest = [];
-  let sawRaggedColumns = false;
-  const raw = String(text ?? "");
-  const normalized = raw.replace(/[“”„‟]/g, '"');
-  // Like FileProcessor, compare raw then normalized parses across separators.
-  // Raw wins equal widths so literal smart quotes remain unchanged.
-  const candidates = normalized === raw ? [raw] : [raw, normalized];
-  for (const candidate of candidates) {
-    let readableWidth = 0;
-    let unclosedLine = null;
-    const preferred = preferredCsvDelimiter(candidate);
-    const delimiters = [...new Set([preferred, ...CSV_DELIMITERS])].filter(
-      Boolean,
-    );
-    for (const delimiter of delimiters) {
-      const { records: recs, openQuoteLine } = scanCsv(candidate, delimiter);
-      if (rejectUnclosedQuote && openQuoteLine !== null) {
-        unclosedLine ??= openQuoteLine;
-        continue;
-      }
-      const width = recs[0]?.cells.length ?? 0;
-      if (width > (widest[0]?.cells.length ?? 0)) widest = recs;
-      if (recs.length < 2) continue;
-      if (recs.some(({ cells }) => cells.length !== width)) {
-        if (width > 1 && recs.slice(1).some(({ cells }) => cells.length > 1))
-          sawRaggedColumns = true;
-        continue;
-      }
-      readableWidth = Math.max(readableWidth, width);
-      if (width > (best[0]?.cells.length ?? 0)) best = recs;
-    }
-    if (
-      unclosedLine !== null &&
-      readableWidth <= 1 &&
-      !readsWithOtherDelimiter(candidate)
-    )
-      return { records: [], openQuoteLine: unclosedLine };
-  }
-  const records =
-    best.length && (best[0].cells.length > 1 || !sawRaggedColumns)
-      ? best
-      : widest;
-  return { records, openQuoteLine: null };
-}
-
-function unclosedQuoteResult(line, text) {
-  const reason = "This quote is never closed";
+/** A CSV that is refused as a whole, with its line where one is to blame. */
+function refusedCsv({ problem, line, reason }, lineText) {
+  const rejected = line ? [{ line, reason, text: lineText(line) }] : [];
   return {
     columns: [],
     rows: [],
     records: [],
-    errors: [{ line, message: reason }],
-    rejected: [{ line, reason, text }],
+    errors: rejected.map((r) => ({ line: r.line, message: r.reason })),
+    rejected,
     total: 0,
-    problem:
-      "The CSV has a quote that is never closed. Correct the file and upload it again; no rows will be imported.",
+    problem,
   };
 }
 
@@ -368,9 +156,11 @@ export function renameRepeatedHeaders(columns = []) {
  * warning?}`. A `problem` stops the import, a `warning` does not.
  * `opts.flatten` unwraps one-key wrappers and flattens nested objects to
  * `parent.child` columns; `opts.parseJson` reads JSON inside text cells.
- * `opts.rejectMalformedCsv` refuses whole-file uploads with malformed rows.
+ * `opts.rejectMalformedCsv` refuses a CSV that the upload route refuses.
  * `opts.renameRepeated` names repeated headers as the upload route does and
  * warns about it, instead of refusing the file.
+ * `opts.nameBlank` names a column without a name by its place, as the ground
+ * truth route does.
  * This is the ONE parser: the upload dialogs and the mock (IM1 `file`
  * source) both call it.
  */
@@ -380,23 +170,30 @@ export function parseImport(text, ext, opts = {}) {
     parseJson = false,
     rejectMalformedCsv = false,
     renameRepeated = false,
+    nameBlank = false,
   } = opts ?? {};
   const rejected = [];
   let records = [];
   let header = null;
   let warning = null;
-  const srcLines = String(text ?? "").split(/\r?\n/);
+  let refusal = null;
+  const srcLines = String(text ?? "").split(LINE_END);
   const lineText = (n) => srcLines[n - 1] ?? "";
   if (ext === "csv") {
-    const { records: recs, openQuoteLine } = csvImportRecords(
-      text,
-      rejectMalformedCsv,
-    );
-    if (openQuoteLine !== null)
-      return unclosedQuoteResult(openQuoteLine, lineText(openQuoteLine));
+    const { records: recs, problem } = csvTable(String(text ?? ""), {
+      skipSpaces: !rejectMalformedCsv,
+    });
+    // Of a file with rows of another width, the preview shows every such row.
+    if (rejectMalformedCsv && problem && !problem.ragged)
+      return refusedCsv(problem, lineText);
+    if (rejectMalformedCsv) refusal = problem?.problem ?? null;
     header = recs.length ? recs[0].cells.map((h) => h.trim()) : [];
     if (renameRepeated) {
-      const unique = renameRepeatedHeaders(recs[0]?.cells);
+      const unique = renameRepeatedHeaders(
+        recs[0]?.cells.map((name, i) =>
+          nameBlank && !name.trim() ? `Column ${i + 1}` : name,
+        ),
+      );
       header = unique.columns;
       if (unique.renamed.length)
         warning = `Some column names appear more than once. The repeated ones are imported as ${unique.renamed.map((c) => `"${c}"`).join(", ")}.`;
@@ -479,11 +276,7 @@ export function parseImport(text, ext, opts = {}) {
     errors,
     rejected,
     total: rows.length,
-    problem:
-      (header ? duplicateHeaderProblem(header) : null) ||
-      (rejectMalformedCsv && ext === "csv" && rejected.length
-        ? "CSV rows have inconsistent column counts. Correct the file and upload it again; no rows will be imported."
-        : null),
+    problem: (header ? duplicateHeaderProblem(header) : null) || refusal,
     ...(warning ? { warning } : {}),
   };
 }
@@ -492,7 +285,7 @@ export function parseImport(text, ext, opts = {}) {
 export function rawSourceLines(text, rejected = [], n = 40) {
   const bad = new Set((rejected ?? []).map((r) => r.line));
   return String(text ?? "")
-    .split(/\r?\n/)
+    .split(LINE_END)
     .slice(0, n)
     .map((t, i) => ({ no: i + 1, text: t, bad: bad.has(i + 1) }));
 }

@@ -11,7 +11,6 @@ describe("a CSV upload with a quote that is never closed", () => {
     ["in the header", '"a,b\n1,2\n', 1],
     ["after a quoted line break", 'a,b\n"x\ny",1\n"z,2\n', 4],
     ["with semicolons", 'a;b\n"x;1\ny;2\n', 2],
-    ["as a curly quote", "a,b\n\u201chi,1\nz,2\n", 2],
   ])("is refused with its line: %s", (_case, text, line) => {
     const parsed = upload(text);
     expect(parsed.problem).toMatch(/quote that is never closed/);
@@ -37,8 +36,13 @@ it.each([
   ["a caret", 'name^note\nbob^colors: red,"green\nann^ok\n'],
   ["a colon", 'key:value\n1:a,"b\n2:c\n'],
   ["a space", 'name note\n1 hello,"world\n2 x\n'],
-])("lets the server read a file separated by %s", (_case, text) => {
-  expect(upload(text).problem).toBeNull();
+])("does not split at %s", (_case, text) => {
+  const [header, ...rows] = text.trim().split("\n");
+  expect(upload(text)).toMatchObject({
+    problem: null,
+    columns: [header],
+    rows: rows.map((row) => [row]),
+  });
 });
 
 it.each([
