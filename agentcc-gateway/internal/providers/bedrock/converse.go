@@ -465,38 +465,24 @@ func buildConverseContentParts(content json.RawMessage) (blocks []converseConten
 }
 
 func dataURLToConverseImage(dataURL string) *converseImagePart {
-	if !strings.HasPrefix(dataURL, "data:") {
+	mediaType, data := models.DataURI(dataURL)
+	var format string
+	switch strings.ToLower(mediaType) {
+	case "image/png":
+		format = "png"
+	case "image/gif":
+		format = "gif"
+	case "image/webp":
+		format = "webp"
+	case "image/jpeg", "image/jpg":
+		format = "jpeg"
+	default:
 		return nil
 	}
-	comma := strings.Index(dataURL, ",")
-	if comma < 0 {
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil || len(raw) == 0 {
 		return nil
 	}
-	header := dataURL[5:comma]
-	data := dataURL[comma+1:]
-
-	format := "jpeg"
-	for _, f := range []string{"png", "gif", "webp", "jpeg", "jpg"} {
-		if strings.Contains(header, f) {
-			if f == "jpg" {
-				f = "jpeg"
-			}
-			format = f
-			break
-		}
-	}
-
-	var raw []byte
-	if strings.Contains(header, "base64") {
-		var err error
-		raw, err = base64.StdEncoding.DecodeString(data)
-		if err != nil {
-			return nil
-		}
-	} else {
-		raw = []byte(data)
-	}
-
 	return &converseImagePart{Format: format, Source: converseImageSource{Bytes: raw}}
 }
 

@@ -1264,8 +1264,8 @@ func rejectOpaqueFileIDs(content json.RawMessage) error {
 // that Gemini can be sent: a data URI with a media type and data in base64, or a web
 // address. Both are sent as they stand.
 func geminiInlineFilePart(fileData string) *geminiPart {
-	if strings.HasPrefix(fileData, "data:") {
-		if mediaType, data := parseDataURI(fileData); !isMediaType(mediaType) || !isValidBase64Data(data) {
+	if models.IsDataURI(fileData) {
+		if mediaType, data := models.DataURI(fileData); !isMediaType(mediaType) || !isValidBase64Data(data) {
 			return nil
 		}
 	} else if models.FileLink(fileData) == "" {
@@ -1358,8 +1358,8 @@ func isGCSObjectName(object string) bool {
 // Data URIs (data:image/png;base64,...) → inlineData.
 // HTTP/HTTPS URLs → fileData (Gemini supports fileUri for remote images).
 func parseImageURLToPart(imageURL string) *geminiPart {
-	if strings.HasPrefix(imageURL, "data:") {
-		mediaType, data := parseDataURI(imageURL)
+	if models.IsDataURI(imageURL) {
+		mediaType, data := models.DataURI(imageURL)
 		if data == "" {
 			return nil
 		}
@@ -1404,21 +1404,6 @@ func inferImageMimeType(url string) string {
 	default:
 		return "image/jpeg" // safe default for most image URLs
 	}
-}
-
-// parseDataURI extracts media type and base64 data from a data URI.
-func parseDataURI(uri string) (mediaType, data string) {
-	after := strings.TrimPrefix(uri, "data:")
-	semicolonIdx := strings.Index(after, ";")
-	if semicolonIdx < 0 {
-		return "", ""
-	}
-	mediaType = after[:semicolonIdx]
-	rest := after[semicolonIdx+1:]
-	if strings.HasPrefix(rest, "base64,") {
-		data = strings.TrimPrefix(rest, "base64,")
-	}
-	return mediaType, data
 }
 
 func translateResponse(resp *geminiResponse, model string) *models.ChatCompletionResponse {

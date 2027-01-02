@@ -927,54 +927,10 @@ func TestConvertImageToBedrock_HTTPURL(t *testing.T) {
 }
 
 func TestConvertImageToBedrock_InvalidDataURI(t *testing.T) {
-	// No semicolon in data URI -> parseDataURI returns empty data -> nil block.
+	// No semicolon in data URI -> no data -> nil block.
 	block := convertImageToBedrock("data:image/png")
 	if block != nil {
 		t.Errorf("expected nil for invalid data URI without semicolon, got %+v", block)
-	}
-}
-
-// ===========================================================================
-// parseDataURI tests (Bedrock)
-// ===========================================================================
-
-func TestParseDataURI_Bedrock_PNG(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png;base64,iVBORw0KGgo=")
-	if mediaType != "image/png" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/png")
-	}
-	if data != "iVBORw0KGgo=" {
-		t.Errorf("data = %q, want %q", data, "iVBORw0KGgo=")
-	}
-}
-
-func TestParseDataURI_Bedrock_JPEG(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/jpeg;base64,/9j/4AAQ")
-	if mediaType != "image/jpeg" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/jpeg")
-	}
-	if data != "/9j/4AAQ" {
-		t.Errorf("data = %q, want %q", data, "/9j/4AAQ")
-	}
-}
-
-func TestParseDataURI_Bedrock_NoSemicolon(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/png")
-	if mediaType != "" {
-		t.Errorf("mediaType = %q, want empty", mediaType)
-	}
-	if data != "" {
-		t.Errorf("data = %q, want empty", data)
-	}
-}
-
-func TestParseDataURI_Bedrock_EmptyData(t *testing.T) {
-	mediaType, data := parseDataURI("data:image/gif;base64,")
-	if mediaType != "image/gif" {
-		t.Errorf("mediaType = %q, want %q", mediaType, "image/gif")
-	}
-	if data != "" {
-		t.Errorf("data = %q, want empty", data)
 	}
 }
 

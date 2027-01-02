@@ -388,11 +388,11 @@ func readMedia(parts []json.RawMessage) []mediaPart {
 
 func readPicture(url string) mediaPart {
 	part := mediaPart{kind: "image_url"}
-	head, data, ok := strings.Cut(url, ";base64,")
-	mediaType, isData := strings.CutPrefix(strings.ToLower(head), "data:")
-	if !ok || !isData {
+	mediaType, data := DataURI(url)
+	if data == "" {
 		return part
 	}
+	mediaType = strings.ToLower(mediaType)
 	part.mediaType, part.size = mediaType, len(data)
 	start, _ := base64.StdEncoding.DecodeString(data[:min(len(data), 64)/4*4])
 	if found := http.DetectContentType(start); strings.HasPrefix(found, "image/") && found != strings.Replace(mediaType, "image/jpg", "image/jpeg", 1) {

@@ -60,6 +60,9 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		source   = `"source":{"type":"base64","media_type":"image/png","data":"` + pixel + `"}`
 	)
 	declared := withDeclaredTools(messages)
+	named := strings.Replace(chat, "data:image/png;base64", "data:image/png;name=a.png;base64", 1)
+	capitals := strings.Replace(chat, "data:image/png;base64", "DATA:IMAGE/PNG;BASE64", 1)
+	converseTools := strings.Replace(named, `"messages"`, `"tools":[{"type":"function","function":{"name":"shot","parameters":{"type":"object"}}}],"messages"`, 1)
 	behindAddress := strings.Replace(messages, `{"type":"base64","media_type":"image/png","data":"`+pixel+`"}`, `{"type":"url","url":"http://127.0.0.1/example.invalid.png"}`, 1)
 	around := strings.Replace(messages, `"data":"`+pixel+`"}}`, `"data":"`+pixel+`"}},{"type":"text","text":"with it"}`, 1)
 	const paper = `{"model":"MODEL","messages":[{"role":"user","content":"read"},{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},
@@ -113,6 +116,15 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		{"chat to Claude", "claude-test", claude, "/v1/chat/completions", chat, []string{
 			`{"type":"tool_result","tool_use_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image",` + source + `}]}`}, ""},
 		{"chat to Gemini 3", "gemini-3.8-flash", google, "/v1/chat/completions", chat, []string{`"parts":[{"inlineData":{"mimeType":"image/png","data":"` + pixel + `"}}]`}, ""},
+		{"chat to Claude, a named picture", "claude-test", claude, "/v1/chat/completions", named, []string{`{"type":"image",` + source + `}`}, ""},
+		{"chat to Claude, an address in capitals", "claude-test", claude, "/v1/chat/completions", capitals, []string{`{"type":"image",` + source + `}`}, ""},
+		{"chat to Gemini 3, a named picture", "gemini-3.8-flash", google, "/v1/chat/completions", named, []string{`"parts":[{"inlineData":{"mimeType":"image/png","data":"` + pixel + `"}}]`}, ""},
+		{"chat to Gemini 3, an address in capitals", "gemini-3.8-flash", google, "/v1/chat/completions", capitals, []string{`"parts":[{"inlineData":{"mimeType":"IMAGE/PNG","data":"` + pixel + `"}}]`}, ""},
+		{"chat to Bedrock, a named picture", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/chat/completions", named, []string{`{"type":"image",` + source + `}`}, ""},
+		{"chat to Bedrock, an address in capitals", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/chat/completions", capitals, []string{`{"type":"image",` + source + `}`}, ""},
+		{"chat to Bedrock Converse, a named picture", "us.anthropic.claude-test-v1:0", amazon(converseAnswer), "/v1/chat/completions", converseTools, []string{`{"image":{"format":"png","source":{"bytes":"` + pixel + `"}}}`}, ""},
+		{"chat to Cohere, a named picture", "command-a-vision-test", command, "/v1/chat/completions", named, []string{`"image_url":{"url":"data:image/png;name=a.png;base64,` + pixel + `"}`}, ""},
+		{"chat to Cohere, an address in capitals", "command-a-vision-test", command, "/v1/chat/completions", capitals, []string{`"image_url":{"url":"DATA:IMAGE/PNG;BASE64,` + pixel + `"}`}, ""},
 		// These were answered before, without the picture. They still are where the
 		// provider would refuse it, and the answer names it.
 		{"Messages to a Cohere model for text", "command-r-test", command, "/v1/messages", messages, []string{`{"role":"user","content":"and now?"}`}, "is_error,image"},

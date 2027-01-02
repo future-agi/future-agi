@@ -182,7 +182,7 @@ func blocksKind(blocks []byte) FileKind {
 // the data starts.
 func dataKind(field int, text, media string) (kind FileKind, offset int) {
 	inBase64 := true
-	if isDataURL(text) {
+	if IsDataURI(text) {
 		comma := strings.IndexByte(text, ',')
 		inBase64 = comma >= 0 && strings.HasSuffix(strings.ToLower(text[:comma]), ";base64")
 		offset = comma + 1
