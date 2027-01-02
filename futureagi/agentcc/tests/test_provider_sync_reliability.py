@@ -354,7 +354,7 @@ class TestProviderSaveValidationAndNormalization:
 
 class TestIdempotentGatewayConfigSyncRetries:
     def test_push_org_config_retries_transient_gateway_errors_idempotently(
-        self, db, organization, active_org_config
+        self, transactional_db, organization, active_org_config
     ):
         _make_credential(organization)
         client = MagicMock()
@@ -433,7 +433,7 @@ class TestIdempotentGatewayConfigSyncRetries:
         mock_enqueue.assert_not_called()
 
     def test_transient_push_failure_marks_pending_and_enqueues_deduplicated_retry_without_secrets(
-        self, db, organization, active_org_config
+        self, transactional_db, organization, active_org_config
     ):
         _make_credential(organization)
         client = MagicMock()
@@ -465,7 +465,7 @@ class TestIdempotentGatewayConfigSyncRetries:
         assert RAW_SECRET not in repr(mock_enqueue.call_args)
 
     def test_push_active_org_config_activity_raises_secret_free_error_on_transient_failure(
-        self, db, organization, active_org_config
+        self, transactional_db, organization, active_org_config
     ):
         assert push_active_org_config_activity._metadata["max_retries"] == 5
         assert push_active_org_config_activity._metadata["retry_delay"] == 5
@@ -533,7 +533,12 @@ class TestIdempotentGatewayConfigSyncRetries:
     @pytest.mark.integration
     @pytest.mark.api
     def test_self_hosted_reconcile_heals_pending_sync_on_read_when_temporal_unavailable(
-        self, auth_client, organization, active_org_config, provider_dns
+        self,
+        transactional_db,
+        auth_client,
+        organization,
+        active_org_config,
+        provider_dns,
     ):
         provider_dns({})
         failing_client = MagicMock()
@@ -593,4 +598,230 @@ class TestIdempotentGatewayConfigSyncRetries:
 
         remember_last_bulk_sync([organization.id])
 
+        assert config_push.is_org_config_sync_pending(organization.id) is False
+
+
+# --- Part 3: Concurrency, lock safety, exception isolation, and snapshot ordering ---
+
+
+class TestSyncRetryConcurrencyAndSafety:
+    def test_stale_retry_rebuilds_fresh_provider_state_instead_of_resending_frozen_payload(
+        self, transactional_db, organization
+    ):
+        cfg = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+        )
+        cred = _make_credential(
+            organization, provider_name="openai", credentials={"api_key": RAW_SECRET}
+        )
+        rotated_secret = "sk-synthetic-rotated-newer-secret-999"
+        seen_keys: list[str] = []
+
+        def side_effect(org_id, payload, **kwargs):
+            seen_keys.append(payload["providers"]["openai"]["api_key"])
+            if len(seen_keys) == 1:
+                cred.encrypted_credentials = CredentialManager.encrypt(
+                    {"api_key": rotated_secret}
+                )
+                cred.save(update_fields=["encrypted_credentials", "updated_at"])
+                raise GatewayClientError("Gateway returned 503", status_code=503)
+            return {"status": "ok", "applied": True}
+
+        client = MagicMock()
+        client.set_org_config.side_effect = side_effect
+
+        with (
+            patch(
+                "agentcc.services.config_push.get_gateway_client",
+                return_value=client,
+            ),
+            patch("agentcc.services.config_push.time.sleep") as mock_sleep,
+        ):
+            synced = push_org_config(str(organization.id), cfg)
+
+        assert synced is True
+        assert seen_keys == [RAW_SECRET, rotated_secret]
+        assert mock_sleep.call_count == 1
+
+    def test_push_inside_atomic_block_makes_single_attempt_and_defers_enqueue_to_on_commit(
+        self, transactional_db, organization
+    ):
+        from django.db import transaction
+
+        cfg = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+        )
+        _make_credential(organization)
+        client = MagicMock()
+        client.set_org_config.side_effect = GatewayClientError(
+            "Gateway returned 503", status_code=503
+        )
+
+        # Rollback: 1 attempt, 0 sleeps, on_commit enqueue never runs.
+        with (
+            patch(
+                "agentcc.services.config_push.get_gateway_client",
+                return_value=client,
+            ),
+            patch("agentcc.services.config_push.time.sleep") as mock_sleep,
+            patch.object(
+                config_push.push_active_org_config_activity, "apply_async"
+            ) as mock_enqueue,
+        ):
+            with transaction.atomic():
+                synced_rb = push_org_config(str(organization.id), cfg)
+                assert synced_rb is False
+                assert client.set_org_config.call_count == 1
+                mock_sleep.assert_not_called()
+                mock_enqueue.assert_not_called()
+                transaction.set_rollback(True)
+
+            mock_enqueue.assert_not_called()
+            assert config_push.is_org_config_sync_pending(organization.id) is False
+
+        # Commit: 1 attempt, 0 sleeps inside tx, enqueue fires once after commit.
+        client.reset_mock()
+        with (
+            patch(
+                "agentcc.services.config_push.get_gateway_client",
+                return_value=client,
+            ),
+            patch("agentcc.services.config_push.time.sleep") as mock_sleep,
+            patch.object(
+                config_push.push_active_org_config_activity, "apply_async"
+            ) as mock_enqueue,
+        ):
+            with transaction.atomic():
+                synced_ok = push_org_config(str(organization.id), cfg)
+                assert synced_ok is False
+                assert client.set_org_config.call_count == 1
+                mock_sleep.assert_not_called()
+                mock_enqueue.assert_not_called()
+
+            mock_enqueue.assert_called_once()
+            assert config_push.is_org_config_sync_pending(organization.id) is True
+
+    def test_reconcile_pending_sync_uses_non_blocking_try_lock_short_timeout_and_60s_throttle(
+        self, transactional_db, organization
+    ):
+        assert config_push._ORG_SYNC_RECONCILE_LOCK_SECONDS == 60
+        assert config_push._ORG_SYNC_RECONCILE_TIMEOUT_SECONDS <= 2.0
+
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+        )
+        _make_credential(organization)
+        config_push.mark_org_config_sync_pending(organization.id)
+
+        # Busy advisory try-lock skips immediately without touching the gateway.
+        client = MagicMock()
+        with (
+            patch(
+                "agentcc.services.config_push._try_lock_org_config_writer",
+                return_value=False,
+            ) as mock_try_lock,
+            patch(
+                "agentcc.services.config_push.get_gateway_client",
+                return_value=client,
+            ),
+        ):
+            assert (
+                config_push.reconcile_pending_org_config_sync(organization.id) is False
+            )
+        mock_try_lock.assert_called_once()
+        client.set_org_config.assert_not_called()
+
+        # Clear throttle to test acquired try-lock + short timeout + single attempt + 60s throttle.
+        cache.clear()
+        config_push.mark_org_config_sync_pending(organization.id)
+        client.set_org_config.side_effect = GatewayClientError(
+            "Gateway returned 503", status_code=503
+        )
+        with (
+            patch(
+                "agentcc.services.config_push._try_lock_org_config_writer",
+                return_value=True,
+            ),
+            patch(
+                "agentcc.services.config_push.get_gateway_client",
+                return_value=client,
+            ),
+            patch("agentcc.services.config_push.time.sleep") as mock_sleep,
+        ):
+            first = config_push.reconcile_pending_org_config_sync(organization.id)
+            second = config_push.reconcile_pending_org_config_sync(organization.id)
+
+        assert first is False
+        assert second is False
+        assert client.set_org_config.call_count == 1
+        assert client.set_org_config.call_args.kwargs["timeout"] <= 2.0
+        mock_sleep.assert_not_called()
+
+    def test_temporal_enqueue_runs_with_cleared_exc_info_outside_gateway_except(
+        self, transactional_db, organization
+    ):
+        import sys
+
+        cfg = AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+        )
+        _make_credential(organization)
+        client = MagicMock()
+        client.set_org_config.side_effect = GatewayClientError(
+            f"503 response body leaked {RAW_SECRET}", status_code=503
+        )
+        observed_exc_infos: list[tuple] = []
+        captured_dispatch_exc: list[BaseException] = []
+
+        def fake_apply_async(**kwargs):
+            observed_exc_infos.append(sys.exc_info())
+            err = RuntimeError("temporal unavailable")
+            captured_dispatch_exc.append(err)
+            raise err
+
+        with (
+            patch(
+                "agentcc.services.config_push.get_gateway_client",
+                return_value=client,
+            ),
+            patch("agentcc.services.config_push.time.sleep"),
+            patch.object(
+                config_push.push_active_org_config_activity,
+                "apply_async",
+                side_effect=fake_apply_async,
+            ),
+        ):
+            assert push_org_config(str(organization.id), cfg) is False
+
+        assert observed_exc_infos == [(None, None, None)]
+        assert len(captured_dispatch_exc) == 1
+        assert captured_dispatch_exc[0].__context__ is None
+        assert captured_dispatch_exc[0].__cause__ is None
+
+    def test_bulk_sync_snapshot_does_not_clear_newer_pending_marker(
+        self, transactional_db, organization
+    ):
+        snapshot_before_failure = config_push.current_sync_token()
+        config_push.mark_org_config_sync_pending(organization.id)
+        assert config_push.is_org_config_sync_pending(organization.id) is True
+
+        # Bulk sync that started before the failure must not clear the newer marker.
+        remember_last_bulk_sync(
+            [organization.id], snapshot_token=snapshot_before_failure
+        )
+        assert config_push.is_org_config_sync_pending(organization.id) is True
+
+        # A subsequent bulk sync snapshot taken after the failure clears it.
+        snapshot_after_failure = config_push.current_sync_token()
+        remember_last_bulk_sync(
+            [organization.id], snapshot_token=snapshot_after_failure
+        )
         assert config_push.is_org_config_sync_pending(organization.id) is False

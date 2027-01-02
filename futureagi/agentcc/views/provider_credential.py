@@ -1626,6 +1626,7 @@ class AgentccProviderCredentialViewSet(
 
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
+        failed_unexpectedly = False
         try:
             get_or_create_org_config(org)
             synced, version = push_active_org_config(org, push_org_config)
@@ -1636,5 +1637,7 @@ class AgentccProviderCredentialViewSet(
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)
             )
+            failed_unexpectedly = True
+        if failed_unexpectedly:
             enqueue_org_config_sync_retry(org.id)
-            return False
+        return False
