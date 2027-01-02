@@ -1,11 +1,10 @@
-// OME-403: what the Your code card and the Upload results tile open once the
+// OME-403: what Your code, Upload results, and Agent harness open once the
 // script doors are open (sdkCommandsAvailable): `CLI | SDK`, filled with the
 // dataset, experiment and evaluators the wizard holds. The CLI side is one-line
-// `fagi` commands, the SDK side a snippet of about 30 lines; a short script and
-// a Jupyter notebook are offered as files, never required. The full generated
-// run_and_upload.py / run_and_upload.ts, which needs no SDK, stays closed under
-// `Need a standalone script without SDK?`. An agent harness opens on that full
-// runner instead, beside the agent.py it calls.
+// `fagi` commands, the SDK side a short snippet; a short script and a Jupyter
+// notebook are offered as files, never required. The full generated
+// run_and_upload.py / run_and_upload.ts (and for harnesses, the full step-
+// tracing agent.py beside it) stays closed under StandaloneDisclosure.
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Link, Stack, Typography } from "@mui/material";
@@ -33,7 +32,11 @@ import {
   HARNESS_AGENT_FILE,
   harnessAgentFile,
   harnessInstallLine,
+  harnessShortGapsLine,
+  harnessShortSpec,
+  shortHarnessAgentFile,
 } from "./snippets/harnessAgent";
+import { shortWayFor } from "./snippets/sdkShort";
 import { sampleRowsJsonl } from "./snippets/runLocal";
 import { useInstallCollectorUrl } from "./snippets/installCollector";
 import useDoorIds from "./useDoorIds";
@@ -51,17 +54,31 @@ function StandaloneRunner({
   harness,
   children,
 }) {
-  const testId = harness ? "sdk-door" : "sdk-door-standalone";
+  const testId = "sdk-door-standalone";
   const isTs = lang === "typescript";
   const fileName = isTs ? TS_FILE : PY_FILE;
+  const runnerIds = useMemo(
+    () =>
+      ids?.rowIds?.length || (ids?.tries && ids.tries > 1)
+        ? {
+            ...ids,
+            run: {
+              ...ids.run,
+              ...(ids.rowIds?.length ? { rows: ids.rowIds } : {}),
+              ...(ids.tries && ids.tries > 1 ? { trials: ids.tries } : {}),
+            },
+          }
+        : ids,
+    [ids],
+  );
   const runner = useMemo(
     () =>
       isTs
-        ? traceUploadStepsTs({ entry: undefined, ids })
-        : traceUploadSteps({ entry: undefined, ids }),
-    [isTs, ids],
+        ? traceUploadStepsTs({ entry: undefined, ids: runnerIds })
+        : traceUploadSteps({ entry: undefined, ids: runnerIds }),
+    [isTs, runnerIds],
   );
-  const pick = { lang, runId };
+  const pick = { lang, runId, rows: ids.rowIds, trials: ids.tries };
   const command = isUpload ? sdkUploadCommand(pick) : sdkRunCodeCommand(pick);
   const { rows, columns } = sample;
   const nSample = Math.min(3, rows.length);
@@ -150,8 +167,8 @@ StandaloneRunner.propTypes = {
   children: PropTypes.node,
 };
 
-/** An agent harness: its CLI, its agent.py and the Python runner calling it. */
-function HarnessRunner({ harness, ids, sample, isUpload }) {
+/** Collapsed standalone fallback for an agent harness (full step tracing + run_and_upload.py). */
+function HarnessStandaloneRunner({ harness, ids, sample, isUpload }) {
   const install = sdkInstallInfo();
   const harnessInstall = harnessInstallLine(harness);
   const { inputColumn } = ids;
@@ -163,15 +180,9 @@ function HarnessRunner({ harness, ids, sample, isUpload }) {
   const runnerIds = useMemo(() => ({ ...ids, globalTracer: true }), [ids]);
   return (
     <>
-      {install.label ? (
-        <Typography
-          typography="s2"
-          fontWeight="fontWeightMedium"
-          data-testid="sdk-door-rc-label"
-        >
-          {install.label}
-        </Typography>
-      ) : null}
+      <Hint testId="sdk-door-standalone-about">
+        {`This standalone pair (${HARNESS_AGENT_FILE} + ${PY_FILE}) calls the API directly without fagi or the SDK client, parses ${harness.custom ? "your command's" : `${harness.name}'s`} trajectory into trace spans, and supports parallel rows, cost caps and --dry-run.`}
+      </Hint>
       <StandaloneRunner
         ids={runnerIds}
         sample={sample}
@@ -185,19 +196,21 @@ function HarnessRunner({ harness, ids, sample, isUpload }) {
             typography="s2"
             color="text.secondary"
             sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
-            data-testid="sdk-door-sha256"
+            data-testid="sdk-door-standalone-sha256"
           >
             {install.sha256Line}
           </Typography>
         ) : null}
         {install.httpsLine ? (
-          <Hint testId="sdk-door-https">{install.httpsLine}</Hint>
+          <Hint testId="sdk-door-standalone-https">{install.httpsLine}</Hint>
         ) : null}
-        <Hint testId="sdk-door-credentials">{SDK_CREDENTIALS_LINE}</Hint>
+        <Hint testId="sdk-door-standalone-credentials">
+          {SDK_CREDENTIALS_LINE}
+        </Hint>
         {harnessInstall ? (
           <CodeLine
             text={harnessInstall}
-            testId="sdk-door-harness-install"
+            testId="sdk-door-standalone-harness-install"
             copy={`Copy the ${harness.name} install command`}
           />
         ) : null}
@@ -218,7 +231,7 @@ function HarnessRunner({ harness, ids, sample, isUpload }) {
     </>
   );
 }
-HarnessRunner.propTypes = {
+HarnessStandaloneRunner.propTypes = {
   harness: PropTypes.object.isRequired,
   ids: PropTypes.object.isRequired,
   sample: PropTypes.object.isRequired,
@@ -227,12 +240,43 @@ HarnessRunner.propTypes = {
 
 export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
   const install = sdkInstallInfo();
-  // A staging build with a release-candidate wheel opens on the SDK it pins.
-  const [way, setWay] = useState(install.label ? "sdk" : "cli");
-  const [lang, setLang] = useState("python");
   const publishedCollector = useInstallCollectorUrl();
   const { ids, sample } = useDoorIds(context, publishedCollector);
+  const defaultWay =
+    install.label ||
+    shortWayFor({ lang: "python", tries: ids.tries, rowIds: ids.rowIds }) !==
+      "cli"
+      ? "sdk"
+      : "cli";
+  // A staging build with a release-candidate wheel, or a multi-try/subset plan,
+  // opens on the SDK tab directly.
+  const [pickedWay, setPickedWay] = useState(null);
+  const way = pickedWay ?? defaultWay;
+  const [lang, setLang] = useState("python");
   const isUpload = door === "upload";
+  const harnessSpec = useMemo(
+    () => (harness ? harnessShortSpec({ entry: harness }) : null),
+    [harness],
+  );
+  const shortAgent = useMemo(
+    () =>
+      harness
+        ? shortHarnessAgentFile({
+            entry: harness,
+            inputColumn: ids.inputColumn,
+          })
+        : "",
+    [harness, ids.inputColumn],
+  );
+  const panelIds = useMemo(
+    () =>
+      harness && !ids.runLabel ? { ...ids, runLabel: harness.name } : ids,
+    [harness, ids],
+  );
+  const harnessGaps = useMemo(
+    () => (harness ? harnessShortGapsLine({ entry: harness }) : null),
+    [harness],
+  );
   return (
     <Stack spacing={1} sx={{ pt: 1 }} data-testid={`sdk-door-${door}`}>
       <Stack
@@ -246,12 +290,10 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
           {isUpload
             ? "Upload results"
             : harness
-              ? `${harness.name}, run by your code`
+              ? `${harness.name} (CLI / SDK)`
               : "Your code (SDK / CLI)"}
         </Typography>
-        {harness ? null : (
-          <WayToggle way={way} onWay={setWay} testId="sdk-door" />
-        )}
+        <WayToggle way={way} onWay={setPickedWay} testId="sdk-door" />
       </Stack>
       {harness ? (
         <Typography
@@ -259,7 +301,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
           color="text.secondary"
           data-testid="sdk-door-harness"
         >
-          {`Future AGI does not start ${harness.custom ? "your command" : harness.name}: the script runs it on your machine, once per row, with its own sign-in, and uploads each answer as a run on this dataset.`}
+          {`Future AGI does not start ${harness.custom ? "your command" : harness.name}: run it on your machine with the CLI, the Python SDK, a short script or a Jupyter notebook, using its own sign-in.`}
         </Typography>
       ) : null}
       <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
@@ -284,33 +326,44 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
           {YOUR_CODE_DOCS_TEXT}
         </Link>
       </Stack>
-      {harness ? (
-        <HarnessRunner
-          harness={harness}
-          ids={ids}
-          sample={sample}
-          isUpload={isUpload}
-        />
-      ) : (
-        <CliSdkPanel
-          way={way}
-          ids={ids}
-          lang={lang}
-          onLang={setLang}
-          install={sdkShortInstall(install)}
-          credentials={SDK_CREDENTIALS_LINE}
-          testId="sdk-door"
-          uploadFirst={isUpload}
-        >
+      <CliSdkPanel
+        way={way}
+        ids={panelIds}
+        lang={harness ? "python" : lang}
+        onLang={setLang}
+        langs={harness ? ["python"] : undefined}
+        install={sdkShortInstall(install)}
+        credentials={SDK_CREDENTIALS_LINE}
+        testId="sdk-door"
+        uploadFirst={isUpload}
+        harness={harnessSpec}
+        harnessAgent={shortAgent}
+        standaloneLabel={
+          harness
+            ? "Need a standalone script without SDK (with full step tracing)?"
+            : undefined
+        }
+      >
+        {harness ? (
+          <HarnessStandaloneRunner
+            harness={harness}
+            ids={panelIds}
+            sample={sample}
+            isUpload={isUpload}
+          />
+        ) : (
           <StandaloneRunner
-            ids={ids}
+            ids={panelIds}
             sample={sample}
             lang={way === "cli" ? "python" : lang}
             isUpload={isUpload}
-            runId={ids.runId}
+            runId={panelIds.runId}
           />
-        </CliSdkPanel>
-      )}
+        )}
+      </CliSdkPanel>
+      {harnessGaps ? (
+        <Hint testId="sdk-door-harness-gaps">{harnessGaps}</Hint>
+      ) : null}
     </Stack>
   );
 }

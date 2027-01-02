@@ -34,7 +34,7 @@ import {
   checkIfAudioModelHasAudioContent,
 } from "../common";
 
-import RunPromptButton from "./RunPromptButton";
+import RunPromptButton, { RunButtonTooltip } from "./RunPromptButton";
 
 import StopGeneratingButton from "./StopGeneratingButton";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -88,6 +88,7 @@ const PromptActions = () => {
     promptGeneratingStatus,
     setLoadingStatus,
     isAddingDraft,
+    variableDraftIds,
     getStreamingIds,
     setStreamingIdForVersion,
     pushStoppedIds,
@@ -163,8 +164,8 @@ const PromptActions = () => {
     if (!RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]) {
       return "You don't have permission to run prompts.";
     }
-    // The playground waits for its draft and any edits made during creation.
-    if (isAddingDraft && !isSingleVersion) {
+    // saveAndRun waits for the drafts started by committing a variable.
+    if (isAddingDraft && !isSingleVersion && !variableDraftIds?.length) {
       return "Creating new version...";
     }
     if (noModelIndex !== -1) {
@@ -183,6 +184,7 @@ const PromptActions = () => {
     isVariablesDefined,
     noModelIndex,
     isAddingDraft,
+    variableDraftIds,
     isSingleVersion,
     userRole,
     // areAllPlaceholdersPresent,
@@ -721,11 +723,7 @@ const PromptActions = () => {
                 </Typography>
               </Button>
             </CustomTooltip>
-            <CustomTooltip
-              show={Boolean(buttonTooltip)}
-              title={buttonTooltip || ""}
-              arrow
-            >
+            <RunButtonTooltip title={buttonTooltip}>
               <span style={{ display: "inline-flex" }}>
                 <ShowComponent condition={isGenerating}>
                   <StopGeneratingButton
@@ -788,7 +786,7 @@ const PromptActions = () => {
                   </RunPromptButton>
                 </ShowComponent>
               </span>
-            </CustomTooltip>
+            </RunButtonTooltip>
           </ShowComponent>
         </Box>
       </Box>

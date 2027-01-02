@@ -12,6 +12,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { Editor } from "@monaco-editor/react";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { KeyCap } from "src/sections/common/RowPanel/ShortcutSheet";
 import { fmtCount } from "src/sections/common/format/fmt";
@@ -91,6 +92,17 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
 
   const apply = async () => {
     if (!check.ok || applying.current) return;
+    // The native picker also reports an empty draft when only one part is missing.
+    if (
+      dataType === "datetime" &&
+      (inputRef.current?.validity.badInput || (draft && !/^\d{4}-/.test(draft)))
+    ) {
+      enqueueSnackbar(
+        "Incomplete or invalid date. The previous value was kept.",
+        { variant: "warning" },
+      );
+      return;
+    }
     applying.current = true;
     setSaving(true);
     try {

@@ -317,6 +317,32 @@ describe("WaitingForResultsPanel command guidance", () => {
     expect(file).toContain(`RUN_ID = "${RUN}"`);
   });
 
+  it("never falls back to an excluded input column in WaitingForResultsPanel", async () => {
+    store.launched = {
+      ...store.launched,
+      inputColumn: null,
+      sample: {
+        columns: [{ name: "input", role: "expected" }],
+        rows: [],
+      },
+    };
+    await show({
+      entryId: "claude_code",
+      kind: "harness",
+      mode: "local",
+      config: {
+        kind: "harness",
+        harness: { id: "claude_code" },
+        execution: { mode: "local" },
+        limits: { tries: 1 },
+      },
+    });
+    fireEvent.click(screen.getByTestId("run-harness-download"));
+    const [, file] = downloadText.mock.lastCall;
+    expect(file).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+    expect(file).not.toContain('INPUT_COLUMN = "input"');
+  });
+
   it("prints the upload line of a run that waits for results", async () => {
     await show(null);
     expect(screen.getByTestId("run-upload-command").textContent).toContain(

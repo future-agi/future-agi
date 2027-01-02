@@ -6,6 +6,8 @@ import {
   buildExperimentNotebook,
   notebookFileName,
 } from "../snippets/notebook";
+import { HARNESSES } from "../catalogEntries";
+import { harnessShortSpec } from "../snippets/harnessAgent";
 
 const IDS = {
   datasetId: "d5a1e7c2-0b3f-4a8d-9e61-1c2b3a4d5e06",
@@ -201,4 +203,30 @@ describe("notebookFileName", () => {
       `run_experiment_${"a".repeat(47)}.ipynb`,
     );
   });
+  it("names the harness when one is given", () => {
+    expect(
+      notebookFileName("Support tickets", {
+        id: "claude_code",
+        name: "Claude Code",
+      }),
+    ).toBe("run_claude_code_support_tickets.ipynb");
+  });
+});
+
+describe("buildExperimentNotebook for all 8 agent harnesses", () => {
+  it.each(HARNESSES.map((entry) => [entry.id, entry]))(
+    "produces a valid nbformat 4.5 Python notebook for %s",
+    (_id, entry) => {
+      const harness = harnessShortSpec({ entry });
+      const nb = read({ ...IDS, harness });
+      expect(nb.nbformat).toBe(4);
+      expect(nb.nbformat_minor).toBe(5);
+      expect(nb.cells).toHaveLength(5);
+      expect(cell(nb, "settings")).toContain("COMMAND = [");
+      expect(cell(nb, "agent")).toContain("subprocess.run(");
+      const res = compile(python(nb));
+      expect(res.stderr).toBe("");
+      expect(res.status).toBe(0);
+    },
+  );
 });

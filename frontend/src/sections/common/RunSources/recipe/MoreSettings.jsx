@@ -31,7 +31,7 @@ import {
   commandPreview,
   installLine,
   moreSettingsSummary,
-  NO_TURN_LIMIT,
+  noTurnLimitWords,
   profileOf,
   turnLimitWords,
   versionNote,
@@ -233,7 +233,7 @@ export default function MoreSettings({ recipe, onChange, scopeId }) {
               color="text.secondary"
               data-testid="no-turn-limit"
             >
-              {NO_TURN_LIMIT}
+              {noTurnLimitWords(recipe)}
             </Typography>
           )}
           {numberField(

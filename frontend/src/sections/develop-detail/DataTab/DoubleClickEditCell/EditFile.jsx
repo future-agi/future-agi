@@ -82,10 +82,12 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
           ...params,
           newValue: tempFile,
           fileName: name,
+          onSuccess: () => {
+            setFileName(name);
+            setFileType(getFileType(_.toLower(type)));
+          },
         });
 
-        setFileName(name);
-        setFileType(getFileType(type));
         handleClose();
       }
       // Case 2: No new file selected, just closing/saving current state
@@ -93,6 +95,7 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
         handleClose();
       }
     } catch (err) {
+      if (typeof tempFile === "string") setTempFile(null);
       enqueueSnackbar("Error updating document", {
         variant: "error",
       });

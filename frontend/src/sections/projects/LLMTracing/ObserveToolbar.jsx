@@ -327,7 +327,7 @@ const ObserveToolbar = ({
   const canSaveView = Boolean(canSaveViewProp) && !isViewer;
   const addEvalsDisabledReason = isViewer
     ? viewerCant("add evaluators")
-    : isSpansView && bookmarkedOnly && !isSimulator
+    : mode === "traces" && bookmarkedOnly && !isSimulator
       ? "Turn off Bookmarked to add evaluators. Saved tasks cannot filter by bookmark."
       : undefined;
   const bookmarkHint = isSpansView
@@ -633,6 +633,12 @@ const ObserveToolbar = ({
     closeSheet();
     action();
   };
+  // Guard the action itself so a direct call cannot save an unscoped draft.
+  const handleAddEvals = () => {
+    if (addEvalsDisabledReason) return;
+    if (sheetOpen) closeSheet();
+    onAddEvals?.();
+  };
   const meta = unitMeta(askUnit);
   const hasEvaluateActions = Boolean(
     (canAsk && (onInstantEval || (!isSpansView && onInsights))) ||
@@ -792,7 +798,7 @@ const ObserveToolbar = ({
             {onAddEvals && (
               <ListItemButton
                 disabled={Boolean(addEvalsDisabledReason)}
-                onClick={actFromSheet(onAddEvals)}
+                onClick={handleAddEvals}
               >
                 <ListItemText
                   primary="Add evaluators"
@@ -1257,7 +1263,7 @@ const ObserveToolbar = ({
               unit={askUnit}
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
-              onAddEvaluators={onAddEvals}
+              onAddEvaluators={onAddEvals && handleAddEvals}
               topicsHref={topicsHref}
               count={rowCount}
               addEvaluatorsDisabledReason={addEvalsDisabledReason}

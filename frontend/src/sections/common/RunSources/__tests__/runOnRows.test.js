@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   INPUT_SYNONYMS,
+  PLACEHOLDER_INPUT_COLUMN,
   RUN_ON_ROWS_MAX_IDS,
+  inferDatasetInputColumn,
   inputColumnFor,
   parseRunOnRows,
+  pickFallbackInputColumn,
   runOnRowsHref,
   runOnRowsTarget,
 } from "../runOnRows";
@@ -99,5 +102,114 @@ describe("inputColumnFor (D24)", () => {
       "query",
       "prompt",
     ]);
+  });
+});
+
+describe("inferDatasetInputColumn", () => {
+  it("excludes reference/expected roles even when named like an input synonym", () => {
+    for (const role of [
+      "expected",
+      "output",
+      "answer",
+      "label",
+      "target",
+      "ground_truth",
+      "reference",
+      "gold",
+      "expected_output",
+    ]) {
+      expect(
+        inferDatasetInputColumn([{ name: "prompt", role }]),
+      ).toBeNull();
+    }
+    expect(
+      inferDatasetInputColumn([
+        { name: "conversation", data_type: "json", role: "expected" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("prefers explicit input role, else picks the first non-excluded synonym", () => {
+    expect(
+      inferDatasetInputColumn([
+        { name: "prompt", role: "expected" },
+        { name: "question", role: "" },
+      ]),
+    ).toBe("question");
+    expect(
+      inferDatasetInputColumn([
+        { name: "question" },
+        { name: "prompt_text", role: "input" },
+      ]),
+    ).toBe("prompt_text");
+    expect(
+      inferDatasetInputColumn([
+        { name: "prompt", role: "expected" },
+        { name: "prompt_text" },
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("pickFallbackInputColumn", () => {
+  it("returns undefined only when schema columns are absent", () => {
+    expect(pickFallbackInputColumn([])).toBeUndefined();
+    expect(pickFallbackInputColumn(undefined)).toBeUndefined();
+  });
+
+  it("never collides with an excluded column named input", () => {
+    expect(
+      pickFallbackInputColumn([{ name: "input", role: "expected" }]),
+    ).toBe(PLACEHOLDER_INPUT_COLUMN);
+    expect(
+      pickFallbackInputColumn([{ name: "prompt", role: "expected" }]),
+    ).toBe(PLACEHOLDER_INPUT_COLUMN);
+    expect(
+      pickFallbackInputColumn([
+        { name: PLACEHOLDER_INPUT_COLUMN, role: "expected" },
+      ]),
+    ).toBe(`${PLACEHOLDER_INPUT_COLUMN}_2`);
+    expect(
+      pickFallbackInputColumn([
+        { name: "input", role: "expected" },
+        { name: "prompt_text" },
+      ]),
+    ).toBe("prompt_text");
+    expect(pickFallbackInputColumn(["prompt_text"])).toBe("prompt_text");
+    expect(pickFallbackInputColumn(["expected_output"])).toBe(
+      PLACEHOLDER_INPUT_COLUMN,
+    );
+  });
+
+  it("excludes evaluation and other non-mappable origins in mixed schemas", () => {
+    expect(
+      pickFallbackInputColumn([
+        { name: "context_relevance", origin_type: "evaluation", role: null },
+        { name: "body", origin_type: "OTHERS", role: null },
+      ]),
+    ).toBe("body");
+    expect(
+      pickFallbackInputColumn([
+        { name: "body", origin_type: "OTHERS", role: null },
+        { name: "prompt_score", origin_type: "evaluation", role: null },
+      ]),
+    ).toBe("body");
+    expect(
+      pickFallbackInputColumn([
+        { name: "context_relevance", origin_type: "evaluation", role: null },
+      ]),
+    ).toBe(PLACEHOLDER_INPUT_COLUMN);
+    expect(
+      pickFallbackInputColumn([
+        { name: "session_id", origin_type: "OTHERS", role: null },
+        { name: "input.text", origin_type: "OTHERS", role: null },
+      ]),
+    ).toBe("input.text");
+    expect(
+      pickFallbackInputColumn([
+        { name: "session_id", origin_type: "OTHERS", role: null },
+        { name: "userPrompt", origin_type: "OTHERS", role: null },
+      ]),
+    ).toBe("userPrompt");
   });
 });

@@ -37,6 +37,10 @@ import {
   parserLines,
   parserOf,
 } from "./harnessParsers";
+import {
+  stripInvalidMiniConfigFlag,
+  tokenizeCommand,
+} from "./harnessAgent";
 import { MODEL_PRICES } from "../declaredUses";
 import {
   PERMISSION_ORDER,
@@ -320,7 +324,16 @@ function cliArgvByLevel(recipe) {
   const out = {};
   PERMISSION_ORDER.forEach((level) => {
     const r = { ...recipe, permissions: level };
-    out[level] = commandPreview(r, { task: "{task}" }).argv;
+    let argv = commandPreview(r, { task: "{task}" }).argv;
+    if (r.harness === "custom_command") {
+      try {
+        const tokens = tokenizeCommand(r.command || "your-agent --task {task}");
+        if (tokens.length && String(tokens[0]).trim()) argv = tokens;
+      } catch {
+        // Invalid quoting is surfaced by the UI; keep preview fallback.
+      }
+    }
+    out[level] = stripInvalidMiniConfigFlag(argv, r.harness);
   });
   return out;
 }
@@ -782,7 +795,7 @@ export function harnessScript({ entry, ids, recipe }) {
     '    """The headless command for one try at this permission level."""',
   );
   L.push(
-    '    return [task if a == "{task}" else a for a in CLI_ARGV[permissions]]',
+    '    return [a.replace("{task}", task) for a in CLI_ARGV[permissions]]',
   );
   L.push("");
   L.push("");

@@ -586,6 +586,7 @@ export function harnessEnv(recipe) {
   if (id === "gemini_cli") env.GEMINI_CLI_TRUST_WORKSPACE = "true";
   if (id === "openhands") env.LLM_MODEL = r.model;
   if (isOpenHandsV1(r)) env.OPENHANDS_PERSISTENCE_DIR = ".fi/openhands";
+  if (id === "mini_swe_agent") env.MSWEA_CONFIGURED = "true";
   if (id === "custom_command") {
     env.FI_MODEL = r.model;
     env.FI_TRACE_FILE = CUSTOM_TRACE_FILE;
@@ -633,7 +634,7 @@ export function turnLimitWords(recipe) {
         ? `MAX_ITERATIONS=${n} in its environment (--override-with-envs)`
         : `max_iterations = ${n} in .fi/openhands.toml`;
     case "mini_swe_agent":
-      return `-c agent.step_limit=${n} on the command line`;
+      return null;
     case "custom_command":
       return `FI_MAX_TURNS=${n} in the command's environment`;
     default:
@@ -644,6 +645,13 @@ export function turnLimitWords(recipe) {
 /** Aider's CLI takes one message per try and has no turn limit. */
 export const NO_TURN_LIMIT =
   "Aider answers one message per try; it has no turn limit";
+
+/** Explanatory text when a harness has no CLI turn limit. */
+export function noTurnLimitWords(recipe) {
+  if (asRecipe(recipe).harness === "mini_swe_agent")
+    return "mini-SWE-agent 1.x has no CLI step-limit flag; use Max cost per try (-l)";
+  return NO_TURN_LIMIT;
+}
 
 /** The files the script writes in each fresh folder, in words. */
 export function configFiles(recipe) {
@@ -827,9 +835,6 @@ export function commandPreview(
       "-o",
       ".fi/mini.traj.json",
       "--exit-immediately",
-      // its turn limit: the agent stops after N steps
-      "-c",
-      `agent.step_limit=${turns}`,
       ...(Number.isFinite(cap) && cap > 0 ? ["-l", String(cap)] : []),
     ];
   } else {
@@ -883,7 +888,7 @@ export function moreSettingsSummary(recipeIn) {
     recipe?.version ? `v${String(recipe.version).replace(/^v/, "")}` : null,
     tools.length ? tools.join(", ") : "No built-in tools",
     recipe?.instructions || "No instructions file",
-    b.max_turns && recipe?.harness !== "aider"
+    b.max_turns && turnLimitWords(recipe)
       ? plural(b.max_turns, "turn")
       : null,
     b.max_cost_usd != null ? `${fmtCost(b.max_cost_usd)} per try` : null,

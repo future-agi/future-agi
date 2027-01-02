@@ -3,17 +3,17 @@
 // snippet, the notebook and the full script. The ids are keyed on their
 // values, so a parent render does not build the scripts again.
 import { useMemo } from "react";
+import { pickFallbackInputColumn } from "./runOnRows";
 
 const inputColumnOf = (context, columns) =>
   context.dataset?.inputColumn ??
   context.inputColumn ??
-  columns.find((c) => String(c?.role ?? "").toLowerCase() === "input")?.name ??
-  undefined;
+  pickFallbackInputColumn(columns);
 
 /**
  * @param {object|undefined} context  `{dataset: {id, name, inputColumn?,
- *   sample?: {rows, columns}}, experimentId, runId?, runLabel, tries, evals,
- *   collectorUrl?}`
+ *   sample?: {rows, columns}}, experimentId, runId?, runLabel, runName?,
+ *   tries, rowIds?, evals, collectorUrl?}`
  * @param {string} publishedCollector  the install's own trace collector
  * @returns {{ids: object, sample: {rows: object[], columns: object[]}}}
  */
@@ -28,9 +28,10 @@ export default function useDoorIds(context, publishedCollector) {
     datasetName: c.dataset?.name ?? "",
     experimentId: c.experimentId ?? "",
     runId: c.runId ?? undefined,
-    runLabel: c.runLabel ?? "",
+    runLabel: c.runLabel || c.runName || "",
     inputColumn: inputColumnOf(c, sample.columns),
     tries: c.tries,
+    rowIds: c.rowIds?.length ? c.rowIds : undefined,
     evals: c.evals ?? [],
     // The wizard's when it holds one, else the one this install publishes.
     collectorUrl: c.collectorUrl || publishedCollector,

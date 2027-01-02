@@ -90,6 +90,8 @@ class ModelHandlerContext:
     uses_saved_provider_key: bool = False
     # Whether api_key came from AI Gateway > Providers (BYOK)
     uses_gateway_provider_key: bool = False
+    # Managed Future AGI credits binding (mutually exclusive with BYOK api_key)
+    managed_route_binding: Any = None
     # Platform metadata forwarded to AI Gateway request logs
     dataset_id: str | None = None
     run_id: str | None = None
@@ -108,6 +110,7 @@ class ModelHandlerContext:
         run_type: Optional[str] = None,
         provider: Optional[str] = None,
         api_key: Any = None,
+        managed_route_binding: Any = None,
     ) -> "ModelHandlerContext":
         """
         Factory method to create context from a RunPrompt instance.
@@ -148,6 +151,7 @@ class ModelHandlerContext:
             run_type=run_type,
             provider=provider,
             api_key=api_key,
+            managed_route_binding=managed_route_binding,
             reasoning_effort=getattr(run_prompt_instance, "reasoning_effort", None),
             thinking_budget=getattr(run_prompt_instance, "thinking_budget", None),
             show_reasoning_process=getattr(

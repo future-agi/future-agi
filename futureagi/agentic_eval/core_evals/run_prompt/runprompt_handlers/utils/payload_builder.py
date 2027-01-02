@@ -65,6 +65,7 @@ class PayloadBuilder:
         api_key: Any,
         *,
         custom_goes_to_http: bool = False,
+        include_api_key: bool = True,
     ) -> Dict[str, Any]:
         """
         Build payload for litellm.completion() call.
@@ -135,10 +136,11 @@ class PayloadBuilder:
         # Remove None/empty values to keep payload clean
         payload = {k: v for k, v in payload.items() if v not in [None, [], {}, ""]}
 
-        # Add API key configuration (provider-specific)
-        PayloadBuilder._add_api_key(
-            payload, provider, api_key, custom_goes_to_http=custom_goes_to_http
-        )
+        # Add API key configuration (provider-specific); omitted for managed routes
+        if include_api_key:
+            PayloadBuilder._add_api_key(
+                payload, provider, api_key, custom_goes_to_http=custom_goes_to_http
+            )
 
         # Add reasoning parameters if present
         if context.reasoning_effort:

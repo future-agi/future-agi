@@ -155,14 +155,27 @@ const scriptHead = (lang) =>
     : "python run_and_upload.py";
 const defaultTarget = (lang) => (lang === "typescript" ? TS_TARGET : PY_TARGET);
 
-/** `python run_and_upload.py --agent TARGET [--run RUN_ID]` (or TS). */
-export function sdkRunCodeCommand({ target, runId, lang = "python" } = {}) {
+/** `python run_and_upload.py --agent TARGET [--run RUN_ID] [--rows ...] [--trials N]` (or TS). */
+export function sdkRunCodeCommand({
+  target,
+  runId,
+  rows,
+  trials,
+  lang = "python",
+} = {}) {
   const out = [
     scriptHead(lang),
     "--agent",
     word(target || defaultTarget(lang)),
   ];
   flag(out, "--run", runId);
+  const rowList = (rows ?? [])
+    .map((r) => String(r ?? "").trim())
+    .filter(Boolean);
+  if (rowList.length) flag(out, "--rows", rowList.join(","));
+  const nTrials = Math.trunc(Number(trials));
+  if (Number.isFinite(nTrials) && nTrials > 1)
+    flag(out, "--trials", String(nTrials));
   return out.join(" ");
 }
 
@@ -206,13 +219,26 @@ export function sdkWaitingRunCommands({ target, runId, lang = "python" } = {}) {
   };
 }
 
-/** `python run_and_upload.py --agent TARGET [--run RUN_ID]` (or TS). */
-export function sdkUploadCommand({ target, runId, lang = "python" } = {}) {
+/** `python run_and_upload.py --agent TARGET [--run RUN_ID] [--rows ...] [--trials N]` (or TS). */
+export function sdkUploadCommand({
+  target,
+  runId,
+  rows,
+  trials,
+  lang = "python",
+} = {}) {
   const out = [
     scriptHead(lang),
     "--agent",
     word(target || defaultTarget(lang)),
   ];
   flag(out, "--run", runId);
+  const rowList = (rows ?? [])
+    .map((r) => String(r ?? "").trim())
+    .filter(Boolean);
+  if (rowList.length) flag(out, "--rows", rowList.join(","));
+  const nTrials = Math.trunc(Number(trials));
+  if (Number.isFinite(nTrials) && nTrials > 1)
+    flag(out, "--trials", String(nTrials));
   return out.join(" ");
 }

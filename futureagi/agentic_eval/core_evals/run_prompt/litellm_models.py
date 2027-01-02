@@ -1,8 +1,10 @@
 import os
 import re
+from collections.abc import Iterable
 from typing import Any
 
 import structlog
+from django.core.exceptions import ValidationError
 from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
@@ -13,6 +15,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 )
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
+from model_hub.services.provider_key_auth import SHORT_CIRCUIT_THRESHOLD
 from tfc.middleware.workspace_context import (
     get_current_workspace,
     no_workspace_access_bound,
@@ -22,6 +25,10 @@ logger = structlog.get_logger(__name__)
 
 _CONFIGURED_API_KEY_Q = Q(key__regex=r"^(?!\s*$).+") | Q(
     config_json__regex=r"^(?!(\s*|{}|null)$).+"
+)
+_AUTH_REJECTED_API_KEY_Q = Q(
+    auth_error_class__regex=r"^(?!\s*$).+",
+    auth_failure_count__gte=SHORT_CIRCUIT_THRESHOLD,
 )
 
 
@@ -208,6 +215,55 @@ RETIRED_MODEL_IDS: frozenset[str] = frozenset(
 _RETIRED_MODEL_IDS_LOWER: frozenset[str] = frozenset(
     m.lower() for m in RETIRED_MODEL_IDS
 )
+
+
+def openrouter_chat_model_names(models: Iterable[Any]) -> frozenset[str]:
+    """Return all ``openrouter/...`` chat model IDs present in ``models``."""
+    names: set[str] = set()
+    for entry in models:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("model_name")
+        if (
+            isinstance(name, str)
+            and name.startswith("openrouter/")
+            and entry.get("mode") == "chat"
+        ):
+            names.add(name)
+    return frozenset(names)
+
+
+def has_openrouter_catalog_route(
+    models: Iterable[Any],
+    model_name: Any,
+    model_mode: Any,
+    *,
+    provider: str | None = None,
+    excluded_providers: Iterable[str] = (),
+) -> bool:
+    """Return True when ``model_name`` is a non-OpenRouter slash-prefixed chat
+    model with an explicit ``openrouter/<model_name>`` chat entry in ``models``
+    (or in a precomputed ``openrouter_chat_model_names`` set).
+    """
+    if not isinstance(model_name, str) or "/" not in model_name:
+        return False
+    if model_name.startswith("openrouter/"):
+        return False
+    if provider is not None and str(provider).strip().lower() == "openrouter":
+        return False
+    if any(str(p).strip().lower() == "openrouter" for p in excluded_providers if p):
+        return False
+    if model_mode != "chat":
+        return False
+    target = f"openrouter/{model_name}"
+    if isinstance(models, (set, frozenset)):
+        return target in models
+    return any(
+        isinstance(entry, dict)
+        and entry.get("model_name") == target
+        and entry.get("mode") == "chat"
+        for entry in models
+    )
 
 
 class LiteLLMModelManager:
@@ -681,15 +737,14 @@ class LiteLLMModelManager:
                 organization_id, provider, workspace_id
             )
         except MissingProviderKeyError:
-            if (
-                provider != "openrouter"
-                and "openrouter" not in self._excluded_provider_set()
-                and isinstance(self.model_name, str)
-                and "/" in self.model_name
-                and not self.model_name.startswith("openrouter/")
-                and self._org_has_provider_credentials(
-                    organization_id, "openrouter", workspace_id
-                )
+            if has_openrouter_catalog_route(
+                self.models,
+                self.model_name,
+                self.model_mode(),
+                provider=provider,
+                excluded_providers=self._excluded_provider_set(),
+            ) and self._org_has_provider_credentials(
+                organization_id, "openrouter", workspace_id
             ):
                 provider = "openrouter"
                 self.resolved_model_name = f"openrouter/{self.model_name}"
@@ -796,7 +851,7 @@ class LiteLLMModelManager:
     def _resolve_default_workspace_id(organization_id):
         try:
             org = Organization.objects.get(id=organization_id)
-        except Organization.DoesNotExist:
+        except (Organization.DoesNotExist, ValueError, ValidationError):
             return None
         if not org.ws_enabled:
             return None
@@ -806,25 +861,47 @@ class LiteLLMModelManager:
             return None
 
     @classmethod
-    def get_available_providers(cls, organization_id, workspace_id=None) -> set[str]:
-        """Return providers with a configured saved key for this scope.
+    def resolve_effective_workspace_id(cls, organization_id, workspace_id=None):
+        """Return ``workspace_id`` if given, else the organization's default
+        workspace ID when workspace access is not explicitly unbound.
 
-        Uses the same workspace-first, organization-second precedence and
-        active-workspace checks as ``_find_api_key_entry`` without fetching
-        or exposing key material.
+        Matches ``get_provider_api_key`` / ``get_available_providers`` so
+        managed-route calls with ``workspace_id=None`` pass a concrete
+        workspace ID to ``CloudGatewayRouting`` while keeping unbound-member
+        isolation intact.
+        """
+        if workspace_id:
+            return workspace_id
+        if not organization_id or no_workspace_access_bound():
+            return None
+        return cls._resolve_default_workspace_id(organization_id)
+
+    @classmethod
+    def _resolve_api_key_provider_states(
+        cls, organization_id, workspace_id=None
+    ) -> dict[str, tuple[bool, bool]]:
+        """Resolve ``provider -> (has_key, is_auth_rejected)`` using the same
+        workspace-first, organization-second precedence and row ordering as
+        ``_find_api_key_entry`` without fetching or exposing key material.
         """
         if not organization_id:
-            return set()
+            return {}
 
         has_key_expr = Case(
             When(_CONFIGURED_API_KEY_Q, then=Value(True)),
             default=Value(False),
             output_field=BooleanField(),
         )
+        is_auth_rejected_expr = Case(
+            When(_AUTH_REJECTED_API_KEY_Q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
+        key_order = ("-updated_at", "-created_at", "-id")
 
         if not workspace_id:
             if no_workspace_access_bound():
-                return set()
+                return {}
             workspace_id = cls._resolve_default_workspace_id(organization_id)
 
         if workspace_id:
@@ -833,7 +910,7 @@ class LiteLLMModelManager:
                 str(workspace.pk) != str(workspace_id)
                 or str(workspace.organization_id) != str(organization_id)
             ):
-                return set()
+                return {}
 
             workspace_rows = (
                 ApiKey.objects.filter(
@@ -843,8 +920,12 @@ class LiteLLMModelManager:
                     workspace__is_active=True,
                     workspace__deleted=False,
                 )
-                .annotate(has_key=has_key_expr)
-                .values_list("provider", "has_key")
+                .order_by(*key_order)
+                .annotate(
+                    has_key=has_key_expr,
+                    is_auth_rejected=is_auth_rejected_expr,
+                )
+                .values_list("provider", "has_key", "is_auth_rejected")
             )
             org_rows = (
                 ApiKey.no_workspace_objects.filter(
@@ -854,28 +935,81 @@ class LiteLLMModelManager:
                     organization__workspaces__is_active=True,
                     organization__workspaces__deleted=False,
                 )
-                .annotate(has_key=has_key_expr)
-                .values_list("provider", "has_key")
+                .order_by(*key_order)
+                .annotate(
+                    has_key=has_key_expr,
+                    is_auth_rejected=is_auth_rejected_expr,
+                )
+                .values_list("provider", "has_key", "is_auth_rejected")
             )
-            resolved: dict[str, bool] = {}
-            for provider, has_key in workspace_rows:
-                resolved.setdefault(provider, bool(has_key))
-            for provider, has_key in org_rows:
-                resolved.setdefault(provider, bool(has_key))
-            return {provider for provider, has_key in resolved.items() if has_key}
+            resolved: dict[str, tuple[bool, bool]] = {}
+            for provider, has_key, is_auth_rejected in workspace_rows:
+                resolved.setdefault(provider, (bool(has_key), bool(is_auth_rejected)))
+            for provider, has_key, is_auth_rejected in org_rows:
+                resolved.setdefault(provider, (bool(has_key), bool(is_auth_rejected)))
+            return resolved
 
         org_rows = (
             ApiKey.objects.filter(
                 organization_id=organization_id,
                 workspace_id__isnull=True,
             )
-            .annotate(has_key=has_key_expr)
-            .values_list("provider", "has_key")
+            .order_by(*key_order)
+            .annotate(
+                has_key=has_key_expr,
+                is_auth_rejected=is_auth_rejected_expr,
+            )
+            .values_list("provider", "has_key", "is_auth_rejected")
         )
         resolved = {}
-        for provider, has_key in org_rows:
-            resolved.setdefault(provider, bool(has_key))
-        return {provider for provider, has_key in resolved.items() if has_key}
+        for provider, has_key, is_auth_rejected in org_rows:
+            resolved.setdefault(provider, (bool(has_key), bool(is_auth_rejected)))
+        return resolved
+
+    @classmethod
+    def get_available_providers(
+        cls,
+        organization_id,
+        workspace_id=None,
+        *,
+        exclude_auth_rejected: bool = False,
+    ) -> set[str]:
+        """Return providers with a configured saved key for this scope.
+
+        Uses the same workspace-first, organization-second precedence and
+        active-workspace checks as ``_find_api_key_entry`` without fetching
+        or exposing key material.
+        """
+        resolved = cls._resolve_api_key_provider_states(
+            organization_id, workspace_id=workspace_id
+        )
+        if exclude_auth_rejected:
+            return {
+                provider
+                for provider, (has_key, rejected) in resolved.items()
+                if has_key and not rejected
+            }
+        return {provider for provider, (has_key, _) in resolved.items() if has_key}
+
+    @classmethod
+    def get_auth_rejected_providers(
+        cls, organization_id, workspace_id=None
+    ) -> set[str]:
+        """Return providers whose effective configured ApiKey row was
+        rejected by the provider (non-empty ``auth_error_class``).
+
+        Follows the same workspace-first, organization-second precedence as
+        ``_find_api_key_entry`` so a rejected workspace key shadows a healthy
+        organization-level fallback key.
+        """
+        resolved = cls._resolve_api_key_provider_states(
+            organization_id, workspace_id=workspace_id
+        )
+        return {
+            provider
+            for provider, (has_key, rejected) in resolved.items()
+            if has_key and rejected
+        }
 
     def _find_api_key_entry(self, organization_id, workspace_id, provider):
         """Workspace-scoped key wins if present; falls back to the

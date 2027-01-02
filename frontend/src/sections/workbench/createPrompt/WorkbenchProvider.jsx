@@ -1638,16 +1638,19 @@ const WorkbenchProvider = ({ children }) => {
     },
   });
 
-  const { isPending: isAddingDraft, mutateAsync: addDraftToPromptAsync } =
-    useMutation({
-      mutationFn: async (data) => {
-        const resolvedId = await ensurePromptDraft();
-        return axios.post(
-          endpoints.develop.runPrompt.addDraftInPrompt(resolvedId),
-          data,
-        );
-      },
-    });
+  const {
+    isPending: isAddingDraft,
+    mutateAsync: addDraftToPromptAsync,
+    variables: draftRequest,
+  } = useMutation({
+    mutationFn: async ({ payload }) => {
+      const resolvedId = await ensurePromptDraft();
+      return axios.post(
+        endpoints.develop.runPrompt.addDraftInPrompt(resolvedId),
+        payload,
+      );
+    },
+  });
 
   const debouncedSaveOrRunPromptTemplate = useDebouncedFunction(
     saveOrRunPromptTemplate,
@@ -1732,7 +1735,11 @@ const WorkbenchProvider = ({ children }) => {
     try {
       // @ts-ignore
       const res = await addDraftToPromptAsync({
-        new_prompts: drafts.map(({ prompt }) => prompt),
+        payload: { new_prompts: drafts.map(({ prompt }) => prompt) },
+        // Keep column IDs local. A blur can start this save during a Run click.
+        variableDraftIds: drafts
+          .map(({ entry }) => entry.columnId)
+          .filter((id) => editedVariableColumns.current.has(id)),
       });
       created = res?.data?.result;
     } catch (error) {
@@ -2469,6 +2476,7 @@ const WorkbenchProvider = ({ children }) => {
         setLoadingStatusByIndex,
         setLoadingStatus,
         isAddingDraft,
+        variableDraftIds: isAddingDraft ? draftRequest?.variableDraftIds : [],
         getStreamingIds,
         setStreamingIdForVersion,
         pushStoppedIds,

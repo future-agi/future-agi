@@ -162,7 +162,7 @@ import {
   usePickerUi,
 } from "src/sections/common/RunSources/pickerUi";
 import {
-  inputColumnFor,
+  inferDatasetInputColumn,
   parseRunOnRows,
 } from "src/sections/common/RunSources/runOnRows";
 import { orgKeyPair } from "src/sections/common/RunSources/prototypeKeys";
@@ -1544,12 +1544,7 @@ const RunExperimentForm = ({
       startFromPreset: !isEditing ? prefill?.start_from ?? null : null,
       // R4 (lane Ra): what the run-source picker's snippets need.
       datasetName: sample?.datasetName ?? null,
-      inputColumn:
-        mappingColumns.find(
-          (c) => String(c.role ?? "").toLowerCase() === "input",
-        )?.name ??
-        inputColumnFor("input", mappingColumns)?.column ??
-        null,
+      inputColumn: inferDatasetInputColumn(mappingColumns),
       // IT-R2 G1 P6: the voice config's estimate counts the same judges.
       judgeCount: judgesOf(values.userEvalMetrics ?? []).length,
       // IT-R4 G1 P2: the runner shows pass / fail only once an eval exists.
