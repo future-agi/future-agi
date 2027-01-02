@@ -18,12 +18,13 @@ import z from "zod";
 import Iconify from "src/components/iconify";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useValidateCredentials } from "src/api/integrations";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { backButtonSx } from "../styles";
 import {
   DEFAULT_LANGFUSE_HOST,
   CUSTOM_CREDENTIAL_PLATFORMS,
 } from "../constants";
-import { getErrorMessage, unwrapResponse } from "../utils";
+import { unwrapResponse } from "../utils";
 import DatadogCredentials from "./credentials/DatadogCredentials";
 import PosthogCredentials from "./credentials/PosthogCredentials";
 import PagerdutyCredentials from "./credentials/PagerdutyCredentials";
@@ -41,6 +42,65 @@ const credentialsSchema = z.object({
   secret_key: z.string().min(1, "Secret key is required"),
   ca_certificate: z.string().optional(),
 });
+
+const INTEGRATION_FIELD_LABELS = {
+  access_key_id: "Access Key ID",
+  api_key: "API key",
+  api_secret: "API Secret",
+  ca_certificate: "CA certificate",
+  credentials: "Credentials",
+  display_name: "Display name",
+  host_url: "Host URL",
+  public_key: "Public key",
+  secret_key: "Secret key",
+  workspace_id: "Workspace ID",
+};
+
+function formatFieldLabel(field) {
+  return field
+    .split(".")
+    .map(
+      (part) =>
+        INTEGRATION_FIELD_LABELS[part] ||
+        part.replace(/_/g, " ").replace(/^./, (char) => char.toUpperCase()),
+    )
+    .join(".");
+}
+
+function formatIntegrationError(error, fallback) {
+  const statusCode = Number(
+    error?.response?.status ||
+      error?.response?.data?.statusCode ||
+      error?.status ||
+      error?.statusCode,
+  );
+  const code = error?.response?.data?.code || error?.code;
+  const normalizedError =
+    statusCode === 403 && code === "support_session"
+      ? {
+          ...error,
+          code: "permission_denied",
+          response: error?.response
+            ? {
+                ...error.response,
+                data: { ...error.response.data, code: "permission_denied" },
+              }
+            : error?.response,
+        }
+      : error;
+  const message = getInlineActionErrorMessage(normalizedError, fallback, {
+    allowPermissionDenied: statusCode >= 400 && statusCode < 500,
+  });
+  return message.replace(
+    /(^|[;:]\s+)((?:[a-z][a-z0-9_.]*:\s+)+)/gi,
+    (_match, prefix, run) =>
+      prefix +
+      run.replace(
+        /([a-z][a-z0-9_.]*):/gi,
+        (_fieldMatch, field) => `${formatFieldLabel(field)}:`,
+      ),
+  );
+}
 
 export default function StepCredentials({
   data,
@@ -142,7 +202,12 @@ StepCredentials.propTypes = {
 
 function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
   const [showSecret, setShowSecret] = useState(false);
-  const { mutate: validate, isPending, error } = useValidateCredentials();
+  const {
+    mutate: validate,
+    isPending,
+    error,
+    reset: resetValidation,
+  } = useValidateCredentials();
 
   const { control, handleSubmit } = useForm({
     resolver: zodResolver(credentialsSchema),
@@ -153,6 +218,12 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
       ca_certificate: data.caCertificate || "",
     },
   });
+
+  const clearValidationError = () => {
+    if (error) resetValidation?.();
+  };
+
+  const resetValidationError = () => resetValidation?.();
 
   const onSubmit = (formData) => {
     validate(
@@ -177,7 +248,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)}>
+    <form onSubmit={handleSubmit(onSubmit, resetValidationError)}>
       <Stack spacing={2.5}>
         <Typography sx={{ typography: "s1", color: "text.primary" }}>
           Enter your Langfuse API credentials
@@ -187,6 +258,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
           control={control}
           fieldName="host_url"
           label="Host URL"
+          onChange={clearValidationError}
           fullWidth
           required
           size="small"
@@ -196,6 +268,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
           control={control}
           fieldName="public_key"
           label="Public Key"
+          onChange={clearValidationError}
           fullWidth
           required
           size="small"
@@ -206,6 +279,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
           control={control}
           fieldName="secret_key"
           label="Secret Key"
+          onChange={clearValidationError}
           fullWidth
           required
           size="small"
@@ -259,6 +333,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
               control={control}
               fieldName="ca_certificate"
               label="CA Certificate (PEM)"
+              onChange={clearValidationError}
               fullWidth
               multiline
               size="small"
@@ -270,7 +345,7 @@ function LangfuseCredentials({ data, onUpdate, onNext, onBack }) {
 
         {error && (
           <Alert severity="error">
-            {getErrorMessage(error, "Failed to validate credentials")}
+            {formatIntegrationError(error, "Failed to validate credentials")}
           </Alert>
         )}
 
