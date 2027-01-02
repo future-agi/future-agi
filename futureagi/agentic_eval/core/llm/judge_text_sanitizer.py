@@ -33,9 +33,11 @@ _SCHEME_URI_RE = re.compile(r"""(?i)\b([a-z][a-z0-9+.-]{1,31})://[^\s<>"'`)\]}]+
 # Matches single-slash file:/... references without double slashes.
 _FILE_SINGLE_SLASH_RE = re.compile(r"""(?i)\bfile:/[^\s<>"'`)\]}]+""")
 
-# Matches inline data:<mime>,... URIs embedded in text.
+# Matches inline data:<mime>,... URIs embedded in text. The possessive repeat
+# stops a malformed parameter list from backtracking at every semicolon, so a
+# long non-matching text is scanned in linear time.
 _DATA_URI_RE = re.compile(
-    r"""(?i)\bdata:[a-z0-9.+-]+/[a-z0-9.+-]+(?:;[^,\s<>"'`)\]}]+)*,[^\s<>"'`)\]}]+"""
+    r"""(?i)\bdata:[a-z0-9.+-]+/[a-z0-9.+-]+(?:;[^,\s<>"'`)\]}]+)*+,[^\s<>"'`)\]}]+"""
 )
 
 # The content of a file, encoded from its first to its last character. No address can
