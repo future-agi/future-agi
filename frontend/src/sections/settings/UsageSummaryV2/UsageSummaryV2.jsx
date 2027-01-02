@@ -205,6 +205,16 @@ export const DIMENSION_CONFIG = {
     colorIndex: 1,
     label: "Sandbox RAM",
   },
+  sandbox_perf_vcpu_hours: {
+    icon: "solar:cpu-linear",
+    colorIndex: 0,
+    label: "Performance sandbox vCPU",
+  },
+  sandbox_perf_ram_gib_hours: {
+    icon: "solar:server-linear",
+    colorIndex: 1,
+    label: "Performance sandbox RAM",
+  },
   deployment_vcpu_hours: {
     icon: "solar:cloud-linear",
     colorIndex: 5,

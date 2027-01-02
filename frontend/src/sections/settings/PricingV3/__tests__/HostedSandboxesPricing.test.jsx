@@ -31,10 +31,10 @@ describe("Unified Master Pricing V2 constants", () => {
   });
 
   it("defines the 4-plan ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
-    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.03);
-    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00000833);
-    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.008);
-    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibSecond).toBe(0.00000222);
+    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.0014);
+    expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00000039);
+    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.0011);
+    expect(HOSTED_SANDBOX_RATES.ramUsdPerGibSecond).toBe(0.00000031);
     expect(HOSTED_SANDBOX_RATES.egressUsdPerGb).toBe(0.09);
     expect(HOSTED_SANDBOX_RATES.egressFreeGbDev).toBe(1);
     expect(HOSTED_SANDBOX_RATES.egressFreeGbTeam).toBe(10);
@@ -52,7 +52,7 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth).toBe(0.03);
     expect(HOSTED_SANDBOX_RATES.snapshotFreeGb).toBe(5);
     expect(HOSTED_SANDBOX_RATES.idlePausedUsdPerHour).toBe(0);
-    expect(HOSTED_SANDBOX_RATES.referenceContainerHourUsd).toBe(0.092);
+    expect(HOSTED_SANDBOX_RATES.referenceContainerHourUsd).toBe(0.0072);
 
     expect(HOSTED_SANDBOX_PLAN_LIST.map((p) => p.key)).toEqual([
       "developer",
@@ -100,7 +100,7 @@ describe("Unified Master Pricing V2 constants", () => {
     );
     expect(SECURITY_PACK_ADDON.monthlyFeeUsd).toBe(250);
 
-    expect(HOSTED_SANDBOX_DIMENSIONS).toHaveLength(4);
+    expect(HOSTED_SANDBOX_DIMENSIONS).toHaveLength(6);
     expect(SANDBOX_GPU_TIERS).toHaveLength(9);
     expect(
       SANDBOX_GPU_TIERS.map((g) => [
@@ -156,11 +156,11 @@ describe("Unified Master Pricing V2 constants", () => {
         storageGbMonths: 10,
       }),
     ).toEqual({
-      cpuUsd: 0.06,
-      ramUsd: 0.032,
+      cpuUsd: 0.0028,
+      ramUsd: 0.0044,
       egressUsd: 0,
       storageUsd: 0.5,
-      totalUsd: 0.592,
+      totalUsd: 0.5072,
     });
 
     expect(
@@ -203,9 +203,19 @@ describe("Unified Master Pricing V2 constants", () => {
     ).toBe(1.8);
   });
 
-  it("estimates hourly compute for standard container shapes", () => {
-    expect(estimateSandboxSizeHourlyUsd(2, 4096)).toBe(0.092);
-    expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.023);
+  it("estimates hourly compute at both tiers, defaulting to Standard", () => {
+    expect(estimateSandboxSizeHourlyUsd(2, 4096)).toBe(0.0072);
+    expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.0018);
+    expect(estimateSandboxSizeHourlyUsd(4, 8192)).toBe(0.0144);
+    expect(estimateSandboxSizeHourlyUsd(2, 4096, "performance")).toBe(0.017);
+    expect(estimateSandboxSizeHourlyUsd(4, 8192, "performance")).toBe(0.034);
+    expect(
+      calculateHostedSandboxCost({
+        computeTier: "performance",
+        vcpuHours: 2,
+        gibHours: 4,
+      }).totalUsd,
+    ).toBe(0.017);
   });
 });
 
@@ -216,9 +226,9 @@ describe("estimateMonthlySpend pure math", () => {
     expect(idle.recommendedPlanKey).toBe("developer");
     expect(idle.billedUsd).toBe(0);
 
-    // 100 vCPU-h => 100 * 0.03 ($3.00) + 200 GiB-h * 0.008 ($1.60) = $4.60
+    // 100 vCPU-h => 100 * 0.0014 ($0.14) + 200 GiB-h * 0.0011 ($0.22) = $0.36
     // + 4 GB raw logs ($2.00) + 120K BYO MCP (20K billable * $0.24 = $4.80)
-    // + 2M memory ingest ($3.00) = $14.40 <= $29 Team min
+    // + 2M memory ingest ($3.00) = $10.16 <= $29 Team min
     const light = estimateMonthlySpend({
       vcpuHours: 100,
       logMode: "raw",
@@ -227,21 +237,21 @@ describe("estimateMonthlySpend pure math", () => {
       mcpCallsK: 120,
       memoryIngestMTokens: 2,
     });
-    expect(light.lines.computeUsd).toBe(4.6);
+    expect(light.lines.computeUsd).toBe(0.36);
     expect(light.lines.logsUsd).toBe(2);
     expect(light.lines.mcpUsd).toBe(4.8);
     expect(light.lines.memoryUsd).toBe(3);
-    expect(light.totalUsd).toBe(14.4);
+    expect(light.totalUsd).toBe(10.16);
     expect(light.recommendedPlanKey).toBe("team");
     expect(light.coveredByMinimum).toBe(true);
     expect(light.billedUsd).toBe(29);
-    expect(light.headroomUsd).toBe(14.6);
+    expect(light.headroomUsd).toBe(18.84);
   });
 
   it("switches to Business at $150 ($135 annual) and Enterprise at $2,500/mo", () => {
-    // 2000 vCPU-h ($92) + 20h H100 ($69.80) + 10 GB indexed logs ($10) = $171.80
+    // 25,000 vCPU-h ($90) + 20h H100 ($69.80) + 10 GB indexed logs ($10) = $169.80
     const biz = estimateMonthlySpend({
-      vcpuHours: 2000,
+      vcpuHours: 25000,
       gpuTierId: "h100",
       gpuHours: 20,
       logMode: "indexed",
@@ -250,10 +260,10 @@ describe("estimateMonthlySpend pure math", () => {
       mcpCallsK: 100, // fully covered by 100K free allowance
     });
     expect(biz.lines.mcpUsd).toBe(0);
-    expect(biz.totalUsd).toBe(171.8);
+    expect(biz.totalUsd).toBe(169.8);
     expect(biz.recommendedPlanKey).toBe("business");
-    expect(biz.billedUsd).toBe(171.8);
-    expect(biz.overMinimumUsd).toBe(21.8);
+    expect(biz.billedUsd).toBe(169.8);
+    expect(biz.overMinimumUsd).toBe(19.8);
 
     // $140 sits below monthly Business ($150) but above annual Business ($135)
     const annualBiz = estimateMonthlySpend({
@@ -302,12 +312,27 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
 
     // Tab 1: Sandboxes & GPUs (default)
     const sandboxPanel = screen.getByTestId("rate-tab-panel-sandboxes");
-    expect(
-      within(sandboxPanel).getByText("$0.03 / vCPU-hour"),
-    ).toBeInTheDocument();
-    expect(
-      within(sandboxPanel).getByText("$0.008 / GiB-hour"),
-    ).toBeInTheDocument();
+    for (const rate of [
+      "$0.0014 / vCPU-hour",
+      "$0.0011 / GiB-hour",
+      "$0.0045 / vCPU-hour",
+      "$0.0020 / GiB-hour",
+      "$0.00000039 / vCPU-s",
+      "$0.00000031 / GiB-s",
+      "$0.00000125 / vCPU-s",
+      "$0.00000056 / GiB-s",
+    ]) {
+      expect(within(sandboxPanel).getByText(rate)).toBeInTheDocument();
+    }
+    expect(sandboxPanel).toHaveTextContent(
+      "Standard: $0.0014 / vCPU-hr + $0.0011 / GiB-hr = $0.0072 / hr",
+    );
+    expect(sandboxPanel).toHaveTextContent(
+      "Performance: $0.0045 / vCPU-hr + $0.0020 / GiB-hr = $0.0170 / hr",
+    );
+    expect(sandboxPanel).toHaveTextContent(
+      "Deployments: $0.03/vCPU-hr + $0.008/GiB-hr",
+    );
     expect(within(sandboxPanel).getByText("$0.50 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$3.49 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$6.49 / hr")).toBeInTheDocument();

@@ -2,20 +2,23 @@
  * Transparent per-second hosted sandbox pricing & competitor comparison.
  *
  * Mirrors the sealed rate card in omega-ee (`packages/billing/src/sandbox-pricing.ts`):
- *   - Compute CPU: $0.03 / vCPU-hour ($0.00000833 / vCPU-second)
- *   - Compute RAM: $0.008 / GiB-hour ($0.00000222 / GiB-second)
+ *   - Compute: Standard by default, Performance for dedicated compute.
  *   - Egress:      $0.09 / GB std ($0.16 / GB prem; 1 GB Dev · 10 GB Team · 100 GB Business / mo free)
  *   - Storage:     $0.10 / GB-month (first 5 GB free)
  *   - Infrastructure failures (`failed_infra`): $0.00 billed.
  */
 
+import {
+  SANDBOX_COMPUTE_TIERS,
+  sandboxComputeTier,
+  sandboxRateText,
+} from "../../../settings/PricingV3/sandboxCompute";
+
+export { SANDBOX_COMPUTE_TIERS, sandboxComputeTier, sandboxRateText };
 export const SECONDS_PER_HOUR = 3600;
 
 export const HOSTED_SANDBOX_RATES = Object.freeze({
-  cpuUsdPerVcpuHour: 0.03,
-  cpuUsdPerVcpuSecond: 0.00000833,
-  ramUsdPerGibHour: 0.008,
-  ramUsdPerGibSecond: 0.00000222,
+  ...SANDBOX_COMPUTE_TIERS.standard,
   egressUsdPerGb: 0.09,
   egressPremiumUsdPerGb: 0.16,
   egressFreeGbPerMonth: 1,
@@ -30,7 +33,6 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
   warmClaimP50Ms: 81.49,
   referenceContainerVcpus: 2,
   referenceContainerRamGib: 4,
-  referenceContainerHourUsd: 0.092,
 });
 
 export const SANDBOX_GPU_TIERS = Object.freeze([
@@ -109,18 +111,9 @@ export const SANDBOX_GPU_TIERS = Object.freeze([
 ]);
 
 export const OMEGA_SANDBOX_RATES = Object.freeze({
+  ...HOSTED_SANDBOX_RATES,
   label: "Omega Sandboxes",
-  cpuUsdPerVcpuHour: 0.03,
-  ramUsdPerGibHour: 0.008,
-  cpuUsdPerVcpuSecond: 0.03 / SECONDS_PER_HOUR,
-  ramUsdPerGibSecond: 0.008 / SECONDS_PER_HOUR,
-  egressUsdPerGb: 0.09,
-  egressPremiumUsdPerGb: 0.16,
-  egressFreeGbPerMonth: 1,
   egressFreeGbByPlan: Object.freeze({ developer: 1, team: 10, business: 100 }),
-  storageUsdPerGbMonth: 0.1,
-  storageFreeGb: 5,
-  failedInfraChargeUsd: 0,
 });
 
 export const COMPETITOR_SANDBOX_RATES = Object.freeze({
@@ -147,7 +140,9 @@ export function hourlyComputeUsd(
     Number.isFinite(Number(memoryMb)) && Number(memoryMb) > 0
       ? Number(memoryMb) / 1024
       : 0;
-  return safeCpus * rates.cpuUsdPerVcpuHour + safeGib * rates.ramUsdPerGibHour;
+  const tier =
+    rates && typeof rates === "object" ? rates : sandboxComputeTier(rates);
+  return safeCpus * tier.cpuUsdPerVcpuHour + safeGib * tier.ramUsdPerGibHour;
 }
 
 /** Per-second compute USD rate for a sandbox shape. */
@@ -167,8 +162,8 @@ export function savingsPercent(omegaRate, competitorRate) {
 }
 
 /** Side-by-side hourly and per-second rate comparison for a given shape. */
-export function compareSandboxRates(cpus, memoryMb) {
-  const omegaHourly = hourlyComputeUsd(cpus, memoryMb, OMEGA_SANDBOX_RATES);
+export function compareSandboxRates(cpus, memoryMb, computeTier = "standard") {
+  const omegaHourly = hourlyComputeUsd(cpus, memoryMb, computeTier);
   const modalHourly = hourlyComputeUsd(
     cpus,
     memoryMb,
@@ -209,7 +204,7 @@ export function estimateAccruedCost(sandbox, nowMs = Date.now()) {
   }
   const cpus = sandbox.limits?.cpus ?? 0;
   const memoryMb = sandbox.limits?.memoryMb ?? 0;
-  const hourlyUsd = hourlyComputeUsd(cpus, memoryMb);
+  const hourlyUsd = hourlyComputeUsd(cpus, memoryMb, sandbox.computeTier);
   const perSecondUsd = hourlyUsd / SECONDS_PER_HOUR;
 
   if (

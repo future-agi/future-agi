@@ -5,6 +5,8 @@
  * Labels are user-facing display names.
  */
 
+import { SANDBOX_COMPUTE_TIERS, sandboxRateText } from "./sandboxCompute";
+
 // ── Plan Alias Map ──────────────────────────────────────────────────────
 
 export const PLAN_ALIAS_MAP = Object.freeze({
@@ -393,12 +395,26 @@ export const SKIP_FEATURE_PREFIXES = ["free", "retention", "api", "ingestion"];
 // Canonical in-app rate card rows (Pricing V2)
 export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
   Object.freeze({
-    key: "sandboxes_deployments",
-    surface: "Sandboxes & Deployments (CPU / RAM)",
-    rate: "$0.03/vCPU-hr + $0.008/GiB-hr",
+    key: "sandbox_standard",
+    surface: "Standard sandboxes (default)",
+    rate: sandboxRateText(SANDBOX_COMPUTE_TIERS.standard),
     allowance:
-      "10 vCPU-hr + 20 GiB-hr free, every month on Team and Business, once on Developer",
-    rule: "Active per-second compute only · paused, hibernated & approval-wait = $0",
+      "10 vCPU-hr + 20 GiB-hr free across both tiers and deployments, monthly on Team and Business, once on Developer",
+    rule: "Billed per active second · paused, hibernated & approval-wait = $0",
+  }),
+  Object.freeze({
+    key: "sandbox_performance",
+    surface: "Performance sandboxes (dedicated)",
+    rate: sandboxRateText(SANDBOX_COMPUTE_TIERS.performance),
+    allowance: "Shares the Standard compute allowance",
+    rule: "Billed per active second · paused, hibernated & approval-wait = $0",
+  }),
+  Object.freeze({
+    key: "deployments",
+    surface: "Deployments (CPU / RAM)",
+    rate: "$0.03/vCPU-hr + $0.008/GiB-hr",
+    allowance: "Shares the sandbox compute allowance",
+    rule: "Active compute only · $0 idle",
   }),
   Object.freeze({
     key: "ai_gateway_direct",
@@ -413,7 +429,7 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     rate: "Active sandbox compute + model credits + Evals",
     allowance:
       "Text simulation is also priced per token, voice has no extra fee",
-    rule: "Active sandbox time ($0.03/vCPU-hr + $0.008/GiB-hr) + model credits + Evals · real-call scoring $0.02/min",
+    rule: `Active sandbox time (${sandboxRateText(SANDBOX_COMPUTE_TIERS.standard)}) + model credits + Evals · real-call scoring $0.02/min`,
   }),
   Object.freeze({
     key: "evals",
