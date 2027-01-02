@@ -48,7 +48,7 @@ def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
-        except ValueError:
+        except (ValueError, RecursionError):
             arguments = None
     return arguments if isinstance(arguments, dict) else {}
 

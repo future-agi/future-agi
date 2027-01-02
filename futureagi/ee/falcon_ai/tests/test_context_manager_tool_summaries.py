@@ -89,3 +89,13 @@ class TestToolCallSummaries:
         assert len(line) <= ContextManager.MAX_TOOL_SUMMARY_CHARS + 3
         assert "  " not in line
         assert empty == ""
+
+
+def test_arguments_nested_too_deeply_end_no_turn():
+    from ee.falcon_ai.context_manager import _call_arguments
+
+    deep = '{"rows": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    assert _call_arguments({"function": {"arguments": deep}}) == {}
+    assert _call_arguments({"function": {"arguments": '{"exact": true}'}}) == {
+        "exact": True
+    }
