@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -112,6 +113,9 @@ func (c *checker) requireNoCollection() (string, string) {
 	switch {
 	case c.hasEndpoints:
 		if !c.narrow(func(e *catalog.Endpoint) bool {
+			if e.Source == catalog.SourceVercel {
+				return e.DataCollection == catalog.DataCollectionDeny && c.vercelAllowsPinnedNoTraining()
+			}
 			switch e.DataCollection {
 			case catalog.DataCollectionDeny:
 				return true
@@ -130,6 +134,18 @@ func (c *checker) requireNoCollection() (string, string) {
 		return CodeDataPolicyCollection, "the data policy denies data collection, and provider " + c.in.ProviderID + " is not attested"
 	}
 	return "", ""
+}
+
+// vercelAllowsPinnedNoTraining reports whether a managed endpoint serves a
+// chat-compatible model whose upstream dispatch pins disallowPromptTraining on
+// the wire (/v1/chat/completions, /v1/messages, /v1/responses). Non-chat modes
+// (including evaluation / System One) never send that wire pin and stay
+// fail-closed.
+func (c *checker) vercelAllowsPinnedNoTraining() bool {
+	if !c.in.Managed || c.in.Entry == nil {
+		return false
+	}
+	return c.in.Entry.Mode == "" || c.in.Entry.Mode == modeldb.ModeChat
 }
 
 func (c *checker) requireRegion(allowed []string) (string, string) {
