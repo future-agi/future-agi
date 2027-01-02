@@ -57,6 +57,7 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import (
     tag_names,
 )
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, tags_to_text
+from tracer.utils.nonfinite_floats import parse_span_content
 from tracer.utils.skill_files_read import (
     nonspan_attributes,
     stored_events,
@@ -5587,10 +5588,8 @@ def _provider_logo_url(provider: str | None) -> str | None:
     return _PROVIDER_LOGOS.get(provider.lower())
 
 
-def _maybe_json(s: str) -> Any:
-    if not s:
+def _maybe_json(s: Any) -> Any:
+    # Missing and empty ClickHouse columns have always represented absent content.
+    if s is None or s == "":
         return None
-    try:
-        return json.loads(s)
-    except json.JSONDecodeError:
-        return s
+    return parse_span_content(s)
