@@ -1292,7 +1292,14 @@ class ExperimentRunner:
                 deleted=False,
             )
             .filter(
-                Q(node_template__name__in=("llm_prompt", "deterministic_text"))
+                Q(
+                    node_template__name__in=(
+                        "llm_prompt",
+                        "deterministic_text",
+                        "http_request",
+                        "code_execution",
+                    )
+                )
                 | Q(type=NodeType.SUBGRAPH)
             )
             .select_related("node_template")

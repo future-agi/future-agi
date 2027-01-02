@@ -1063,9 +1063,14 @@ const EvaluationStepExperimentCreation = ({
           : undefined;
     // options-truth L2 G8 (P6): the card re-reads what the editor saved
     // (threshold, judge model), and the run scores with the same values.
-    const savedThreshold = Number(
-      evalConfig.pass_threshold ?? templateConfig.pass_threshold,
-    );
+    const rawThreshold =
+      evalConfig.pass_threshold ??
+      templateConfig.pass_threshold ??
+      evalConfig.evalTemplate?.pass_threshold;
+    const savedThreshold =
+      rawThreshold === null || rawThreshold === undefined || rawThreshold === ""
+        ? NaN
+        : Number(rawThreshold);
     const thresholdOf = Number.isFinite(savedThreshold)
       ? { threshold: savedThreshold, pass_threshold: savedThreshold }
       : {};

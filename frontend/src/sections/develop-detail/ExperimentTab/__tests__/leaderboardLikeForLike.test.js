@@ -1,6 +1,11 @@
 // IT-R3 G2 P1: the headline answers like for like and says ship or not.
 import { describe, expect, it } from "vitest";
-import { coverageOf, headlineRank, shipLine } from "../leaderboardHeadline";
+import {
+  bestLikeForLike,
+  coverageOf,
+  headlineRank,
+  shipLine,
+} from "../leaderboardHeadline";
 import { defaultPair, waitingNote } from "../LeaderboardAnswer";
 
 const run = (label, rate, extra = {}) => ({
@@ -157,5 +162,22 @@ describe("SDK upload content-equivalent dataset versions", () => {
       sameVersion: false,
       likeForLike: false,
     });
+  });
+
+  it("never lets a 1-of-3 partial run beat complete 3-of-3 runs as Best", () => {
+    const full = run("#1", 0.9, {
+      progress: { done: 3, total: 3 },
+      success_rate: { passed: 3, total: 3 },
+    });
+    const partial = run("#10", 1.0, {
+      progress: { done: 1, total: 1 },
+      success_rate: { passed: 1, total: 1 },
+    });
+    const rateOf = (r) =>
+      r.success_rate
+        ? { rate: r.success_rate.passed / r.success_rate.total }
+        : null;
+    expect(bestLikeForLike([partial, full], rateOf, null)?.label).toBe("#1");
+    expect(bestLikeForLike([partial, full], rateOf, partial)?.label).toBe("#1");
   });
 });

@@ -350,20 +350,38 @@ class HttpExperimentConfigOutputSerializer(HttpExperimentEntrySerializer):
     order = serializers.IntegerField(read_only=True)
 
 
+def _is_jsonrpc_transport(value) -> bool:
+    return (
+        str(value or "")
+        .strip()
+        .replace("-", "")
+        .replace("_", "")
+        .replace(" ", "")
+        .upper()
+        == "JSONRPC"
+    )
+
+
 def _a2a_jsonrpc_url(card):
     """The card's JSON-RPC URL: `url` when its preferred transport is JSON-RPC
-    (the A2A 0.3 default), else a JSONRPC entry of additionalInterfaces."""
-    transport = str(card.get("preferredTransport") or "JSONRPC").upper()
+    (A2A 0.3 default), else a JSONRPC entry of additionalInterfaces or A2A 1.0
+    supportedInterfaces."""
     if (
-        transport == "JSONRPC"
+        _is_jsonrpc_transport(card.get("preferredTransport") or "JSONRPC")
         and isinstance(card.get("url"), str)
         and card["url"].strip()
     ):
         return card["url"].strip()
-    for interface in card.get("additionalInterfaces") or []:
+    interfaces = [
+        *(card.get("additionalInterfaces") or []),
+        *(card.get("supportedInterfaces") or []),
+    ]
+    for interface in interfaces:
         if (
             isinstance(interface, dict)
-            and str(interface.get("transport") or "").upper() == "JSONRPC"
+            and _is_jsonrpc_transport(
+                interface.get("protocolBinding") or interface.get("transport")
+            )
             and isinstance(interface.get("url"), str)
             and interface["url"].strip()
         ):

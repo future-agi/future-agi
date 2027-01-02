@@ -37,13 +37,15 @@ export function agentCardUrls(input) {
   return AGENT_CARD_PATHS.map((path) => `${base}${path}`);
 }
 
-/** Whether a JSON answer reads as an A2A agent card. */
+/** Whether a JSON answer reads as an A2A agent card (0.3 or 1.0). */
 export const isAgentCard = (v) =>
   Boolean(v) &&
   typeof v === "object" &&
   !Array.isArray(v) &&
   typeof v.name === "string" &&
-  (typeof v.url === "string" || Array.isArray(v.additionalInterfaces));
+  (typeof v.url === "string" ||
+    Array.isArray(v.additionalInterfaces) ||
+    Array.isArray(v.supportedInterfaces));
 
 /** The card with the fields the form shows always present. */
 export function normalizedCard(card) {
@@ -70,14 +72,25 @@ export function normalizedCard(card) {
   };
 }
 
+const isJsonRpcTransport = (v) =>
+  s(v).replace(/[-_\s]/g, "").toUpperCase() === "JSONRPC";
+
 /** The card's JSON-RPC URL, or null (the server refuses such a card). */
 export function agentJsonRpcUrl(card) {
-  const transport = s(card?.preferredTransport || "JSONRPC").toUpperCase();
-  if (transport === "JSONRPC" && s(card?.url)) return s(card.url);
-  const other = list(card?.additionalInterfaces).find(
-    (i) => i && s(i.transport).toUpperCase() === "JSONRPC" && s(i.url),
-  );
-  return other ? s(other.url) : null;
+  if (isJsonRpcTransport(card?.preferredTransport || "JSONRPC") && s(card?.url))
+    return s(card.url);
+  for (const iface of [
+    ...list(card?.additionalInterfaces),
+    ...list(card?.supportedInterfaces),
+  ]) {
+    if (
+      iface &&
+      isJsonRpcTransport(iface.protocolBinding || iface.transport) &&
+      s(iface.url)
+    )
+      return s(iface.url);
+  }
+  return null;
 }
 
 /** Why this auth cannot be sent, in the server's words, or null. */

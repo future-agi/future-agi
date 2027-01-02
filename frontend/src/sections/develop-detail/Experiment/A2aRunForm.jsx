@@ -45,6 +45,7 @@ import {
   normalizedCard,
 } from "src/sections/common/RunSources/endpoint/a2aMessage";
 import { valuesById } from "src/sections/common/RunSources/endpoint/requestModel";
+import { inputColumnFor } from "src/sections/common/RunSources/runOnRows";
 
 const resultOf = (res) => res?.data?.result ?? null;
 const ok = (status) => status >= 200 && status < 300;
@@ -57,13 +58,24 @@ const errorOf = (e) => {
     : "The request didn't go through. Check the agent URL and auth, then try again.";
 };
 
-/** The input column a message text part defaults to (role input, text). */
+const EXPECTED_COL =
+  /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
+const ID_COL = /(^|_)(id|uuid|key|ref|index)$/i;
+
+/** The input column a message text part defaults to (role input, synonym, or non-ID text). */
 export function defaultTextColumn(columns = []) {
+  const textCols = columns.filter((c) =>
+    /text|string/.test(c.data_type ?? "text"),
+  );
+  const synName = inputColumnFor("input", columns)?.column;
   return (
-    columns.find(
-      (c) => c.role === "input" && /text|string/.test(c.data_type ?? "text"),
-    ) ??
+    textCols.find((c) => c.role === "input") ??
     columns.find((c) => c.role === "input") ??
+    (synName ? columns.find((c) => c.name === synName) : null) ??
+    textCols.find(
+      (c) =>
+        c?.name && !EXPECTED_COL.test(c.name) && !ID_COL.test(c.name),
+    ) ??
     columns[0] ??
     null
   )?.id;

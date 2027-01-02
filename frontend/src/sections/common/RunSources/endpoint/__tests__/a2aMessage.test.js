@@ -52,6 +52,14 @@ describe("A2A agent card requests", () => {
       },
     ]);
     expect(isAgentCard(card)).toBe(true);
+    expect(
+      isAgentCard({
+        name: "Hello A2A 1.0",
+        supportedInterfaces: [
+          { url: "https://hello.a2aregistry.org/a2a", protocolBinding: "JSONRPC" },
+        ],
+      }),
+    ).toBe(true);
     expect(isAgentCard({ error: "not found" })).toBe(false);
     expect(isAgentCard([])).toBe(false);
   });
@@ -69,6 +77,14 @@ describe("A2A agent card requests", () => {
         ],
       }),
     ).toBe("https://acme.test/jsonrpc");
+    expect(
+      agentJsonRpcUrl({
+        name: "Hello A2A 1.0",
+        supportedInterfaces: [
+          { url: "https://hello.a2aregistry.org/rpc", protocolBinding: "JSON-RPC" },
+        ],
+      }),
+    ).toBe("https://hello.a2aregistry.org/rpc");
     expect(
       agentJsonRpcUrl({ preferredTransport: "GRPC", url: "https://x.test" }),
     ).toBeNull();

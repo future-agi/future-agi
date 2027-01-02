@@ -475,7 +475,8 @@ def native_graph_plan(native, snapshot, *, workspace=None):
         if node.ref_graph_version_id
         or (
             node.node_template_id
-            and node.node_template.name in {"llm_prompt", "deterministic_text"}
+            and node.node_template.name
+            in {"llm_prompt", "deterministic_text", "http_request", "code_execution"}
         )
     }
     columns = list(

@@ -1099,3 +1099,64 @@ def test_the_preview_leaves_no_snapshot_behind(
         Dataset.no_workspace_objects.count(),
         ExperimentRun.no_workspace_objects.count(),
     )
+
+
+@pytest.mark.parametrize("template_name", ["http_request", "code_execution"])
+def test_api_and_code_node_agent_graphs_create_experiments(
+    auth_client, organization, workspace, user, dataset, evaluator, template_name
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    graph = Graph.no_workspace_objects.create(
+        name=f"Agent {template_name}",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    version = GraphVersion.no_workspace_objects.create(
+        graph=graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name=template_name
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name=template_name,
+        display_name=template_name,
+        description=template_name,
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "output", "data_schema": {"type": "string"}}],
+        input_mode=PortMode.STRICT,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.create(
+        graph_version=version,
+        node_template=template,
+        type=NodeType.ATOMIC,
+        name="Step",
+        config={},
+        position={"x": 0, "y": 0},
+    )
+    settings = _settings(
+        dataset,
+        [
+            {
+                "name": f"Agent {template_name}",
+                "agent_id": str(graph.id),
+                "agent_version": str(version.id),
+            }
+        ],
+        [_metric(evaluator, dataset)],
+    )
+    created, _ = _create(auth_client, settings)
+    assert created.status_code == 200, created.data
+    exp = ExperimentsTable.objects.get(id=created.data["result"]["experiment_id"])
+    (run,) = _runs(exp)
+    graph_plan = run.metadata["native_identity"]["graph_plan"]
+    assert len(graph_plan["node_column_mapping"]) == 1
+    assert len(graph_plan["terminal_column_ids"]) == 1

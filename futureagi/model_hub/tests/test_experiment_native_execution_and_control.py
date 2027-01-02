@@ -232,6 +232,37 @@ class TestExperimentSerializersSplit:
         ):
             assert cls is not None
 
+        from model_hub.serializers.experiment_http_configs import _a2a_jsonrpc_url
+
+        assert (
+            _a2a_jsonrpc_url(
+                {
+                    "name": "Hello A2A 1.0",
+                    "supportedInterfaces": [
+                        {
+                            "url": "https://hello.a2aregistry.org/a2a",
+                            "protocolBinding": "JSONRPC",
+                        }
+                    ],
+                }
+            )
+            == "https://hello.a2aregistry.org/a2a"
+        )
+        assert (
+            _a2a_jsonrpc_url(
+                {
+                    "name": "Hello A2A 1.0 dashed",
+                    "supportedInterfaces": [
+                        {
+                            "url": "https://hello.a2aregistry.org/rpc",
+                            "protocolBinding": "JSON-RPC",
+                        }
+                    ],
+                }
+            )
+            == "https://hello.a2aregistry.org/rpc"
+        )
+
     def test_each_mcp_argument_keeps_its_own_key_path(self):
         from model_hub.serializers.experiments import _normalize_mcp_arguments
 

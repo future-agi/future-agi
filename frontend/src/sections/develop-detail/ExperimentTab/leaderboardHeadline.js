@@ -282,11 +282,26 @@ export function bestLikeForLike(runs, rateOf, baseline) {
       rateOf(r)?.rate != null,
   );
   const like = done.filter((r) => coverageOf(r, baseline).likeForLike);
-  const pool = like.length ? like : done;
-  if (!pool.length) return null;
+  const basePool = like.length ? like : done;
+  if (!basePool.length) return null;
+  // Never let a partial subset run (e.g. 1/1) beat full runs (e.g. 3/3) when
+  // no baseline pins a full row count or the baseline itself is partial.
+  const hasKnownTotal = (r) => isNum(r?.progress?.total) && r.progress.total > 0;
+  const maxTotal = Math.max(
+    0,
+    ...basePool.filter(hasKnownTotal).map((r) => r.progress.total),
+  );
+  const fullPool =
+    maxTotal > 0
+      ? basePool.filter(
+          (r) => !hasKnownTotal(r) || r.progress.total >= maxTotal,
+        )
+      : basePool;
+  const pool = fullPool.length ? fullPool : basePool;
   const run = [...pool].sort(
     (a, b) =>
       rateOf(b).rate - rateOf(a).rate ||
+      (b.progress?.total ?? 0) - (a.progress?.total ?? 0) ||
       (costPerTask(a) ?? Infinity) - (costPerTask(b) ?? Infinity),
   )[0];
   const total = baseline?.progress?.total;
