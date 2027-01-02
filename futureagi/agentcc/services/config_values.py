@@ -6,6 +6,8 @@ A value that worked, or did harm, before the save never holds up a save of somet
 else; switching its part on is a save that brings it in.
 """
 
+import math
+import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -38,6 +40,17 @@ def reject_changed_bad_values(config: Any, stored: Any) -> None:
     """Refuse ``config`` for such a value that ``stored``, the active version or None,
     does not hold. Run it on the version as it is stored, after a masked secret was
     put back: an address that was left blank is a missing one."""
+    previous = {
+        key: value for key, _path, value, _valid, _hint in _numeric_values(stored)
+    }
+    for key, path, value, valid, hint in _numeric_values(config):
+        if not valid and (
+            key not in previous
+            or type(previous[key]) is not type(value)
+            or previous[key] != value
+        ):
+            raise BadConfigValue(path, hint)
+
     # A save adds ``enabled: true`` to a cost tracking that has no switch, so the
     # custom prices of such a stored one were there before the save.
     held = {path: price for path, _where, price in _prices(stored, no_switch=True)}
@@ -151,3 +164,154 @@ def _different_ones(channels: Channels, name: Any) -> Channels:
         if channel["name"] == name and channel not in [ch for _path, ch in found]:
             found.append((path, channel))
     return found
+
+
+_DURATION_PART = re.compile(r"(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|μs|ms|s|m|h)")
+_DURATION_NS = {
+    "ns": 1,
+    "us": 1000,
+    "µs": 1000,
+    "μs": 1000,
+    "ms": 1000000,
+    "s": 1000000000,
+    "m": 60000000000,
+    "h": 3600000000000,
+}
+
+
+def _duration(value):
+    if not isinstance(value, str):
+        return False
+    if value == "0":
+        return True
+    parts = list(_DURATION_PART.finditer(value))
+    if not parts or "".join(part.group() for part in parts) != value:
+        return False
+    total = sum(float(part[1]) * _DURATION_NS[part[2]] for part in parts)
+    return math.isfinite(total) and 0 <= total <= 9223372036854775807
+
+
+def _number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and (isinstance(value, int) or math.isfinite(value))
+    )
+
+
+def _integer(value, low, high=2147483647):
+    return _number(value) and int(value) == value and low <= value <= high
+
+
+def _numeric_values(config):
+    """Stable identity, response path, value, validity and public guidance.
+
+    Use a rule's name as its identity so reordering or removing another rule does
+    not make an unchanged legacy threshold block that repair.
+    """
+    guardrails = _mapping(getattr(config, "guardrails", None))
+    for field in ("timeout_ms", "timeoutMs"):
+        if field in guardrails and guardrails[field] not in (None, ""):
+            value = guardrails[field]
+            yield (
+                "guardrails.timeout_ms",
+                f"guardrails.{field}",
+                value,
+                _integer(value, 100, 60000),
+                "Enter a check timeout from 100 to 60000 ms, as a whole number, or clear it.",
+            )
+            break
+    routing = _mapping(getattr(config, "routing", None))
+    for section, alias in (
+        ("retry", "retry"),
+        ("circuit_breaker", "circuitBreaker"),
+        ("failover", "failover"),
+    ):
+        settings = _mapping(routing.get(section, routing.get(alias)))
+        if settings.get("enabled") is False:
+            continue
+        fields = (
+            {
+                "max_retries": (
+                    "maxRetries",
+                    lambda v: _integer(v, 1, 10),
+                    "Enter max retries from 1 to 10, as a whole number.",
+                ),
+                "initial_delay": (
+                    "initialDelay",
+                    _duration,
+                    "Enter a non-negative initial delay such as 500ms or 1s.",
+                ),
+                "max_delay": (
+                    "maxDelay",
+                    _duration,
+                    "Enter a non-negative max delay such as 30s or 1m.",
+                ),
+                "multiplier": (
+                    "multiplier",
+                    lambda v: _number(v) and v >= 1,
+                    "Enter a backoff multiplier of at least 1.",
+                ),
+            }
+            if section == "retry"
+            else {
+                "failure_threshold": (
+                    "failureThreshold",
+                    lambda v: _integer(v, 1),
+                    "Enter a positive whole number for the failure threshold.",
+                ),
+                "success_threshold": (
+                    "successThreshold",
+                    lambda v: _integer(v, 1),
+                    "Enter a positive whole number for the success threshold.",
+                ),
+                "cooldown": (
+                    "cooldown",
+                    _duration,
+                    "Enter a non-negative cooldown such as 30s or 1m.",
+                ),
+            }
+            if section == "circuit_breaker"
+            else {}
+        )
+        fields["on_status_codes"] = (
+            "onStatusCodes",
+            lambda v: (
+                isinstance(v, list) and all(_integer(code, 400, 599) for code in v)
+            ),
+            "Use error status codes from 400 to 599.",
+        )
+        for field, (older, accepts, hint) in fields.items():
+            if field in settings or older in settings:
+                value = settings.get(field, settings.get(older))
+                if value is not None:
+                    path = f"routing.{section}.{field}"
+                    yield path, path, value, accepts(value), hint
+    alerting = _mapping(getattr(config, "alerting", None))
+    if alerting.get("enabled") is False:
+        return
+    rules = alerting.get("rules", [])
+    entries = (
+        list(rules.items())
+        if isinstance(rules, Mapping)
+        else list(enumerate(rules))
+        if isinstance(rules, list)
+        else []
+    )
+    for index, rule in entries:
+        if (
+            not isinstance(rule, Mapping)
+            or rule.get("enabled") is False
+            or "threshold" not in rule
+        ):
+            continue
+        value = rule["threshold"]
+        path = f"alerting.rules[{index}].threshold"
+        identity = f"alerting.rules.{rule.get('name', index)}.threshold"
+        yield (
+            identity,
+            path,
+            value,
+            _number(value) and value >= 0,
+            "Enter an alert threshold of 0 or more.",
+        )

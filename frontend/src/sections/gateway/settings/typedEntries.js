@@ -75,10 +75,10 @@ const has = (object, name) =>
 const changed = (before, next) =>
   Object.keys(next).some((key) => next[key] !== before[key]) ? next : before;
 
-/** A typed status code as a number; null if it is none from 100 to 599. */
+/** A typed status code as a number; null if it is none from 400 to 599. */
 export function statusCode(value) {
   const code = Number(text(value));
-  return Number.isInteger(code) && code >= 100 && code <= 599 ? code : null;
+  return Number.isInteger(code) && code >= 400 && code <= 599 ? code : null;
 }
 
 // `rule` with what is typed for its lists. The fields show only while the rule
@@ -152,7 +152,7 @@ function unfinishedRouting(routing, typed) {
   for (const [field, section, older, title] of STATUS_CODES) {
     const { enabled } = routing?.[section] || routing?.[older] || {};
     if (enabled && text(typed[field]) && statusCode(typed[field]) === null)
-      return `Give the ${title} status code in Routing a number from 100 to 599, or clear it.`;
+      return `Give the ${title} status code in Routing a number from 400 to 599, or clear it.`;
   }
   const model = text(typed.timeoutModel);
   const timeout = text(typed.timeout);

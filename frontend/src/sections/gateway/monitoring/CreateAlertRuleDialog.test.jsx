@@ -273,3 +273,18 @@ describe("CreateAlertRuleDialog", () => {
     );
   });
 });
+
+it("TH-16975 refuses a negative threshold and allows correcting it", async () => {
+  const user = userEvent.setup();
+  mockUpdateMutate.mockClear();
+  render(<CreateAlertRuleDialog open onClose={vi.fn()} gatewayId="gw-1" />);
+  await user.type(screen.getByLabelText(/Rule name/), "error-count");
+  await user.type(screen.getByLabelText(/Threshold/), "-5");
+  expect(screen.getByLabelText(/Threshold/)).toBeInvalid();
+  expect(screen.getByRole("button", { name: "Create rule" })).toBeDisabled();
+  expect(mockUpdateMutate).not.toHaveBeenCalled();
+  await user.clear(screen.getByLabelText(/Threshold/));
+  await user.type(screen.getByLabelText(/Threshold/), "0");
+  await user.click(screen.getByRole("button", { name: "Create rule" }));
+  expect(mockUpdateMutate.mock.lastCall[0].config.alerting.rules[0].threshold).toBe(0);
+});

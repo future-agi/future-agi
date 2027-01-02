@@ -101,7 +101,7 @@ describe("a value that can only be a mistake", () => {
     fireEvent.click(button("Add channel"));
     const sentence =
       'Give the alert channel "ops" in Alerting a URL, or remove it.';
-    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(screen.getAllByText(sentence).length).toBeGreaterThan(0);
     expect(screen.getByLabelText("URL")).toBeInvalid();
     expect(save()).toBeDisabled();
     type("URL", HOOK);
@@ -147,7 +147,7 @@ describe("a value that can only be a mistake", () => {
       "guardrails",
       "Timeout (ms)",
       () => {},
-      "Give the timeout of the checks in Guardrails as a whole number, or clear it.",
+      "Enter a whole number from 100 to 60000 ms, or clear for the default.",
       "800",
     ],
   ])(
@@ -156,31 +156,31 @@ describe("a value that can only be a mistake", () => {
       const { onClose } = open(tab);
       start();
       type(label, "-0.5");
-      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(screen.getAllByText(sentence).length).toBeGreaterThan(0);
       expect(screen.getAllByLabelText(label)[0]).toBeInvalid();
       expect(save()).toBeDisabled();
       type(label, good);
-      expect(screen.queryByText(sentence)).toBeNull();
+      expect(save()).toBeEnabled();
       fireEvent.click(save());
       await waitFor(() => expect(onClose).toHaveBeenCalled());
     },
   );
 });
 
-it("gives the usual time limits as advice, not as a barrier", () => {
+it("enforces the check timeout range", () => {
   open("guardrails");
   const field = () => screen.getAllByLabelText("Timeout (ms)")[0];
-  expect(screen.getByText("100 to 60000 is usual")).toBeInTheDocument();
+  expect(screen.getByText("Enter a whole number from 100 to 60000 ms, or clear for the default.")).toBeInTheDocument();
   type("Timeout (ms)", "90000");
-  expect(field()).toBeValid();
+  expect(field()).toBeInvalid();
   type("Timeout (ms)", "1.5");
   expect(field()).toBeInvalid();
-  expect(screen.getByText("Enter a whole number")).toBeInTheDocument();
+  expect(save()).toBeDisabled();
 });
 
 // These pass on the version before this change, too: what was saved then still is.
 describe("a value that works, or that the gateway does not read", () => {
-  it.each(["50", "90000", "120000", "-1"])(
+  it.each(["100", "1000", "60000"])(
     "saves a time limit for the checks of %s ms as it stands",
     async (limit) => {
       const { onClose } = open("guardrails");
@@ -297,10 +297,10 @@ describe("a value that is saved already", () => {
   it.each([
     ["", false],
     [undefined, false],
-    [50, false],
-    [90000, false],
-    [0, false],
-    [-1, false],
+    [50, true],
+    [90000, true],
+    [0, true],
+    [-1, true],
     [150.5, true],
     ["soon", true],
   ])("a timeout of the checks of %s", (timeout_ms, bad) => {
@@ -379,4 +379,26 @@ describe("closing the window", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ["Retry", "Max retries", "50", "3"],
+  ["Retry", "Initial delay", "-5s", "500ms"],
+  ["Retry", "Max delay", "abc", "30s"],
+  ["Retry", "Multiplier", "0", "2"],
+  ["Circuit breaker", "Failure threshold", "-1", "5"],
+  ["Circuit breaker", "Success threshold", "0", "2"],
+  ["Circuit breaker", "Cooldown", "banana", "30s"],
+])("TH-16966 rejects %s / %s and accepts its correction", async (section, label, bad, good) => {
+  const config = { ...CONFIG, routing: { retry: { enabled: true }, circuit_breaker: { enabled: true } } };
+  const { onClose } = open("routing", config);
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${section}`) }));
+  type(label, bad);
+  expect(screen.getByLabelText(label)).toBeInvalid();
+  expect(save()).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+  type(label, good);
+  expect(screen.getByLabelText(label)).toBeValid();
+  fireEvent.click(save());
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
 });

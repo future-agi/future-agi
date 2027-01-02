@@ -40,11 +40,7 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import {
-  badCheckTimeout,
-  CHECK_TIMEOUT_HINT,
-  WHOLE_NUMBER_HINT,
-} from "./valueProblems";
+import { badCheckTimeout, CHECK_TIMEOUT_HINT } from "./valueProblems";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -836,7 +832,8 @@ const GuardrailConfigTab = ({
             type="number"
             value={timeoutSet ? storedTimeout : ""}
             error={timeoutBad}
-            helperText={timeoutBad ? WHOLE_NUMBER_HINT : CHECK_TIMEOUT_HINT}
+            helperText={CHECK_TIMEOUT_HINT}
+            inputProps={{ min: 100, max: 60000, step: 1 }}
             InputLabelProps={{ shrink: true }}
             onChange={(e) => {
               if (e.target.value === "") {

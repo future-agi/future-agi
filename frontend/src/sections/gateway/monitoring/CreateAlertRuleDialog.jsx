@@ -98,7 +98,10 @@ const CreateAlertRuleDialog = ({
   const windowInvalid =
     windowTrimmed !== "" && !isAlertWindowDuration(windowTrimmed);
   const cooldownInvalid = durationInvalid(cooldown);
-  const thresholdInvalid = threshold.trim() === "" || !Number.isFinite(Number(threshold));
+  const thresholdInvalid =
+    threshold.trim() === "" ||
+    !Number.isFinite(Number(threshold)) ||
+    Number(threshold) < 0;
   const nameExists = !rule && existingRules.some((saved) => saved?.name === name.trim());
   const values = { metric, condition, threshold, window, cooldown, severity, channels: ruleChannels, filters };
   const changes = Object.fromEntries(
@@ -267,6 +270,13 @@ const CreateAlertRuleDialog = ({
               value={threshold}
               onChange={(e) => setThreshold(e.target.value)}
               placeholder="e.g., 5"
+              error={threshold.trim() !== "" && thresholdInvalid}
+              helperText={
+                threshold.trim() !== "" && thresholdInvalid
+                  ? "Enter an alert threshold of 0 or more."
+                  : undefined
+              }
+              inputProps={{ min: 0 }}
             />
           </Stack>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>

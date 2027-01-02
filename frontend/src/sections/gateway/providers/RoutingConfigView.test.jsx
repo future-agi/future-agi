@@ -235,3 +235,15 @@ describe("RoutingConfigView, a provider lock", () => {
     expect(screen.getByText(PROVIDER_LOCK_FAILOVER_NOTE)).toBeInTheDocument();
   });
 });
+
+it.each(["99999", "-1", "200", "0"])("TH-16966 refuses retry status %s", async (code) => {
+  const user = userEvent.setup();
+  mockUpdateMutate.mockClear();
+  mockOrgLevel = 8;
+  render(<RoutingConfigView config={{ routing: {} }} gatewayId="default" />);
+  const input = within(screen.getByTestId("routing-retry-codes")).getByRole("combobox");
+  await user.type(input, `${code}{Enter}`);
+  expect(input).toBeInvalid();
+  expect(screen.getByRole("button", { name: "Save routing config" })).toBeDisabled();
+  expect(mockUpdateMutate).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import { routingValueProblems } from "./routingValueProblems";
 /* eslint-disable react/prop-types */
 import Section from "src/components/section";
 import React, { useState } from "react";
@@ -126,7 +127,7 @@ const statusCodeProps = (value, example) => {
   const wrong = value.trim() !== "" && statusCode(value) === null;
   return {
     error: wrong,
-    helperText: wrong ? "Use 100 to 599" : example,
+    helperText: wrong ? "Use error status codes from 400 to 599." : example,
     inputProps: { inputMode: "numeric" },
   };
 };
@@ -140,6 +141,7 @@ const RoutingConfigTab = ({
   onChange,
   managedOffered = true,
   gatewayConfig,
+  saved,
   // What is typed and not added yet (typedEntries.js), kept by the editor.
   typed: editorTyped = undefined,
   onTypedChange = undefined,
@@ -147,6 +149,11 @@ const RoutingConfigTab = ({
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const config = routing || {};
+  const problems = routingValueProblems(config, saved);
+  const fieldProblem = (key, hint) => ({
+    error: Boolean(problems[key]),
+    helperText: problems[key] || hint,
+  });
   const fallbacks = config.model_fallbacks || config.modelFallbacks || {};
   const unusedPrimary = availableModels.find(
     (model) =>
@@ -1022,7 +1029,10 @@ const RoutingConfigTab = ({
                     )
                   }
                   sx={{ width: 150 }}
-                  helperText="Failures to open circuit"
+                  {...fieldProblem(
+                    "circuit_breaker.failure_threshold",
+                    "Failures to open circuit",
+                  )}
                 />
                 <TextField
                   size="small"
@@ -1041,7 +1051,10 @@ const RoutingConfigTab = ({
                     )
                   }
                   sx={{ width: 150 }}
-                  helperText="Successes to close circuit"
+                  {...fieldProblem(
+                    "circuit_breaker.success_threshold",
+                    "Successes to close circuit",
+                  )}
                 />
                 <TextField
                   size="small"
@@ -1055,7 +1068,7 @@ const RoutingConfigTab = ({
                     )
                   }
                   sx={{ width: 120 }}
-                  helperText="e.g. 30s, 1m"
+                  {...fieldProblem("circuit_breaker.cooldown", "e.g. 30s, 1m")}
                 />
               </Stack>
 
@@ -1139,6 +1152,7 @@ const RoutingConfigTab = ({
                   size="small"
                   type="number"
                   label="Max retries"
+                  {...fieldProblem("retry.max_retries")}
                   value={
                     retryConfig.max_retries ??
                     retryConfig.maxRetries ??
@@ -1166,7 +1180,7 @@ const RoutingConfigTab = ({
                     handleNestedChange("retry", "initial_delay", e.target.value)
                   }
                   sx={{ width: 130 }}
-                  helperText="e.g. 500ms, 1s"
+                  {...fieldProblem("retry.initial_delay", "e.g. 500ms, 1s")}
                 />
                 <TextField
                   size="small"
@@ -1180,7 +1194,7 @@ const RoutingConfigTab = ({
                     handleNestedChange("retry", "max_delay", e.target.value)
                   }
                   sx={{ width: 120 }}
-                  helperText="e.g. 30s, 1m"
+                  {...fieldProblem("retry.max_delay", "e.g. 30s, 1m")}
                 />
                 <TextField
                   size="small"
@@ -1196,7 +1210,7 @@ const RoutingConfigTab = ({
                   }
                   sx={{ width: 120 }}
                   inputProps={{ step: 0.5, min: 1 }}
-                  helperText="Backoff factor"
+                  {...fieldProblem("retry.multiplier", "Backoff factor")}
                 />
               </Stack>
 

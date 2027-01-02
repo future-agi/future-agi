@@ -283,7 +283,9 @@ const AlertingConfigTab = ({
                       onChange={(value) =>
                         handleChannelChange(
                           idx,
-                          "signingSecret" in ch ? "signingSecret" : "signing_secret",
+                          "signingSecret" in ch
+                            ? "signingSecret"
+                            : "signing_secret",
                           value,
                         )
                       }
@@ -441,6 +443,17 @@ const AlertingConfigTab = ({
                       size="small"
                       type="number"
                       label="Threshold"
+                      inputProps={{ min: 0 }}
+                      error={
+                        rule.threshold != null &&
+                        (!Number.isFinite(rule.threshold) || rule.threshold < 0)
+                      }
+                      helperText={
+                        rule.threshold != null &&
+                        (!Number.isFinite(rule.threshold) || rule.threshold < 0)
+                          ? "Enter an alert threshold of 0 or more."
+                          : undefined
+                      }
                       value={rule.threshold ?? ""}
                       onChange={(e) =>
                         handleRuleChange(

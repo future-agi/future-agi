@@ -1,3 +1,4 @@
+import { routingValueProblems } from "./routingValueProblems";
 import {
   invalidAlertHttpsUrl,
   requiresAlertHttps,
@@ -9,17 +10,21 @@ import { extractChannels, isOn } from "../monitoring/alertingModel";
 // the gateway reads, so nothing of a part that is off, and only what a save brings
 // in. A value that is saved already does not hold up another change.
 
-export const CHECK_TIMEOUT_HINT = "100 to 60000 is usual";
+export const CHECK_TIMEOUT_HINT =
+  "Enter a whole number from 100 to 60000 ms, or clear for the default.";
 export const WHOLE_NUMBER_HINT = "Enter a whole number";
 const NAME_USED = "This name is used by another channel.";
 
-/** A time limit for checks that is no whole number. The gateway follows any whole
- * number as it stands, and takes one below zero like none. */
+/** Check timeout bounds match the Rules editor and the API. */
 export function badCheckTimeout(guardrails, saved) {
   const read = (section) => section?.timeout_ms ?? section?.timeoutMs ?? "";
   const value = read(guardrails);
   if (value === "" || value === read(saved)) return false;
-  return !Number.isInteger(Number(value));
+  return (
+    !Number.isInteger(Number(value)) ||
+    Number(value) < 100 ||
+    Number(value) > 60000
+  );
 }
 
 /** A channel that is on and has nowhere to send an alert. */
@@ -55,6 +60,29 @@ const differentOnes = (channels, name) =>
   ).size;
 
 function alertingProblem(alerting, saved) {
+  if (alerting?.enabled !== false) {
+    const entries = (section) =>
+      Array.isArray(section?.rules)
+        ? section.rules
+        : Object.entries(section?.rules || {}).map(([name, rule]) => ({
+            name,
+            ...rule,
+          }));
+    const held = saved?.enabled === false ? [] : entries(saved);
+    const bad = entries(alerting).find(
+      (rule) =>
+        rule.enabled !== false &&
+        rule.threshold != null &&
+        (!Number.isFinite(rule.threshold) || rule.threshold < 0) &&
+        !held.some(
+          (old) =>
+            old.enabled !== false &&
+            old.name === rule.name &&
+            old.threshold === rule.threshold,
+        ),
+    );
+    if (bad) return "Enter an alert threshold of 0 or more.";
+  }
   const channels = liveChannels(alerting);
   const before = liveChannels(saved);
   const nowhere = channels.find(
@@ -77,8 +105,7 @@ function alertingProblem(alerting, saved) {
           invalidSecureAlertUrl(old),
       ),
   );
-  if (invalid)
-    return `Give the alert channel "${invalid.name}" an https URL.`;
+  if (invalid) return `Give the alert channel "${invalid.name}" an https URL.`;
   const missingKey = channels.find(
     (ch) =>
       ch.type === "pagerduty" &&
@@ -92,7 +119,7 @@ function alertingProblem(alerting, saved) {
   );
   return twice
     ? `Two alert channels in Alerting have the name "${twice.name}", ` +
-      "and only one would get alerts. Remove one."
+        "and only one would get alerts. Remove one."
     : null;
 }
 
@@ -122,8 +149,9 @@ export function valueProblem(draft, saved) {
     costs?.enabled ? costs.custom_pricing || costs.customPricing : undefined;
   return (
     (badCheckTimeout(draft.guardrails, saved.guardrails)
-      ? "Give the timeout of the checks in Guardrails as a whole number, or clear it."
+      ? CHECK_TIMEOUT_HINT
       : null) ??
+    Object.values(routingValueProblems(draft.routing, saved.routing))[0] ??
     alertingProblem(draft.alerting, saved.alerting) ??
     priceProblem(
       draft.model_database?.overrides,

@@ -67,16 +67,14 @@ def test_it_is_refused_once_and_kept_when_stored(section, value, path):
         {"model_database": {"overrides": {"m": {}, "n": None}}},
         {"model_database": _prices("input_per_token", None)},
         {"cost_tracking": _custom("input_per_mtok", 0)},
-        {"guardrails": {"timeout_ms": 0}},
+        {"guardrails": {"timeout_ms": 100}},
         {"guardrails": {"timeout_ms": ""}},
         {"alerting": _alerting([HOOK, LOG, None])},
         {"alerting": _alerting({"dock": {"type": "log"}, "ops": HOOK})},
         {"alerting": _alerting([{**NO_URL, "enabled": False}])},
         {"alerting": _alerting([LOG, {**OTHER_LOG, "enabled": False}])},
         {"alerting": None},
-        # The gateway takes a limit below zero like none, and any other as it stands.
-        {"guardrails": {"timeout_ms": -5}},
-        {"guardrails": {"timeout_ms": 90000}},
+        {"guardrails": {"timeout_ms": 60000}},
         # An alert goes once to a channel that stands there twice.
         {"alerting": _alerting([HOOK, HOOK])},
         # The gateway reads none of these.
@@ -172,10 +170,10 @@ class TestSaving:
         self, auth_client, organization, url
     ):
         for section, value in (
-            ("guardrails", {"timeout_ms": 50}),
-            ("guardrails", {"timeout_ms": 90000}),
-            ("guardrails", {"timeout_ms": 120000}),
-            ("guardrails", {"timeout_ms": -1}),
+            ("guardrails", {"timeout_ms": 100}),
+            ("guardrails", {"timeout_ms": 60000}),
+            ("guardrails", {"timeout_ms": 1000}),
+            ("guardrails", {"timeout_ms": 500}),
             ("alerting", _alerting([LOG, NO_URL], enabled=False)),
             ("alerting", _alerting([LOG, LOG])),
             ("cost_tracking", _custom("input_per_mtok", -1, enabled=False)),

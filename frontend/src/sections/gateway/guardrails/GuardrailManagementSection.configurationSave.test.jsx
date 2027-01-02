@@ -154,3 +154,21 @@ describe("Guardrails > Configuration Save and activate", () => {
     expect(failOpen()).not.toBeChecked();
   });
 });
+
+it.each(["-5", "0", "99", "60001", "999999999"])("TH-16972 refuses timeout %s and saves a corrected value", async (value) => {
+  const user = userEvent.setup();
+  post.mockReset();
+  post.mockResolvedValue({ data: { result: { version: 4 } } });
+  stored.guardrails = { timeout_ms: 1000, checks: {} };
+  renderPage(<GuardrailManagementSection />);
+  const input = screen.getByLabelText("Timeout (ms)");
+  await user.clear(input);
+  await user.type(input, value);
+  expect(input).toBeInvalid();
+  expect(screen.getByRole("button", { name: "Save and activate" })).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+  await user.clear(input);
+  await user.type(input, "3000");
+  await user.click(screen.getByRole("button", { name: "Save and activate" }));
+  expect(post.mock.lastCall[1]).toMatchObject({ guardrails: { timeout_ms: 3000 } });
+});
