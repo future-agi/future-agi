@@ -16,6 +16,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  onAddEvaluators: null,
   axiosGet: vi.fn(),
   axiosPost: vi.fn(),
   axiosPatch: vi.fn(),
@@ -161,6 +162,16 @@ vi.mock("src/hooks/useCapabilities", async (original) => ({
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
+vi.mock("../InstantEval/EvaluateMenu", async (importOriginal) => {
+  const { default: EvaluateMenu } = await importOriginal();
+  return {
+    default: (props) => {
+      mocks.onAddEvaluators = props.onAddEvaluators;
+      return <EvaluateMenu {...props} />;
+    },
+  };
+});
+
 vi.mock("../TraceFilterPanel", () => ({ default: () => null }));
 vi.mock("../BulkActionsBar", () => ({ default: () => null }));
 vi.mock("../DisplayPanel", () => ({ default: () => null }));
@@ -271,6 +282,7 @@ const setDesktopViewport = () => {
 beforeEach(() => {
   setDesktopViewport();
   mocks.navigate.mockReset();
+  mocks.onAddEvaluators = null;
   mocks.axiosGet.mockReset();
   mocks.axiosPost.mockReset();
   mocks.axiosPatch.mockReset();
@@ -608,6 +620,56 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
     for (const chart of screen.getAllByTestId("chart-filters")) {
       expect(JSON.parse(chart.textContent)).toEqual([]);
     }
+  });
+
+  it("blocks evaluator drafts for bookmarked traces", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { selectedTab: "trace", bookmarked: true };
+    renderTracingView();
+    await waitForToolbar();
+    await user.click(screen.getByRole("button", { name: "Evaluate" }));
+    const add = await screen.findByRole("menuitem", { name: /Add evaluators/ });
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).toHaveTextContent(
+      "Turn off Bookmarked to add evaluators. Saved tasks cannot filter by bookmark.",
+    );
+
+    const draftKeys = () =>
+      Object.keys(localStorage).filter((key) => key.startsWith("task-draft-"));
+    const before = draftKeys();
+    fireEvent.click(add);
+    act(() => mocks.onAddEvaluators());
+    expect(draftKeys()).toEqual(before);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("opens a trace evaluator draft after turning off Bookmarked", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { selectedTab: "trace", bookmarked: true };
+    renderTracingView();
+    await waitForToolbar();
+    const star = screen.getByRole("button", { name: "Bookmarked" });
+    await user.click(star);
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "Evaluate" }));
+    const add = await screen.findByRole("menuitem", { name: /Add evaluators/ });
+    expect(add).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(add);
+
+    expect(mocks.navigate).toHaveBeenCalledTimes(1);
+    const url = new URL(
+      mocks.navigate.mock.lastCall[0],
+      window.location.origin,
+    );
+    expect(url.pathname).toBe("/dashboard/tasks/create");
+    const key = `task-draft-${url.searchParams.get("draft")}`;
+    const draft = JSON.parse(localStorage.getItem(key));
+    localStorage.removeItem(key);
+    expect(draft.values).toMatchObject({
+      project: "project-1",
+      rowType: "traces",
+      filters: [],
+    });
   });
 
   it("hands Bookmarked to Ask and blocks unscoped evaluators", async () => {
