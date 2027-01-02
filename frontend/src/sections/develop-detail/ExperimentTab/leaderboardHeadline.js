@@ -219,18 +219,14 @@ export function successPts(run, baseline) {
   return ptsDelta(a.rate, b.rate);
 }
 
-const isTerminalComplete = (run) => {
+/** Finished = terminal, not stopped / failed, every task done. */
+export function isFinished(run) {
   const st = getRunStatus(run);
   if (st.key !== "Completed" && st.key !== "PartialCompleted") return false;
   const p = run?.progress;
   if (p && isNum(p.total) && p.total > 0 && (p.done ?? 0) < p.total)
     return false;
-  return true;
-};
-
-/** Finished = terminal, not stopped / failed, every task done. */
-export function isFinished(run) {
-  return isTerminalComplete(run) && !!successOf(run);
+  return !!successOf(run);
 }
 
 const isActive = (run) => {
@@ -248,20 +244,10 @@ const isActive = (run) => {
 export function coverageOf(run, baseline) {
   const v = run?.dataset_version?.number ?? null;
   const bv = baseline?.dataset_version?.number ?? null;
-  const runVerId = run?.dataset_version?.id ?? null;
-  const baseVerId = baseline?.dataset_version?.id ?? null;
   const runHash = run?.dataset_version?.content_hash || null;
   const baseHash = baseline?.dataset_version?.content_hash || null;
   const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
-  const sameVersion = !baseline
-    ? true
-    : runHash && baseHash
-      ? sameContent
-      : v != null && bv != null
-        ? v === bv
-        : runVerId && baseVerId
-          ? runVerId === baseVerId
-          : true;
+  const sameVersion = v == null || bv == null || v === bv || sameContent;
   const done = run?.progress?.total;
   const total = baseline?.progress?.total;
   const full = !isNum(done) || !isNum(total) || done >= total;
@@ -274,12 +260,6 @@ export function coverageOf(run, baseline) {
     total: isNum(total) ? total : null,
   };
 }
-
-const versionGroupKey = (r) =>
-  r?.dataset_version?.content_hash ||
-  (r?.dataset_version?.number != null ? `v:${r.dataset_version.number}` : null) ||
-  r?.dataset_version?.id ||
-  null;
 
 /**
  * IT-R3 G2 P3: the one `best` rule on the tab, the Charts line and the
@@ -297,81 +277,27 @@ export function bestLikeForLike(runs, rateOf, baseline) {
     (r) =>
       r &&
       r.listed !== false &&
-      isTerminalComplete(r) &&
+      isFinished(r) &&
       !isUnrankedRun(r) &&
       rateOf(r)?.rate != null,
   );
-  if (!done.length) return null;
-  let ref = baseline;
-  if (!ref) {
-    // Scope to the latest dataset version present so an older/unrelated version
-    // with more rows cannot displace the current version's complete runs.
-    const keyed = done.filter((r) => versionGroupKey(r) != null);
-    if (keyed.length) {
-      ref = [...keyed].sort(
-        (a, b) =>
-          (b.dataset_version?.number ?? -1) - (a.dataset_version?.number ?? -1) ||
-          (b.ordinal ?? -1) - (a.ordinal ?? -1),
-      )[0];
-    }
-  }
-  const like = baseline
-    ? done.filter((r) => coverageOf(r, baseline).likeForLike)
-    : ref
-      ? done.filter((r) => coverageOf(r, ref).sameVersion)
-      : done;
-  const basePool = like.length ? like : done;
-  const hasKnownTotal = (r) => isNum(r?.progress?.total) && r.progress.total > 0;
-  const maxTotal = Math.max(
-    0,
-    ...basePool.filter(hasKnownTotal).map((r) => r.progress.total),
-  );
-  const fullPool =
-    maxTotal > 0
-      ? basePool.filter(
-          (r) => hasKnownTotal(r) && r.progress.total >= maxTotal,
-        )
-      : basePool;
-  const isFullyScored = (r) => {
-    const info = rateOf(r);
-    const scored = isNum(info?.total)
-      ? info.total
-      : isNum(info?.n)
-        ? info.n
-        : null;
-    const expected =
-      isNum(r?.progress?.trial_total) && r.progress.trial_total > 0
-        ? r.progress.trial_total
-        : hasKnownTotal(r)
-          ? isNum(r?.trials) && r.trials > 1
-            ? r.progress.total * r.trials
-            : r.progress.total
-          : maxTotal;
-    return scored == null || !(expected > 0) || scored >= expected;
-  };
-  const fullyScoredPool = fullPool.filter(isFullyScored);
-  const pool = fullyScoredPool.length
-    ? fullyScoredPool
-    : fullPool.length
-      ? fullPool
-      : basePool;
+  const like = done.filter((r) => coverageOf(r, baseline).likeForLike);
+  const pool = like.length ? like : done;
+  if (!pool.length) return null;
   const run = [...pool].sort(
     (a, b) =>
       rateOf(b).rate - rateOf(a).rate ||
-      (b.progress?.total ?? 0) - (a.progress?.total ?? 0) ||
       (costPerTask(a) ?? Infinity) - (costPerTask(b) ?? Infinity),
   )[0];
-  const total = maxTotal > 0 ? maxTotal : baseline?.progress?.total;
-  const v = (baseline ?? ref)?.dataset_version?.number;
+  const total = baseline?.progress?.total;
+  const v = baseline?.dataset_version?.number;
   return {
     label: run.label,
     rate: rateOf(run).rate,
     run,
-    rule:
-      (like.length && baseline) ||
-      (maxTotal > 0 && pool.length < basePool.length)
-        ? `Best = the highest success rate among runs on all ${total ?? "the"} rows${v != null ? ` of v${v}` : ""}.`
-        : "Best = the highest success rate among finished runs.",
+    rule: like.length
+      ? `Best = the highest success rate among runs on all ${total ?? "the"} rows${v != null ? ` of v${v}` : ""}.`
+      : "Best = the highest success rate among finished runs.",
   };
 }
 

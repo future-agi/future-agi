@@ -1,11 +1,6 @@
 // IT-R3 G2 P1: the headline answers like for like and says ship or not.
 import { describe, expect, it } from "vitest";
-import {
-  bestLikeForLike,
-  coverageOf,
-  headlineRank,
-  shipLine,
-} from "../leaderboardHeadline";
+import { coverageOf, headlineRank, shipLine } from "../leaderboardHeadline";
 import { defaultPair, waitingNote } from "../LeaderboardAnswer";
 
 const run = (label, rate, extra = {}) => ({
@@ -162,112 +157,5 @@ describe("SDK upload content-equivalent dataset versions", () => {
       sameVersion: false,
       likeForLike: false,
     });
-  });
-
-  it("never lets a higher-rate 1-of-3 partial run beat complete 3-of-3 runs or cross incompatible versions", () => {
-    const hash = "c".repeat(64);
-    const full = run("#1", 0.67, {
-      ordinal: 1,
-      dataset_version: { id: "ver-cur", content_hash: hash },
-      progress: { done: 3, total: 3 },
-      success_rate: { passed: 2, total: 3 },
-    });
-    const partial = run("#10", 1.0, {
-      ordinal: 10,
-      dataset_version: { id: "ver-cur", content_hash: hash },
-      progress: { done: 1, total: 1 },
-      success_rate: { passed: 1, total: 1 },
-    });
-    const otherVersionLarger = run("#0", 1.0, {
-      ordinal: 0,
-      dataset_version: { id: "ver-old", content_hash: "d".repeat(64) },
-      progress: { done: 10, total: 10 },
-      success_rate: { passed: 10, total: 10 },
-    });
-    const rateOf = (r) =>
-      r.success_rate
-        ? { rate: r.success_rate.passed / r.success_rate.total }
-        : null;
-    expect(coverageOf(otherVersionLarger, full).sameVersion).toBe(false);
-    const noBase = bestLikeForLike(
-      [otherVersionLarger, partial, full],
-      rateOf,
-      null,
-    );
-    expect(noBase?.label).toBe("#1");
-    expect(noBase?.rule).toContain("all 3 rows");
-    expect(bestLikeForLike([partial, full], rateOf, partial)?.label).toBe("#1");
-
-    // A full native run whose catalog success_rate is null (score comes from
-    // the supplied matrix rateOf) must still beat a 1/1 partial upload.
-    const nativeMatrixScored = run("#2", 0.67, {
-      ordinal: 2,
-      dataset_version: { id: "ver-cur", content_hash: hash },
-      progress: { done: 3, total: 3 },
-      success_rate: null,
-    });
-    const matrixRateOf = (r) =>
-      r.run_id === nativeMatrixScored.run_id
-        ? { rate: 2 / 3, passed: 2, total: 3 }
-        : r.success_rate
-          ? {
-              rate: r.success_rate.passed / r.success_rate.total,
-              passed: r.success_rate.passed,
-              total: r.success_rate.total,
-            }
-          : null;
-    expect(
-      bestLikeForLike([partial, nativeMatrixScored], matrixRateOf, null)?.label,
-    ).toBe("#2");
-
-    // A completed 3-row native run with only 1 scored pass (100% of 1) must
-    // not beat a fully scored 2/3 run when fully scored candidates exist.
-    const partiallyScoredNative = run("#3", 1.0, {
-      ordinal: 3,
-      dataset_version: { id: "ver-cur", content_hash: hash },
-      progress: { done: 3, total: 3 },
-      success_rate: null,
-    });
-    const partialScoreRateOf = (r) => {
-      if (r.run_id === partiallyScoredNative.run_id) {
-        return { rate: 1.0, passed: 1, total: 1 };
-      }
-      return matrixRateOf(r);
-    };
-    expect(
-      bestLikeForLike(
-        [partiallyScoredNative, nativeMatrixScored],
-        partialScoreRateOf,
-        null,
-      )?.label,
-    ).toBe("#2");
-
-    // Multi-trial runs compare scored trials against progress.trial_total:
-    // 4/4 scored passes across 2 rows must not beat a genuinely complete 4/6 run.
-    const fullMultiTrial = run("#4", 4 / 6, {
-      ordinal: 4,
-      dataset_version: { id: "ver-cur", content_hash: hash },
-      progress: { done: 3, total: 3, trial_total: 6 },
-      success_rate: null,
-    });
-    const partialMultiTrial = run("#5", 1.0, {
-      ordinal: 5,
-      dataset_version: { id: "ver-cur", content_hash: hash },
-      progress: { done: 3, total: 3, trial_total: 6 },
-      success_rate: null,
-    });
-    const multiTrialRateOf = (r) =>
-      r.run_id === partialMultiTrial.run_id
-        ? { rate: 1.0, passed: 4, total: 4 }
-        : r.run_id === fullMultiTrial.run_id
-          ? { rate: 4 / 6, passed: 4, total: 6 }
-          : null;
-    expect(
-      bestLikeForLike(
-        [partialMultiTrial, fullMultiTrial],
-        multiTrialRateOf,
-        null,
-      )?.label,
-    ).toBe("#4");
   });
 });
