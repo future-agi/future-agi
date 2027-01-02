@@ -1095,6 +1095,14 @@ const ModelSelector = ({
         futureAgiCount: filteredFagiModels.length,
         includeDecisionModels: filteredDecisionModels.length > 0,
         decisionModelsCount: filteredDecisionModels.length,
+      }).map((chip) => {
+        if (chip.id === FUTURE_AGI_PROVIDER_CHIP) {
+          return { ...chip, label: "Turing" };
+        }
+        if (chip.id === DECISION_PROVIDER_CHIP) {
+          return { ...chip, label: "Decisions" };
+        }
+        return chip;
       }),
     [apiModels, filteredFagiModels.length, filteredDecisionModels.length],
   );
