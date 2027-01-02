@@ -36,25 +36,28 @@ logger = structlog.get_logger(__name__)
 PROMPT_NAME_MAX_LENGTH = cast(int, PromptTemplate._meta.get_field("name").max_length)
 
 
-def normalize_prompt_variable_names(variable_names: Any) -> Any:
-    """Every prompt variable as a list with one value per row.
+def normalize_prompt_variable_names(variable_names):
+    """Represent every prompt variable as a sequence of row values.
 
-    A plain text, number, boolean or null is the value of one row. Its characters
-    are not rows: each row is a billed model call. Older prompts are stored with
-    such values, so this is applied when they are read as well as when they are sent.
+    Prompt APIs accept a scalar as a convenient one-row input.  Keeping the
+    normalization here also makes old rows safe: a string, number, boolean, or
+    null stored in a variable mapping is one value, never an iterable of
+    characters or a value that raises from ``len``. Anything but a mapping, such
+    as the plain list of names an agent step stores, holds no values.
     """
     if not isinstance(variable_names, dict):
-        return variable_names or {}
+        return {}
     return {
         key: value if isinstance(value, list) else [value]
         for key, value in variable_names.items()
     }
 
 
-def prompt_variable_names_answer(variable_names: Any) -> Any:
-    """The stored values as an answer shows them: only a plain value changes.
+def prompt_variable_names_answer(variable_names):
+    """The stored values as an answer shows them.
 
-    An empty value and the list that old prompts hold go out as stored.
+    Only a scalar inside a mapping changes. An empty value and the list that old
+    prompts hold go out as stored, because the web app and the SDKs read them.
     """
     if not isinstance(variable_names, dict):
         return variable_names
@@ -797,18 +800,14 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
     @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_variable_names(self, obj):
         var_names = normalize_prompt_variable_names(obj.variable_names)
-        if isinstance(var_names, list):
-            var_names = {}
+        var_names = {key: list(value) for key, value in var_names.items()}
+        stored = obj.original_template.variable_names
+        stored = stored if isinstance(stored, dict) else {}
         for key in list(var_names):
-            if isinstance(obj.original_template.variable_names, list):
-                og_temp_var_names = {}
-            else:
-                og_temp_var_names = obj.original_template.variable_names
-            value = og_temp_var_names.get(key)
+            # An empty value on the template does not hide the one of the version.
+            value = stored.get(key)
             if value is not None:
-                var_names[key] = value
-        # The template can hold a plain value too.
-        var_names = normalize_prompt_variable_names(var_names)
+                var_names[key] = list(value) if isinstance(value, list) else [value]
         max_len = max((len(values) for values in var_names.values()), default=1)
         for _key, value in var_names.items():
             if len(value) < max_len:

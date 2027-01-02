@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Box, MenuItem, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
-import SvgColor from "src/components/svg-color";
+import ProviderLogo from "src/components/provider-logo";
 
 // Shared pieces of the evaluation model picker, so every section (Future AGI,
 // Decision models, Your models) reads as one menu:
@@ -63,12 +63,7 @@ const TRAILING_ICONS = {
 
 // The Future AGI mark, for Turing models.
 export function FagiMark() {
-  return (
-    <SvgColor
-      src="/favicon/logo.svg"
-      sx={{ width: 14, height: 14, color: "text.secondary", flexShrink: 0 }}
-    />
-  );
+  return <ProviderLogo provider="future_agi" size={14} />;
 }
 
 export function PickerRow({
@@ -127,6 +122,9 @@ export function PickerRow({
             sx={{
               display: "flex",
               alignItems: "center",
+              justifyContent: "center",
+              width: 16,
+              minWidth: 16,
               height: 18,
               flexShrink: 0,
               opacity: disabled ? 0.5 : 1,
@@ -148,18 +146,24 @@ export function PickerRow({
                 {label}
               </Typography>
               {badge ? (
-                <Typography
-                  component="span"
-                  noWrap
-                  sx={{
-                    fontSize: 10,
-                    lineHeight: "14px",
-                    color: disabled ? "text.disabled" : "text.tertiary",
-                    flexShrink: 0,
-                  }}
-                >
-                  {badge}
-                </Typography>
+                typeof badge === "string" ? (
+                  <Typography
+                    component="span"
+                    noWrap
+                    sx={{
+                      fontSize: 10,
+                      lineHeight: "14px",
+                      color: disabled ? "text.disabled" : "text.tertiary",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {badge}
+                  </Typography>
+                ) : (
+                  <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+                    {badge}
+                  </Box>
+                )
               ) : null}
             </Box>
             {meta ? (

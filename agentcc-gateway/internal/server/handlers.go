@@ -32,6 +32,7 @@ import (
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
@@ -197,6 +198,16 @@ type Handlers struct {
 	// Sticky prompt_cache_key -> provider affinity (bounded LRU with TTL).
 	promptCacheOnce sync.Once
 	promptCache     *affinity.PromptCacheStore
+
+	// Config-driven OSS model bundle admission, fail-closed Redis quota, and dual-mode OSS routing.
+	bundleEnabled        bool
+	bundleQuota          *redisstate.BundleQuotaStore
+	bundlePolicies       *catalog.BundlePolicyRegistry
+	bundlePromoExpiresAt string
+	ossRouting           *routing.OSSRoutingController
+	dcIPGate             *catalog.DatacenterIPGate
+	bundleResolver       BundleEntitlementResolver
+	bundleSettleHooks    sync.Map // nonce -> func() for pre-header non-stream settlement
 }
 
 // orgModelMatches checks if an org provider's registered model matches the
@@ -1388,6 +1399,9 @@ func (h *Handlers) requestOrgConfig(rc *models.RequestContext, r *http.Request) 
 		return nil
 	}
 	apiKey := authpkg.DelegatedPrincipal(r.Context())
+	if apiKey == nil {
+		apiKey = authpkg.BundleTUIPrincipal(r.Context())
+	}
 	if apiKey == nil && h.keyStore != nil {
 		if bkID, bkOrg, ok := authpkg.BatchKeyPrincipal(r.Context()); ok {
 			if k := h.keyStore.Get(bkID); k != nil && k.IsActive() && h.keyStore.Identity(k).OrgID == bkOrg {
@@ -1829,6 +1843,15 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// has peeked the caller key and stamped key_auth_platform_byok == "true".
 	applyPlatformMetadataHeaders(rc, r)
 
+	// 4-tier OSS model bundle strict admission, payload clamping, pool-scoped
+	// auto resolution, fail-closed atomic Redis Lua pre-flight hold, and
+	// dual-mode OSS target selection.
+	ossTargets, apiErr := h.admitBundleChatRequest(r.Context(), r, rc, &req)
+	if apiErr != nil {
+		h.failChat(w, rc, h.routeRefusal(r.Context(), rc, apiErr))
+		return
+	}
+
 	// The effective config's timeout (header > its model timeout > the
 	// node's) bounds everything from routing on; steps 1 to 10 ran on
 	// r.Context(). Only a rollout candidate's config differs from the stored
@@ -1844,6 +1867,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	outerTimeout := h.resolveOuterTimeoutFor(r, rc, orgCfg, retryOverrides, timeout, req.Stream)
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
 	defer cancel()
+	if len(ossTargets) > 0 {
+		ctx = withBundleOSSTargets(ctx, ossTargets)
+	}
 
 	// --- Phase 12A: Advanced routing pipeline ---
 	// A refusal from here to the pipeline is a route-stage refusal
@@ -1855,13 +1881,19 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var provider providers.Provider
-	if rawProviderKey != "" {
+	if len(ossTargets) > 0 {
+		provider, err = h.resolveBundleOSSProvider(rc, ossTargets)
+	} else if rawProviderKey != "" {
 		provider, _, err = h.resolveProviderWithPlatformKey(ctx, rc, rc.Metadata["org_id"], orgCfg, rc.Model, rawProviderKey, providerHint)
 	} else {
 		provider, _, err = h.resolveRoute(ctx, r, rc, orgCfg, "chat")
 	}
 	if err != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
+		return
+	}
+	if isoErr := h.enforceOSSFailoverIsolation(rc, rc.Provider, rc.Model); isoErr != nil {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, isoErr)))
 		return
 	}
 	if apiErr := h.checkRoutedRequest(rc); apiErr != nil { // Managed routing fields and allowlist
@@ -2087,6 +2119,21 @@ func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContex
 func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestContext, orgCfg, rules *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
 		return nil, "", err
+	}
+	// Bundle-funded requests (e.g. Frontier-tier models on /v1/chat/completions,
+	// /v1/messages, or /v1/responses) have already passed seat/tier/model admission
+	// and atomically reserved funds in Redis from the bundle pool. Pin strictly to
+	// the admitted canonical model and resolve directly against the platform registry
+	// (never letting org model_map or conditional routes switch models).
+	if rc.Flags.AdmissionDryRun == nil && models.BundleFunded(rc) && rc.Metadata[metaBundleModel] != "" {
+		admitted := rc.Metadata[metaBundleModel]
+		if spec, ok := catalog.ClassifyBundleModel(model); !ok || spec.CanonicalID != admitted {
+			return nil, "", models.ErrForbidden(fmt.Sprintf("bundle-funded request is pinned to model %q and cannot be rerouted to %q", admitted, model))
+		}
+		if p, err := h.registry.Resolve(model); err == nil {
+			rc.Provider = p.ID()
+			return p, model, nil
+		}
 	}
 	// Non-internal keys must not resolve to global (FutureAGI-credentialed) providers.
 	// This guard runs first so no code path (model map, conditional routes, registry)

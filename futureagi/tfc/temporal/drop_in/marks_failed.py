@@ -51,7 +51,7 @@ from temporalio.exceptions import CancelledError as TemporalCancelledError
 from tfc.temporal.drop_in.workflow import TaskRunnerInput, TaskRunnerOutput, run_job
 
 # The queues this workflow, and so each marker, is registered on.
-MARKS_FAILED_QUEUES = ("tasks_l",)
+MARKS_FAILED_QUEUES = ("tasks_l", "tasks_xl")
 # One update: a try is seconds, and a few tries (condition 8).
 MARKER_TIME_LIMIT = timedelta(seconds=10)
 MARKER_RETRY_INTERVAL = timedelta(seconds=1)

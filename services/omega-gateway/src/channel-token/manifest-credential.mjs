@@ -18,7 +18,7 @@ import { assertTriggerBudgetContract } from "../trigger-budget-contract.mjs";
 export const CHANNEL_TOKEN_QUERY = "token";
 /** `cct_` and 43 base64url characters: EE's CHANNEL_TOKEN_PATTERN. */
 export const CHANNEL_TOKEN = /^cct_[A-Za-z0-9_-]{43}$/;
-const CREDENTIALS = ["channel", "channel-mint", "trigger-signature"];
+const CREDENTIALS = ["channel", "channel-mint", "trigger-signature", "device-auth"];
 const PARAM = /^\{([a-zA-Z][a-zA-Z0-9]*)\}$/;
 
 /** One route's credential; strict, so a typo or a credential on an `eeOnly` route fails the compile. */
@@ -27,12 +27,18 @@ export function routeCredentialOf(
   surface,
   id,
   triggerSignatureRoutes = new Set(),
+  deviceAuthRoutes = new Set(),
 ) {
   if (
     value === "trigger-signature" &&
     (surface !== "browser" || !triggerSignatureRoutes.has(id))
   )
     throw new Error(`Route ${id} cannot use trigger signatures.`);
+  if (
+    value === "device-auth" &&
+    (surface !== "browser" || !deviceAuthRoutes.has(id))
+  )
+    throw new Error(`Route ${id} cannot use device-auth credentials.`);
   if (value === undefined) return "key";
   if (!CREDENTIALS.includes(value))
     throw new Error(`Route ${id} has an unknown credential class.`);
@@ -79,6 +85,17 @@ export function checkChannelBindings(routes) {
   }
   for (const route of routes) {
     assertTriggerBudgetContract(route);
+    if (route.credential === "device-auth") {
+      if (
+        route.method !== "POST" ||
+        (route.body !== "json" && route.body !== "none") ||
+        route.rate !== "write"
+      ) {
+        throw new Error(
+          `Route ${route.method} ${route.path}: device-auth routes must be POST with json/none body and write rate class.`,
+        );
+      }
+    }
     // The channel rate class falls back per replica on a store outage; only a channel route may use it.
     if ((route.rate === "channel") !== (route.credential === "channel"))
       throw new Error(

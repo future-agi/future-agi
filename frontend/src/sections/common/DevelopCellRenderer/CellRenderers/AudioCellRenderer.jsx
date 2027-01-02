@@ -248,9 +248,17 @@ const AudioCellRenderer = ({
                   color="text.primary"
                   textAlign="center"
                 >
-                  <label
-                    htmlFor="audio-file-upload"
-                    style={{ color: "var(--primary-main)", cursor: "pointer" }}
+                  <Box
+                    component="button"
+                    type="button"
+                    sx={{
+                      border: 0,
+                      p: 0,
+                      bgcolor: "transparent",
+                      font: "inherit",
+                      color: "primary.main",
+                      cursor: "pointer",
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       window.__audioClick = true;
@@ -258,7 +266,7 @@ const AudioCellRenderer = ({
                     }}
                   >
                     Click here
-                  </label>{" "}
+                  </Box>{" "}
                   to upload audio file or <br />
                   drop an audio file here
                 </Typography>

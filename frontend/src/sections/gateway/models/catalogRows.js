@@ -70,10 +70,14 @@ export const ACCESS = {
 
 // Access names the billing modes a model can be called on, by their one
 // name on every screen (utils/providerLabel.js).
+export const RETIRED_ACCESS_LABEL = "Retired";
+export const NOT_SYNCED_ACCESS_LABEL = "Not synced";
+export const NOT_SUPPORTED_ACCESS_LABEL = "Not supported";
+
 export const ACCESS_OPTIONS = [
   { value: ACCESS.MANAGED, label: MANAGED_MODE_LABEL },
   { value: ACCESS.OWN_KEY, label: OWN_KEY_LABEL },
-  { value: ACCESS.NONE, label: "Not callable" },
+  { value: ACCESS.NONE, label: "Requires API key" },
   { value: ACCESS.UNKNOWN, label: "Access not verified" },
 ];
 
@@ -81,7 +85,7 @@ export const ACCESS_LABELS = {
   [ACCESS.MANAGED]: MANAGED_MODE_LABEL,
   [ACCESS.OWN_KEY]: OWN_KEY_LABEL,
   [ACCESS.BOTH]: `${MANAGED_MODE_LABEL} + ${OWN_KEY_LABEL.toLowerCase()}`,
-  [ACCESS.NONE]: "Not callable",
+  [ACCESS.NONE]: "Requires API key",
   [ACCESS.UNKNOWN]: "Access not verified",
 };
 
@@ -227,10 +231,23 @@ export const typeEndpoint = (type) =>
 // Whether managed credits can buy the model, and if not, why. `now` (ms) is
 // the moment an expiration date is judged at.
 export function managedVerdict(model, { now = Date.now() } = {}) {
+  // The gateway refuses a model from its expiration date on (410), judged in
+  // UTC as the gateway does (routing/eligibility/rules_catalog.go). Check this
+  // before non-chat/unpriced/blocked returns so expired models always report
+  // Retired with the retired explanation.
+  const expires = Date.parse(model?.expiration_date || "");
+  if (Number.isFinite(expires) && now >= expires) {
+    return {
+      sold: false,
+      retired: true,
+      reason: `This model was retired on ${model.expiration_date}, so the gateway refuses it.`,
+    };
+  }
   const type = modelType(model);
   if (type === "video") {
     return {
       sold: false,
+      unsupported: true,
       reason:
         "This gateway does not serve video generation, so the model cannot be called through it.",
     };
@@ -255,15 +272,6 @@ export function managedVerdict(model, { now = Date.now() } = {}) {
         model?.state === "blocked" && model?.state_reason
           ? model.state_reason
           : `Not available on Future AGI credits: ${reason}. Use your own provider key.`,
-    };
-  }
-  // The gateway refuses a model from its expiration date on (410), judged in
-  // UTC as the gateway does (routing/eligibility/rules_catalog.go).
-  const expires = Date.parse(model?.expiration_date || "");
-  if (Number.isFinite(expires) && now >= expires) {
-    return {
-      sold: false,
-      reason: `This model was retired on ${model.expiration_date}, so the gateway refuses it.`,
     };
   }
   if (model?.managed_allowed === false) {
@@ -399,14 +407,23 @@ export function buildCatalogRows(
   const list = listOf(models);
   const own = ownKeyRoutes(providers, list);
   const offered = managedStatus?.available !== false;
+  const managedEnabled = managedStatus?.enabled !== false;
   return foldSources(list, { now }).map(({ model: m, catalogProviders }) => {
-    const verdict = offered
+    const rawVerdict = offered
       ? managedVerdict(m, { now })
       : {
           sold: false,
           reason:
             "This deployment does not offer Future AGI models; add your own provider key to call it.",
         };
+    const verdict =
+      rawVerdict.sold && !managedEnabled
+        ? {
+            sold: false,
+            reason:
+              "Model usage balance is off for this organization. Use your own provider key or ask your gateway administrator to enable it.",
+          }
+        : rawVerdict;
     const ownRoutes = own.get(m.id) || [];
     const ownCallable = ownRoutes.some((r) => r.pushed !== false);
     const access = accessOf(
@@ -443,16 +460,27 @@ export function buildCatalogRows(
         : undefined,
       offered,
       onCredits: verdict.sold,
-      accessLabel: ACCESS_LABELS[access],
+      accessLabel:
+        access === ACCESS.NONE
+          ? verdict.retired
+            ? RETIRED_ACCESS_LABEL
+            : verdict.unsupported
+              ? NOT_SUPPORTED_ACCESS_LABEL
+              : !ownCallable && ownRoutes.length
+                ? NOT_SYNCED_ACCESS_LABEL
+                : ACCESS_LABELS[ACCESS.NONE]
+          : ACCESS_LABELS[access],
       accessReason:
         providerAccessState !== "ready"
           ? "Own-provider access is not verified. Try the provider read again before using an own-key route."
-          : !ownCallable && ownRoutes.length
-            ? "Your provider is not synced to the gateway. Review it under Providers."
-            : verdict.sold
-              ? ""
-              : verdict.reason,
-      managedOn: verdict.sold ? Boolean(managedStatus?.enabled) : false,
+          : verdict.retired || verdict.unsupported
+            ? verdict.reason
+            : !ownCallable && ownRoutes.length
+              ? "Your provider is not synced to the gateway. Review it under Providers."
+              : verdict.sold
+                ? ""
+                : verdict.reason,
+      managedOn: verdict.sold,
       ownRoutes,
       // Inclusive dimensions do not have a scalar token price. Null keeps
       // them out of Free/under-$X facets and price sorting; never use the

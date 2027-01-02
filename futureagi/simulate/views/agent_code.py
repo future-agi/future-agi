@@ -70,7 +70,11 @@ class AgentCodeFileView(_AgentVersionView):
     def get(self, request, agent_id, version_id, *args, **kwargs):
         agent = self._agent(request, agent_id)
         version = self._version(agent, version_id)
-        body = agent_code.read_file(version, request.validated_query_data["path"])
+        body = agent_code.read_file(
+            version,
+            request.validated_query_data["path"],
+            for_agent=getattr(request, "mcp_response", False),
+        )
         return Response(AgentCodeFileResponseSerializer(body).data)
 
 
@@ -170,7 +174,10 @@ class AgentCodePatchesView(_AgentCodeCompareBase):
                 {
                     "version": str(version.id),
                     **agent_code_compare.patches(
-                        version, against, request.validated_query_data["path"]
+                        version,
+                        against,
+                        request.validated_query_data["path"],
+                        for_agent=getattr(request, "mcp_response", False),
                     ),
                 }
             ).data

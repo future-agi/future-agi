@@ -8,6 +8,7 @@ with Temporal workflows for better reliability and observability.
 from typing import Any
 
 from tfc.temporal.drop_in import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 
 
 @temporal_activity(time_limit=600, queue="default")
@@ -100,7 +101,11 @@ def waitlist_sweep_activity():
     return waitlist_sweep()
 
 
-@temporal_activity(time_limit=3600, queue="tasks_l")
+@temporal_activity(
+    time_limit=3600,
+    queue="tasks_l",
+    workflow_class=MarksFailedTaskWorkflow,
+)
 def process_huggingface_dataset_activity(
     dataset_id: str,
     huggingface_dataset_name: str,
@@ -111,15 +116,23 @@ def process_huggingface_dataset_activity(
     column_order: list,
     rows: dict,
     revision: str | None = None,
+    imported_column_ids: list[str] | None = None,
 ):
     """
     Process HuggingFace dataset creation/import asynchronously.
 
     ``revision`` is the Hub commit the request previewed; when set, every row
     is read from that commit rather than the branch's latest state.
+    ``imported_column_ids`` narrows column status updates to columns owned by
+    this import (e.g. an append onto a dataset with existing columns).
     """
     from model_hub.views.utils.hugginface import process_huggingface_dataset
 
+    kwargs: dict[str, Any] = {}
+    if revision:
+        kwargs["revision"] = revision
+    if imported_column_ids is not None:
+        kwargs["imported_column_ids"] = imported_column_ids
     return process_huggingface_dataset(
         dataset_id,
         huggingface_dataset_name,
@@ -129,7 +142,31 @@ def process_huggingface_dataset_activity(
         num_rows,
         column_order,
         rows,
-        **({"revision": revision} if revision else {}),
+        **kwargs,
+    )
+
+
+@failure_marker("process_huggingface_dataset_activity")
+def mark_huggingface_dataset_import_failed(
+    dataset_id: str,
+    huggingface_dataset_name: str = "",
+    huggingface_dataset_config: str = "",
+    huggingface_dataset_split: str = "",
+    organization_id: str = "",
+    num_rows: int = 0,
+    column_order: list | None = None,
+    rows: dict | None = None,
+    revision: str | None = None,
+    imported_column_ids: list[str] | None = None,
+) -> None:
+    """Settle still-RUNNING HuggingFace import columns if the activity dies."""
+    from model_hub.views.utils.hugginface import mark_huggingface_import_columns_failed
+
+    mark_huggingface_import_columns_failed(
+        dataset_id=dataset_id,
+        column_order=column_order,
+        imported_column_ids=imported_column_ids,
+        rows=rows,
     )
 
 

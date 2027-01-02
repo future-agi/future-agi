@@ -6,15 +6,20 @@
 export const PENDING_ROW_PREFIX = "new-";
 /** IT-R3 G5 P1: rows an import added (`imp-1`, `imp-lq3x92`), unsaved too. */
 export const IMPORTED_ROW_PREFIX = "imp-";
+/** File-imported staged rows (`file-1`, …), unsaved until a version saves them. */
+export const FILE_ROW_PREFIX = "file-";
 
 /**
  * True for a pending row's temp id (whether or not its op still exists):
- * a typed new row (`new-…`) or an imported one (`imp-…`). Neither exists
- * on the server until a version saves it, so nothing fetches it by id.
+ * a typed new row (`new-…`), an imported one (`imp-…`), or a file-staged one
+ * (`file-…`). None exists on the server until a version saves it, so nothing
+ * fetches it by id.
  */
 export const isPendingRowId = (id) =>
   typeof id === "string" &&
-  (id.startsWith(PENDING_ROW_PREFIX) || id.startsWith(IMPORTED_ROW_PREFIX));
+  (id.startsWith(PENDING_ROW_PREFIX) ||
+    id.startsWith(IMPORTED_ROW_PREFIX) ||
+    id.startsWith(FILE_ROW_PREFIX));
 
 /** True for a row an import added and no version has saved yet. */
 export const isImportedRowId = (id) =>

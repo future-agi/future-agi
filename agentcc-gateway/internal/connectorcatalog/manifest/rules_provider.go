@@ -202,7 +202,6 @@ func checkAuthBlocks(p *Provider) []error {
 		wrong     string
 	}{
 		{AuthOAuth2, "oauth2", a.OAuth2 != nil, "only an oauth2 provider has an oauth2 block"},
-		{AuthAPIKey, "credentialParts", a.CredentialParts != nil, "only an api_key credential has parts"},
 		{AuthPartner, "partner", a.Partner != nil, "only a partner provider has a partner block"},
 	} {
 		switch {
@@ -211,6 +210,12 @@ func checkAuthBlocks(p *Provider) []error {
 		case a.Kind != b.kind && b.set:
 			errs = append(errs, fmt.Errorf("/auth/%s: %s", b.key, b.wrong))
 		}
+	}
+	switch {
+	case a.Kind == AuthAPIKey && a.CredentialParts == nil:
+		errs = append(errs, fmt.Errorf("/auth/credentialParts: is required when auth.kind is %s", AuthAPIKey))
+	case a.Kind != AuthAPIKey && a.Kind != AuthManagedVendor && a.CredentialParts != nil:
+		errs = append(errs, fmt.Errorf("/auth/credentialParts: only an api_key or managed_vendor credential has parts"))
 	}
 	if a.ClientApproval != nil && a.Kind != AuthOAuth2 && a.Kind != AuthMCPOAuth {
 		errs = append(errs, fmt.Errorf("/auth/clientApproval: only an OAuth provider needs client approval"))
@@ -318,6 +323,32 @@ func checkCredentialParts(p *Provider) []error {
 	}
 	if len(parts) > 0 && !secret {
 		fail("an api_key credential needs at least one secret part")
+	}
+	if p.Auth.Kind == AuthManagedVendor && len(parts) > 0 {
+		if p.Kind != KindVendorMCP {
+			fail("/auth/credentialParts: a managed_vendor provider may declare credentialParts only when kind is vendor_mcp")
+		}
+		if len(parts) != 1 {
+			fail("/auth/credentialParts: a managed_vendor provider declares a single secret part, not %d parts", len(parts))
+		}
+		for i, part := range parts {
+			at := fmt.Sprintf("/auth/credentialParts/%d", i)
+			if !part.Secret {
+				fail("%s/secret: a managed_vendor credential part must be a secret", at)
+			}
+			if part.Source != "" {
+				fail("%s/source: a managed_vendor provider takes no customer-set part", at)
+			}
+			if part.Kind != "" {
+				fail("%s/kind: a managed_vendor provider takes no host selector", at)
+			}
+			if part.In != "header" && part.In != "query" {
+				fail("%s/in: a managed_vendor credential part must be in header or query", at)
+			}
+			if part.BasicRole != "" || part.Scheme != "" {
+				fail("%s: a managed_vendor provider takes a single platform key, not basicRole or scheme", at)
+			}
+		}
 	}
 	errs = append(errs, checkRestBasicForms(p)...)
 	errs = append(errs, checkRestHostSelector(p)...)

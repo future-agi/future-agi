@@ -11,8 +11,21 @@ const COMPUTED_ORIGINS = [
   "run_prompt",
   "evaluation",
   "optimization",
+  "optimisation",
+  "optimisation_evaluation",
   "annotation_label",
+  "retrieval",
+  "vector_db",
+  "extracted_entities",
+  "extracted_json",
+  "python_code",
+  "classification",
+  "api_call",
+  "conditional",
   "evaluation_reason",
+  "experiment",
+  "experiment_evaluation",
+  "expression",
 ];
 
 /**
@@ -110,9 +123,13 @@ export function documentMetaOf(value) {
         getFileTypeFromMime(value.match(/^data:([^;,]+)/)?.[1] ?? ""),
       ),
     };
+  const clean = value.split(/[?#]/)[0];
+  const last = clean.split("/").pop() || clean;
+  const decoded = safeDecode(last);
+  const ext = decoded.includes(".") ? decoded.split(".").pop() : "";
   return {
-    fileName: value.split("/").pop() || value,
-    fileType: getFileType(value.split(".").pop()),
+    fileName: decoded || value,
+    fileType: getFileType(ext),
   };
 }
 

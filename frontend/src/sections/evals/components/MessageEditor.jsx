@@ -58,6 +58,8 @@ const MessageEditor = ({
   outputType,
   choiceCount,
   excludeModels = null,
+  reasoningEffort = null,
+  onReasoningEffortChange,
   // Parent-rendered params control shown beside the model selector (same
   // slot pattern as aiBar) — the eval picker uses it for judge model params.
   modelParamsSlot,
@@ -321,6 +323,8 @@ const MessageEditor = ({
                 outputType={outputType}
                 choiceCount={choiceCount}
                 excludeModels={excludeModels}
+                reasoningEffort={reasoningEffort}
+                onReasoningEffortChange={onReasoningEffortChange}
               />
               {modelParamsSlot}
             </Box>
@@ -389,6 +393,8 @@ MessageEditor.propTypes = {
   outputType: PropTypes.string,
   choiceCount: PropTypes.number,
   excludeModels: PropTypes.arrayOf(PropTypes.string),
+  reasoningEffort: PropTypes.string,
+  onReasoningEffortChange: PropTypes.func,
   modelParamsSlot: PropTypes.node,
   aiBar: PropTypes.node,
   onFalconClick: PropTypes.func,

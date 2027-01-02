@@ -141,7 +141,7 @@ describe("classic writes when versions backend is absent", () => {
       {
         column_id: "COL_DOC",
         row_id: "ROW_1",
-        new_value: "data:application/pdf;base64,JVBERi0=",
+        new_value: "data:application/pdf;name=sample.pdf;base64,JVBERi0=",
       },
     );
   });

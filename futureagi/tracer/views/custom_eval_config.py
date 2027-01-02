@@ -367,8 +367,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             if eval_template.name == "tone":
-                choices = eval_template.choices
-                data["config"]["choices"] = choices
+                data["config"] = {
+                    **(data.get("config") or {}),
+                    "choices": eval_template.choices,
+                }
 
             dataset_mode = (
                 not data.get("project")
@@ -387,6 +389,25 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             serializer = self.get_serializer(data=data)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+
+            name = serializer.validated_data.get("name")
+            existing_id = (
+                CustomEvalConfig.objects.using("default")
+                .filter(
+                    project=serializer.validated_data["project"],
+                    name=name,
+                    deleted=False,
+                )
+                .values_list("id", flat=True)
+                .first()
+                if name is not None
+                else None
+            )
+            if existing_id is not None:
+                return self._gm.bad_request(
+                    f"This project already has an eval config named '{name}' "
+                    f"(ID {existing_id}). Use that one or choose another name."
+                )
 
             mapping = serializer.validated_data.get("mapping", {})
 

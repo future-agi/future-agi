@@ -1,0 +1,161 @@
+list_prompt_templates:
+  title: List prompt templates
+  description: >
+    List the prompts saved in the workspace, newest first, with their IDs, names and descriptions but
+    no text. Open one with get_prompt_template, or with get_prompt_run on a read-only connection.
+    The ID also goes to list_prompt_versions and to run_prompt, which runs a prompt or saves new
+    text.
+  keywords: [support bot, prompt library, saved prompts, find prompt, system prompt]
+  params:
+    search: 'Part of the prompt name, any case. Prompt text is not searched.'
+    ordering: 'A minus sign means descending. Default: newest first.'
+    page: 'The first page is 1.'
+    limit: 'Templates per page. Default 10.'
+  enum: {ordering: [name, -name, created_at, -created_at]}
+  # The view does nothing with created_at; name does what search does.
+  drop: [created_at, name, version, modality, created_at_after, created_at_before]
+
+get_prompt_template:
+  title: Get a prompt template
+  description: >
+    Get one prompt with its complete text and model settings (prompt_config). It shows the newest
+    draft, else the default (live) version, else the newest version: shown_version,
+    shown_version_is_draft and default_version say which. To read another version use
+    get_prompt_run, and to edit the text use run_prompt with is_run false. A template without any
+    version gets an empty draft v1. A prompt above about 60 KB comes back shortened, and _mcp says
+    so.
+  keywords: [read prompt, prompt text, system prompt, prompt settings, current prompt]
+  params:
+    id: 'ID from list_prompt_templates.'
+  whole_text: true
+
+list_prompt_versions:
+  title: List prompt versions
+  description: >
+    List the versions of one prompt, highest first: version name, labels, commit message, model,
+    whether it is a draft or the default (live) version, and the first 300 characters of the text.
+    The complete text of a version and the output of its last run are in get_prompt_run.
+  keywords: [prompt history, prompt revisions, live version, production version]
+  params:
+    id: 'ID from list_prompt_templates.'
+    page: 'The first page is 1.'
+    limit: 'Versions per page. Default 10.'
+
+create_prompt_template:
+  title: Create an empty prompt template
+  description: >
+    Create a prompt template with a name but no text, and return its ID. To add the
+    text, call get_prompt_template with that ID (this makes the draft v1), then
+    run_prompt with version "v1", is_run false and prompt_config. The name must be new
+    in the workspace.
+  keywords: [new prompt, save prompt, add prompt, store prompt]
+  params:
+    name: 'Prompt name, unique in the workspace, up to 2,000 characters. Example: "refund-agent".'
+    description: 'What the prompt is for.'
+    prompt_folder: 'ID of an existing prompt folder, if the user gives one. No tool lists folders.'
+  drop: [variable_names, placeholders]
+
+update_prompt_template:
+  title: Rename or describe a prompt
+  description: >
+    Change the name, description or folder of a prompt template. It does not change the
+    prompt text, the model or any version: for that use run_prompt with is_run false and
+    prompt_config. Code that loads the prompt by its old name stops finding it after a
+    rename.
+  keywords: [rename prompt, move prompt, prompt metadata, untitled, note]
+  params:
+    id: 'Prompt template ID from list_prompt_templates.'
+    name: 'New name, unique in the workspace. Example: "refund-agent-eu".'
+    description: 'New description, or null to clear it.'
+    prompt_folder: 'ID of an existing prompt folder, or null to take the prompt out of its folder.'
+  drop: [variable_names, placeholders]
+
+run_prompt:
+  title: Run a prompt or save its text
+  description: >
+    Run a prompt version (is_run "prompt": one billed model call per row of
+    variable_names) or save new text without a model call (is_run false with
+    prompt_config). It returns at once with the version; read the answers with
+    get_prompt_run. A run replaces the earlier outputs and values of that version and
+    turns a draft into a saved version. Changed text on a saved version makes a new
+    version; on a draft it replaces the draft.
+  keywords:
+    [execute, test prompt, edit prompt, change system prompt, variables, try, workbench, cheaper]
+  require: [is_run]
+  params:
+    id: 'Prompt template ID from list_prompt_templates.'
+    is_run: '"prompt" calls the model and is billed. false only saves.'
+    version: 'Version to run, or draft to edit, such as "v4". When saving, leave it out to edit the latest draft, or to start a new draft if there is none. Always send it to run a version as it is.'
+    prompt_config: 'The complete prompt; it replaces the stored one. A list with one object: [{"messages": [{"role": "user", "content": "Hello {{name}}"}], "configuration": {"model": "gpt-4o-mini"}}]. Leave it out to run a version as it is.'
+    variable_names: 'Values for the {{variables}}. One row: {"name": "Ada", "tone": "polite"}. Two rows: {"name": ["Ada", "Lin"], "tone": ["polite", "short"]}. Every list needs the same length. Left out, the saved rows are kept and each is billed; send {} with a new text that has no variables.'
+    run_index: 'Run only this row of variable_names, counting from 0. Leave it out to run every row.'
+  drop: [name, source, evaluation_configs, placeholders, is_sdk]
+
+get_prompt_run:
+  title: Get prompt run results
+  description: >
+    Read one prompt version: the status and outputs of its last run, and its complete
+    text (prompt_config_snapshot). status is running, completed, partial (some rows
+    failed), failed, or not_run. After run_prompt, call it every few seconds while status
+    is running; output holds one answer per row of variable_names. An answer above about
+    60 KB is shortened, and _mcp says so.
+  keywords:
+    [model answer, run status, poll, old version, workbench, finished, latest result]
+  params:
+    id: 'Prompt template ID from list_prompt_templates.'
+    template_version: 'The version that run_prompt returned, or one from list_prompt_versions, such as "v4". Without it: the default (live) version, or the newest if none is the default.'
+  whole_text: true
+
+create_prompt_with_text:
+  title: Create a prompt with its text
+  description: >
+    Create a prompt template and save its messages and model settings as version v1, in
+    one call. Returns the template ID as id. Nothing is run or billed. For a new version
+    of a prompt that exists use run_prompt with is_run false. create_prompt_template makes
+    an empty one.
+  keywords: [new prompt, save prompt, system prompt, import prompt, add prompt]
+  require: [name]
+  drop: [metadata, prompt_base_template]
+  params:
+    name: 'Name of the prompt, new in this workspace. Example: refund-agent.'
+    prompt_config: 'One entry with messages and model; more are ignored: [{"messages": [{"role": "system", "content": "You help with refunds."}, {"role": "user", "content": "Help {{name}}"}], "configuration": {"model": "gpt-4o-mini", "temperature": 0.2}}]'
+    is_draft: true (default) leaves v1 open, so the next save changes v1 itself. false finishes v1, so the next save makes v2.
+    variable_names: 'Sample values for the {{variables}} in the text, one list for each: {"name": ["Ada", "Lin"]}'
+    description: What the prompt is for.
+    prompt_folder: ID of an existing prompt folder. No tool lists folders.
+
+list_prompt_labels:
+  title: List prompt labels
+  description: >
+    List the labels that can mark a prompt version, such as Production, Staging and the
+    ones your team made, with their IDs. It does not say which version has a label:
+    list_prompt_versions shows that. No tool moves a label yet; that is done in the app.
+  keywords: [production label, staging, release tag, environment, live version]
+  params:
+    page: Page number, starting at 1.
+    limit: Labels per page, 1 to 100. Default 10.
+
+set_default_prompt_version:
+  title: Set the default prompt version
+  description: >
+    Make one saved version of a prompt its default, for example to publish a new version or
+    go back to an old one. Applications that load the prompt by name, without a version or
+    label, get that text from then on. The text of the versions does not change. This does
+    not move labels such as Production. If the user did not name this version, or the
+    results you have seen speak against it, tell them and ask first.
+  keywords: [roll back, go live, publish prompt, promote, deploy prompt, live version, revert]
+  require: [version_name]
+  drop: [version_id]
+  params:
+    id: Prompt template ID from list_prompt_templates.
+    version_name: 'Version name from list_prompt_versions, exactly as shown there. Example: v3.'
+
+delete_prompt_template:
+  title: Delete a prompt template
+  description: >
+    Delete a prompt template with all its versions. Applications that load it by name stop
+    getting it. No tool brings it back. It answers with nothing on success. To go back to an
+    older text use set_default_prompt_version instead.
+  keywords: [remove prompt, archive prompt, clean up prompts, old prompt]
+  params:
+    id: Prompt template ID from list_prompt_templates. One prompt per call.

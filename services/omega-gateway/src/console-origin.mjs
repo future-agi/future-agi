@@ -56,11 +56,12 @@ export function consolePolicies(
 ) {
   const base = [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
     "style-src 'self'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self'",
+    "connect-src 'self' https://api.stripe.com",
+    "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -111,7 +112,7 @@ export function securityHeaders(mode) {
     "referrer-policy": "no-referrer",
     "cross-origin-resource-policy": "same-site",
     "permissions-policy":
-      "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+      'camera=(), microphone=(), geolocation=(), payment=(self "https://js.stripe.com"), usb=(), interest-cohort=()',
   };
   if (mode === "cloud")
     headers["strict-transport-security"] =

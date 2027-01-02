@@ -52,6 +52,7 @@ import DatasetNotFound, {
 } from "./DataTab/DatasetNotFound";
 import { isDatasetTabShown, isSurfaceShown } from "src/launch/launchSwitch";
 import ExperimentRunTracesPanel from "./ExperimentTab/ExperimentRunTracesPanel";
+import { useDevelopFilterStore, useDevelopSearchStore } from "./states";
 
 // D1 tab order: Data · Experiments · Summary · Optimization.
 const TabOptions = [
@@ -61,7 +62,7 @@ const TabOptions = [
   { label: "Optimization", value: "optimization" },
 ];
 
-const DevelopDetailView = () => {
+const DevelopDetailViewContent = () => {
   const { dataset } = useParams();
   // Tab title: `Support agent - golden set · Data · Future AGI`.
   const { dataset: datasetMeta } = useDatasetKind(dataset);
@@ -333,7 +334,13 @@ const DevelopDetailView = () => {
     };
   }, [deleteCompareFileIfExists]);
 
+  const prevDatasetRef = useRef(dataset);
   useEffect(() => {
+    if (prevDatasetRef.current && prevDatasetRef.current !== dataset) {
+      useDevelopFilterStore.getState().resetFilters();
+      useDevelopSearchStore.getState().setSearch("");
+    }
+    prevDatasetRef.current = dataset;
     trackEvent(Events.datasetHomePageLodaded, {
       [PropertyName.id]: dataset,
     });
@@ -407,15 +414,14 @@ const DevelopDetailView = () => {
   }
 
   return (
-    <DevelopDetailProvider>
-      <Box
-        sx={{
-          backgroundColor: "background.paper",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
+    <Box
+      sx={{
+        backgroundColor: "background.paper",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
         <Helmet>
           <title>
             {datasetTitle(datasetMeta?.name, currentTab, isCompareDataset)}
@@ -589,8 +595,13 @@ const DevelopDetailView = () => {
         <ExtractJsonKey />
         <Retrieval />
       </Box>
-    </DevelopDetailProvider>
   );
 };
+
+const DevelopDetailView = () => (
+  <DevelopDetailProvider>
+    <DevelopDetailViewContent />
+  </DevelopDetailProvider>
+);
 
 export default DevelopDetailView;

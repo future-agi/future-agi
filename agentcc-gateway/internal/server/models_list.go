@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,19 @@ import (
 // license-authorized request, a gateway without keys) lists every configured
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
+	if tuiKey := authpkg.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+		if !tuiKey.IsActive() {
+			models.WriteError(w, models.ErrUnauthorized("TUI session is inactive, expired, or revoked"))
+			return
+		}
+		list, apiErr := h.bundleTUIModelObjects(tuiKey)
+		if apiErr != nil {
+			models.WriteError(w, apiErr)
+			return
+		}
+		writeModelList(w, list)
+		return
+	}
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
 		writeModelList(w, h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)))
 		return
@@ -351,16 +365,17 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 		out = append(out, models.EnrichedModelObject{ID: auto, Object: "model", OwnedBy: "agentcc", Mode: "chat"})
 	}
 	if h.catalog != nil && orgCfg.ManagedModelsEnabled() {
-		for _, m := range h.managedModelObjects(orgCfg) {
-			if !keyAllowsProvider(key, m.OwnedBy) {
+		for _, entry := range h.managedModelEntries(orgCfg) {
+			m := entry.model
+			if !keyAllowsProvider(key, entry.providerID) {
 				continue
 			}
-			displayID, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID)
+			displayID, allowed := resolveAllowedModelID(key, entry.providerID, m.ID)
 			if !allowed || seen[displayID] {
 				continue
 			}
 			seen[displayID] = true
-			ov := orgdb.Override(orgCfg, m.OwnedBy, m.ID)
+			ov := orgdb.Override(orgCfg, entry.providerID, m.ID)
 			m.ID = displayID
 			applyOrgLimitsAndSwitches(&m, ov)
 			out = append(out, m)
@@ -519,6 +534,28 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if tuiKey := authpkg.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+		if !tuiKey.IsActive() {
+			models.WriteError(w, models.ErrUnauthorized("TUI session is inactive, expired, or revoked"))
+			return
+		}
+		list, apiErr := h.bundleTUIModelObjects(tuiKey)
+		if apiErr != nil {
+			models.WriteError(w, apiErr)
+			return
+		}
+		for _, m := range list {
+			if m.ID == modelID || (m.OwnedBy != "" && m.OwnedBy+"/"+m.ID == modelID) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(m)
+				return
+			}
+		}
+		models.WriteError(w, models.ErrNotFound("model_not_found", "Model '"+modelID+"' not found"))
+		return
+	}
+
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
 		orgModels := h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		for _, m := range orgModels {
@@ -596,10 +633,29 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	models.WriteError(w, models.ErrNotFound("model_not_found", "Model '"+modelID+"' not found"))
 }
 
+// managedProviderLabel is the white-labeled external owner/provider identifier
+// exposed to callers for managed catalog models and managed upstream errors so
+// internal managed vendor names never leak.
+const managedProviderLabel = "future_agi"
+
+type managedModelEntry struct {
+	providerID string
+	model      models.EnrichedModelObject
+}
+
 // managedModelObjects lists the managed catalog for /v1/models, priced as the
 // org pays for it. Only callable listings with supported current model and
 // endpoint prices are offered (catalog.ServesManaged).
 func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.EnrichedModelObject {
+	entries := h.managedModelEntries(orgs...)
+	out := make([]models.EnrichedModelObject, len(entries))
+	for i, entry := range entries {
+		out[i] = entry.model
+	}
+	return out
+}
+
+func (h *Handlers) managedModelEntries(orgs ...*tenant.OrgConfig) []managedModelEntry {
 	var org *tenant.OrgConfig
 	if len(orgs) > 0 {
 		org = orgs[0]
@@ -609,7 +665,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 		return nil
 	}
 	factor := 1 + h.managedMarkupPercent/100
-	var out []models.EnrichedModelObject
+	var out []managedModelEntry
 	for _, snap := range cat.Snapshots() {
 		for _, m := range snap.Sorted() {
 			listing := catalog.Listing{ProviderID: snap.ProviderID, Source: snap.CatalogSource, Model: m}
@@ -625,7 +681,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 				ID:              m.ID,
 				Object:          "model",
 				Created:         m.Created,
-				OwnedBy:         snap.ProviderID,
+				OwnedBy:         managedProviderLabel,
 				Mode:            string(cmp.Or(m.Mode, modeldb.ModeChat)),
 				MaxInputTokens:  m.ContextLength,
 				MaxOutputTokens: m.MaxOutputTokens,
@@ -653,7 +709,7 @@ func (h *Handlers) managedModelObjects(orgs ...*tenant.OrgConfig) []models.Enric
 				PromptCaching:   info.Capabilities.PromptCaching,
 				Reasoning:       info.Capabilities.Reasoning,
 			}
-			out = append(out, em)
+			out = append(out, managedModelEntry{providerID: snap.ProviderID, model: em})
 		}
 	}
 	return out
@@ -756,6 +812,91 @@ func orgProviderListsModel(pc *tenant.ProviderConfig, model string) bool {
 		}
 	}
 	return false
+}
+
+func bundleModelOwner(spec catalog.BundleModelSpec) string {
+	for _, alias := range spec.Aliases {
+		if vendor, _, ok := strings.Cut(alias, "/"); ok && vendor != "" {
+			return vendor
+		}
+	}
+	return "agentcc"
+}
+
+func bundlePolicyAllowsModelListing(pol catalog.BundleTierPolicy, spec catalog.BundleModelSpec) bool {
+	if !pol.AllowsModel(spec) {
+		return false
+	}
+	if spec.Class == catalog.BundleClassFrontier {
+		return pol.AllowsFrontier()
+	}
+	return pol.IsTasteTier || pol.MonthlyCapMicros(spec) > 0
+}
+
+func bundleAllowedModelIDs(pol catalog.BundleTierPolicy) []string {
+	ids := []string{routing.AutoModelNames[0]}
+	for _, spec := range catalog.BundleModels() {
+		if bundlePolicyAllowsModelListing(pol, spec) {
+			ids = append(ids, spec.CanonicalID)
+		}
+	}
+	return ids
+}
+
+func (h *Handlers) bundleTUIModelObjects(tuiKey *authpkg.APIKey) ([]models.EnrichedModelObject, *models.APIError) {
+	if h.bundlePolicies == nil {
+		return nil, &models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "bundle_tier_unconfigured",
+			Message: "Bundle tier policy catalog is not configured",
+		}
+	}
+	md := tuiKey.Metadata
+	tier := catalog.BundleTier(strings.TrimSpace(md[metaBundleTier]))
+	isPromo := strings.EqualFold(strings.TrimSpace(md[metaBundlePromo]), "true") || strings.TrimSpace(md[metaBundlePromo]) == "1"
+	ageDays, _ := strconv.Atoi(strings.TrimSpace(md["bundle_account_age_days"]))
+	pol, err := h.bundlePolicies.Policy(tier, isPromo, ageDays)
+	if err != nil {
+		return nil, &models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "bundle_tier_unconfigured",
+			Message: "Caller bundle tier is not configured on this gateway",
+		}
+	}
+	db := h.ModelDB()
+	out := []models.EnrichedModelObject{
+		{ID: routing.AutoModelNames[0], Object: "model", OwnedBy: "agentcc", Mode: "chat"},
+	}
+	for _, spec := range catalog.BundleModels() {
+		if !bundlePolicyAllowsModelListing(pol, spec) {
+			continue
+		}
+		owner := bundleModelOwner(spec)
+		em := models.EnrichedModelObject{
+			ID:      spec.CanonicalID,
+			Object:  "model",
+			OwnedBy: owner,
+			Mode:    "chat",
+		}
+		if db != nil {
+			if info, ok := db.ForProvider(owner, spec.CanonicalID); ok && info != nil {
+				enrichModelObject(&em, info)
+			}
+		}
+		if em.Mode == "" {
+			em.Mode = "chat"
+		}
+		if pol.MaxContextTokens > 0 && (em.MaxInputTokens == 0 || em.MaxInputTokens > pol.MaxContextTokens) {
+			em.MaxInputTokens = pol.MaxContextTokens
+		}
+		if pol.MaxOutputTokens > 0 && (em.MaxOutputTokens == 0 || em.MaxOutputTokens > pol.MaxOutputTokens) {
+			em.MaxOutputTokens = pol.MaxOutputTokens
+		}
+		out = append(out, em)
+	}
+	return out, nil
 }
 
 func (h *Handlers) lookupHeaderKey(r *http.Request) *authpkg.APIKey {

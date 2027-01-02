@@ -33,7 +33,6 @@ def _make_cpe(output_type, choices=None, choice_scores=None):
     ev._messages = None
     ev.provider = "openai"
     ev._is_turing = False
-    ev.system_template_value = ""
     ev.temperature = 0.0
     ev.max_tokens = 256
     ev.knowledge_base_id = None

@@ -97,6 +97,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "bootstrap_install",
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
+        # Reconciles dataset columns/evals stuck in Running/Uploading states.
+        "reconcile_stuck_columns",
         # Stages content-addressed archive fixtures for production certification.
         "certification_archive_fixture",
         # Admits a manual production certification campaign for an organization.
@@ -549,6 +551,23 @@ def _ch_trace_retention_read_only(options: list[str]) -> bool:
     return True
 
 
+def _reconcile_stuck_columns_read_only(options: list[str]) -> bool:
+    """True only when ``reconcile_stuck_columns`` runs without ``--apply``."""
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--dry-run", "--skip-evals"}:
+            index += 1
+        elif token == "--batch-size" and following.isdigit():
+            index += 2
+        elif token == "--dataset-id" and _is_uuid(following):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -603,6 +622,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
         # The bare dry run prints counts only: it locks no row and writes nothing.
         if argv[argv.index(command) + 1 :] == ["--dry-run"]:
             return None
+    if command == "reconcile_stuck_columns" and _reconcile_stuck_columns_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this
         # closed check-only form, not arbitrary options containing --check.

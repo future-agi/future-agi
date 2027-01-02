@@ -93,6 +93,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// x-goog-api-key: on this route that header is the gateway key, read
 	// above like ?key=, so the copy never holds it.
 	rc.RequestHeaders = cloneRequestHeaders(r)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		genaifmt.WriteError(w, apiErr.Status, "PERMISSION_DENIED", apiErr.Message)
+		return
+	}
 	rc.RequestHeaders.Del("x-goog-api-key")
 
 	// Extract agentcc metadata.

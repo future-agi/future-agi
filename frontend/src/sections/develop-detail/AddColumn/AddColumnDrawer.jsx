@@ -44,6 +44,7 @@ import {
   useRunPromptStoreShallow,
   useAddColumnDrawerStore,
   useAddColumnDrawerStoreShallow,
+  useProcessingStore,
 } from "../states";
 import { useDevelopDetailContext } from "src/pages/dashboard/Develop/Context/DevelopDetailContext";
 import { useDevelopDetailContext as useDevelopDetailsContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
@@ -71,6 +72,7 @@ const AddColumnForm = ({
   searchQuery,
   setStaticColumnType,
   hideScenarioFeatures,
+  disabled = false,
 }) => {
   const setOpenRunPrompt = useRunPromptStoreShallow((s) => s.setOpenRunPrompt);
   const { setActionSource } = useDevelopDetailContext();
@@ -169,6 +171,7 @@ const AddColumnForm = ({
 
   // Function to handle column selection
   const handleColumnClick = (columnData) => {
+    if (disabled) return;
     // Check if the selected column is from DynamicColumns or StaticColumns
     if (DynamicColumns.some((column) => column.value === columnData.value)) {
       openDynamicColumnTypeDrawer(columnData.value);
@@ -202,6 +205,7 @@ const AddColumnForm = ({
             <ButtonBase
               key={value}
               aria-label={label}
+              disabled={disabled}
               onClick={() => handleColumnClick({ label, value })}
               sx={{
                 display: "flex",
@@ -275,9 +279,13 @@ AddColumnForm.propTypes = {
   selectedDataType: PropTypes.string.isRequired,
   searchQuery: PropTypes.string.isRequired,
   hideScenarioFeatures: PropTypes.bool,
+  disabled: PropTypes.bool,
 };
 
-const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
+const AddColumnDrawer = ({
+  hideScenarioFeatures = false,
+  disabled = false,
+}) => {
   const { dataset } = useParams();
   const [selectedDataType, setSelectedDataType] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
@@ -290,6 +298,8 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
   const nameIsBlank = columnName !== "" && !trimmedName;
   const { openAddColumnDrawer, setOpenAddColumnDrawer } =
     useAddColumnDrawerStore();
+  const isProcessingData = useProcessingStore((s) => s.isProcessingData);
+  const isSubmitDisabled = Boolean(disabled || isProcessingData);
   const onClose = () => {
     setOpenAddColumnDrawer(false);
   };
@@ -463,12 +473,27 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                   searchQuery={searchQuery}
                   setStaticColumnType={setStaticColumnType}
                   hideScenarioFeatures={hideScenarioFeatures}
+                  disabled={isSubmitDisabled}
                 />
               </Box>
             </Box>
           </Box>
         ) : (
-          <Box sx={{ marginTop: "25px", marginRight: "30px" }}>
+          <Box
+            component="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (isSubmitDisabled || !trimmedName || isLoading) return;
+              addColumn({
+                new_column_name: trimmedName,
+                column_type: staticColumnType
+                  .toLowerCase()
+                  .replace(/\s+/g, ""),
+                role: effectiveRole,
+              });
+            }}
+            sx={{ marginTop: "25px", marginRight: "30px" }}
+          >
             {errorMessage && (
               <Alert severity="error" sx={{ mb: 2 }}>
                 {errorMessage}
@@ -518,39 +543,47 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
               sx={{
                 display: "flex",
                 flexDirection: "row",
-                justifyContent: "flex-end",
+                justifyContent: "space-between",
                 marginTop: "25px",
                 gap: 1.5,
                 marginRight: "-30px",
               }}
             >
               <Button
-                sx={{
-                  color: "text.primary",
-                  border: "1px solid var(--border-default)",
+                type="button"
+                variant="text"
+                color="inherit"
+                startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+                onClick={() => {
+                  resetMutation();
+                  setStaticColumnType("");
                 }}
-                onClick={handleClose}
                 disabled={isLoading}
               >
-                Cancel
+                Back
               </Button>
-              <LoadingButton
-                variant="contained"
-                color="primary"
-                onClick={() => {
-                  addColumn({
-                    new_column_name: trimmedName,
-                    column_type: staticColumnType
-                      .toLowerCase()
-                      .replace(/\s+/g, ""),
-                    role: effectiveRole,
-                  });
-                }}
-                disabled={!trimmedName}
-                loading={isLoading}
-              >
-                Add Column
-              </LoadingButton>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button
+                  type="button"
+                  sx={{
+                    color: "text.primary",
+                    border: "1px solid var(--border-default)",
+                  }}
+                  onClick={handleClose}
+                  disabled={isLoading}
+                >
+                  Cancel
+                </Button>
+                <LoadingButton
+                  type="submit"
+                  variant="contained"
+                  color="primary"
+                  disabled={isSubmitDisabled || !trimmedName}
+                  loading={isLoading}
+                >
+                  Add Column
+                </LoadingButton>
+              </Box>
             </Box>
           </Box>
         )}
@@ -561,6 +594,7 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
 
 AddColumnDrawer.propTypes = {
   hideScenarioFeatures: PropTypes.bool,
+  disabled: PropTypes.bool,
 };
 
 export default AddColumnDrawer;

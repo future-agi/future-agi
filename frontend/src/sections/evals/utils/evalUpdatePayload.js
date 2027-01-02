@@ -143,6 +143,11 @@ export const deriveEvalFormStateFromRow = (evalData) => {
       evalData?.code_language ||
       "python",
     model: config.model || evalData?.model || "turing_large",
+    reasoningEffort:
+      evalData?.reasoning_effort ??
+      config.model_params?.reasoning_effort ??
+      config.reasoning_effort ??
+      null,
     jevMapping: config.jev_mapping || {},
     outputType,
     passThreshold: evalData?.pass_threshold ?? 0.5,
@@ -260,6 +265,11 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
       versionToLoad?.model ||
       (canInheritSnapshotColumns ? evalData.model : undefined) ||
       "turing_large",
+    reasoningEffort:
+      config.model_params?.reasoning_effort ??
+      config.reasoning_effort ??
+      (canInheritSnapshotColumns ? evalData?.reasoning_effort : undefined) ??
+      null,
     jevMapping: config.jev_mapping || {},
     outputType,
     passThreshold:
@@ -317,6 +327,9 @@ export const buildEvalUpdatePayload = (
     code: evalType === "code" ? formState?.code : undefined,
     code_language: evalType === "code" ? formState?.codeLanguage : undefined,
     model: formState?.model,
+    ...(evalType !== "code" && formState?.reasoningEffort !== undefined
+      ? { reasoning_effort: formState.reasoningEffort ?? null }
+      : {}),
     output_type: formState?.outputType,
     pass_threshold: formState?.passThreshold,
     choice_scores: choiceScores,

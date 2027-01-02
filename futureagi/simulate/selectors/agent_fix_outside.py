@@ -84,6 +84,7 @@ from simulate.selectors.agent_fix import (
     ENGINE_SLOT_Q,
     FINISHED_RUN_STATES,
     PLATFORM_FAILURE_CODES,
+    TRANSCRIPT_CHARS,
     OrgEpochQuotaUsage,
     _source_run_result_blocker,
     agent_identity,
@@ -1075,13 +1076,29 @@ def _source_archive_file_paths(
     return paths
 
 
+def both_ends(text: str, limit: int) -> str:
+    """``text`` cut in the middle to ``limit`` characters, most of them from its end:
+    that is where a conversation mostly goes wrong."""
+    if len(text) <= limit:
+        return text
+    mark = "\n[middle left out]\n"
+    kept = max(0, limit - len(mark))
+    head = kept // 4
+    return f"{text[:head]}{mark}{text[len(text) - (kept - head) :]}"
+
+
 def coding_agent_brief(
-    source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
+    source_run: HostedHarnessJob,
+    *,
+    reader: CodingAgentReader | None,
+    mcp: bool = False,
 ) -> CodingAgentBrief:
     """What a person's own coding agent reads to fix a finished run, as ``reader`` (None
     for a caller that reads every case): its failing cases (never a held-back one), the
     agent's files, the rules, and how to submit. A run still going names no case: its
-    failing cases change as more fail, and launch refuses it."""
+    failing cases change as more fail, and launch refuses it. ``mcp``: read through an MCP
+    tool, so it says which tools to call, not commands, and keeps both ends of a long
+    conversation."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -1221,7 +1238,15 @@ def coding_agent_brief(
         if request and held_back != attempt_held_back
         else request
     )
-    failures = source_failures(source_run, brief_request) if brief_request else []
+    failures: list[CheckRecord] = []
+    if brief_request and mcp:
+        failures = source_failures(
+            source_run,
+            brief_request,
+            clip=lambda text: both_ends(text, TRANSCRIPT_CHARS),
+        )
+    elif brief_request:
+        failures = source_failures(source_run, brief_request)
     commit = base_commit(source_run)
     environment_version = (
         source_run.environment_version or environment.environment_version
@@ -1264,7 +1289,7 @@ def coding_agent_brief(
             used=used,
             locked=request.locked_paths if request else [],
             held_back=bool(attempt_held_back) if request else None,
-            reader=reader,
+            mcp=mcp,
         ),
     )
 
@@ -1279,13 +1304,21 @@ def _instructions(
     used: int,
     locked: list[str],
     held_back: bool | None,
-    reader: CodingAgentReader | None,
+    mcp: bool,
 ) -> str:
     """The brief as the prompt a coding agent follows, in markdown. It promises a check
     on cases the coding agent was not given only when the attempt holds some back, and
-    says nothing of them when the brief has no attempt scope (``held_back`` is None). A
-    coding agent signed in through MCP submits with MCP tools, never the CLI."""
-    mcp = reader == "coding_agent_mcp"
+    says nothing of them when the brief has no attempt scope (``held_back`` is None). One
+    read through ``mcp`` submits with MCP tools, never the CLI; it leaves each failure to
+    the brief's ``failures``, so MCP never has to cut the rules out of a long prompt."""
+    if mcp:
+        return _mcp_instructions(
+            source_run_id=source_run_id,
+            environment=environment,
+            commit=commit,
+            used=used,
+            held_back=held_back,
+        )
     reasons = {
         record.scenario_key: {
             name: record.reasons.get(name, "")[:REASON_CHARS]
@@ -1316,22 +1349,13 @@ def _instructions(
         )
     lines += [
         "",
-        "Each failed conversation is in the brief's `failures`."
-        + (
-            ""
-            if mcp
-            else f" To read them, run `fagi epoch brief --run {source_run_id} --json`."
-        ),
+        "Each failed conversation is in the brief's `failures`. To read them, run"
+        f" `fagi epoch brief --run {source_run_id} --json`.",
         "",
         "## Rules for your change",
         "",
         "- Change the agent's files that the brief lists in `files`. You can add new"
-        + (
-            " files. Send each file you change or add in full, and name each file you"
-            " delete. Send the exact files you tested."
-            if mcp
-            else " files. A file you leave out of the tree is deleted."
-        ),
+        " files. A file you leave out of the tree is deleted.",
         "- Do not change or delete a locked file. Future AGI refuses an attempt that does."
         + (
             f" Earlier attempts on this run locked: {', '.join(f'`{one}`' for one in locked)}."
@@ -1342,52 +1366,26 @@ def _instructions(
     ]
     if commit:
         lines.append(f"- Start from commit `{commit}`. This is the commit the run ran.")
-    elif mcp:
-        lines.append(
-            "- Change text files only. A binary file needs `fagi epoch submit` instead."
-        )
     else:
         lines.append(
             "- Work in a git working tree of the agent's files, and submit from it."
             " `fagi epoch submit` sends the files git tracks, and new files git would"
             " track."
         )
-    left = max(0, OUTSIDE_ATTEMPTS_MAX - used)
-    attempts = (
-        f"A run takes at most {OUTSIDE_ATTEMPTS_MAX} attempts. This run has {left} left."
-        " Each attempt runs the agent on the run's cases and uses credits. A verdict can"
-        " take tens of minutes."
-    )
-    if mcp:
-        lines += [
-            "",
-            "## Submit your fix",
-            "",
-            f"Call `submit_epoch_attempt` with `source_run_id` `{source_run_id}`, a"
-            " `summary` of what you changed and why, each changed or new file in `files`"
-            " (its path and full content) and each deleted path in `deleted_paths`. Then"
-            " call `get_epoch_attempt_verdict` with the attempt's ID until it ends. Its"
-            " `changed_files` counts each file's lines: compare them with"
-            " `git diff --numstat` on what you tested.",
-            "",
-            attempts,
-            "",
-        ]
-    else:
-        lines += [
-            "",
-            "## Submit your fix",
-            "",
-            "```sh",
-            f'fagi epoch submit --run {source_run_id} --summary "<what you changed and why>"',
-            "fagi epoch verdict <attempt-id> --wait",
-            "```",
-            "",
-            attempts,
-            "",
-            "The command is `fagi`. To install it, run `npm install -g @future-agi/cli`.",
-            "",
-        ]
+    lines += [
+        "",
+        "## Submit your fix",
+        "",
+        "```sh",
+        f'fagi epoch submit --run {source_run_id} --summary "<what you changed and why>"',
+        "fagi epoch verdict <attempt-id> --wait",
+        "```",
+        "",
+        _attempts_left(used),
+        "",
+        "The command is `fagi`. To install it, run `npm install -g @future-agi/cli`.",
+        "",
+    ]
     if held_back is not None:
         lines += [
             "## Held-back cases",
@@ -1395,6 +1393,61 @@ def _instructions(
             HELD_BACK_RULE if held_back else NONE_HELD_BACK,
             "",
         ]
+    return "\n".join(lines)
+
+
+def _attempts_left(used: int) -> str:
+    left = max(0, OUTSIDE_ATTEMPTS_MAX - used)
+    return (
+        f"A run takes at most {OUTSIDE_ATTEMPTS_MAX} attempts. This run has {left} left."
+        " Each attempt runs the agent on the run's cases and uses credits. A verdict can"
+        " take tens of minutes."
+    )
+
+
+def _mcp_instructions(
+    *,
+    source_run_id: str,
+    environment: str,
+    commit: str,
+    used: int,
+    held_back: bool | None,
+) -> str:
+    base = (
+        f" Start from commit `{commit}`, which the run ran, and send it as `base_commit`."
+        if commit
+        else ""
+    )
+    lines = [
+        f"# Fix the failed run on {environment}",
+        "",
+        "The cases in `targets` failed. `failures` has why, and each conversation with its"
+        " middle left out when it is long. Change the agent so that they pass, and keep"
+        " the cases that pass today passing. Future AGI checks your change as an Epoch and"
+        " gives a verdict. `failures_left_out` and `files_left_out` count what a long brief"
+        " does not list.",
+        "",
+        "## Rules for your change",
+        "",
+        "- Change the agent's files that the brief lists in `files`, or add new ones."
+        f"{base}",
+        "- Send each file you change or add in full, and name each file you delete. A file"
+        " you don't send stays as it is. Send the exact files you tested.",
+        "- Do not change or delete a file in `locked_paths`: the attempt is refused.",
+        "- Text files only. Keep the change under"
+        f" {MAX_PATCH_BYTES // (1024 * 1024)} MB as a patch.",
+        "",
+        "## Submit your fix",
+        "",
+        f"Call `submit_epoch_attempt` with `source_run_id` `{source_run_id}`, a `summary`"
+        " of what you changed and why, `files` (each path and full content) and"
+        " `deleted_paths`. Then call `get_epoch_attempt_verdict` with the attempt's ID"
+        " until it ends, and compare its `changed_files` with `git diff --numstat`.",
+        "",
+        _attempts_left(used),
+    ]
+    if held_back is not None:
+        lines += ["", HELD_BACK_RULE if held_back else NONE_HELD_BACK]
     return "\n".join(lines)
 
 

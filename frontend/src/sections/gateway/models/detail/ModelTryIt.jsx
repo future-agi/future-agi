@@ -1,3 +1,4 @@
+import { injectReasoningEffortIntoSnippets } from "./tryParams";
 import React, {
   useCallback,
   useEffect,
@@ -18,7 +19,6 @@ import {
   DialogTitle,
   Fade,
   FormControlLabel,
-  MenuItem,
   Slider,
   Switch,
   Tab,
@@ -42,6 +42,12 @@ import {
   buildModelQuickstartSnippets,
   ProviderLogoBadge,
 } from "./providerBrand";
+import {
+  ThinkingLevelPill,
+  UnifiedModelPicker,
+  resolveModelReasoningCapabilities,
+  sanitizeReasoningEffort,
+} from "src/components/model-picker";
 import GatewayEndpointAlert from "./GatewayEndpointAlert";
 import {
   isPlaceholderEndpoint,
@@ -88,6 +94,7 @@ export const createTryState = () => ({
   system: "You are a concise, expert AI engineering assistant.",
   temperature: null,
   maxTokens: 1024,
+  reasoningEffort: null,
   toolsEnabled: false,
   compareEnabled: false,
   compareModelId: "",
@@ -172,6 +179,7 @@ async function streamModelResponse({
   system,
   temperature,
   maxTokens,
+  reasoningEffort = null,
   toolsEnabled = false,
   stream = true,
   signal,
@@ -200,6 +208,9 @@ async function streamModelResponse({
       ? { tools: [SAMPLE_WEATHER_TOOL], toolChoice: "auto" }
       : {}),
   });
+  if (reasoningEffort) {
+    body.reasoning_effort = reasoningEffort;
+  }
 
   const emit = (streaming, extra = {}) => {
     const now = performance.now();
@@ -716,6 +727,7 @@ function ViewApiModal({
   system,
   temperature,
   maxTokens,
+  reasoningEffort,
   onUseRequest,
 }) {
   const [lang, setLang] = useState("curl");
@@ -727,14 +739,17 @@ function ViewApiModal({
     deploymentModeConfirmed,
   });
   const showEndpointHint = isPlaceholderEndpoint(resolvedEndpoint);
-  const snippets = buildModelQuickstartSnippets({
-    modelId,
-    baseUrl: resolvedEndpoint.url,
-    prompt: prompt || STARTER_PROMPTS[0].prompt,
-    systemPrompt: system,
-    temperature,
-    maxTokens,
-  });
+  const snippets = injectReasoningEffortIntoSnippets(
+    buildModelQuickstartSnippets({
+      modelId,
+      baseUrl: resolvedEndpoint.url,
+      prompt: prompt || STARTER_PROMPTS[0].prompt,
+      systemPrompt: system,
+      temperature,
+      maxTokens,
+    }),
+    reasoningEffort,
+  );
   const current = snippets[lang] || snippets.curl;
 
   const copy = () => {
@@ -842,6 +857,9 @@ function ViewApiModal({
                 stream: true,
                 temperature,
                 max_tokens: maxTokens,
+                ...(reasoningEffort
+                  ? { reasoning_effort: reasoningEffort }
+                  : {}),
               });
               onClose();
             }}
@@ -870,6 +888,7 @@ ViewApiModal.propTypes = {
   system: PropTypes.string,
   temperature: PropTypes.number,
   maxTokens: PropTypes.number,
+  reasoningEffort: PropTypes.string,
   onUseRequest: PropTypes.func,
 };
 
@@ -908,8 +927,15 @@ export default function ModelTryIt({
       if (r.providerAccessState && r.providerAccessState !== "ready") return;
       map.set(r.id, {
         id: r.id,
+        model_name: r.id,
+        label: r.name || r.id,
         name: r.name || r.id,
         vendor: r.vendorName || r.id.split("/")[0],
+        providers: r.vendor || r.vendorName || r.id.split("/")[0],
+        is_available: true,
+        supports_reasoning: r.model?.supports_reasoning,
+        reasoning_levels: r.model?.reasoning_levels,
+        supported_parameters: r.model?.supported_parameters,
         inputPerM: resolveModelRatePerMillion(r, "input"),
         outputPerM: resolveModelRatePerMillion(r, "output"),
       });
@@ -921,6 +947,19 @@ export default function ModelTryIt({
     compareOptions.find((m) => m.id === current.compareModelId) ||
     compareOptions[0];
   const showCompareSelect = Boolean(current.compareEnabled && compareModel);
+
+  const primaryReasoningCaps = useMemo(
+    () =>
+      resolveModelReasoningCapabilities(
+        row?.model
+          ? { ...row.model, model_name: row.model.model_name || row.id }
+          : row?.id,
+        {
+          supportedParameters: row?.model?.supported_parameters,
+        },
+      ),
+    [row?.id, row?.model],
+  );
 
   const primaryRun = current.runs?.[row.id] || null;
   const compareRun = compareModel
@@ -973,14 +1012,25 @@ export default function ModelTryIt({
       controllersRef.current = controllers;
 
       await Promise.all(
-        targets.map((targetId, idx) =>
-          streamModelResponse({
+        targets.map((targetId, idx) => {
+          const targetCaps =
+            targetId === row.id
+              ? primaryReasoningCaps
+              : resolveModelReasoningCapabilities(compareModel || targetId, {
+                  supportedParameters: compareModel?.supported_parameters,
+                });
+          const targetEffort = sanitizeReasoningEffort(
+            current.reasoningEffort,
+            targetCaps.levels,
+          );
+          return streamModelResponse({
             gatewayId,
             modelId: targetId,
             prompt: text,
             system: current.system,
             temperature: current.temperature,
             maxTokens: current.maxTokens,
+            reasoningEffort: targetEffort,
             toolsEnabled: useTools,
             signal: controllers[idx].signal,
             onUpdate: (runData) => {
@@ -1006,8 +1056,8 @@ export default function ModelTryIt({
                 },
               },
             }));
-          }),
-        ),
+          });
+        }),
       );
     },
     [
@@ -1015,9 +1065,11 @@ export default function ModelTryIt({
       current.compareEnabled,
       current.maxTokens,
       current.prompt,
+      current.reasoningEffort,
       current.system,
       current.temperature,
       current.toolsEnabled,
+      primaryReasoningCaps,
       delegatedPlaygroundAvailable,
       gatewayId,
       readOnly,
@@ -1118,22 +1170,40 @@ export default function ModelTryIt({
             label={<Typography typography="s2">Compare model</Typography>}
           />
           {showCompareSelect && (
-            <TextField
-              select
-              size="small"
-              value={compareModel.id}
-              onChange={(e) => patch({ compareModelId: e.target.value })}
-              label="Compare with"
-              sx={{ minWidth: 230 }}
-              inputProps={{ "data-testid": "compare-model-select" }}
+            <Box
+              sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}
             >
-              {compareOptions.map((m) => (
-                <MenuItem key={m.id} value={m.id}>
-                  {m.name} ({m.id})
-                </MenuItem>
-              ))}
-            </TextField>
+              <input
+                type="hidden"
+                data-testid="compare-model-select"
+                value={compareModel.id}
+                readOnly
+              />
+              <Typography typography="s3" color="text.secondary">
+                Compare with
+              </Typography>
+              <UnifiedModelPicker
+                models={compareOptions}
+                value={compareModel.id}
+                selectedModel={compareModel}
+                onChange={(nextId) => patch({ compareModelId: nextId })}
+                requireUserApiKey={false}
+                showFooter={false}
+                placeholder="Select model"
+                searchPlaceholder="Search compare models..."
+                testId="compare-model-picker"
+              />
+            </Box>
           )}
+          <ThinkingLevelPill
+            value={current.reasoningEffort}
+            onChange={(nextLevel) => patch({ reasoningEffort: nextLevel })}
+            levels={primaryReasoningCaps.levels}
+            supportsReasoning={primaryReasoningCaps.supportsReasoning}
+            modelName={row.name || row.id}
+            disabled={isRunning || readOnly}
+            testId="try-thinking-level-pill"
+          />
           <FormControlLabel
             sx={{ m: 0 }}
             control={
@@ -1448,6 +1518,10 @@ export default function ModelTryIt({
         system={current.system}
         temperature={current.temperature}
         maxTokens={current.maxTokens}
+        reasoningEffort={sanitizeReasoningEffort(
+          current.reasoningEffort,
+          primaryReasoningCaps.levels,
+        )}
         onUseRequest={onUseRequest}
       />
     </Box>

@@ -109,9 +109,16 @@ class DatasetListQuerySerializer(_StrictSerializer):
     )
 
     def validate_sort(self, value: str | None) -> list[dict[str, str]]:
-        sort: list[dict[str, str]] = DatasetSortListField().run_validation(
-            parse_filter_list_payload(value)
-        )
+        try:
+            sort: list[dict[str, str]] = DatasetSortListField().run_validation(
+                parse_filter_list_payload(value)
+            )
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError(
+                "Send JSON text such as "
+                '[{"column_id":"updated_at","type":"descending"}].',
+                code="invalid",
+            ) from exc
         return sort
 
 

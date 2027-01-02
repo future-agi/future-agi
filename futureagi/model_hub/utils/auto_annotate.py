@@ -477,6 +477,20 @@ class AutoAnnotation:
                         )
                         cell.value = None
                         cell.save()
+                has_pass_cells = Cell.objects.filter(
+                    column=column,
+                    dataset=dataset,
+                    status=CellStatus.PASS.value,
+                    deleted=False,
+                    row__deleted=False,
+                ).exists()
+                Column.objects.filter(id=column.id, deleted=False).update(
+                    status=(
+                        StatusType.PARTIAL_COMPLETED.value
+                        if has_pass_cells
+                        else StatusType.FAILED.value
+                    )
+                )
             logger.error("Error in auto annotation", error=str(e))
 
     def run_model(self, agent, payload, row) -> bool:

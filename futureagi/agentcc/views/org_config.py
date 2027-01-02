@@ -135,6 +135,12 @@ from agentcc.services.request_tag_budgets import (
     save_tag_budgets,
 )
 from agentcc.services.retention import save_entered_retention, without_cleared_days
+from agentcc.services.routing_key_rules import (
+    UnsupportedRoutingKey,
+    check_routing_keys,
+    routing_key_warnings,
+    with_rejection_param,
+)
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -144,6 +150,7 @@ from agentcc.services.settings_errors import (
     log_failure,
 )
 from tfc.ee_gating import EEFeature, FeatureUnavailable
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -298,7 +305,10 @@ class AgentccOrgConfigViewSet(
                 versions = versions.filter(version__lt=query["before_version"])
             # One more than the page, to know whether older versions remain.
             rows = list(versions[: limit + 1] if limit else versions)
-            page = with_history(rows[:limit], with_names=is_gateway_admin(request))
+            org_wide = not _is_workspace_bound_key(request)
+            page = with_history(
+                rows[:limit], with_names=is_gateway_admin(request) and org_wide
+            )
             serializer = OrgConfigVersionSerializer(page, many=True)
             response = self._gm.success_response(serializer.data)
             if limit and len(rows) > limit:
@@ -688,6 +698,7 @@ class AgentccOrgConfigViewSet(
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
                 reject_changed_bad_values(config, active)
+                routing_warnings = check_routing_keys(active, config)
                 require_licence_to_turn_on(
                     active,
                     config,
@@ -728,11 +739,16 @@ class AgentccOrgConfigViewSet(
             data["gateway_synced"] = synced
             data.update(older_gateway_note(org.id))
             data.update(budget_keys_note(org, config.budgets))
+            if routing_warnings:
+                data["warnings"] = routing_warnings
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
         except FeatureUnavailable:
             raise
+        except UnsupportedRoutingKey as exc:
+            response = self._gm.bad_request({"routing": [exc]})
+            return with_rejection_param(response, exc)
         except (MissingEvalId, MissingGuardrailCredentials) as e:
             return self._gm.bad_request(e.detail)
         except (
@@ -784,9 +800,7 @@ class AgentccOrgConfigViewSet(
         try:
             instance = self.get_object()
             if instance.is_active:
-                return self._gm.success_response(
-                    AgentccOrgConfigSerializer(instance).data
-                )
+                return self._gm.success_response(self._activated_data(instance))
 
             org = instance.organization
             # A version saved before outbound addresses were checked must not
@@ -824,9 +838,7 @@ class AgentccOrgConfigViewSet(
                 active = lock_active_org_config(org)
                 if active is not None and active.pk == instance.pk:
                     # Another request put it back since it was read above.
-                    return self._gm.success_response(
-                        AgentccOrgConfigSerializer(active).data
-                    )
+                    return self._gm.success_response(self._activated_data(active))
                 require_licence_to_turn_on(active, instance)
                 enforce_mcp_server_limit(active, instance, org=org)
                 if caps_enabled(instance) and not caps_enabled(active):
@@ -868,7 +880,7 @@ class AgentccOrgConfigViewSet(
             # Push to gateway
             synced = self._push_config_to_gateway(org.id, instance)
 
-            data = AgentccOrgConfigSerializer(instance).data
+            data = self._activated_data(instance)
             data["gateway_synced"] = synced
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -955,6 +967,15 @@ class AgentccOrgConfigViewSet(
             return self._gm.not_found("Org config not found")
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("org_config_diff_error", e, READ_FAILED)
+
+    def _activated_data(self, config):
+        """What ``activate`` answers with: the active version, and the routing
+        keys it holds that the gateway does not run. Activating a stored version
+        writes no new value, so those are never refused."""
+        data = AgentccOrgConfigSerializer(config).data
+        if notes := routing_key_warnings(config):
+            data["warnings"] = notes
+        return data
 
     def _push_config_to_gateway(self, org_id, config):
         """Push to gateway. Returns True on success, False on failure."""

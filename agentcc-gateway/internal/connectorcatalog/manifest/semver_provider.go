@@ -36,7 +36,7 @@ func diffProvider(ch *Change, o, n *Provider) {
 			ch.need(BumpMinor, "account mode %s added", m)
 		}
 	}
-	diffCredentialParts(ch, o.Auth.CredentialParts, n.Auth.CredentialParts)
+	diffCredentialParts(ch, o.Auth.CredentialParts, n.Auth.CredentialParts, o.Auth.Kind == AuthManagedVendor && n.Auth.Kind == AuthManagedVendor)
 	diffVariables(ch, "", o.Transport.URLVariables, n.Transport.URLVariables)
 	if o.Auth.OAuth2 != nil && n.Auth.OAuth2 != nil {
 		diffVariables(ch, "OAuth ", o.Auth.OAuth2.URLVariables, n.Auth.OAuth2.URLVariables)
@@ -171,16 +171,20 @@ func scopesOf(p *Provider) []string {
 }
 
 // diffCredentialParts: a part the customer must now supply (a secret, or a
-// setting with no constant value) is major; a dropped part is minor.
-func diffCredentialParts(ch *Change, o, n []CredentialPart) {
+// setting with no constant value) is major; a dropped part, or an internal
+// upstream placement change on a managed_vendor provider (which takes no
+// customer key), is minor.
+func diffCredentialParts(ch *Change, o, n []CredentialPart, managed bool) {
 	key := func(p CredentialPart) string { return p.In + " " + strings.ToLower(p.Name) }
 	has := func(list []CredentialPart, k string) bool {
 		return slices.ContainsFunc(list, func(p CredentialPart) bool { return key(p) == k })
 	}
 	for _, p := range n {
 		if !has(o, key(p)) {
-			if p.Secret || p.Value == "" {
+			if !managed && (p.Secret || p.Value == "") {
 				ch.need(BumpMajor, "credential part %s %s added", p.In, p.Name)
+			} else if managed {
+				ch.need(BumpMinor, "managed_vendor credential part %s %s added", p.In, p.Name)
 			} else {
 				ch.need(BumpMinor, "constant credential part %s %s added", p.In, p.Name)
 			}

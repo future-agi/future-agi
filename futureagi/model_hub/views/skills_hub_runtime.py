@@ -20,13 +20,30 @@ from model_hub.views.skills_hub import SkillsView, contract, domain_error
 
 
 def invalid_runtime_request(errors):
+    reasons = "; ".join(
+        str(texts[0]) if field == "non_field_errors" else f"{field}: {texts[0]}"
+        for field, texts in errors.items()
+    )
     return domain_error(
         SkillsHubError(
             "invalid_runtime_query",
-            "Check the runtime query.",
+            f"Check the runtime query. {reasons}",
             status=400,
         )
     )
+
+
+def _without_app_links(value):
+    """A usage answer for an agent: ``links`` only open the app's trace list."""
+    if isinstance(value, dict):
+        return {
+            key: _without_app_links(item)
+            for key, item in value.items()
+            if key not in {"links", "link", "page_key"}
+        }
+    if isinstance(value, list):
+        return [_without_app_links(item) for item in value]
+    return value
 
 
 class SkillRuntimeUsageView(SkillsView):
@@ -41,15 +58,14 @@ class SkillRuntimeUsageView(SkillsView):
         """Shared, cursor-paged runtime cohorts; loads never imply use."""
         from model_hub.services.skills_hub.runtime_api import usage
 
-        return self.output(
-            request,
-            RuntimeUsageResult,
-            usage(
-                principal=request.skill_principal,
-                workspace=request.workspace,
-                query=request.validated_query_data,
-            ),
+        result = usage(
+            principal=request.skill_principal,
+            workspace=request.workspace,
+            query=request.validated_query_data,
         )
+        if getattr(request, "mcp_response", False):
+            result = _without_app_links(result)
+        return self.output(request, RuntimeUsageResult, result)
 
 
 class SkillRuntimeComparisonView(SkillsView):

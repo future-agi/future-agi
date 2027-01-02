@@ -61,9 +61,11 @@ test("workspace selections go to the issuer while only its credential reaches Om
     traceparent,
     "x-request-id": requestId,
     authorization,
+    "x-forwarded-for": forwardedIp,
     ...forwarded
   } = calls[1].init.headers;
   assert.ok(authorization === `Bearer ${VERIFIED}`);
+  assert.match(forwardedIp, /^(::ffff:)?127\.0\.0\.1$|^::1$/);
   assert.deepEqual(forwarded, {
     accept: "*/*",
     "last-event-id": "17",
@@ -117,9 +119,10 @@ test("a personal API key exchanges at the issuer and never reaches Omega", async
   assert.equal(JSON.stringify(calls[1]).includes(API_SECRET), false);
 });
 
-test("the exchange names the client the gateway saw, as one address, never the caller's chain", async (t) => {
-  // Django limits key attempts per key and client source; a caller must not choose
-  // its own source by sending X-Forwarded-For, and EE never receives the header.
+test("the exchange and EE /workspace/* receive the gateway-derived client address, as one address, never the caller's chain", async (t) => {
+  // Django limits key attempts per key and client source, and EE enforces per-IP
+  // anti-abuse caps on /workspace/*; a caller must not choose its own source by
+  // sending X-Forwarded-For, and neither issuer nor EE ever receives the raw chain.
   for (const [hops, expected] of [
     ["0", /^(::ffff:)?127\.0\.0\.1$|^::1$/],
     ["1", /^198\.51\.100\.1$/],
@@ -160,11 +163,14 @@ test("the exchange names the client the gateway saw, as one address, never the c
       false,
       `hops ${hops}: a chain reached the issuer`,
     );
+    const eeSent = calls[1].init.headers["x-forwarded-for"];
+    assert.match(eeSent, expected, `hops ${hops}: EE derived IP mismatch`);
     assert.equal(
-      calls[1].init.headers["x-forwarded-for"],
-      undefined,
-      `hops ${hops}: EE got the client address`,
+      eeSent.includes(","),
+      false,
+      `hops ${hops}: a chain reached EE`,
     );
+    assert.equal(eeSent, sent, `hops ${hops}: EE IP must match issuer derived IP`);
   }
 });
 

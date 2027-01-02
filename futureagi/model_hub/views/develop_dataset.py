@@ -3,6 +3,7 @@ import base64
 import copy
 import io
 import json
+import math
 import os
 import re
 import time
@@ -12,10 +13,12 @@ from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import islice
 from queue import Queue
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 import numpy as np
 import pandas as pd
@@ -261,11 +264,18 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.column_state_reconciler import (
+    ACTIVE_COLUMN_STATUSES,
+    reconcile_dataset_columns,
+    sanitize_copied_cell_status,
+    sanitize_copied_dataset_config,
+)
 from model_hub.services.dataset_agents import DatasetAgentsError, change_agents
 from model_hub.services.dataset_append_lock import (
     live_rows_in_batches,
     lock_dataset_for_append,
 )
+from model_hub.services.dataset_cell_media import data_url_name
 from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_grid_rows import (
     REFRESHED_STATUSES,
@@ -321,6 +331,11 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.file_import_state import (
+    ACTIVE_FILE_IMPORT_STATUSES,
+    refresh_file_import_status,
+)
+from model_hub.services.file_media_dispatch import refresh_media_dispatch
 from model_hub.services.gateway_provider_keys import (
     gateway_provider_connected,
     get_gateway_provider_summaries,
@@ -340,6 +355,7 @@ from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.types import ConversionResult
+from model_hub.utils.agent_dataset_cells import agent_cell
 from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
     or_text_filter_q,
@@ -372,6 +388,12 @@ from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
 )
+from model_hub.utils.dataset_column_names import (
+    EXPERIMENT_WORDS,
+    items_with_column_ids,
+    mapping_with_column_ids,
+)
+from model_hub.utils.dataset_search import search_cells_by_text
 from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
@@ -401,16 +423,16 @@ from model_hub.utils.kb_helpers import (
     schedule_kb_ingestion_on_commit,
 )
 from model_hub.utils.remote_address import config_for_reader
-from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
 from model_hub.utils.workspace_scope import request_organization, workspace_filter
-from model_hub.views.eval_runner import EvaluationRunner
+from model_hub.views.eval_runner import EvaluationRunner, _is_knowledge_base_uuid
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
 )
+from model_hub.views.utils.dataset_readiness import dataset_import_refusal
 from model_hub.views.utils.disabled_code import (
     code_execution_disabled_message,
     code_refusal_applies,
@@ -420,6 +442,7 @@ from model_hub.views.utils.disabled_code import (
 )
 from model_hub.views.utils.evals import process_eval_for_single_row
 from model_hub.views.utils.utils import (
+    SUPPORTED_DOCUMENT_MIME_TYPES,
     get_recommendations,
     update_column_id,
     validate_file_url,
@@ -433,9 +456,11 @@ from tfc.constants.api_calls import (
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
-from tfc.routers import primary_required, uses_db
+from tfc.routers import force_primary, primary_required, uses_db
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
@@ -455,6 +480,7 @@ from tfc.utils.functions import (
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
+    OwnStorageAudioRefused,
     download_json_from_s3,
     emit_kb_storage_usage,
     get_compare_local_dir,
@@ -1240,7 +1266,8 @@ class AddRowsFromFile(CreateAPIView):
     def _media_resolver(dataset_id):
         # Cache prepared values, not just URLs: equal input URLs historically
         # produced independent storage keys for different cells.
-        values = {}
+        values: dict[tuple[Any, str, str], Any] = {}
+        infos_by_key: dict[tuple[Any, str, str], str] = {}
         # Per-import validation budget. SSRF is still enforced downstream
         # at actual GET time by _ssrf_safe_get inside upload_*_to_s3; the
         # HEAD is only a pre-flight nicety, so we skip it after N calls or
@@ -1250,6 +1277,8 @@ class AddRowsFromFile(CreateAPIView):
         budget_exhausted_logged = [False]
 
         def _maybe_validate(url_value, file_type):
+            if str(url_value).strip().startswith("data:"):
+                return
             if DatatypeConverter._is_own_s3_url(url_value):
                 return
             if validations_used[0] >= _MAX_VALIDATIONS:
@@ -1267,34 +1296,48 @@ class AddRowsFromFile(CreateAPIView):
             validations_used[0] += 1
             validate_file_url(url_value, file_type)
 
+        _MEDIA_IMPORT_TYPES = (
+            DataTypeChoices.IMAGE.value,
+            DataTypeChoices.AUDIO.value,
+            DataTypeChoices.DOCUMENT.value,
+        )
+
         def resolve(index, column, value):
             # A column the file leaves out, or a key one record lacks, stays
             # blank. An empty file cell is NaN: it is an empty cell, never the
             # text "None" or "nan".
             if pd.api.types.is_scalar(value) and pd.isna(value):
                 return ""
-            if (
-                column.data_type
-                not in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
-                or not value
-            ):
+            if column.data_type not in _MEDIA_IMPORT_TYPES or not value:
                 return imported_cell_text(value, column.data_type)
             cache_key = (index, column.name, column.data_type)
             if cache_key not in values:
                 kind = column.data_type
-                # The two uploaders take different optional arguments; both are
-                # called with the same three here.
-                upload: Callable[..., Any]
-                if kind == DataTypeChoices.IMAGE.value:
-                    prefix, upload = "images", upload_image_to_s3
-                else:
-                    prefix, upload = "audio", upload_audio_to_s3
+                bucket = os.getenv("S3_FOR_DATA") or UPLOAD_BUCKET_NAME
                 try:
-                    _maybe_validate(str(value), kind)
-                    key = f"{prefix}/{dataset_id}/{uuid.uuid4()}"
-                    values[cache_key] = upload(
-                        str(value), os.getenv("S3_FOR_DATA"), key
-                    )
+                    if kind == DataTypeChoices.DOCUMENT.value:
+                        raw_doc = str(value).strip()
+                        _maybe_validate(raw_doc, "document")
+                        key = f"documents/{dataset_id}/{uuid.uuid4()}"
+                        doc_url = upload_document_to_s3(raw_doc, bucket, key)
+                        values[cache_key] = doc_url
+                        infos_by_key[cache_key] = json.dumps(
+                            {
+                                "document_url": doc_url,
+                                "document_name": _extract_document_name(raw_doc),
+                            }
+                        )
+                    else:
+                        # The two uploaders take different optional arguments; both are
+                        # called with the same three here.
+                        upload: Callable[..., Any]
+                        if kind == DataTypeChoices.IMAGE.value:
+                            prefix, upload = "images", upload_image_to_s3
+                        else:
+                            prefix, upload = "audio", upload_audio_to_s3
+                        _maybe_validate(str(value), kind)
+                        key = f"{prefix}/{dataset_id}/{uuid.uuid4()}"
+                        values[cache_key] = upload(str(value), bucket, key)
                 except Exception:
                     logger.exception(
                         "add_rows_media_upload_failed",
@@ -1304,6 +1347,10 @@ class AddRowsFromFile(CreateAPIView):
                     values[cache_key] = None
             return values[cache_key]
 
+        def resolve_value_infos(index, column):
+            return infos_by_key.get((index, column.name, column.data_type))
+
+        resolve.value_infos = resolve_value_infos  # type: ignore[attr-defined]
         return resolve
 
     @staticmethod
@@ -1351,7 +1398,11 @@ class AddRowsFromFile(CreateAPIView):
             for col in columns
             if col.name in column_types
             and col.data_type
-            in (DataTypeChoices.IMAGE.value, DataTypeChoices.AUDIO.value)
+            in (
+                DataTypeChoices.IMAGE.value,
+                DataTypeChoices.AUDIO.value,
+                DataTypeChoices.DOCUMENT.value,
+            )
             and (col.name, col.data_type) not in prepared
         ]
         if pending:
@@ -1408,12 +1459,23 @@ class AddRowsFromFile(CreateAPIView):
             for new_row, (index, record) in zip(rows, frame.iterrows(), strict=True):
                 for column in columns:
                     value = resolve(index, column, record.get(column.name))
+                    value_infos_fn = getattr(resolve, "value_infos", None)
+                    cell_value_infos = (
+                        value_infos_fn(index, column)
+                        if callable(value_infos_fn)
+                        else None
+                    )
                     cells.append(
                         Cell(
                             dataset_id=dataset.pk,
                             column_id=column.pk,
                             row_id=new_row.pk,
                             value=value,
+                            **(
+                                {"value_infos": cell_value_infos}
+                                if cell_value_infos is not None
+                                else {}
+                            ),
                         )
                     )
                     if len(cells) == batch_size:
@@ -1537,32 +1599,27 @@ class CloneDatasetView(APIView):
             )
             if not source_dataset:
                 return self._gm.not_found("Dataset not found")
-            if log_and_deduct_cost_for_resource_request is not None:
-                call_log_row_entry = log_and_deduct_cost_for_resource_request(
-                    organization=_request_organization(request),
-                    api_call_type=APICallTypeChoices.DATASET_ADD.value,
-                    workspace=request.workspace,
-                )
-                refusal = dataset_add_refusal(call_log_row_entry)
-                if refusal is not None:
-                    return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
-            new_dataset_name = request.data.get(
-                "new_dataset_name", f"Copy of {source_dataset.name}"
-            )
+            import_refusal = dataset_import_refusal(source_dataset)
+            if import_refusal is not None:
+                return import_refusal
 
+            organization = _request_organization(request)
             from model_hub.validators.dataset_validators import (
+                available_dataset_copy_name,
                 validate_dataset_name_unique,
             )
 
-            try:
-                validate_dataset_name_unique(
-                    new_dataset_name,
-                    _request_organization(request),
+            raw_name = request.data.get("new_dataset_name")
+            if isinstance(raw_name, str) and raw_name.strip():
+                new_dataset_name = raw_name.strip()
+                try:
+                    validate_dataset_name_unique(new_dataset_name, organization)
+                except Exception as validation_err:
+                    return self._gm.bad_request(str(validation_err.detail[0]))
+            else:
+                new_dataset_name = available_dataset_copy_name(
+                    source_dataset.name, organization
                 )
-            except Exception as validation_err:
-                return self._gm.bad_request(str(validation_err.detail[0]))
 
             # ------------------- Added Row Check -------------------
             # The rows the grid shows: a copy keeps no row status, so an archived
@@ -1571,9 +1628,22 @@ class CloneDatasetView(APIView):
                 Row.objects.filter(dataset=source_dataset, deleted=False)
             )
             row_count = source_rows.count()
+
+            # Check usage limits after validation so failed requests do not consume quota.
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
+                call_log_row_entry = log_and_deduct_cost_for_resource_request(
+                    organization=organization,
+                    api_call_type=APICallTypeChoices.DATASET_ADD.value,
+                    workspace=request.workspace,
+                )
+                refusal = dataset_add_refusal(call_log_row_entry)
+                if refusal is not None:
+                    return refusal
+
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    _request_organization(request),
+                    organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": row_count},
                     workspace=request.workspace,
@@ -1583,10 +1653,17 @@ class CloneDatasetView(APIView):
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
                     return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            if source_dataset.dataset_config.get("eval_recommendations", None) is None:
+            source_config = (
+                source_dataset.dataset_config
+                if isinstance(source_dataset.dataset_config, dict)
+                else {}
+            )
+            if source_config.get("eval_recommendations", None) is None:
                 get_recommendations(source_dataset)
 
             new_dataset = self._write_copy(
@@ -1619,7 +1696,9 @@ class CloneDatasetView(APIView):
                 organization=_request_organization(request),
                 workspace=getattr(request, "workspace", None),
                 model_type=source_dataset.model_type,
-                dataset_config=source_dataset.dataset_config,
+                dataset_config=sanitize_copied_dataset_config(
+                    source_dataset.dataset_config
+                ),
                 user=request.user,
             )
 
@@ -1694,11 +1773,7 @@ class CloneDatasetView(APIView):
                                 value=old_cell.value,
                                 value_infos=old_cell.value_infos,
                                 # A failed cell holds an error, not data.
-                                status=(
-                                    CellStatus.ERROR.value
-                                    if old_cell.status == CellStatus.ERROR.value
-                                    else CellStatus.PASS.value
-                                ),
+                                status=sanitize_copied_cell_status(old_cell.status),
                             )
                         )
 
@@ -2455,6 +2530,40 @@ class ColumnConfigView(APIView):
         )
 
 
+_DATASET_LIST_SORT_FIELDS = {
+    "name": "name",
+    "number_of_datapoints": "number_of_datapoints",
+    "number_of_experiments": "number_of_experiments",
+    "number_of_optimisations": "number_of_optimisations",
+    "derived_datasets": "derived_datasets_count",
+    "derived_datasets_count": "derived_datasets_count",
+    "created_at": "created_at",
+    "updated_at": "updated_at",
+}
+
+
+def _dataset_list_order(sort, *, strict):
+    """The ``order_by`` fields for the dataset list's checked ``sort`` items.
+
+    The web app's list keeps its own order when a column is unknown. An agent is
+    told instead (``strict``): it would report the wrong order as the right one.
+    """
+    fields = []
+    for item in sort:
+        field = _DATASET_LIST_SORT_FIELDS.get(item["column_id"])
+        if field:
+            fields.append(f"-{field}" if item.get("type") == "descending" else field)
+        elif strict:
+            raise ValueError(
+                'sort must be JSON text such as [{"column_id":"updated_at",'
+                '"type":"descending"}]. column_id is one of '
+                f"{', '.join(_DATASET_LIST_SORT_FIELDS)}; type is ascending or "
+                "descending."
+            )
+    # Datasets with the same value keep one order, so no page repeats another.
+    return [*fields, "id"] if fields else []
+
+
 class GetDatasetsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2475,7 +2584,13 @@ class GetDatasetsView(APIView):
             search_text = request.GET.get(
                 "search_text", ""
             )  # Changed from request.data.get
-            sort_params = request.validated_query_data["sort"]
+            try:
+                order_fields = _dataset_list_order(
+                    request.validated_query_data["sort"],
+                    strict=getattr(request, "mcp_response", False),
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
 
             # Convert string parameters to appropriate types
             try:
@@ -2567,25 +2682,8 @@ class GetDatasetsView(APIView):
             # Apply search filter if search_text is provided
             if search_text:
                 queryset = queryset.filter(name__icontains=search_text)
-            # Apply sorting
-            column_mapping = {
-                "name": "name",
-                "number_of_datapoints": "number_of_datapoints",
-                "number_of_experiments": "number_of_experiments",
-                "number_of_optimisations": "number_of_optimisations",
-                "derived_datasets": "derived_datasets_count",
-                "derived_datasets_count": "derived_datasets_count",
-                "created_at": "created_at",
-                "updated_at": "updated_at",
-            }
-            for sort_param in sort_params:
-                column = sort_param.get("column_id")
-                order = sort_param.get("type", "ascending")
-                if column in column_mapping:
-                    sort_field = column_mapping[column]
-                    if order == "descending":
-                        sort_field = f"-{sort_field}"
-                    queryset = queryset.order_by(sort_field)
+            if order_fields:
+                queryset = queryset.order_by(*order_fields)
             # Get total count before pagination
             total_datasets = queryset.count()
             total_pages = (total_datasets + page_size - 1) // page_size
@@ -2959,6 +3057,8 @@ class GetDatasetTableView(APIView):
         work in PostgreSQL and lets the caller apply its normal bounded slice.
         """
 
+        order_exprs = []
+        applied_idx = 0
         for sort_item in sort_configs:
             column_id = str(sort_item.get("column_id") or "")
             sort_type = sort_item.get("type")
@@ -2981,14 +3081,25 @@ class GetDatasetTableView(APIView):
                 sort_value = Subquery(value_subquery)
 
             # Sorting only orders. A row whose cell is missing, blank or not a
-            # number stays in the table, last in both directions.
-            rows = rows.annotate(_dataset_sort_value=sort_value)
-            value_order = F("_dataset_sort_value")
+            # number stays in the table, last in both directions. Keep the first
+            # annotation named `_dataset_sort_value` for single-sort callers and
+            # use numbered names for secondary sort keys.
+            annotation_name = (
+                "_dataset_sort_value"
+                if applied_idx == 0
+                else f"_dataset_sort_value_{applied_idx}"
+            )
+            applied_idx += 1
+            rows = rows.annotate(**{annotation_name: sort_value})
+            value_order = F(annotation_name)
             if sort_type == "descending":
                 value_order = value_order.desc(nulls_last=True)
             else:
                 value_order = value_order.asc(nulls_last=True)
-            rows = rows.order_by(value_order, "id")
+            order_exprs.append(value_order)
+
+        if order_exprs:
+            rows = rows.order_by(*order_exprs, "id")
         return rows
 
     def _apply_search(self, cells, rows, search, dataset_id, error_messages):
@@ -3006,7 +3117,7 @@ class GetDatasetTableView(APIView):
 
         # Text search
         if "text" in search_value:
-            results = SQLQueryHandler.search_cells_by_text(search_key, dataset_id)
+            results = search_cells_by_text(search_key, dataset_id)
 
             for result in results:
                 cell_id, key_exists, indices = result
@@ -3284,6 +3395,24 @@ class GetDatasetTableView(APIView):
                         },
                         status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
+            if not snapshot_bound:
+                initial_config = (
+                    dataset.dataset_config
+                    if isinstance(dataset.dataset_config, dict)
+                    else {}
+                )
+                from model_hub.services.file_media_dispatch import (
+                    _is_read_only_transaction,
+                )
+
+                if not _is_read_only_transaction():
+                    if _is_active_file_import_status(initial_config):
+                        with force_primary():
+                            initial_config = refresh_file_import_status(dataset)
+                    if initial_config.get("file_media_dispatch_status") == "pending":
+                        with force_primary():
+                            refresh_media_dispatch(dataset)
+
             # ``order`` is not unique.  The UUID tie-breaker makes adjacent
             # bounded pages deterministic instead of allowing equal-order rows
             # to move between page requests.
@@ -3328,6 +3457,17 @@ class GetDatasetTableView(APIView):
                 qs = qs.order_by("-created_at", "id")
             exact_checkpoint(before_statement=True)
             all_columns = list(qs)
+            if not snapshot_bound and any(
+                col.status in ACTIVE_COLUMN_STATUSES for col in all_columns
+            ):
+                reconciled = reconcile_dataset_columns(
+                    dataset, columns=all_columns, include_evals=False
+                )
+                column_updates = reconciled.get("column_updates") or {}
+                if column_updates:
+                    for col in all_columns:
+                        if col.id in column_updates:
+                            col.status = column_updates[col.id]
             columns_map = {str(col.id): col for col in all_columns}
 
             # Names of EVALUATION_REASON columns in this dataset. Reason columns
@@ -3353,6 +3493,27 @@ class GetDatasetTableView(APIView):
             column_config = []
 
             cells = Cell.objects.filter(row__in=rows, column__in=columns, deleted=False)
+
+            for_agent = getattr(request, "mcp_response", False)
+            if for_agent:
+                # An agent may write a column's name. An unknown sort column or an
+                # empty search is refused: skipped, all rows would pass for the answer.
+                try:
+                    filters = items_with_column_ids(
+                        filters, columns, lambda key: key.startswith("system:")
+                    )
+                    sort_configs = items_with_column_ids(
+                        sort_configs, columns, lambda key: key == ROW_ORDER_SORT
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                if len(sort_configs) > 1:
+                    # Only the last one would count.
+                    return self._gm.bad_request("sort takes one column.")
+                if search and not search.get("key"):
+                    return self._gm.bad_request(
+                        'search must be JSON text such as {"key":"refund"}.'
+                    )
 
             search_results: dict[str, Any] = {}
             if not snapshot_bound:
@@ -3415,7 +3576,7 @@ class GetDatasetTableView(APIView):
                     metadata = {"run_prompt": False, "run_prompt_id": []}
                     column_metadata = (
                         agent_operation_metadata(column)
-                        if getattr(request, "mcp_response", False)
+                        if for_agent
                         else sanitize_operation_metadata(column)
                     )
                     # Historical columns can have NULL (and JSONField can
@@ -3613,6 +3774,13 @@ class GetDatasetTableView(APIView):
                         if experiment_map.get(column.source_id):
                             status = experiment_map.get(column.source_id).status
 
+                    if for_agent:
+                        # A cost of 0 is an answer; "not a prompt" and "none" are not.
+                        metadata = {
+                            k: v
+                            for k, v in metadata.items()
+                            if v or (v == 0 and v is not False)
+                        }
                     raw_column_display_config = existing_column_config.get(
                         str(column.id), {}
                     )
@@ -3956,6 +4124,10 @@ class GetDatasetTableView(APIView):
                         row_data[str(cell.column_id)]["indices"] = search_results[
                             str(cell.id)
                         ].get("indices", None)
+                    if for_agent:
+                        row_data[str(cell.column_id)] = agent_cell(
+                            row_data[str(cell.column_id)]
+                        )
 
                 processed_rows.add(str(row.id))  # Mark this row as processed
                 return row_data
@@ -3968,7 +4140,9 @@ class GetDatasetTableView(APIView):
                     table_data.append(result)
             # Released SDKs take every key of a row but row_id and order for a
             # column id and fail on any other: a read with an API key adds none.
-            by_api_key = getattr(request, "org_api_key", None) is not None
+            by_api_key = (
+                getattr(request, "org_api_key", None) is not None and not for_agent
+            )
             if not snapshot_bound and not by_api_key:
                 # Exact pages carry fingerprint-bound state only.
                 attach_row_meta(
@@ -4213,6 +4387,15 @@ class GetDatasetTableView(APIView):
             )
 
     def _get_dataset_status(self, dataset, all_cells=None, *, deadline=None):
+        dataset_config = (
+            dataset.dataset_config if isinstance(dataset.dataset_config, dict) else {}
+        )
+        media_types = [
+            DataTypeChoices.IMAGE.value,
+            DataTypeChoices.IMAGES.value,
+            DataTypeChoices.AUDIO.value,
+            DataTypeChoices.DOCUMENT.value,
+        ]
         if all_cells is None:
             if deadline is not None:
                 deadline.set_statement_timeout()
@@ -4220,11 +4403,6 @@ class GetDatasetTableView(APIView):
                 row__dataset=dataset, row__deleted=False, deleted=False
             )
         if all_cells:
-            dataset_config = (
-                dataset.dataset_config
-                if isinstance(dataset.dataset_config, dict)
-                else {}
-            )
             synthetic_error = dataset_config.get("synthetic_generation_error")
             if synthetic_error:
                 return {
@@ -4235,15 +4413,13 @@ class GetDatasetTableView(APIView):
                 if deadline is not None:
                     deadline.set_statement_timeout()
                 columns_status = list(
-                    all_cells.filter(
-                        column__data_type__in=[
-                            DataTypeChoices.IMAGE.value,
-                            DataTypeChoices.AUDIO.value,
-                        ]
-                    ).values_list("column__status", flat=True)
+                    all_cells.filter(column__data_type__in=media_types).values_list(
+                        "column__status", flat=True
+                    )
                 )
                 if columns_status and any(
-                    status == StatusType.UPLOADING.value for status in columns_status
+                    col_status == StatusType.UPLOADING.value
+                    for col_status in columns_status
                 ):
                     return {"dataset_status": DatasetStatus.PARTIAL_UPLOAD.value}
 
@@ -4252,10 +4428,7 @@ class GetDatasetTableView(APIView):
                 failed_cells = list(
                     all_cells.filter(
                         status=CellStatus.ERROR.value,
-                        column__data_type__in=[
-                            DataTypeChoices.IMAGE.value,
-                            DataTypeChoices.AUDIO.value,
-                        ],
+                        column__data_type__in=media_types,
                     )
                 )
                 reasons = []
@@ -4268,7 +4441,11 @@ class GetDatasetTableView(APIView):
                             if cell.value_infos and isinstance(cell.value_infos, str)
                             else cell.value_infos
                         )
-                        reasons.append(value_infos.get("reason"))
+                        reasons.append(
+                            value_infos.get("reason")
+                            if isinstance(value_infos, dict)
+                            else None
+                        )
                     except (json.JSONDecodeError, AttributeError):
                         reasons.append(None)
 
@@ -4283,7 +4460,22 @@ class GetDatasetTableView(APIView):
             else:
                 return {"dataset_status": DatasetStatus.COMPLETED.value}
         else:
-            return {"dataset_status": DatasetStatus.RUNNING.value}
+            synthetic_error = dataset_config.get("synthetic_generation_error")
+            if synthetic_error:
+                return {
+                    "dataset_status": DatasetStatus.FAILED.value,
+                    "reason": synthetic_error,
+                }
+            if dataset_config.get("file_processing_status") == "failed" or (
+                getattr(dataset, "status", None) == StatusType.FAILED.value
+            ):
+                return {"dataset_status": DatasetStatus.FAILED.value}
+            if _is_active_file_import_status(dataset_config) or (
+                dataset.synthetic_dataset_config
+                and getattr(dataset, "status", None) == StatusType.RUNNING.value
+            ):
+                return {"dataset_status": DatasetStatus.RUNNING.value}
+            return {"dataset_status": DatasetStatus.COMPLETED.value}
 
     def _get_annotation_status(self, feedback_info, cell_value):
         """Helper method to determine annotation status"""
@@ -4435,28 +4627,47 @@ class GetRowDataView(APIView):
                 if current_row is None:
                     return self._gm.not_found("Dataset row not found.")
 
+                applied_sorts: list[tuple[str, str]] = []
                 if sort_configs:
-                    sort_type = sort_configs[0].get("type", "ascending")
-                    sort_value = getattr(current_row, "_dataset_sort_value", None)
-                    if sort_value is None:
-                        after_current = Q(
-                            _dataset_sort_value__isnull=True,
-                            id__gt=current_row.id,
+                    for sort_item in sort_configs:
+                        col_id = str(sort_item.get("column_id") or "")
+                        sort_type = sort_item.get("type")
+                        if not col_id or not sort_type:
+                            continue
+                        if col_id != ROW_ORDER_SORT and col_id not in columns_map:
+                            continue
+                        ann_name = (
+                            "_dataset_sort_value"
+                            if not applied_sorts
+                            else f"_dataset_sort_value_{len(applied_sorts)}"
                         )
-                    else:
-                        value_lookup = (
-                            "_dataset_sort_value__lt"
-                            if sort_type == "descending"
-                            else "_dataset_sort_value__gt"
-                        )
-                        after_current = (
-                            Q(**{value_lookup: sort_value})
-                            | Q(
-                                _dataset_sort_value=sort_value,
-                                id__gt=current_row.id,
+                        applied_sorts.append((ann_name, sort_type))
+
+                if applied_sorts:
+                    after_parts: list[Q] = []
+                    prefix_eq = Q()
+                    for ann_name, sort_type in applied_sorts:
+                        sort_value = getattr(current_row, ann_name, None)
+                        if sort_value is None:
+                            prefix_eq &= Q(**{f"{ann_name}__isnull": True})
+                        else:
+                            value_lookup = (
+                                f"{ann_name}__lt"
+                                if sort_type == "descending"
+                                else f"{ann_name}__gt"
                             )
-                            | Q(_dataset_sort_value__isnull=True)
-                        )
+                            after_parts.append(
+                                prefix_eq
+                                & (
+                                    Q(**{value_lookup: sort_value})
+                                    | Q(**{f"{ann_name}__isnull": True})
+                                )
+                            )
+                            prefix_eq &= Q(**{ann_name: sort_value})
+                    after_parts.append(prefix_eq & Q(id__gt=current_row.id))
+                    after_current = after_parts[0]
+                    for part in after_parts[1:]:
+                        after_current |= part
                     next_rows = rows.filter(after_current)
                 else:
                     next_rows = rows.filter(
@@ -5289,6 +5500,12 @@ class GetDatasetsNamesView(APIView):
                 queryset = _request_dataset_queryset(request).filter(
                     source__in=dataset_sources,
                 )
+            from model_hub.services.dataset_permissions import visible_datasets
+
+            queryset = visible_datasets(request, queryset).exclude(
+                scenarios__isnull=False
+            )
+
             # Exclude specified datasets
             if excluded_datasets:
                 queryset = queryset.exclude(id__in=excluded_datasets)
@@ -5298,9 +5515,23 @@ class GetDatasetsNamesView(APIView):
                 queryset = queryset.filter(name__icontains=search_text)
 
             # Separate annotated qs keeps the experiments subquery free of COUNT/GROUP BY.
-            annotated_datasets = queryset.annotate(
-                row_count=Count("row", filter=Q(row__deleted=False), distinct=True)
-            ).select_related("organization")
+            shown_row_count = Coalesce(
+                Subquery(
+                    shown_rows(
+                        Row.objects.filter(dataset=OuterRef("pk"), deleted=False)
+                    )
+                    .values("dataset")
+                    .annotate(count=Count("id"))
+                    .values("count")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+            )
+            annotated_datasets = (
+                queryset.annotate(row_count=shown_row_count)
+                .select_related("organization")
+                .order_by("-updated_at", "name", "id")
+            )
 
             # Format response
             datasets.extend(
@@ -5421,6 +5652,7 @@ class AddColumnsView(APIView):
                         else SourceChoices.OTHERS.value
                     ),
                     dataset=dataset,
+                    deleted=False,
                 )
 
                 if created:
@@ -5493,7 +5725,9 @@ class AddEmptyColumnsView(APIView):
         try:
             num_cols = request.validated_data.get("num_cols", 0)
 
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
 
             added_columns = []
 
@@ -5645,13 +5879,27 @@ class AddStaticColumnView(APIView):
                 if column_type not in valid_data_types:
                     return self._gm.bad_request(get_error_message("INVALID_DATA_TYPE"))
 
+                column_source = (
+                    _resolve_source_choice(source) or SourceChoices.OTHERS.value
+                )
+                if (
+                    getattr(request, "mcp_response", False)
+                    and column_source != SourceChoices.OTHERS.value
+                ):
+                    # Nothing would fill such a column, and its cells are locked.
+                    return self._gm.bad_request(
+                        "This adds a column for plain values: leave source out. Use "
+                        "add_dataset_prompt or configure_dataset_evaluation for a "
+                        "column that a model fills in."
+                    )
+
                 # Locked: the whole column_config is saved back below, so a role
                 # or visibility change made meanwhile must not be lost.
                 dataset = get_object_or_404(
-                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
-                    organization=_request_organization(request),
-                    deleted=False,
                 )
 
                 if Column.objects.filter(
@@ -5667,9 +5915,7 @@ class AddStaticColumnView(APIView):
                     id=uuid.uuid4(),
                     name=new_column_name,
                     data_type=column_type,
-                    source=(
-                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
-                    ),
+                    source=column_source,
                     dataset=dataset,
                 )
 
@@ -5711,6 +5957,10 @@ class AddStaticColumnView(APIView):
                 # Bulk create all cells in one query
                 Cell.objects.bulk_create(cells_to_create)
 
+            if getattr(request, "mcp_response", False):
+                return self._gm.success_response(
+                    f"Column added successfully. Column ID: {new_column.id}"
+                )
             return self._gm.success_response("Column added successfully")
 
         except Http404:
@@ -5767,6 +6017,7 @@ class AddMultipleStaticColumnsView(APIView):
                     return self._gm.bad_request("At least one column must be provided")
 
                 # Validate all column data first
+                valid_data_types = {choice.value for choice in DataTypeChoices}
                 new_column_names = []
                 column_types = []
                 sources = []
@@ -5779,6 +6030,16 @@ class AddMultipleStaticColumnsView(APIView):
                     if not new_column_name or not column_type:
                         return self._gm.bad_request(
                             f"Column at index {idx}: {get_error_message('MISSING_COLUMN_NAME_AND_TYPE')}"
+                        )
+
+                    if len(new_column_name) > 255:
+                        return self._gm.bad_request(
+                            get_error_message("COLUMN_NAME_TOO_LONG")
+                        )
+
+                    if column_type not in valid_data_types:
+                        return self._gm.bad_request(
+                            get_error_message("INVALID_DATA_TYPE")
                         )
 
                     new_column_names.append(new_column_name)
@@ -5794,10 +6055,10 @@ class AddMultipleStaticColumnsView(APIView):
                     )
 
                 dataset = get_object_or_404(
-                    Dataset,
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
-                    organization=_request_organization(request),
-                    deleted=False,
                 )
 
                 # Check if any column names already exist
@@ -5892,9 +6153,16 @@ class DeleteColumnView(APIView):
     )
     def delete(self, request, dataset_id, column_id, *args, **kwargs):
         try:
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             now = timezone.now()
-            dataset = get_object_or_404(Dataset, id=dataset_id)
-            column = get_object_or_404(Column, id=column_id, dataset=dataset)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
+            column = get_object_or_404(
+                Column, id=column_id, dataset=dataset, deleted=False
+            )
 
             # Delete associated source model based on source type
             if column.source_id:
@@ -5973,9 +6241,12 @@ class DeleteColumnView(APIView):
                     )
 
                     for col in columns_to_delete:
-                        if str(col.id) in dataset.column_order:
+                        if dataset.column_order and str(col.id) in dataset.column_order:
                             dataset.column_order.remove(str(col.id))
-                        if str(col.id) in dataset.column_config:
+                        if (
+                            dataset.column_config
+                            and str(col.id) in dataset.column_config
+                        ):
                             del dataset.column_config[str(col.id)]
                         annotation.columns.remove(col)
 
@@ -5989,9 +6260,6 @@ class DeleteColumnView(APIView):
                 delete_eval_column_and_dependents,
             )
 
-            organization = _request_organization(request)
-            if organization is None:
-                return self._gm.forbidden_response("Organization context is required.")
             organization_id = organization.id
             with transaction.atomic():
                 delete_eval_column_and_dependents(column, organization_id)
@@ -6024,7 +6292,9 @@ class DeleteRowView(APIView):
     )
     def delete(self, request, dataset_id, *args, **kwargs):
         try:
-            dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
             data = request.validated_data
             row_ids = data.get("row_ids") or []
             selected_all_rows = bool(data.get("selected_all_rows"))
@@ -6084,7 +6354,9 @@ class AddEmptyRowsView(APIView):
                 return self._gm.bad_request(num_rows_err)
 
             # Get dataset and verify it exists
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
             organization = _request_organization(request)
             # --- Row Limit Check Start ---
             existing_rows_count = Row.objects.filter(
@@ -6117,7 +6389,9 @@ class AddEmptyRowsView(APIView):
 
             with transaction.atomic():
                 dataset = get_object_or_404(
-                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
                 )
                 last_order = (
@@ -6395,40 +6669,112 @@ class AddDataRowsView(APIView):
         )
 
     @staticmethod
-    def _prepare_row_cells(dataset, dataset_id: str, columns, row_data):
+    def _prepare_row_cells(
+        dataset, dataset_id: str, columns, row_data, *, as_json=False
+    ):
+        from model_hub.services.dataset_validators import (
+            validate_and_convert_cell_value,
+        )
+        from model_hub.utils.json_path_resolver import parse_json_safely
+
+        typed_normalize_types = {
+            DataTypeChoices.INTEGER.value,
+            DataTypeChoices.FLOAT.value,
+            DataTypeChoices.BOOLEAN.value,
+        }
+        json_like_types = {
+            DataTypeChoices.JSON.value,
+            DataTypeChoices.ARRAY.value,
+        }
         cells_by_name = {
             cell["column_name"]: cell for cell in row_data.get("cells", [])
         }
         prepared = []
         for column in columns:
-            cell_value = ""
+            cell_value: Any = ""
             cell_value_infos = None
             column_metadata: dict[str, Any] = {}
 
             cell_data = cells_by_name.get(column.name)
             if cell_data is not None:
-                cell_value = _serialize_cell_value(
-                    column.data_type, cell_data.get("value", "")
-                )
+                raw_value = cell_data.get("value", "")
+                if column.data_type in json_like_types:
+                    # Preserve strictly valid JSON/Array strings verbatim (no
+                    # float rounding or \uXXXX Unicode escaping); when strict
+                    # parsing fails on repairable syntax (e.g. trailing comma),
+                    # store the repaired valid JSON string; serialize native
+                    # Python dicts/lists with ensure_ascii=False.
+                    if isinstance(raw_value, str):
+                        if raw_value.strip() == "":
+                            cell_value = ""
+                        else:
+                            strict_valid = False
+                            try:
+                                strict_parsed = json.loads(raw_value)
+                                if column.data_type == DataTypeChoices.ARRAY.value:
+                                    strict_valid = isinstance(strict_parsed, list)
+                                else:
+                                    strict_valid = isinstance(
+                                        strict_parsed, (dict, list)
+                                    )
+                            except (ValueError, TypeError, json.JSONDecodeError):
+                                strict_valid = False
+                            if strict_valid:
+                                cell_value = raw_value
+                            else:
+                                repaired, is_valid = parse_json_safely(raw_value)
+                                if is_valid and (
+                                    column.data_type != DataTypeChoices.ARRAY.value
+                                    or isinstance(repaired, list)
+                                ):
+                                    cell_value = json.dumps(
+                                        repaired, ensure_ascii=False
+                                    )
+                                else:
+                                    cell_value = raw_value
+                    elif isinstance(raw_value, (dict, list)):
+                        cell_value = json.dumps(raw_value, ensure_ascii=False)
+                    else:
+                        cell_value = _serialize_cell_value(column.data_type, raw_value)
+                elif column.data_type in typed_normalize_types and not (
+                    raw_value is None
+                    or (isinstance(raw_value, str) and raw_value.strip() == "")
+                ):
+                    converted, val_err = validate_and_convert_cell_value(
+                        raw_value, column.data_type
+                    )
+                    if not val_err and converted is not None:
+                        cell_value = converted
+                    else:
+                        cell_value = _serialize_cell_value(column.data_type, raw_value)
+                else:
+                    cell_value = _serialize_cell_value(column.data_type, raw_value)
+                if as_json and isinstance(cell_value, (dict, list)):
+                    # Else a text column stores Python's form, {'a': None}.
+                    cell_value = json.dumps(cell_value, ensure_ascii=False)
 
                 try:
                     if column.data_type == DataTypeChoices.IMAGE.value and cell_value:
                         cell_value = upload_image_to_s3(
                             cell_data.get("value", ""),
-                            bucket_name="fi-customer-data-dev",
+                            bucket_name=UPLOAD_BUCKET_NAME,
                             object_key=f"images/{dataset_id}/{uuid.uuid4()}",
+                            org_id=dataset.organization_id,
                         )
-
-                    if column.data_type == DataTypeChoices.AUDIO.value and cell_value:
+                    elif column.data_type == DataTypeChoices.AUDIO.value and cell_value:
                         cell_value, duration = upload_audio_to_s3_duration(
                             cell_data.get("value", ""),
-                            bucket_name="fi-customer-data-dev",
+                            bucket_name=UPLOAD_BUCKET_NAME,
                             object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
                             org_id=dataset.organization_id,
                             newly_counted=True,
                         )
                         value_infos: dict[str, Any] = {}
-                        column_metadata = {"audio_duration_seconds": duration}
+                        column_metadata = (
+                            {"audio_duration_seconds": duration}
+                            if duration is not None
+                            else {}
+                        )
                         cell_value_infos = json.dumps(value_infos)
                     elif (
                         column.data_type == DataTypeChoices.DOCUMENT.value
@@ -6436,13 +6782,17 @@ class AddDataRowsView(APIView):
                     ):
                         # Handle document processing similar to image/audio
                         doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
-                        name = cell_value
+                        raw_doc = cell_value
+                        doc_name = _extract_document_name(raw_doc)
                         cell_value = upload_document_to_s3(
-                            cell_value,
-                            bucket_name="fi-customer-data-dev",
+                            raw_doc,
+                            bucket_name=UPLOAD_BUCKET_NAME,
                             object_key=doc_key,
+                            org_id=dataset.organization_id,
                         )
-                        cell_value_infos = json.dumps({"document_name": name})
+                        cell_value_infos = json.dumps(
+                            {"document_url": cell_value, "document_name": doc_name}
+                        )
                 except Exception as e:
                     logger.error(
                         "add_rows_cell_media_processing_failed",
@@ -6454,6 +6804,28 @@ class AddDataRowsView(APIView):
 
             prepared.append((column, cell_value, cell_value_infos, column_metadata))
         return prepared
+
+    @staticmethod
+    def _agent_receipt(added_rows):
+        """What was added, and the columns whose files were stored as empty cells."""
+        lost: dict[str, int] = {}
+        for row_data, cells in added_rows:
+            sent = {
+                cell["column_name"]
+                for cell in row_data.get("cells", [])
+                if cell.get("value")
+            }
+            for column, value, *_ in cells:
+                if value == "" and column.name in sent:
+                    lost[column.name] = lost.get(column.name, 0) + 1
+        receipt = f"Successfully added {len(added_rows)} row(s)"
+        if lost:
+            named = ", ".join(f"{name} ({count})" for name, count in lost.items())
+            receipt += (
+                ". These files could not be loaded and their cells are empty, by "
+                f"column: {named}"
+            )
+        return receipt
 
     @validated_request(
         request_serializer=DatasetAddRowsRequestSerializer,
@@ -6506,8 +6878,13 @@ class AddDataRowsView(APIView):
                 if not (row_data.get("id") and row_data["id"] in existing_in_dataset)
             ]
             if not rows_to_insert:
+                # A retry after the first call was stored. This said "An unknown error
+                # occurred".
                 return self._gm.success_response(
-                    {"message": get_error_message("ROW_ADDED_SUCCESSFULLY")}
+                    {
+                        "message": "No row was added: every row ID sent is already in "
+                        "the dataset."
+                    }
                 )
 
             schema_refusal = added_rows_refusal(
@@ -6522,6 +6899,30 @@ class AddDataRowsView(APIView):
             )
             if schema_refusal is not None:
                 return schema_refusal
+
+            from model_hub.services.dataset_validators import (
+                validate_and_convert_cell_value,
+            )
+
+            columns_by_name = {column.name: column for column in columns}
+            typed_validation_types = {
+                DataTypeChoices.INTEGER.value,
+                DataTypeChoices.FLOAT.value,
+                DataTypeChoices.BOOLEAN.value,
+                DataTypeChoices.JSON.value,
+                DataTypeChoices.ARRAY.value,
+            }
+            for row_idx, row_data in enumerate(rows_to_insert, start=1):
+                for cell in row_data.get("cells", []):
+                    col = columns_by_name.get(cell["column_name"])
+                    if col and col.data_type in typed_validation_types:
+                        _, val_err = validate_and_convert_cell_value(
+                            cell.get("value", ""), col.data_type
+                        )
+                        if val_err:
+                            return self._gm.bad_request(
+                                f"Row {row_idx}, column '{col.name}': {val_err}"
+                            )
 
             # Validate row limit
             organization = _request_organization(request)
@@ -6547,10 +6948,13 @@ class AddDataRowsView(APIView):
                 call_log_row.save()
 
             # Prepare serialized values and external media outside the DB transaction.
+            for_agent = getattr(request, "mcp_response", False)
             prepared_rows = [
                 (
                     row_data,
-                    self._prepare_row_cells(dataset, dataset_id, columns, row_data),
+                    self._prepare_row_cells(
+                        dataset, dataset_id, columns, row_data, as_json=for_agent
+                    ),
                 )
                 for row_data in rows_to_insert
             ]
@@ -6559,7 +6963,9 @@ class AddDataRowsView(APIView):
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
                 dataset = get_object_or_404(
-                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    _request_dataset_queryset(request).select_for_update(
+                        of=("self",), no_key=True
+                    ),
                     id=dataset_id,
                 )
                 # Re-check inside the transaction in case a timed-out first
@@ -6634,6 +7040,8 @@ class AddDataRowsView(APIView):
                         Cell.objects.bulk_create(cells_to_create)
 
             mark_dataset_updated(dataset.pk)
+            if for_agent:
+                return self._gm.success_response(self._agent_receipt(prepared_rows))
             return self._gm.success_response(f"Successfully added {len(rows)} row(s)")
 
         except Http404:
@@ -6645,7 +7053,7 @@ class AddDataRowsView(APIView):
             )
 
 
-_ACTIVE_FILE_PROCESSING_STATUSES = frozenset({"queued", "processing", "creating_cells"})
+_ACTIVE_FILE_PROCESSING_STATUSES = ACTIVE_FILE_IMPORT_STATUSES
 
 
 def _is_active_file_import_status(dataset_config: Any) -> bool:
@@ -6665,7 +7073,7 @@ def _serialize_cell_value(data_type: str, value: Any) -> Any:
         DataTypeChoices.ARRAY.value,
         DataTypeChoices.IMAGES.value,
     ) and isinstance(value, (dict, list)):
-        return json.dumps(value)
+        return json.dumps(value, ensure_ascii=False)
     return value
 
 
@@ -6691,31 +7099,48 @@ class DeleteDatasetView(APIView):
     )
     def delete(self, request, dataset_id=None, *args, **kwargs):
         try:
-            # Get datasets and verify they exist and belong to user's organization
-            datasets = Dataset.objects.filter(
-                id__in=request.validated_data["dataset_ids"],
-                deleted=False,
-                organization=_request_organization(request),
-            )
+            import contextlib
 
-            # Check if all requested datasets were found
-            found_ids = {str(d.id) for d in datasets}
-            requested_ids = {str(d) for d in request.validated_data["dataset_ids"]}
-            missing_ids = requested_ids - found_ids
+            from django.db.models import QuerySet
 
-            if missing_ids:
-                return self._gm.bad_request(
-                    f"{get_error_message('DATASETS_NOT_FOUND')}: {', '.join(missing_ids)}"
+            # Get datasets and verify they exist in the caller's workspace & organization
+            organization = _request_organization(request)
+            if organization is None:
+                datasets = Dataset.objects.none()
+            else:
+                datasets = Dataset.objects.filter(
+                    _request_workspace_filter(request),
+                    id__in=request.validated_data["dataset_ids"],
+                    deleted=False,
+                    organization=organization,
                 )
 
-            # Cascade soft-delete experiments for each dataset
-            from model_hub.signals import _cascade_soft_delete_dataset_experiments
+            atomic_ctx = (
+                transaction.atomic()
+                if isinstance(datasets, QuerySet)
+                else contextlib.nullcontext()
+            )
+            with atomic_ctx:
+                dataset_list = list(datasets)
 
-            for ds in datasets:
-                _cascade_soft_delete_dataset_experiments(ds)
+                # Check if all requested datasets were found
+                found_ids = {str(d.id) for d in dataset_list}
+                requested_ids = {str(d) for d in request.validated_data["dataset_ids"]}
+                missing_ids = requested_ids - found_ids
 
-            # Bulk soft-delete datasets
-            updated_count = datasets.update(deleted=True, deleted_at=timezone.now())
+                if missing_ids:
+                    return self._gm.bad_request(
+                        f"{get_error_message('DATASETS_NOT_FOUND')}: {', '.join(missing_ids)}"
+                    )
+
+                # Cascade soft-delete experiments for each dataset
+                from model_hub.signals import _cascade_soft_delete_dataset_experiments
+
+                for ds in dataset_list:
+                    _cascade_soft_delete_dataset_experiments(ds)
+
+                # Bulk soft-delete datasets
+                updated_count = datasets.update(deleted=True, deleted_at=timezone.now())
 
             return self._gm.success_response(
                 f"{updated_count} datasets deleted successfully"
@@ -6748,17 +7173,15 @@ class UpdateColumnNameView(APIView):
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_TOO_LONG"))
 
             dataset = get_object_or_404(
-                Dataset,
+                _request_dataset_queryset(request),
                 id=dataset_id,
-                deleted=False,
-                organization=_request_organization(request),
             )
             try:
                 column = get_object_or_404(
                     Column,
                     id=column_id,
                     dataset=dataset,
-                    dataset__organization=_request_organization(request),
+                    deleted=False,
                 )
             except Http404:
                 return self._gm.not_found(
@@ -6918,9 +7341,10 @@ class EditDatasetBehaviorView(APIView):
 
             # Get dataset
             dataset = get_object_or_404(
-                Dataset.objects.select_for_update(of=("self",), no_key=True),
+                _request_dataset_queryset(request).select_for_update(
+                    of=("self",), no_key=True
+                ),
                 id=dataset_id,
-                deleted=False,
             )
             # The workspace role was checked on the way in; the access an admin
             # saved for this dataset can be lower.
@@ -7113,6 +7537,69 @@ class EditDatasetBehaviorView(APIView):
             )
 
 
+def _extract_document_name(raw_value: Any, uploaded_file: Any = None) -> str:
+    """Return a clean document filename (never raw base64 data)."""
+    if uploaded_file is not None and getattr(uploaded_file, "name", None):
+        return os.path.basename(str(uploaded_file.name))[:400]
+    if isinstance(raw_value, str):
+        text = raw_value.strip()
+        if text.startswith("data:"):
+            return (data_url_name(text) or "")[:400]
+        parsed = urlparse(text)
+        if parsed.scheme in ("http", "https"):
+            leaf = unquote(parsed.path.rsplit("/", 1)[-1]).strip()
+            return leaf[:400]
+    return ""
+
+
+def _parse_boolean_value(raw_value: Any) -> str | None:
+    """Normalize boolean cell edits case-insensitively (including Python bool/int)."""
+    if isinstance(raw_value, bool):
+        return "true" if raw_value else "false"
+    if isinstance(raw_value, int) and raw_value in (0, 1):
+        return "true" if raw_value == 1 else "false"
+    if isinstance(raw_value, str):
+        normalized = raw_value.strip().lower()
+        if normalized in {"true", "1", "yes", "passed"}:
+            return "true"
+        if normalized in {"false", "0", "no", "failed"}:
+            return "false"
+    return None
+
+
+def _parse_exact_integer_value(raw_value: Any) -> str:
+    """Parse an integer exactly via Decimal so >53-bit ints keep precision
+    and extreme exponents fail cleanly instead of overflowing."""
+    if isinstance(raw_value, bool):
+        raise ValueError("Boolean is not an integer")
+    if isinstance(raw_value, int):
+        return str(raw_value)
+    if isinstance(raw_value, float):
+        if not math.isfinite(raw_value):
+            raise ValueError("Non-finite float")
+        dec = Decimal(str(raw_value))
+    else:
+        text = str(raw_value).strip()
+        if not text:
+            raise ValueError("Empty integer")
+        dec = Decimal(text)
+    if not dec.is_finite():
+        raise ValueError("Non-finite integer")
+    if abs(dec.adjusted()) > 10_000:
+        raise OverflowError("Integer exponent out of bounds")
+    return str(int(dec))
+
+
+def _parse_finite_float_value(raw_value: Any) -> float:
+    """Parse a finite float, rejecting booleans and NaN/Infinity."""
+    if isinstance(raw_value, bool):
+        raise ValueError("Boolean is not a float")
+    value = float(raw_value)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite float")
+    return value
+
+
 @row_activity_requests
 class UpdateCellValueView(APIView):
     _gm = GeneralMethods()
@@ -7158,30 +7645,16 @@ class UpdateCellValueView(APIView):
                 logger.error(f"Error converting file to base64: {str(e)}")
                 raise ValueError(f"Failed to convert file to base64: {str(e)}") from e
         else:
-            # If no file, check if new_value is already a base64 string in request.data
+            # If no file, check if new_value is already a data URI or HTTP(S) URL
             new_value = request.data.get("new_value")
-            if (
-                new_value
-                and isinstance(new_value, str)
-                and new_value.startswith("data:")
-            ):
-                # It's already a base64 string with mime type
-                return new_value
-            elif (
-                new_value
-                and isinstance(new_value, str)
-                and new_value.startswith("http")
-            ):
-                return new_value
-            elif (
-                new_value
-                and isinstance(new_value, str)
-                and new_value.startswith("data:application/")
-            ):
-                # It's already a base64 string with mime type (for documents)
-                return new_value
-            else:
-                return None
+            if isinstance(new_value, str):
+                stripped = new_value.strip()
+                if stripped.startswith("data:"):
+                    return stripped
+                parsed = urlparse(stripped)
+                if parsed.scheme in ("http", "https") and parsed.netloc:
+                    return stripped
+            return None
 
     def _convert_to_base64(self, request):
         file = request.FILES.get("new_value")
@@ -7245,12 +7718,38 @@ class UpdateCellValueView(APIView):
                 )
                 .order_by(F("dataset_id").asc(nulls_last=True))[:2]
             )
-            if not matches or (
-                len(matches) == 2 and matches[0].dataset_id == matches[1].dataset_id
-            ):
+            if len(matches) == 2 and matches[0].dataset_id == matches[1].dataset_id:
                 return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
 
-            cell = matches[0]
+            is_sparse_cell = False
+            if matches:
+                cell = matches[0]
+            else:
+                # Sparse cell materialization: when no conflicting Cell record
+                # exists for (row_id, column_id) under another dataset, verify
+                # both row and column belong to dataset_pk and instantiate a
+                # new Cell (persisted under Row select_for_update lock once
+                # validation and any media uploads succeed).
+                if Cell.objects.filter(row_id=row_id, column_id=column_id).exists():
+                    return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                row = Row.objects.filter(
+                    id=row_id, dataset_id=dataset_pk, deleted=False
+                ).first()
+                column_obj = Column.objects.filter(
+                    id=column_id, dataset_id=dataset_pk, deleted=False
+                ).first()
+                if row is None or column_obj is None:
+                    return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                is_sparse_cell = True
+                cell = Cell(
+                    dataset_id=dataset_pk,
+                    row=row,
+                    column=column_obj,
+                    value=None,
+                    value_infos=json.dumps({}),
+                    status=CellStatus.PASS.value,
+                )
+
             column = cell.column
             column_data_type = column.data_type
 
@@ -7265,28 +7764,38 @@ class UpdateCellValueView(APIView):
                 return self._gm.bad_request(edit_err)
 
             # Check max value length (skip for media types — their base64 data
-            # is uploaded to S3, not stored in the cell)
+            # is uploaded to S3, not stored in the cell). Enforce the limit on
+            # serialized native dict/list payloads too so large JSON/ARRAY
+            # containers cannot bypass MAX_CELL_VALUE_LENGTH.
             MEDIA_TYPES = {
                 DataTypeChoices.IMAGE.value,
                 DataTypeChoices.IMAGES.value,
                 DataTypeChoices.AUDIO.value,
                 DataTypeChoices.DOCUMENT.value,
             }
-            if (
-                isinstance(new_value, str)
-                and len(new_value) > MAX_CELL_VALUE_LENGTH
-                and column_data_type not in MEDIA_TYPES
-            ):
-                return self._gm.bad_request(
-                    f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
-                )
+            if column_data_type not in MEDIA_TYPES and new_value is not None:
+                if isinstance(new_value, str):
+                    value_length = len(new_value)
+                elif isinstance(new_value, (dict, list)):
+                    try:
+                        value_length = len(json.dumps(new_value, ensure_ascii=False))
+                    except (TypeError, ValueError, RecursionError):
+                        return self._gm.bad_request(
+                            get_error_message("INVALID_JSON_VALUE")
+                        )
+                else:
+                    value_length = len(str(new_value))
+                if value_length > MAX_CELL_VALUE_LENGTH:
+                    return self._gm.bad_request(
+                        f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
+                    )
 
             schema_refusal = cell_edit_refusal(dataset_pk, row_id, column, new_value)
             if schema_refusal is not None:
                 return schema_refusal
 
-            # Handle empty values for all data types
-            if not new_value or (
+            # Handle empty values for all data types (preserve falsy 0, 0.0, False, [], {})
+            if new_value is None or (
                 isinstance(new_value, str) and new_value.strip() == ""
             ):
                 cell.value = None
@@ -7301,42 +7810,32 @@ class UpdateCellValueView(APIView):
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.BOOLEAN.value:
-                if new_value in BooleanChoices.TRUE_OPTIONS.value:
-                    cell.value = "true"
-                    cell.value_infos = json.dumps({})
-                    cell.status = CellStatus.PASS.value
-                elif new_value in BooleanChoices.FALSE_OPTIONS.value:
-                    cell.value = "false"
+                parsed_bool = _parse_boolean_value(new_value)
+                if parsed_bool is not None:
+                    cell.value = parsed_bool
                     cell.value_infos = json.dumps({})
                     cell.status = CellStatus.PASS.value
                 else:
-                    # Return back an error
                     return self._gm.bad_request(
-                        f"{get_error_message('INVALID_BOOLEAN_VALUE')}"
-                        " \
-                    {}".format(
-                            BooleanChoices.TRUE_OPTIONS.value
-                            + BooleanChoices.FALSE_OPTIONS.value
-                        )
+                        f"{get_error_message('INVALID_BOOLEAN_VALUE')} "
+                        f"{BooleanChoices.TRUE_OPTIONS.value + BooleanChoices.FALSE_OPTIONS.value}"
                     )
             elif column_data_type == DataTypeChoices.INTEGER.value:
-                # check if the value can be converted to an integer
                 try:
-                    int(float(new_value))
-                except (ValueError, TypeError):
+                    parsed_int = _parse_exact_integer_value(new_value)
+                except (ValueError, TypeError, OverflowError, InvalidOperation):
                     return self._gm.bad_request(get_error_message("INVALID_INTEGER"))
-                cell.value = int(float(new_value))
+                cell.value = parsed_int
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.FLOAT.value:
-                # check if the value can be converted to a float
                 try:
-                    float(new_value)
-                except (ValueError, TypeError):
+                    parsed_float = _parse_finite_float_value(new_value)
+                except (ValueError, TypeError, OverflowError):
                     return self._gm.bad_request(
                         get_error_message("INVALID_FLOAT_VALUE")
                     )
-                cell.value = float(new_value)
+                cell.value = parsed_float
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.DATETIME.value:
@@ -7345,206 +7844,246 @@ class UpdateCellValueView(APIView):
                     cell.value = dt.strftime("%Y-%m-%d %H:%M:%S")
                     cell.value_infos = json.dumps({})
                     cell.status = CellStatus.PASS.value
-                    cell.save()
                 else:
                     return self._gm.bad_request(
-                        f"Invalid datetime value. \
-                    The value must be in one of the following formats: \
-                    {DateTimeFormatChoices.OPTIONS.value}"
+                        f"Invalid datetime value. "
+                        f"The value must be in one of the following formats: "
+                        f"{DateTimeFormatChoices.OPTIONS.value}"
                     )
 
             elif column_data_type == DataTypeChoices.ARRAY.value:
-                # check if the value can be converted to a json
                 try:
-                    if new_value.strip().startswith("["):
-                        json_value = json.loads(new_value)
+                    if isinstance(new_value, list):
+                        serialized_array = json.dumps(new_value, ensure_ascii=False)
+                    elif isinstance(new_value, str) and new_value.strip().startswith(
+                        "["
+                    ):
+                        parsed_array = json.loads(new_value)
+                        if not isinstance(parsed_array, list):
+                            return self._gm.bad_request(
+                                get_error_message("INVALID_ARRAY")
+                            )
+                        serialized_array = new_value
                     else:
                         return self._gm.bad_request(get_error_message("INVALID_ARRAY"))
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(
                         get_error_message("INVALID_ARRAY_VALUE")
                     )
-                cell.value = json.dumps(json_value)
+                if len(serialized_array) > MAX_CELL_VALUE_LENGTH:
+                    return self._gm.bad_request(
+                        f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
+                    )
+                cell.value = serialized_array
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
             elif column_data_type == DataTypeChoices.JSON.value:
-                # check if the value can be converted to a json
                 try:
-                    if new_value.strip().startswith("{"):
-                        json_value = json.loads(new_value)
+                    if isinstance(new_value, (dict, list)):
+                        serialized_json = json.dumps(new_value, ensure_ascii=False)
+                    elif isinstance(new_value, str) and new_value.strip().startswith(
+                        ("{", "[")
+                    ):
+                        parsed_json = json.loads(new_value)
+                        if not isinstance(parsed_json, (dict, list)):
+                            return self._gm.bad_request(
+                                get_error_message("INVALID_JSON_FORMAT")
+                            )
+                        serialized_json = new_value
                     else:
                         return self._gm.bad_request(
                             get_error_message("INVALID_JSON_FORMAT")
                         )
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(get_error_message("INVALID_JSON_VALUE"))
-                cell.value = json.dumps(json_value)
+                if len(serialized_json) > MAX_CELL_VALUE_LENGTH:
+                    return self._gm.bad_request(
+                        f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
+                    )
+                cell.value = serialized_json
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
             elif column_data_type == DataTypeChoices.IMAGE.value:
                 try:
                     if not isinstance(new_value, str):
-                        new_value = self._convert_to_base64(request)
+                        uploaded_b64 = self._convert_to_base64(request)
+                        if not uploaded_b64:
+                            return self._gm.bad_request(
+                                "Invalid image value. Provide a file upload, data URI, or HTTP(S) URL."
+                            )
+                        new_value = uploaded_b64
 
-                    # Handle empty image value
-                    if not new_value or (
-                        isinstance(new_value, str) and new_value.strip() == ""
-                    ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
-                    else:
-                        image_key = f"images/{dataset_id}/{uuid.uuid4()}"
-                        image_url = upload_image_to_s3(
-                            new_value,
-                            bucket_name="fi-customer-data-dev",
-                            object_key=image_key,
-                        )
-                        cell.value = image_url
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
+                    image_key = f"images/{dataset_id}/{uuid.uuid4()}"
+                    image_url = upload_image_to_s3(
+                        new_value,
+                        bucket_name=UPLOAD_BUCKET_NAME,
+                        object_key=image_key,
+                        org_id=dataset_org_id,
+                    )
+                    cell.value = image_url
+                    cell.value_infos = json.dumps({})
+                    cell.status = CellStatus.PASS.value
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
-                    return self._gm.bad_request("Invalid image value")
+                    return self._gm.bad_request(str(e) or "Invalid image value")
 
             elif column_data_type == DataTypeChoices.AUDIO.value:
                 try:
                     if not isinstance(new_value, str):
                         logger.info("Got AUDIO FILE")
-                        new_value = self._convert_to_base64(request)
+                        uploaded_b64 = self._convert_to_base64(request)
+                        if not uploaded_b64:
+                            return self._gm.bad_request(
+                                "Invalid audio value. Provide a file upload, data URI, or HTTP(S) URL."
+                            )
+                        new_value = uploaded_b64
                     logger.info("GOT AUDIO BASE64")
 
-                    # Handle empty audio value
-                    if not new_value or (
-                        isinstance(new_value, str) and new_value.strip() == ""
-                    ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
-                        cleared_metadata = dict(cell.column_metadata or {})
-                        cleared_metadata.pop("audio_duration_seconds", None)
-                        cell.column_metadata = cleared_metadata
+                    audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
+                    existing_metadata = dict(cell.column_metadata or {})
+                    audio_url, duration = upload_audio_to_s3_duration(
+                        new_value,
+                        bucket_name=UPLOAD_BUCKET_NAME,
+                        object_key=audio_key,
+                        duration_seconds=(
+                            existing_metadata.get("audio_duration_seconds")
+                            if new_value == cell.value
+                            else None
+                        ),
+                        org_id=dataset_org_id
+                        or getattr(cell.dataset, "organization_id", None),
+                        newly_counted=True,
+                    )
+                    value_infos = (
+                        json.loads(cell.value_infos) if cell.value_infos else {}
+                    )
+                    if not isinstance(value_infos, dict):
+                        value_infos = {}
+                    value_infos["audio_url"] = audio_url
+                    cell.value_infos = json.dumps(value_infos)
+                    cell.status = CellStatus.PASS.value
+                    cell.value = audio_url
+                    if duration:
+                        existing_metadata["audio_duration_seconds"] = float(duration)
                     else:
-                        audio_key = f"audio/{dataset_id}/{uuid.uuid4()}"
-                        existing_metadata = dict(cell.column_metadata or {})
-                        audio_url, duration = upload_audio_to_s3_duration(
-                            new_value,
-                            bucket_name="fi-customer-data-dev",
-                            object_key=audio_key,
-                            duration_seconds=(
-                                existing_metadata.get("audio_duration_seconds")
-                                if new_value == cell.value
-                                else None
-                            ),
-                            org_id=dataset_org_id
-                            or getattr(cell.dataset, "organization_id", None),
-                            newly_counted=True,
-                        )
-                        value_infos = (
-                            json.loads(cell.value_infos) if cell.value_infos else {}
-                        )
-                        if not isinstance(value_infos, dict):
-                            value_infos = {}
-                        value_infos["audio_url"] = audio_url
-                        cell.value_infos = json.dumps(value_infos)
-                        cell.status = CellStatus.PASS.value
-                        cell.value = audio_url
-                        if duration:
-                            existing_metadata["audio_duration_seconds"] = float(
-                                duration
-                            )
-                        else:
-                            existing_metadata.pop("audio_duration_seconds", None)
-                        cell.column_metadata = existing_metadata
+                        existing_metadata.pop("audio_duration_seconds", None)
+                    cell.column_metadata = existing_metadata
 
+                except OwnStorageAudioRefused as e:
+                    logger.error("audio_cell_own_storage_refused", error=str(e))
+                    cell.status = CellStatus.ERROR.value
+                    if not is_sparse_cell:
+                        cell.save(update_fields=["status"])
+                    return self._gm.bad_request(str(e))
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
-                    return self._gm.bad_request(str(e))
+                    err_msg = str(e)
+                    if (
+                        "pip install" in err_msg
+                        or "uv sync" in err_msg
+                        or "dependency group" in err_msg
+                    ):
+                        err_msg = "Audio processing is unavailable for this format on the server."
+                    return self._gm.bad_request(err_msg)
 
             elif column_data_type == DataTypeChoices.DOCUMENT.value:
                 try:
                     logger.info("Got DOCUMENT FILE")
-                    name = new_value
-                    new_value = self._convert_file_to_base64(request)
+                    raw_doc_value = new_value
+                    uploaded_file = request.FILES.get("new_value")
+                    converted_value = self._convert_file_to_base64(request)
                     logger.info("GOT DOCUMENT BASE64")
 
-                    # Handle empty document value
-                    if not new_value or (
-                        isinstance(new_value, str) and new_value.strip() == ""
+                    if not converted_value or (
+                        isinstance(converted_value, str)
+                        and converted_value.strip() == ""
                     ):
-                        cell.value = None
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
-                    else:
-                        doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
-                        doc_url = upload_document_to_s3(
-                            new_value,
-                            bucket_name="fi-customer-data-dev",
-                            object_key=doc_key,
+                        return self._gm.bad_request(
+                            "Invalid document value. Provide a file upload, data URI, or HTTP(S) URL."
                         )
-                        value_infos = (
-                            json.loads(cell.value_infos) if cell.value_infos else {}
-                        )
-                        if not isinstance(value_infos, dict):
-                            value_infos = {}
-                        value_infos["document_url"] = doc_url
-                        value_infos["document_name"] = name[:400]
-                        cell.value_infos = json.dumps(value_infos)
-                        cell.status = CellStatus.PASS.value
-                        cell.value = doc_url
+
+                    doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
+                    doc_url = upload_document_to_s3(
+                        converted_value,
+                        bucket_name=UPLOAD_BUCKET_NAME,
+                        object_key=doc_key,
+                        org_id=dataset_org_id,
+                    )
+                    value_infos = (
+                        json.loads(cell.value_infos) if cell.value_infos else {}
+                    )
+                    if not isinstance(value_infos, dict):
+                        value_infos = {}
+                    value_infos["document_url"] = doc_url
+                    value_infos["document_name"] = _extract_document_name(
+                        raw_doc_value, uploaded_file
+                    )
+                    cell.value_infos = json.dumps(value_infos)
+                    cell.status = CellStatus.PASS.value
+                    cell.value = doc_url
 
                 except Exception as e:
                     logger.error(f"ERROR: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
                     return self._gm.bad_request(str(e))
 
             elif column_data_type == DataTypeChoices.IMAGES.value:
                 try:
-                    # Handle empty images value
-                    if not new_value or (
-                        isinstance(new_value, str) and new_value.strip() == ""
-                    ):
+                    # Explicit clear is strictly `[]` or `"[]"` (empty/None was
+                    # already handled above). Reject malformed payloads such as
+                    # `[null]`, `[""]`, `{}`, `123`, or non-string list entries
+                    # with HTTP 400 before mutating `cell`.
+                    if isinstance(new_value, str):
+                        stripped_images = new_value.strip()
+                        if stripped_images.startswith("["):
+                            try:
+                                parsed_images = json.loads(stripped_images)
+                            except json.JSONDecodeError:
+                                return self._gm.bad_request(
+                                    "Invalid images value. Provide a JSON list of image URLs or data URIs."
+                                )
+                            if not isinstance(parsed_images, list):
+                                return self._gm.bad_request(
+                                    "Invalid images value. Provide a list of image URLs or data URIs."
+                                )
+                            images_list = parsed_images
+                        elif stripped_images.startswith("{"):
+                            return self._gm.bad_request(
+                                "Invalid images value. Provide a list of image URLs or data URIs."
+                            )
+                        else:
+                            images_list = [stripped_images]
+                    elif isinstance(new_value, list):
+                        images_list = new_value
+                    else:
+                        return self._gm.bad_request(
+                            "Invalid images value. Provide a list of image URLs or data URIs."
+                        )
+
+                    if len(images_list) == 0:
                         cell.value = None
                         cell.value_infos = json.dumps({})
                         cell.status = CellStatus.PASS.value
                     else:
-                        # Parse the incoming value - could be JSON array of URLs/base64
-                        if isinstance(new_value, str):
-                            try:
-                                images_list = json.loads(new_value)
-                            except json.JSONDecodeError:
-                                # Single image as string
-                                images_list = [new_value]
-                        elif isinstance(new_value, list):
-                            images_list = new_value
-                        else:
-                            images_list = [str(new_value)]
-
-                        # Upload each image to S3
+                        if any(
+                            not isinstance(img, str) or not img.strip()
+                            for img in images_list
+                        ):
+                            return self._gm.bad_request(
+                                "Invalid images value. Every image entry must be a non-empty URL or data URI."
+                            )
                         uploaded_urls = []
                         for img_value in images_list:
-                            if img_value:
-                                image_key = f"images/{dataset_id}/{uuid.uuid4()}"
-                                image_url = upload_image_to_s3(
-                                    img_value,
-                                    bucket_name="fi-customer-data-dev",
-                                    object_key=image_key,
-                                )
-                                uploaded_urls.append(image_url)
+                            image_key = f"images/{dataset_id}/{uuid.uuid4()}"
+                            image_url = upload_image_to_s3(
+                                img_value.strip(),
+                                bucket_name=UPLOAD_BUCKET_NAME,
+                                object_key=image_key,
+                                org_id=dataset_org_id,
+                            )
+                            uploaded_urls.append(image_url)
 
                         # Store as JSON array
                         cell.value = json.dumps(uploaded_urls)
@@ -7553,18 +8092,65 @@ class UpdateCellValueView(APIView):
 
                 except Exception as e:
                     logger.error(f"ERROR uploading images: {e}")
-                    cell.value = None
-                    cell.status = CellStatus.ERROR.value
-                    cell.value_infos = json.dumps({"reason": str(e)})
-                    cell.save()
-                    return self._gm.bad_request("Invalid images value")
+                    return self._gm.bad_request(str(e) or "Invalid images value")
 
             else:
                 cell.value = str(new_value)
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
-            cell.save()
+            if is_sparse_cell:
+                with transaction.atomic():
+                    locked_column = (
+                        Column.objects.select_for_update()
+                        .filter(id=column_id, dataset_id=dataset_pk, deleted=False)
+                        .first()
+                    )
+                    if locked_column is None:
+                        return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                    if locked_column.data_type != column_data_type:
+                        return self._gm.bad_request(
+                            "Column data type changed while saving cell. Please retry."
+                        )
+                    locked_row = (
+                        Row.objects.select_for_update()
+                        .filter(id=row_id, dataset_id=dataset_pk, deleted=False)
+                        .first()
+                    )
+                    if locked_row is None:
+                        return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                    existing_cell = (
+                        Cell.objects.select_for_update()
+                        .filter(
+                            row_id=row_id,
+                            column_id=column_id,
+                            deleted=False,
+                        )
+                        .order_by(F("dataset_id").asc(nulls_last=True))
+                        .first()
+                    )
+                    if existing_cell is not None:
+                        if existing_cell.dataset_id not in (None, dataset_pk):
+                            return self._gm.not_found(
+                                get_error_message("CELL_NOT_FOUND")
+                            )
+                        existing_cell.value = cell.value
+                        existing_cell.value_infos = cell.value_infos
+                        existing_cell.status = cell.status
+                        existing_cell.column_metadata = cell.column_metadata
+                        existing_cell.save()
+                    else:
+                        if Cell.objects.filter(
+                            row_id=row_id, column_id=column_id
+                        ).exists():
+                            return self._gm.not_found(
+                                get_error_message("CELL_NOT_FOUND")
+                            )
+                        cell.row = locked_row
+                        cell.column = locked_column
+                        cell.save()
+            else:
+                cell.save()
             mark_dataset_updated(dataset_pk)
             # insert_embeddings_task.delay(cell_id=cell.id)
             return self._gm.success_response("Cell value updated successfully")
@@ -7593,6 +8179,11 @@ class UpdateRowView(APIView):
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            from model_hub.services.dataset_validators import (
+                validate_and_convert_cell_value,
+                validate_column_is_editable,
+            )
+
             # Get valid columns for this dataset
             columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
                 source__in=[
@@ -7601,9 +8192,14 @@ class UpdateRowView(APIView):
                     SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
                 ]
             )
+            columns_by_name = {column.name: column for column in columns}
 
-            # Update rows and cells
+            # Validate every row & provided cell before writing so a failure in
+            # a later row never leaves partial writes committed.
+            updates: list[tuple[Row, Column, Any]] = []
             for row_data in rows:
+                if not isinstance(row_data, dict):
+                    return self._gm.bad_request(get_error_message("DATA_MISSING"))
                 row_id = row_data.get("id")
                 if not row_id:
                     return self._gm.bad_request(get_error_message("ROW_ID_MISSING"))
@@ -7614,28 +8210,56 @@ class UpdateRowView(APIView):
                 except Row.DoesNotExist:
                     return self._gm.bad_request(get_error_message("ROW_NOT_FOUND"))
 
-                provided_columns = {
-                    cell["column_name"] for cell in row_data.get("cells", [])
-                }
+                provided_cells = row_data.get("cells", [])
+                if not isinstance(provided_cells, list):
+                    return self._gm.bad_request(get_error_message("DATA_MISSING"))
 
-                # Update cells for this row
-                for column in columns:
-                    cell_value = ""
-                    if column.name in provided_columns:
-                        cell_data = next(
-                            cell
-                            for cell in row_data["cells"]
-                            if cell["column_name"] == column.name
+                for cell_data in provided_cells:
+                    if not isinstance(cell_data, dict) or not cell_data.get(
+                        "column_name"
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("COLUMN_NOT_FOUND")
                         )
-                        cell_value = cell_data.get("value", "")
+                    column = columns_by_name.get(cell_data["column_name"])
+                    if column is None:
+                        return self._gm.bad_request(
+                            get_error_message("COLUMN_NOT_FOUND")
+                        )
 
-                    # Update or create cell
+                    is_editable, edit_err = validate_column_is_editable(column)
+                    if not is_editable:
+                        return self._gm.bad_request(edit_err)
+
+                    raw_value = cell_data.get("value", "")
+                    converted_value, val_err = validate_and_convert_cell_value(
+                        raw_value, column.data_type
+                    )
+                    if val_err:
+                        return self._gm.bad_request(val_err)
+
+                    schema_refusal = cell_edit_refusal(
+                        dataset.id, row.id, column, converted_value
+                    )
+                    if schema_refusal is not None:
+                        return schema_refusal
+
+                    updates.append((row, column, converted_value))
+
+            with transaction.atomic():
+                for row, column, converted_value in updates:
                     Cell.objects.update_or_create(
                         dataset=dataset,
                         column=column,
                         row=row,
-                        defaults={"value": cell_value},
+                        deleted=False,
+                        defaults={
+                            "value": converted_value,
+                            "value_infos": json.dumps({}),
+                            "status": CellStatus.PASS.value,
+                        },
                     )
+                mark_dataset_updated(dataset.pk)
 
             return self._gm.success_response(f"Successfully updated {len(rows)} row(s)")
 
@@ -7722,8 +8346,10 @@ class UpdateColumnTypeView(APIView):
             preview = request.validated_data.get("preview", True)
             force_update = request.validated_data.get("force_update", False)
 
-            # Get dataset and column
-            dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
+            # Get dataset and column (scoped to caller's org and workspace)
+            dataset = get_object_or_404(
+                _request_dataset_queryset(request), id=dataset_id
+            )
             column = get_object_or_404(
                 Column, id=column_id, dataset=dataset, deleted=False
             )
@@ -7740,13 +8366,56 @@ class UpdateColumnTypeView(APIView):
             if preview:
                 return self._validate_conversion(column, new_data_type, force_update)
 
-            # Update column status to running
-            column.data_type = new_data_type
-            column.status = StatusType.RUNNING.value
-            Cell.objects.filter(
-                column=column, deleted=False, row__deleted=False
-            ).update(status=CellStatus.RUNNING.value, value_infos=json.dumps({}))
-            column.save()
+            # Keep column.data_type unchanged until perform_conversion succeeds;
+            # lock in canonical Dataset -> Column (id) -> Cell (id) order and
+            # stamp a fencing conversion_id so delayed markers never clobber a
+            # newer or completed conversion. Preserve cell value_infos so
+            # DatatypeConverter can retain document_name during conversion.
+            conversion_id = str(uuid.uuid4())
+            with transaction.atomic(using="default"):
+                now = timezone.now()
+                Dataset.no_workspace_objects.using("default").select_for_update(
+                    of=("self",), no_key=True
+                ).filter(id=dataset.id, deleted=False).first()
+                locked_col = (
+                    Column.no_workspace_objects.using("default")
+                    .select_for_update()
+                    .filter(id=column.id, dataset_id=dataset.id, deleted=False)
+                    .order_by("id")
+                    .first()
+                )
+                if locked_col is None:
+                    raise Http404("Column not found")
+                metadata = (
+                    dict(locked_col.metadata)
+                    if isinstance(locked_col.metadata, dict)
+                    else {}
+                )
+                metadata["conversion_id"] = conversion_id
+                metadata.pop("conversion_workflow_id", None)
+                metadata.pop("conversion_error", None)
+                Column.no_workspace_objects.using("default").filter(
+                    id=locked_col.id, deleted=False
+                ).update(
+                    status=StatusType.RUNNING.value,
+                    metadata=metadata,
+                    updated_at=now,
+                )
+                cell_ids = list(
+                    Cell.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",))
+                    .filter(column=locked_col, deleted=False, row__deleted=False)
+                    .order_by("id")
+                    .values_list("id", flat=True)
+                )
+                if cell_ids:
+                    Cell.no_workspace_objects.using("default").filter(
+                        id__in=cell_ids
+                    ).update(
+                        status=CellStatus.RUNNING.value,
+                        updated_at=now,
+                    )
+                column.status = StatusType.RUNNING.value
 
             force_update = True
 
@@ -7756,7 +8425,33 @@ class UpdateColumnTypeView(APIView):
             response_status = StatusType.RUNNING.value
             response_message = "Column type conversion started"
             try:
-                perform_conversion.apply_async(args=(column.id, new_data_type))
+                task_result = perform_conversion.apply_async(
+                    args=(column.id, new_data_type, conversion_id)
+                )
+                workflow_id = getattr(task_result, "id", None)
+                if isinstance(workflow_id, str) and workflow_id.strip():
+                    with transaction.atomic(using="default"):
+                        Dataset.no_workspace_objects.using("default").select_for_update(
+                            of=("self",), no_key=True
+                        ).filter(id=dataset.id, deleted=False).first()
+                        wf_col = (
+                            Column.no_workspace_objects.using("default")
+                            .select_for_update()
+                            .filter(id=column.id, deleted=False)
+                            .order_by("id")
+                            .first()
+                        )
+                        if (
+                            wf_col is not None
+                            and wf_col.status == StatusType.RUNNING.value
+                            and isinstance(wf_col.metadata, dict)
+                            and wf_col.metadata.get("conversion_id") == conversion_id
+                        ):
+                            wf_meta = dict(wf_col.metadata)
+                            wf_meta["conversion_workflow_id"] = workflow_id.strip()
+                            Column.no_workspace_objects.using("default").filter(
+                                id=wf_col.id, deleted=False
+                            ).update(metadata=wf_meta)
             except Exception:
                 logger.exception(
                     "Column type conversion dispatch failed; running synchronously"
@@ -7764,7 +8459,7 @@ class UpdateColumnTypeView(APIView):
                 conversion_sync = getattr(
                     perform_conversion, "_original_func", perform_conversion
                 )
-                conversion_sync(column.id, new_data_type)
+                conversion_sync(column.id, new_data_type, conversion_id)
                 response_status = StatusType.COMPLETED.value
                 response_message = "Column type conversion completed"
 
@@ -7971,19 +8666,26 @@ class UpdateColumnTypeView(APIView):
                 validation_result["invalid_values"] = invalid_values
 
             elif new_data_type == DataTypeChoices.IMAGE.value:
-                # For images, we can only validate URL format or base64 encoding
+                # For images, validate URL format or non-SVG base64 encoding
                 valid_conversion_samples = {}
                 invalid_values = []
                 invalid_count = 0
 
                 url_pattern = r"^(http|https)://"
-                base64_pattern = r"^data:image\/[a-zA-Z]+;base64,"
+                base64_pattern = (
+                    r"^data:image/(?!svg\+xml)[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                )
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     if cell.value is None or not str(cell.value).strip():
                         continue
-                    if re.match(url_pattern, cell.value) or re.match(
-                        base64_pattern, cell.value
+                    stripped = str(cell.value).strip()
+                    if stripped in ("{}", "[]"):
+                        continue
+                    if (
+                        DatatypeConverter._is_own_s3_url(stripped)
+                        or re.match(url_pattern, stripped, re.IGNORECASE)
+                        or re.match(base64_pattern, stripped, re.IGNORECASE)
                     ):
                         valid_conversion_samples[cell.value] = "Valid image URL/base64"
                     else:
@@ -8001,10 +8703,20 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 url_pattern = r"^(http|https)://"
-                base64_pattern = r"^data:image\/[a-zA-Z]+;base64,"
+                base64_pattern = (
+                    r"^data:image/(?!svg\+xml)[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+                )
+
+                def _is_valid_image_entry(raw_img: Any) -> bool:
+                    text = str(raw_img).strip()
+                    return bool(
+                        DatatypeConverter._is_own_s3_url(text)
+                        or re.match(url_pattern, text, re.IGNORECASE)
+                        or re.match(base64_pattern, text, re.IGNORECASE)
+                    )
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
-                    if not cell.value or cell.value.strip() == "":
+                    if not cell.value or str(cell.value).strip() in ("", "{}", "[]"):
                         continue
 
                     try:
@@ -8012,14 +8724,9 @@ class UpdateColumnTypeView(APIView):
                         images_list = json.loads(cell.value)
                         if isinstance(images_list, list):
                             # Validate each image in the array
-                            all_valid = True
-                            for img in images_list:
-                                if img and not (
-                                    re.match(url_pattern, str(img))
-                                    or re.match(base64_pattern, str(img))
-                                ):
-                                    all_valid = False
-                                    break
+                            all_valid = all(
+                                _is_valid_image_entry(img) for img in images_list if img
+                            )
                             if all_valid:
                                 valid_conversion_samples[cell.value] = (
                                     "Valid images array"
@@ -8029,9 +8736,7 @@ class UpdateColumnTypeView(APIView):
                                 invalid_values.append(cell.value)
                         else:
                             # Single value - check if it's a valid image
-                            if re.match(url_pattern, str(cell.value)) or re.match(
-                                base64_pattern, str(cell.value)
-                            ):
+                            if _is_valid_image_entry(cell.value):
                                 valid_conversion_samples[cell.value] = (
                                     "Valid single image"
                                 )
@@ -8040,13 +8745,77 @@ class UpdateColumnTypeView(APIView):
                                 invalid_values.append(cell.value)
                     except json.JSONDecodeError:
                         # Not JSON - check if it's a single valid image URL/base64
-                        if re.match(url_pattern, str(cell.value)) or re.match(
-                            base64_pattern, str(cell.value)
-                        ):
+                        if _is_valid_image_entry(cell.value):
                             valid_conversion_samples[cell.value] = "Valid single image"
                         else:
                             invalid_count += 1
                             invalid_values.append(cell.value)
+
+                validation_result["valid_conversion_samples"] = valid_conversion_samples
+                validation_result["invalid_count"] = invalid_count
+                validation_result["invalid_values"] = invalid_values
+
+            elif new_data_type == DataTypeChoices.DOCUMENT.value:
+                valid_conversion_samples = {}
+                invalid_values = []
+                invalid_count = 0
+
+                url_pattern = r"^(http|https)://"
+                doc_data_pattern = re.compile(
+                    r"^data:([a-zA-Z0-9.+/-]+)(?:;[^;,]*)*;base64,",
+                    re.IGNORECASE,
+                )
+
+                for cell in cells[:100]:
+                    if cell.value is None or not str(cell.value).strip():
+                        continue
+                    stripped = str(cell.value).strip()
+                    if stripped in ("{}", "[]"):
+                        continue
+                    data_match = doc_data_pattern.match(stripped)
+                    is_allowed_doc_data = bool(
+                        data_match
+                        and data_match.group(1).lower() in SUPPORTED_DOCUMENT_MIME_TYPES
+                    )
+                    if (
+                        DatatypeConverter._is_own_s3_url(stripped)
+                        or re.match(url_pattern, stripped, re.IGNORECASE)
+                        or is_allowed_doc_data
+                    ):
+                        valid_conversion_samples[cell.value] = (
+                            "Valid document URL/base64"
+                        )
+                    else:
+                        invalid_count += 1
+                        invalid_values.append(cell.value)
+
+                validation_result["valid_conversion_samples"] = valid_conversion_samples
+                validation_result["invalid_count"] = invalid_count
+                validation_result["invalid_values"] = invalid_values
+
+            elif new_data_type == DataTypeChoices.AUDIO.value:
+                valid_conversion_samples = {}
+                invalid_values = []
+                invalid_count = 0
+
+                url_pattern = r"^(http|https)://"
+                audio_data_pattern = r"^data:audio/[a-zA-Z0-9.+-]+(?:;[^;,]*)*;base64,"
+
+                for cell in cells[:100]:
+                    if cell.value is None or not str(cell.value).strip():
+                        continue
+                    stripped = str(cell.value).strip()
+                    if stripped in ("{}", "[]"):
+                        continue
+                    if (
+                        DatatypeConverter._is_own_s3_url(stripped)
+                        or re.match(url_pattern, stripped, re.IGNORECASE)
+                        or re.match(audio_data_pattern, stripped, re.IGNORECASE)
+                    ):
+                        valid_conversion_samples[cell.value] = "Valid audio URL/base64"
+                    else:
+                        invalid_count += 1
+                        invalid_values.append(cell.value)
 
                 validation_result["valid_conversion_samples"] = valid_conversion_samples
                 validation_result["invalid_count"] = invalid_count
@@ -8064,51 +8833,198 @@ class UpdateColumnTypeView(APIView):
             raise ValueError(f"Validation failed: {str(e)}")  # noqa: B904
 
 
-@temporal_activity(time_limit=3600, queue="tasks_s")
-def perform_conversion(column_id, new_data_type):
+def _conversion_token_matches(
+    metadata: dict[str, Any], conversion_id: str | None
+) -> bool:
+    """Return True iff ``conversion_id`` matches the column's active token.
+
+    When ``metadata`` carries a non-empty ``conversion_id`` (v2 conversion),
+    a legacy 2-arg call with ``conversion_id=None`` is rejected as stale so
+    it can never clobber a newer conversion. ``conversion_id=None`` is only
+    accepted when the column also has no active ``conversion_id``.
     """
-    Perform datatype conversion with all-or-nothing guarantee.
-    Either all cells convert successfully, or none are modified.
+    active_conversion_id = metadata.get("conversion_id")
+    if isinstance(active_conversion_id, str) and active_conversion_id.strip():
+        return conversion_id == active_conversion_id
+    return conversion_id is None
+
+
+def _settle_failed_column_conversion(
+    column_id,
+    error_message: str,
+    *,
+    conversion_id: str | None = None,
+) -> None:
+    """Restore still-RUNNING cells to PASS and mark the column FAILED.
+
+    Locks in canonical ``Dataset -> Column (id) -> Cell (id)`` order and fences
+    on ``conversion_id`` and ``status == RUNNING`` so a delayed marker or v1
+    activity never clobbers a completed or newer conversion.
     """
-    column = None
-    try:
-        column = get_object_or_404(Column, id=column_id)
-        dataset = column.dataset
-        dataset_config = dataset.dataset_config
-
-        if dataset_config.get("dataset_source_local"):
-            dataset_config.pop("dataset_source_local")
-            dataset.dataset_config = dataset_config
-            dataset.save()
-
-        cells = Cell.objects.filter(column=column, deleted=False, row__deleted=False)
-
-        # Convert cells - in lenient mode, failed cells keep their original values
-        # In strict mode, any failure aborts the entire operation
-        converter = DatatypeConverter(
-            new_data_type,
-            column.dataset_id,
-            allow_partial_failure=True,  # Keep original values for failed cells
-            organization_id=dataset.organization_id if dataset is not None else None,
+    now = timezone.now()
+    with force_primary(), transaction.atomic(using="default"):
+        dataset_id = (
+            Column.no_workspace_objects.using("default")
+            .filter(id=column_id, deleted=False)
+            .values_list("dataset_id", flat=True)
+            .first()
         )
-        converter.convert(cells)
+        if dataset_id is None:
+            return
+        Dataset.no_workspace_objects.using("default").select_for_update(
+            of=("self",), no_key=True
+        ).filter(id=dataset_id, deleted=False).first()
+        column = (
+            Column.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(id=column_id, deleted=False)
+            .order_by("id")
+            .first()
+        )
+        if column is None or column.status != StatusType.RUNNING.value:
+            return
+        metadata = dict(column.metadata) if isinstance(column.metadata, dict) else {}
+        if not _conversion_token_matches(metadata, conversion_id):
+            return
 
-        # Only reached if conversion succeeded
-        column.data_type = new_data_type
-        column.status = StatusType.COMPLETED.value
-        column.error_message = None
-        column.save()
+        running_cell_ids = list(
+            Cell.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(
+                column_id=column.id,
+                status=CellStatus.RUNNING.value,
+                deleted=False,
+            )
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+        if running_cell_ids:
+            Cell.no_workspace_objects.using("default").filter(
+                id__in=running_cell_ids,
+                status=CellStatus.RUNNING.value,
+            ).update(status=CellStatus.PASS.value, updated_at=now)
+
+        metadata["conversion_error"] = str(error_message or "Conversion failed")[:1000]
+        metadata.pop("conversion_id", None)
+        metadata.pop("conversion_workflow_id", None)
+        Column.no_workspace_objects.using("default").filter(
+            id=column.id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=StatusType.FAILED.value,
+            metadata=metadata,
+            updated_at=now,
+        )
+
+
+@temporal_activity(
+    time_limit=3600,
+    queue="tasks_l",
+    workflow_class=MarksFailedTaskWorkflow,
+)
+def perform_conversion(column_id, new_data_type, conversion_id=None):
+    """
+    Perform datatype conversion with all-or-nothing atomic commit and fencing.
+
+    Cell updates, ``column.data_type``, and ``column.status = COMPLETED`` commit
+    together in a single ``transaction.atomic(using="default")`` under canonical
+    ``Dataset -> Column (id) -> Cell (id)`` locks.
+    """
+    try:
+        with force_primary(), transaction.atomic(using="default"):
+            initial_col = get_object_or_404(Column, id=column_id)
+            dataset = initial_col.dataset
+            if dataset is not None:
+                Dataset.no_workspace_objects.using("default").select_for_update(
+                    of=("self",), no_key=True
+                ).filter(id=dataset.id).first()
+            column = (
+                Column.no_workspace_objects.using("default")
+                .select_for_update()
+                .filter(id=initial_col.id, deleted=False)
+                .order_by("id")
+                .first()
+            )
+            if column is None:
+                column = initial_col
+            metadata = (
+                dict(column.metadata) if isinstance(column.metadata, dict) else {}
+            )
+            if not _conversion_token_matches(metadata, conversion_id):
+                logger.info(
+                    "column_conversion_superseded",
+                    column_id=str(column_id),
+                    conversion_id=conversion_id,
+                )
+                return
+
+            dataset_config = (
+                dict(dataset.dataset_config)
+                if dataset is not None and isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            if dataset is not None and dataset_config.get("dataset_source_local"):
+                dataset_config.pop("dataset_source_local")
+                dataset.dataset_config = dataset_config
+                dataset.save(update_fields=["dataset_config", "updated_at"])
+
+            # Acquire Cell locks in deterministic id order (of=("self",) avoids
+            # locking joined Row rows) before converting inside the same tx.
+            list(
+                Cell.no_workspace_objects.using("default")
+                .select_for_update(of=("self",))
+                .filter(column=column, deleted=False, row__deleted=False)
+                .order_by("id")
+                .values_list("id", flat=True)
+            )
+            cells = (
+                Cell.objects.using("default")
+                .filter(column=column, deleted=False, row__deleted=False)
+                .order_by("id")
+            )
+
+            # Convert cells - in lenient mode, failed cells keep their original values
+            # In strict mode, any failure aborts the entire operation
+            converter = DatatypeConverter(
+                new_data_type,
+                column.dataset_id,
+                allow_partial_failure=True,  # Keep original values for failed cells
+                organization_id=(
+                    dataset.organization_id if dataset is not None else None
+                ),
+            )
+            converter.convert(cells)
+
+            # Commit converted cells and column metadata/type/status atomically.
+            metadata.pop("conversion_error", None)
+            metadata.pop("conversion_id", None)
+            metadata.pop("conversion_workflow_id", None)
+            column.data_type = new_data_type
+            column.status = StatusType.COMPLETED.value
+            column.metadata = metadata
+            column.save(update_fields=["data_type", "status", "metadata", "updated_at"])
 
     except Exception as e:
         logger.exception(
-            f"Error in perform_conversion for column {column_id}: {str(e)}"
+            "column_conversion_failed",
+            column_id=str(column_id),
+            error=str(e),
         )
-        # No data was modified - cells are still in original state
-        if column:
-            column.status = StatusType.FAILED.value
-            column.error_message = str(e)
-            column.save()
+        _settle_failed_column_conversion(column_id, str(e), conversion_id=conversion_id)
         raise  # Re-raise so Temporal knows the activity failed
+
+
+@failure_marker("perform_conversion")
+def mark_column_type_conversion_failed(
+    column_id, new_data_type=None, conversion_id=None
+):
+    """Idempotently settle a column type conversion whose activity died."""
+    _settle_failed_column_conversion(
+        column_id,
+        "Column type conversion was interrupted before completion.",
+        conversion_id=conversion_id,
+    )
 
 
 class DatatypeConverter:
@@ -8240,9 +9156,10 @@ class DatatypeConverter:
 
         # Single bulk update - all cells updated together
         if cells_to_update:
-            Cell.objects.bulk_update(
-                cells_to_update, ["value", "status", "value_infos"], batch_size=1000
-            )
+            update_fields = ["value", "status", "value_infos"]
+            if self.new_data_type == DataTypeChoices.AUDIO.value:
+                update_fields.append("column_metadata")
+            Cell.objects.bulk_update(cells_to_update, update_fields, batch_size=1000)
 
     def _generate_error_summary(
         self, failed_conversions: list[ConversionResult]
@@ -8435,7 +9352,8 @@ class DatatypeConverter:
 
     @classmethod
     def _is_own_s3_url(cls, value):
-        return any(is_own_storage_url(value, bucket) for bucket in cls._OWN_S3_BUCKETS)
+        buckets = tuple(dict.fromkeys((*cls._OWN_S3_BUCKETS, UPLOAD_BUCKET_NAME)))
+        return any(is_own_storage_url(value, bucket) for bucket in buckets if bucket)
 
     def _convert_cell_to_image(self, cell):
         """Convert to image - uploads to S3"""
@@ -8459,14 +9377,19 @@ class DatatypeConverter:
             # Our own stored objects are linked as-is: re-validating them is
             # redundant, and the HEAD would be SSRF-blocked outright on
             # MinIO/private storage endpoints. External URLs are validated.
-            if self._is_own_s3_url(str(image_value)):
+            image_str = str(image_value).strip()
+            if self._is_own_s3_url(image_str):
                 return image_value, {}
 
-            validate_file_url(str(image_value), "image")
+            if not image_str.startswith("data:"):
+                validate_file_url(image_str, "image")
 
             image_key = f"images/{self.dataset_id}/{uuid.uuid4()}"
             image_url = upload_image_to_s3(
-                image_value, bucket_name="fi-customer-data-dev", object_key=image_key
+                image_value,
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_key=image_key,
+                org_id=self._resolve_organization_id(),
             )
             return image_url, {}
         except Exception as e:
@@ -8498,17 +9421,20 @@ class DatatypeConverter:
             uploaded_urls = []
             for img_value in images_list:
                 if img_value:
+                    img_str = str(img_value).strip()
                     # Same own-storage skip as the single-image path.
-                    if self._is_own_s3_url(str(img_value)):
+                    if self._is_own_s3_url(img_str):
                         uploaded_urls.append(img_value)
                         continue
-                    validate_file_url(str(img_value), "image")
+                    if not img_str.startswith("data:"):
+                        validate_file_url(img_str, "image")
 
                     image_key = f"images/{self.dataset_id}/{uuid.uuid4()}"
                     image_url = upload_image_to_s3(
-                        str(img_value),
-                        bucket_name="fi-customer-data-dev",
+                        img_str,
+                        bucket_name=UPLOAD_BUCKET_NAME,
                         object_key=image_key,
+                        org_id=self._resolve_organization_id(),
                     )
                     uploaded_urls.append(image_url)
 
@@ -8524,16 +9450,43 @@ class DatatypeConverter:
             return None, {}
 
         try:
-            # Validate the document URL before attempting upload
-            validate_file_url(str(cell.value), "document")
+            doc_value = str(cell.value).strip()
+            existing_name = ""
+            raw_infos = getattr(cell, "value_infos", None)
+            if isinstance(raw_infos, str):
+                try:
+                    raw_infos = json.loads(raw_infos)
+                except ValueError:
+                    raw_infos = {}
+            if isinstance(raw_infos, dict):
+                candidate = raw_infos.get("document_name") or raw_infos.get(
+                    "documentName"
+                )
+                if isinstance(candidate, str) and not candidate.startswith("data:"):
+                    existing_name = candidate[:400]
+
+            doc_name = existing_name or _extract_document_name(doc_value)
+
+            # Own stored documents stay linked as-is: re-validating would SSRF-block
+            # MinIO/private endpoints and reject extensionless legacy keys.
+            if self._is_own_s3_url(doc_value):
+                return doc_value, {
+                    "document_url": doc_value,
+                    "document_name": doc_name,
+                }
+
+            if not doc_value.startswith("data:"):
+                validate_file_url(doc_value, "document")
 
             doc_key = f"documents/{self.dataset_id}/{uuid.uuid4()}"
             doc_url = upload_document_to_s3(
-                str(cell.value),
-                bucket_name="fi-customer-data-dev",
+                doc_value,
+                bucket_name=UPLOAD_BUCKET_NAME,
                 object_key=doc_key,
+                org_id=getattr(getattr(cell, "dataset", None), "organization_id", None)
+                or self._resolve_organization_id(),
             )
-            return doc_url, {}
+            return doc_url, {"document_url": doc_url, "document_name": doc_name}
         except Exception as e:
             raise ValueError(f"Failed to upload document: {str(e)}") from e
 
@@ -8541,23 +9494,30 @@ class DatatypeConverter:
         """Convert to audio - uploads to S3"""
         if isinstance(cell.value, str) and cell.value and not cell.value.strip():
             return self._preserve_blank_cell_value(cell.value), {}
-        if not cell.value:
+        if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
         try:
-            # Validate the audio URL before attempting upload
-            validate_file_url(str(cell.value), "audio")
+            audio_value = str(cell.value).strip()
+            # Skip validate_file_url for own-storage URLs (HEAD would SSRF-block
+            # MinIO/private storage endpoints) and data: URIs; upload_audio_to_s3_duration
+            # still enforces org ownership and reads duration via the storage client.
+            if not self._is_own_s3_url(audio_value) and not audio_value.startswith(
+                "data:"
+            ):
+                validate_file_url(audio_value, "audio")
 
+            existing_metadata = (
+                dict(cell.column_metadata or {})
+                if hasattr(cell, "column_metadata")
+                else {}
+            )
             audio_key = f"audio/{self.dataset_id}/{uuid.uuid4()}"
             audio_url, duration_seconds = upload_audio_to_s3_duration(
-                str(cell.value),
-                bucket_name="fi-customer-data-dev",
+                audio_value,
+                bucket_name=UPLOAD_BUCKET_NAME,
                 object_key=audio_key,
-                duration_seconds=(
-                    cell.column_metadata.get("audio_duration_seconds")
-                    if hasattr(cell, "column_metadata")
-                    else None
-                ),
+                duration_seconds=existing_metadata.get("audio_duration_seconds"),
                 org_id=getattr(cell.dataset, "organization_id", None)
                 or self._resolve_organization_id(),
                 newly_counted=True,
@@ -8565,6 +9525,9 @@ class DatatypeConverter:
                     scheduled_activity(), "audio_conversion", getattr(cell, "id", None)
                 ),
             )
+            if duration_seconds and hasattr(cell, "column_metadata"):
+                existing_metadata["audio_duration_seconds"] = float(duration_seconds)
+                cell.column_metadata = existing_metadata
             return audio_url, {}
         except Exception as e:
             raise ValueError(f"Failed to upload audio: {str(e)}") from e
@@ -8593,39 +9556,22 @@ class DownloadDatasetView(APIView):
             id=dataset_id,
         )
 
+        from rest_framework.exceptions import PermissionDenied
+
+        from model_hub.services.dataset_csv_export import (
+            DatasetCSVFileResponse,
+            DatasetCSVTooLarge,
+        )
+
         try:
-            from django.utils.http import content_disposition_header
-
-            from accounts.stream_access import (
-                IncrementalStreamingHttpResponse,
-                stream_while_member,
+            return DatasetCSVFileResponse(request, dataset)
+        except DatasetCSVTooLarge:
+            return self._gm.custom_error_response(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                "This dataset exceeds the CSV download size limit.",
+                code="dataset_csv_too_large",
             )
-            from model_hub.services.dataset_csv_export import (
-                export_filename,
-                ordered_export_columns,
-                stream_dataset_csv_chunks,
-                terminate_csv_stream_on_error,
-            )
-
-            columns = ordered_export_columns(dataset)
-            primed_chunks = stream_dataset_csv_chunks(dataset, columns)
-            guarded_chunks = stream_while_member(
-                primed_chunks,
-                request,
-                dataset.organization_id,
-            )
-            chunks = terminate_csv_stream_on_error(
-                guarded_chunks,
-                dataset_id=dataset.id,
-            )
-            response = IncrementalStreamingHttpResponse(chunks, content_type="text/csv")
-            filename = export_filename(dataset.name)
-            disposition = content_disposition_header(True, filename)
-            response["Content-Disposition"] = (
-                disposition or 'attachment; filename="dataset.csv"'
-            )
-            return response
-        except (OperationalError, InterfaceError):
+        except (OperationalError, InterfaceError, PermissionDenied):
             raise
         except Exception:
             logger.exception("dataset_download_failed")
@@ -10663,6 +11609,49 @@ class AddUserEvalView(CreateAPIView):
             return value.strip().lower() not in {"false", "0", "no", ""}
         return bool(value)
 
+    @staticmethod
+    def _config_with_column_ids(request, config, dataset_id, experiment):
+        """The evaluation's config with the column IDs its runner looks up.
+
+        A column name, or for an experiment the ID of the dataset's own column, was
+        saved as written and then failed on every row. An agent is also told about a
+        value that is no column of the dataset (``ValueError``).
+        """
+        if not isinstance(config, dict) or not config.get("mapping"):
+            return config
+        dataset = Dataset.no_workspace_objects.select_related("workspace").get(
+            id=dataset_id
+        )
+        mapping = config["mapping"]
+        if experiment is not None and isinstance(mapping, dict):
+            from model_hub.views.experiments import (
+                _build_column_mapping_from_snapshot,
+                _translate_eval_mapping,
+            )
+
+            mapping = _translate_eval_mapping(
+                mapping,
+                _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+            )
+        columns = Column.objects.filter(dataset=dataset, deleted=False)
+        if dataset.source != DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value:
+            # Not among the dataset's columns that get-dataset-table shows.
+            columns = columns.exclude(
+                source__in=[
+                    SourceChoices.EXPERIMENT.value,
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                ]
+            )
+        mapping = mapping_with_column_ids(
+            mapping,
+            list(columns),
+            words=EXPERIMENT_WORDS if experiment is not None else frozenset(),
+            is_other_id=lambda value: _is_knowledge_base_uuid(value, dataset),
+            strict=getattr(request, "mcp_response", False),
+        )
+        return {**config, "mapping": mapping}
+
     @validated_request(
         request_serializer=UserEvalMutationRequestSerializer,
         responses={
@@ -10760,6 +11749,13 @@ class AddUserEvalView(CreateAPIView):
                     "Remote scorers cannot be added to a dataset."
                 )
 
+            try:
+                validated_data["config"] = self._config_with_column_ids(
+                    request, validated_data.get("config"), id1, target_experiment
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
+
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
@@ -10794,7 +11790,13 @@ class AddUserEvalView(CreateAPIView):
                         "pinned_version_id"
                     ]
                 try:
-                    prepare_jury_binding(request, dataset, jury_payload)
+                    # The mapping holds column IDs of the dataset it is saved on.
+                    prepare_jury_binding(
+                        request,
+                        (target_experiment and target_experiment.snapshot_dataset)
+                        or dataset,
+                        jury_payload,
+                    )
                 except serializers.ValidationError as exc:
                     return self._gm.bad_request(_validation_error_message(exc))
                 validated_data["config"] = jury_payload["config"]
@@ -10825,12 +11827,15 @@ class AddUserEvalView(CreateAPIView):
                 validate_required_key_mapping,
             )
 
-            mapping = validated_data.get("config", {}).get("mapping", {})
+            mapping = validated_data.get("config", {}).get("mapping") or {}
             required_keys = get_required_mapping_keys_for_template(template)
             is_user_custom_eval = bool(
                 template.config and template.config.get("custom_eval", False)
             )
-            if is_composite_eval or not is_user_custom_eval:
+            # A custom evaluation may leave inputs out, but one that an agent maps to
+            # no column at all (the keys beside "mapping") has nothing to score.
+            unmapped = not mapping and getattr(request, "mcp_response", False)
+            if is_composite_eval or not is_user_custom_eval or unmapped:
                 missing_keys = validate_required_key_mapping(mapping, required_keys)
                 if missing_keys:
                     return self._gm.bad_request(
@@ -11059,6 +12064,11 @@ class AddUserEvalView(CreateAPIView):
                         dataset.column_order = column_order
                         dataset.save()
 
+            if getattr(request, "mcp_response", False):
+                return self._gm.success_response(
+                    f"Evaluation {'attached and queued' if run else 'attached, not run'}."
+                    f" Evaluation ID: {user_eval_metric.id}"
+                )
             return self._gm.success_response("success")
         return self._gm.bad_request(parse_serialized_errors(serializer))
 
@@ -14906,6 +15916,8 @@ def run_evaluation_task(evaluation_data):
         == SourceChoices.OPTIMISATION_EVALUATION.value
         else None
     )
+    tracked_metric_ids: list[Any] = []
+    rerun_token = str(uuid.uuid4())
     try:
         logger.info("-----INSIDE run_evaluation_task -----")
 
@@ -14913,6 +15925,7 @@ def run_evaluation_task(evaluation_data):
             build_from_version_enabled,
             resolve_version_for_tracking,
         )
+        from tfc.utils.distributed_state import evaluation_tracker
 
         # Update status for all metrics. Only join pinned_version when building
         # from saved versions is enabled so switch-off version-table outages
@@ -14926,7 +15939,23 @@ def run_evaluation_task(evaluation_data):
             *metric_related
         )
         metric_map = {str(metric.id): metric for metric in list(metrics)}
-        metrics.update(status=StatusType.RUNNING.value)
+        rerun_started_at = timezone.now()
+        metrics.update(status=StatusType.RUNNING.value, updated_at=rerun_started_at)
+        for mid in metric_ids:
+            try:
+                if evaluation_tracker.mark_running(
+                    mid,
+                    runner_info={
+                        "source": "dataset_eval_rerun",
+                        "run_token": rerun_token,
+                    },
+                ):
+                    tracked_metric_ids.append(mid)
+            except Exception:  # noqa: BLE001 - tracker outage must not block rerun
+                logger.warning(
+                    "dataset_eval_rerun_tracker_mark_failed",
+                    metric_id=str(mid),
+                )
 
         if (
             evaluation_data.get("column_source", "")
@@ -14936,7 +15965,7 @@ def run_evaluation_task(evaluation_data):
                 row_id__in=row_ids,
                 column_id=evaluation_data.get("column"),
                 deleted=False,
-            ).update(status=CellStatus.RUNNING.value)
+            ).update(status=CellStatus.RUNNING.value, updated_at=rerun_started_at)
             optimize = OptimizationDataset.objects.filter(
                 id=evaluation_data.get("column_source_id").split("-sourceid-")[0]
             ).first()
@@ -14948,11 +15977,14 @@ def run_evaluation_task(evaluation_data):
                 "column": col,
             }
         else:
-            # Mark existing cells as running
+            # Mark existing cells as running with fresh updated_at
             Cell.objects.filter(
                 row_id__in=row_ids, column__source_id__in=metric_ids, deleted=False
             ).update(
-                status=CellStatus.RUNNING.value, value=None, value_infos=json.dumps({})
+                status=CellStatus.RUNNING.value,
+                value=None,
+                value_infos=json.dumps({}),
+                updated_at=rerun_started_at,
             )
             args = {
                 "is_only_eval": True,
@@ -15140,9 +16172,10 @@ def run_evaluation_task(evaluation_data):
         # Record final statuses before reporting: every row has finished, so an
         # analytics failure must not relabel completed metrics as FAILED.
         _refresh_task_connection()
+        rerun_finished_at = timezone.now()
         if failed_metric_ids:
             UserEvalMetric.objects.filter(id__in=failed_metric_ids).update(
-                status=StatusType.FAILED.value
+                status=StatusType.FAILED.value, updated_at=rerun_finished_at
             )
         from django.db.models import Count, Q
 
@@ -15187,7 +16220,9 @@ def run_evaluation_task(evaluation_data):
                     else:
                         col_status = StatusType.COMPLETED.value
                     if col.status != col_status:
-                        Column.objects.filter(id=col.id).update(status=col_status)
+                        Column.objects.filter(id=col.id).update(
+                            status=col_status, updated_at=rerun_finished_at
+                        )
 
         completed_metric_ids = [
             metric_id
@@ -15202,7 +16237,7 @@ def run_evaluation_task(evaluation_data):
             # condition is part of the UPDATE, so a racing FAILED still wins.
             UserEvalMetric.objects.filter(id__in=completed_metric_ids).exclude(
                 status=StatusType.FAILED.value
-            ).update(status=StatusType.COMPLETED.value)
+            ).update(status=StatusType.COMPLETED.value, updated_at=rerun_finished_at)
 
         for metric_id in metric_ids:
             metric = metric_map.get(str(metric_id))
@@ -15232,9 +16267,21 @@ def run_evaluation_task(evaluation_data):
         # Handle exceptions and log errors
         _refresh_task_connection()
         UserEvalMetric.objects.filter(id__in=metric_ids).update(
-            status=StatusType.FAILED.value
+            status=StatusType.FAILED.value, updated_at=timezone.now()
         )
-        logger.error(f"Error in evaluation task: {str(e)}")
+        logger.error("dataset_eval_rerun_failed", error=str(e))
+    finally:
+        if tracked_metric_ids:
+            from tfc.utils.distributed_state import evaluation_tracker
+
+            for mid in tracked_metric_ids:
+                try:
+                    evaluation_tracker.mark_completed(mid, run_token=rerun_token)
+                except Exception:  # noqa: BLE001 - best-effort lease release
+                    logger.warning(
+                        "dataset_eval_rerun_tracker_release_failed",
+                        metric_id=str(mid),
+                    )
 
 
 @row_activity_requests
@@ -15249,7 +16296,8 @@ class DuplicateRowsView(APIView):
     def post(self, request, dataset_id, *args, **kwargs):
         try:
             request_data = request.validated_data
-            row_ids = request_data.get("row_ids", [])
+            raw_row_ids = request_data.get("row_ids", [])
+            row_ids = list(dict.fromkeys(raw_row_ids)) if raw_row_ids else []
             selected_all_rows = request_data.get("selected_all_rows", False)
             num_copies = request_data.get("num_copies", 1)
 
@@ -15336,6 +16384,13 @@ class DuplicateRowsView(APIView):
                     for cell in live_cells:
                         cells_by_row.setdefault(cell.row_id, []).append(cell)
 
+                # Preserve source row metadata on duplicated rows.
+                source_row_metadata = dict(
+                    Row.objects.filter(
+                        id__in=copied_row_ids, dataset=dataset, deleted=False
+                    ).values_list("id", "metadata")
+                )
+
                 # Get max order to append new rows at the end
                 last_order = (
                     Row.all_objects.filter(dataset=dataset)
@@ -15348,11 +16403,19 @@ class DuplicateRowsView(APIView):
                 # Create multiple copies
                 current_order = max_order + 1
                 for source_row_id in copied_row_ids:
+                    raw_row_meta = source_row_metadata.get(source_row_id)
                     # Create specified number of copies for each source row
                     for _copy_num in range(num_copies):
                         # Create new row
                         new_row = Row(
-                            id=uuid.uuid4(), dataset=dataset, order=current_order
+                            id=uuid.uuid4(),
+                            dataset=dataset,
+                            order=current_order,
+                            metadata=(
+                                copy.deepcopy(raw_row_meta)
+                                if isinstance(raw_row_meta, dict)
+                                else {}
+                            ),
                         )
                         new_rows.append(new_row)
                         current_order += 1
@@ -15372,7 +16435,16 @@ class DuplicateRowsView(APIView):
                                             if source_cell.value_infos
                                             else json.dumps({})
                                         ),
-                                        status=source_cell.status,
+                                        column_metadata=(
+                                            copy.deepcopy(source_cell.column_metadata)
+                                            if isinstance(
+                                                source_cell.column_metadata, dict
+                                            )
+                                            else {}
+                                        ),
+                                        status=sanitize_copied_cell_status(
+                                            source_cell.status
+                                        ),
                                     )
                                 )
 
@@ -15584,7 +16656,7 @@ class DuplicateDatasetView(APIView):
                                     if cell.value_infos
                                     else json.dumps({})
                                 ),
-                                status=cell.status,
+                                status=sanitize_copied_cell_status(cell.status),
                                 deleted=False,
                             )
                         )
@@ -15858,7 +16930,7 @@ class MergeDatasetView(APIView):
                                         if cell.value_infos
                                         else json.dumps({})
                                     ),
-                                    status=cell.status,
+                                    status=sanitize_copied_cell_status(cell.status),
                                 )
                             )
 

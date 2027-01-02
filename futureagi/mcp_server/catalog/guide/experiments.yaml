@@ -1,0 +1,153 @@
+list_experiments:
+  title: List experiments
+  description: >
+    List the experiments of the workspace, newest first: id, name, status, type, dataset ID, start
+    date, and how many prompts or models, agents and evaluators each one compares. It returns no
+    scores: open one with get_experiment_results. Follow next_arguments for more.
+  keywords: [A/B test, comparison, bakeoff, variants, prompt test, model test]
+  drop: [created_at]
+  params:
+    search: 'Part of the name, any case.'
+    status: 'PartialCompleted and Error mean that part of the work failed.'
+    dataset_id: 'Only experiments on this dataset.'
+    filter: 'For dates, tags or several statuses: and(gte(created_at, "2026-12-24T00:00:00Z"), lt(created_at, "2026-12-27T00:00:00Z")), or in(status, ["Failed", "Error"]). Also eq(tag, "release"). Times are UTC unless they have an offset.'
+    ordering: 'Default -created_at, newest first.'
+    page: 'The first page is 1.'
+    limit: 'Experiments per page. Default 10.'
+  enum:
+    status: [NotStarted, Queued, Running, Completed, PartialCompleted, Failed, Error, Cancelled]
+    ordering: [-created_at, created_at, name, -name]
+
+get_experiment:
+  title: Open an experiment
+  description: >
+    Return one experiment: its status, the prompt versions, models and evaluators it compares, and
+    each run's progress, row counts and first_error. Use it to see whether it has finished, why rows
+    failed, or what each variant was. Average scores per variant are in get_experiment_results,
+    outputs and scores per row in get_dataset with this answer's snapshot_dataset_id as dataset_id.
+  keywords: [A/B test, still running, done yet, comparison, errored, bakeoff]
+  params:
+    experiment_id: 'ID from list_experiments or create_experiment.'
+    limit: 'Runs per page. Default 10. A variant has one run for each time it was started.'
+    offset: 'Runs to skip: runs_next of the last answer, while runs_has_more is true.'
+  omit:
+    - run_scope
+    - row_ids
+    - results_availability
+    - opens_in_full_results
+    - runs.metrics
+    - runs.availability
+    - runs.comparison_group
+    - runs.dataset_version
+    - runs.experiment_id
+    - runs.experiment_name
+    - runs.experiment_description
+    - runs.eval_versions
+    - runs.requested_settings
+    - runs.expires_at
+    - runs.dataset_id
+    - runs.final
+    - runs.listed
+    - runs.recorded
+    - runs.kind
+    - runs.iteration
+    - runs.parent_run_id
+    - runs.start_from_experiment_id
+    - runs.effective_settings
+    - runs.trial_reducer
+    - runs.error_policy
+
+create_experiment:
+  title: Run an experiment
+  description: >
+    Compare prompt versions or models: run each variant over every row of a dataset
+    and score each answer with evaluators. It starts at once and spends model
+    credits: rows x variants, plus the evaluators; limits.max_cost_usd caps it.
+    Needs saved prompt versions (list_prompt_versions), a dataset (list_datasets)
+    and at least one evaluator (list_eval_templates, or list_dataset_evaluations
+    for those already on the dataset). Returns experiment_id for get_experiment
+    (progress), get_experiment_results and stop_experiment.
+  keywords: [A/B test, head to head, bakeoff, compare models, benchmark, try two prompts]
+  drop:
+    - record
+    - start_from_experiment_id
+    - carry_over_from_experiment_id
+    - max_concurrency
+    - trial_reducer
+    - error_policy
+    - metadata
+    - split_ids
+    - prompt_config.id
+    - prompt_config.target_type
+    - prompt_config.http
+    - prompt_config.a2a
+    - prompt_config.mcp_tool
+    - prompt_config.harness_config
+    - prompt_config.variable_mapping
+    - prompt_config.copy_of
+    - prompt_config.configuration
+    - prompt_config.output_format
+    - user_eval_metrics.id
+    - user_eval_metrics.kb_id
+    - user_eval_metrics.composite_weight_overrides
+    - user_eval_metrics.error_localizer
+  params:
+    name: Unique within the dataset. A name that is taken is refused, unless the whole request is the same; then the first experiment is returned and nothing runs again.
+    description: Note for the team, for example what this experiment should decide.
+    dataset_id: UUID from list_datasets. The experiment runs on a copy of its current rows.
+    dataset_version_id: UUID of an earlier saved version of this dataset to run on. Leave it out to use the current rows. Not together with row_ids or sample.
+    column_id: UUID of a dataset column with existing answers, shown as the base next to the variants.
+    experiment_type: llm (default) for text. tts, stt and image take messages instead of a saved prompt.
+    prompt_config: 'One entry per variant, each with one model: [{"name":"v3","prompt_id":"<UUID>","prompt_version":"<UUID>","model":"gpt-4o"},{"name":"v4", ...}]. To compare models, repeat the prompt with another model.'
+    prompt_config.name: Label of the variant in the results, for example v4. The model name is added to it.
+    prompt_config.prompt_id: UUID from list_prompt_templates. Required for text; a text entry cannot hold the prompt itself.
+    prompt_config.prompt_version: "The version's id (a UUID) from list_prompt_versions, not v4. A draft is refused."
+    prompt_config.model: Exact model name, for example gpt-4o or claude-sonnet-4-5. Required. Its provider needs a key in the workspace.
+    prompt_config.model_params: 'Overrides the settings saved in the prompt version, for example {"temperature":0.2}. Leave it out to use those.'
+    prompt_config.messages: 'Required for tts, stt and image: [{"role":"user","content":"Read this: {{<column UUID>}}"}]. A text entry ignores it and runs its saved prompt.'
+    prompt_config.voice_input_column_id: Only for stt, and required there. UUID of the dataset column that holds the audio.
+    prompt_config.agent_id: An Agent Playground agent, not an ID from list_agents. No tool lists them; ask the user. Send agent_version with it, and no model.
+    prompt_config.agent_version: UUID of the Agent Playground version. Required with agent_id.
+    user_eval_metrics: 'At least one evaluator: [{"template_id":"<UUID>","name":"Correctness","config":{"mapping":{"output":"output","expected":"<column UUID>"}}}].'
+    user_eval_metrics.template_id: Evaluator template UUID from list_eval_templates.
+    user_eval_metrics.name: Name of the score in the results.
+    user_eval_metrics.config: 'mapping needs every required key of the evaluator (required_keys in get_eval_template). A value is output (the answer of the variant), prompt_chain (the messages sent), or a dataset column UUID from get_dataset with column_config_only.'
+    user_eval_metrics.pinned_version_id: UUID of one version of the evaluator. Left out, its current version.
+    user_eval_metrics.model: Judge model, for an evaluator that uses one. Left out, the evaluator's own model.
+    row_ids: Run only these rows (UUIDs from get_dataset). Left out, all rows run.
+    sample: 'Run a repeatable random part of the rows, for example {"size":50,"seed":7}. Both are required. A cheap way to try a setup first.'
+    sample.size: How many rows to run. More than the dataset has is refused.
+    sample.seed: Any whole number. The same seed picks the same rows again.
+    limits: 'For example {"max_cost_usd":5}: the run stops when it has spent 5 USD. Text experiments only.'
+    limits.tokens: Most tokens one row may use.
+    limits.messages: Most messages one row may send and receive.
+    limits.cost_usd: Most US dollars one row may cost.
+    limits.max_cost_usd: Most US dollars the whole run may cost; it stops there.
+    limits.timeout_s: Most seconds one row may take, checked between model calls.
+    trials: Runs per row, 1 to 10, to see how much answers vary. Each one costs the same again. Text experiments only.
+
+get_experiment_results:
+  title: Compare experiment results
+  description: >
+    Compare the variants of one experiment, to see which prompt or model did best. table_data has one
+    entry per variant: the average score of every evaluator, tokens, and average_response_time in
+    milliseconds. Scores are 0 to 100, but choices that are numbers, such as 1 to 5, can keep their
+    own scale. reverse_output true in column_config means that lower is better. Only scored_rows are
+    in an average; 0 of them means no result yet, and an evaluator missing there has no average: read
+    its rows with get_dataset. There is no cost, and rank is empty until somebody ranks the
+    variants in the app.
+  keywords: [winner, which model won, a/b result, best prompt, leaderboard, average score, comparison]
+  params:
+    experiment_id: 'ID from list_experiments.'
+
+stop_experiment:
+  title: Stop an experiment
+  description: >
+    Stop a running or queued experiment, so that no new model calls start. Finished
+    results stay and can be read with get_experiment_results; calls already sent still
+    finish and are billed. It applies to the whole experiment. IDs come from
+    list_experiments.
+  keywords: [cancel, kill, abort, halt, burning budget, stop run]
+  drop: [run_ids]
+  params:
+    experiment_id: Experiment ID from list_experiments.

@@ -32,6 +32,30 @@ const FormTextFieldV2 = React.forwardRef(
     ref,
   ) => {
     const isNumber = fieldType === "number";
+
+    const updateValue = (onChange, nextValue, event) => {
+      // Paired fields can read the updated form value during validation.
+      onChange(nextValue);
+      propOnChange?.(event);
+    };
+
+    const handleStep = (onChange, value, nextValue) => {
+      if (value != null && value !== "" && Number(value) === nextValue) return;
+
+      // The spinner supplies a number, but input change handlers read a string.
+      const target = {
+        name: rest.inputProps?.name ?? rest.name ?? fieldName,
+        type: "number",
+        value: String(nextValue),
+        valueAsNumber: nextValue,
+      };
+      updateValue(onChange, nextValue, {
+        type: "change",
+        target,
+        currentTarget: target,
+      });
+    };
+
     return (
       <Controller
         rules={{ required: rest.required }}
@@ -51,10 +75,11 @@ const FormTextFieldV2 = React.forwardRef(
                 isNumber && newValue !== "" ? parseFloat(newValue) : newValue;
               // "-" or "-." alone is half a number: the form gets "", as a
               // number input reports it, never NaN.
-              onChange(
+              updateValue(
+                onChange,
                 allowNegative && Number.isNaN(parsedValue) ? "" : parsedValue,
+                e,
               );
-              propOnChange?.(e);
             }}
             onBlur={() => {
               defaultBlur();
@@ -108,12 +133,18 @@ const FormTextFieldV2 = React.forwardRef(
             }}
             InputProps={{
               endAdornment: isNumber ? (
-                <SpinnerControls
-                  value={value ?? ""}
-                  onChange={(newValue) => {
-                    onChange(newValue);
-                  }}
-                />
+                <div
+                  role="presentation"
+                  style={{ display: "contents" }}
+                  onMouseDown={(event) => event.preventDefault()}
+                >
+                  <SpinnerControls
+                    value={value ?? ""}
+                    onChange={(nextValue) =>
+                      handleStep(onChange, value, nextValue)
+                    }
+                  />
+                </div>
               ) : (
                 rest.InputProps?.endAdornment
               ),

@@ -1,0 +1,250 @@
+list_eval_templates:
+  title: List evaluations
+  description: >
+    Find evaluations (judges and checks), built-in or made in this workspace: id, name,
+    description, required_keys (the inputs it reads), eval_type, output_type, owner and model. The
+    id is the template ID that run_evaluation, configure_dataset_evaluation and create_eval_config
+    take. If none fits, create_eval_template makes one. The full instructions or code are in
+    get_eval_template.
+  keywords: [evaluator, judge, metric, scorer, grader, hallucination, faithfulness, toxicity, quality check]
+  params:
+    search: 'Text in the name or description, such as "hallucination", "tone" or "pii". It must appear as written, so one word finds more than a phrase.'
+    owner_filter: 'system = built-in, user = made in this workspace.'
+    filters: 'Lists of allowed values, for example {"eval_type": ["llm", "agent"], "tags": ["RAG"], "output_type": ["pass_fail"]}. Every key must match; tags matches any of the listed tags. Add _not to a key to exclude, such as tags_not.'
+    page: 'The first page is 0. There is a next page while (page + 1) * page_size is below total.'
+    page_size: 'Rows per page.'
+  # The nested ones leave only the schema; the API still takes them, and the text explains _not.
+  drop:
+    - filter_combinator
+    - sort_by
+    - sort_order
+    - filters.eval_type_not
+    - filters.output_type_not
+    - filters.template_type_not
+    - filters.tags_not
+    - filters.created_by
+    - filters.created_by_not
+    - filters.names
+    - filters.names_not
+  omit:
+    - items.jev_mapping
+    - items.version_count
+    - items.thirty_day_chart
+    - items.thirty_day_error_rate
+    - items.thirty_day_run_count
+
+get_eval_template:
+  title: Get an evaluation
+  description: >
+    Get one evaluation: what it checks, the judge's full instructions or the code, required_keys
+    (the inputs a mapping needs), output_type, pass threshold, choices and judge model (null means
+    turing_large). A code evaluation made in the workspace has empty required_keys: its inputs are
+    the parameters of evaluate() in code.
+  keywords: [judge prompt, rubric, criteria, evaluator inputs, what does it check, grading instructions]
+  params:
+    template_id: 'ID from list_eval_templates. A name does not work.'
+  omit:
+    - jev_mapping
+    - aggregation_enabled
+    - aggregation_function
+    - composite_child_axis
+  whole_text: true
+
+create_eval_template:
+  title: Create an evaluation
+  description: >
+    Create a custom evaluation in the workspace and return its ID. A judge needs name and
+    instructions with at least one {{variable}}, such as {{output}}; each variable becomes
+    a required input. A code check needs name, eval_type "code" and code. Nothing is run
+    or billed: run_evaluation tries it on one example, configure_dataset_evaluation and
+    create_eval_config attach it.
+  keywords:
+    [custom judge, new evaluator, rubric, llm judge, metric, scorer, grader, python code check,
+     strict pass fail, own eval]
+  require: [name]
+  params:
+    name: 'Lowercase letters, digits, - and _ only, starting and ending with a letter or digit, without _- or -_. No other evaluation may have it. Example: "refund-needs-order-id".'
+    eval_type: 'llm = one judge call (default), agent = a judge that can use tools and read the whole trace, code = your own function.'
+    instructions: 'Needed for llm and agent: when to pass and when to fail, with at least one {{variable}}. Example: "Fail if {{output}} promises a refund but {{input}} has no order number."'
+    code: 'Needed for code. Example: "def evaluate(output, **kwargs):\n    return len(output) < 500". Its parameters are the inputs; JavaScript gets one object: evaluate({output}). Return a boolean, a score from 0 to 1 or {"score": 1, "reason": "why"}.'
+    code_language: 'python (default) or javascript.'
+    model: 'Judge model. Default turing_large; turing_small and turing_flash also work. Any other, such as gpt-4o-mini, needs that provider''s key in the workspace; a jev- model can also run on Future AGI credits.'
+    output_type: 'pass_fail (default), percentage (a score from 0 to 1) or deterministic (one label of choice_scores).'
+    pass_threshold: 'The score from 0 to 1 at which the result passes. Default 0.5.'
+    choice_scores: 'Needed for deterministic: at least two labels with scores from 0 to 1. Example: {"good": 1, "partly": 0.5, "bad": 0}.'
+    multi_choice: 'true lets the judge pick several labels of choice_scores. Default false.'
+    description: 'One or two sentences on what it checks, shown in lists.'
+    tags: 'Labels for filtering, such as ["support", "refunds"].'
+    messages: 'Optional whole judge conversation: [{"role": "system", "content": "You grade support replies."}, {"role": "user", "content": "{{output}}"}]. instructions is still needed.'
+    template_format: 'mustache (default) for plain {{variable}}, or jinja for loops and conditions.'
+    check_internet: 'true lets the judge search the web. Default false.'
+    data_injection: 'Agent evaluations only: context the judge reads by itself, for example {"trace_context": true}. Keys: full_row, span_context, trace_context, session_context, call_context.'
+    knowledge_bases: 'Agent evaluations only: IDs from list_knowledge_bases that the judge may read.'
+    model_params: 'Settings of the judge model: temperature (0 to 2), max_tokens and reasoning_effort, all optional. Example: {"temperature": 0, "max_tokens": 2000}.'
+    reasoning_effort: 'How much the judge thinks, for models that can reason. Not sent = the default of the model.'
+  drop:
+    - jev_mapping
+    - input_data_types
+    - is_draft
+    - few_shot_examples
+    - mode
+    - tools
+    - summary
+    - error_localizer_enabled
+
+update_eval_template:
+  title: Change an evaluation
+  description: >
+    Change a custom evaluation of the workspace. Fields that are not sent stay as they
+    are. A change to instructions, code, model or scoring becomes the
+    new default version, which datasets and online tasks use from their next run on unless
+    they pin a version. Earlier results stay, but a continuous online task that pins no version
+    scores its finished results again, which is billed again. Built-in evaluations cannot be edited;
+    create_eval_template makes a new one.
+  keywords:
+    [edit judge, tighten rubric, change criteria, judge prompt, stricter, loosen, rename, correct
+     description, too harsh, evaluator]
+  params:
+    template_id: 'ID of a custom evaluation from list_eval_templates with owner_filter "user".'
+    name: 'New name: lowercase letters, digits, - and _ only.'
+    instructions: 'The complete new judge instructions; they replace the old ones. If the {{variables}} change, input mappings need the new names. If get_eval_template shows config.messages, send changed messages too: the judge reads both.'
+    code: 'The complete new code with evaluate(); it replaces the old code. For code evaluations only.'
+    code_language: 'python or javascript.'
+    model: 'New judge model, such as turing_large, turing_flash or gpt-4o-mini.'
+    output_type: 'pass_fail, percentage or deterministic; deterministic needs choice_scores.'
+    pass_threshold: 'The score from 0 to 1 at which the result passes.'
+    choice_scores: 'The complete new labels with scores from 0 to 1. Example: {"good": 1, "bad": 0}.'
+    multi_choice: 'true lets the judge pick several labels.'
+    description: 'New description.'
+    tags: 'The complete new list of tags; it replaces the old one.'
+    messages: 'The complete new judge conversation, such as [{"role": "system", "content": "..."}, {"role": "user", "content": "{{output}}"}].'
+    template_format: 'mustache or jinja.'
+    check_internet: 'true lets the judge search the web.'
+    data_injection: 'Agent evaluations only: context the judge reads by itself, for example {"trace_context": true}.'
+    knowledge_bases: 'Agent evaluations only: the complete new list of IDs from list_knowledge_bases.'
+    model_params: 'The complete new settings of the judge model: temperature (0 to 2), max_tokens and reasoning_effort. Example: {"temperature": 0}.'
+    reasoning_effort: 'How much the judge thinks, for models that can reason. Changes only this setting.'
+  drop:
+    - jev_mapping
+    - input_data_types
+    - eval_type
+    - is_draft
+    - publish
+    - few_shot_examples
+    - mode
+    - tools
+    - summary
+    - error_localizer_enabled
+
+list_eval_groups:
+  title: List evaluation groups
+  description: >
+    List evaluation groups: named sets of evaluations made in this workspace, plus the
+    sample sets every workspace sees. Returns id, name, description, required_keys and the number
+    of evaluations for each. get_eval_group returns the evaluation IDs of one group. No
+    tool runs or attaches a whole group; its evaluations are attached one at a time.
+  keywords: [eval suite, eval pack, bundle, set of judges, preset]
+  params:
+    name: 'Part of the group name; spaces, _ and - count as the same.'
+    page_number: 'Page number, starting at 0.'
+    page_size: 'Rows per page, 1 to 100. Default 10.'
+
+get_eval_group:
+  title: Get an evaluation group
+  description: >
+    Get one evaluation group with its members: eval_template_id, name, description,
+    required_keys, optional_keys and tags of each evaluation. An eval_template_id is
+    the template ID for run_evaluation, configure_dataset_evaluation or create_eval_config.
+  keywords: [eval suite, eval pack, bundle, preset]
+  params:
+    id: 'Group ID (a UUID) from list_eval_groups.'
+    name: 'Return only the members whose name contains this text. It does not look up the group.'
+
+run_evaluation:
+  title: Run an evaluation
+  description: >
+    Run one saved evaluation, built-in or custom, on inputs you send and return its verdict: output
+    (Passed or Failed, a score, or a label), reason and the model used. Each call is billed. A
+    composite evaluation cannot be run here, only its parts. configure_dataset_evaluation scores a
+    whole dataset, create_eval_task live traffic, and test_evaluation tries a judge that is not
+    saved yet.
+  keywords: [run evaluator, try a judge, score this answer, playground, single example, grade, check this text]
+  require: [template_id, mapping]
+  no_default: [model]
+  params:
+    template_id: 'ID from list_eval_templates.'
+    mapping: 'One literal text per input: {"input": "What is the upload limit?", "output": "25 MB."}. The names are in required_keys; for a code evaluation made in the workspace they are the parameters of evaluate(). {} if it has none.'
+    model: 'Judge model for this run only, such as turing_flash. Leave it out to use the saved model. Code evaluations use none.'
+    params: 'Settings of a built-in evaluation, such as {"case_insensitive": false} for fuzzy_match. Most have none, some are required: get_eval_template lists them in config.config or config.function_params_schema.'
+    span_id: 'A span that the evaluation reads as extra context. It does not fill mapping.'
+    trace_id: 'Needed by an evaluation that reads a whole trace, such as one with {{trace}} in its instructions, unless mapping has its inputs. It does not fill mapping.'
+    session_id: 'For evaluations that read a whole session.'
+    project_id: 'Project of the trace or session. Send it with trace_id or session_id.'
+  # error_localizer is billed and its result is not in the answer.
+  drop:
+    - error_localizer
+    - experiment_preview
+    - kb_id
+    - config
+    - mapping_paths
+    - input_data_types
+    - row_context
+    - span_context
+    - trace_context
+    - session_context
+    - call_context
+    - call_id
+    - run_test_id
+    - use_working_copy
+
+test_evaluation:
+  title: Try an unsaved judge
+  description: >
+    Try a judge that is not saved yet on one example, before you save it with
+    create_eval_template. Send the whole definition and the inputs. Nothing is saved, and
+    each call is billed. Returns output and reason. To run a saved evaluation, built-in or
+    custom, use run_evaluation.
+  keywords: [draft judge, judge prompt, try criteria, dry run, new evaluator]
+  require: [name, template_type, criteria, required_keys]
+  params:
+    name: 'Any label for this try, such as refund-test. Nothing is saved under it.'
+    template_type: 'Futureagi for a turing model, Llm for a model of a provider, such as gpt-4o-mini.'
+    model: 'Judge model. Default turing_large. A provider model needs that provider''s key in the workspace; a jev- model can also run on Future AGI credits.'
+    output_type: 'Pass/Fail, score (0 to 1) or choices. create_eval_template has other names for these.'
+    criteria: 'The judge instructions with {{variables}}. Example: "Pass if {{output}} is polite."'
+    required_keys: 'The variables used in criteria. Example: ["output"]'
+    config: 'The inputs, one text for each variable: {"mapping": {"output": "Thanks, happy to help!"}}'
+    choices: 'Only for output_type choices: the labels as keys, each with a text: {"good": "polite", "bad": "rude"}'
+    multi_choice: 'true lets the judge pick several labels. Default false.'
+    check_internet: 'true lets the judge search the web. Default false.'
+  enum:
+    template_type: [Futureagi, Llm]
+    output_type: [Pass/Fail, score, choices]
+  drop:
+    - eval_tags
+    - input_data_types
+    - description
+    - eval_type_id
+    - template_id
+    - eval_type
+    - error_localizer
+    - reason_column
+    - optional_keys
+    - variable_keys
+    - run_prompt_column
+    - template_name
+    - mapping
+    - output
+    - config_params_desc
+    - config_params_option
+
+delete_eval_template:
+  title: Delete an evaluation
+  description: >
+    Delete an evaluation that your team made. This also removes it from every dataset,
+    prompt and online evaluation task that uses it, and deletes the results it gave there.
+    No tool brings them back. Built-in evaluations cannot be deleted. To take it off one
+    dataset only, delete its column with delete_dataset_column.
+  keywords: [remove evaluator, remove eval, delete judge, clean up evals, old metric]
+  params:
+    eval_template_id: Evaluation ID from list_eval_templates. One evaluation per call.

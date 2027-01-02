@@ -56,11 +56,18 @@ RESERVED_KEY_METADATA = frozenset(
         "scopes",
         "budget_limit_usd",
         "budget_period",
-        # A key the platform pays for itself (billing: platform_funded): its
-        # requests are logged with their cost but not counted against the
-        # organization's gateway budgets or managed credit. Only the platform's
-        # own mint sets it, never a tenant's metadata.
+        # A key the platform pays for itself (billing: platform_funded) and
+        # platform-managed bundle billing mode (billing_mode): its requests
+        # follow server-owned billing policy, never tenant-supplied metadata.
         "billing",
+        "billing_mode",
+        # Per-seat model-bundle entitlement metadata synced exclusively by
+        # the cloud control plane (plus the bundle_* prefix below).
+        "bundle_account_age_days",
+        "bundle_promo",
+        "bundle_promo_expires_at",
+        "bundle_seat_user_id",
+        "bundle_tier",
         # The key may act for the organization's end users
         # (X-Agentcc-End-User): only the control plane sets it.
         "end_users",
@@ -71,9 +78,16 @@ RESERVED_KEY_METADATA = frozenset(
     }
 )
 
+RESERVED_KEY_METADATA_PREFIXES = ("bundle_",)
+
 
 def reserved_key_metadata(metadata) -> list[str]:
     """The reserved entries in a key's metadata, in order."""
     if not isinstance(metadata, dict):
         return []
-    return sorted(key for key in metadata if key in RESERVED_KEY_METADATA)
+    return sorted(
+        key
+        for key in metadata
+        if key in RESERVED_KEY_METADATA
+        or str(key).startswith(RESERVED_KEY_METADATA_PREFIXES)
+    )

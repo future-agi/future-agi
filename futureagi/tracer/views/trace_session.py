@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from functools import wraps
 from typing import Any, cast
+from uuid import UUID
 
 try:
     import orjson
@@ -248,6 +249,14 @@ from tracer.utils.helper import (
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.session import get_session_navigation
 from tracer.utils.skill_files_read import stored_file_attributes
+from tracer.views.agent_answers import (
+    SESSION,
+    AgentFilterError,
+    compact_session,
+    for_agent,
+    list_page,
+    list_query,
+)
 
 # Module loggers — declared AFTER all imports (E402). Both are the same
 # structlog logger bound to this module; the two names are kept for the
@@ -1145,6 +1154,58 @@ def _resolve_ch_session_fields(request, trace_session_id):
     return session_fields
 
 
+def _is_uuid(value: Any) -> bool:
+    try:
+        UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
+def _session_ids_by_name(request, name: str) -> list[str]:
+    """The sessions the customer's own app calls ``name``, in the caller's projects."""
+    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        resolve_session_fields,
+        resolve_session_filter_values,
+    )
+
+    project_ids = [
+        str(value)
+        for value in _project_queryset_for_request(request).values_list("id", flat=True)
+    ]
+    if not project_ids:
+        return []
+    [resolved] = resolve_session_filter_values(
+        [
+            {
+                "column_id": "session_id",
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "text",
+                    "filter_op": "in",
+                    "filter_value": [name],
+                },
+            }
+        ],
+        project_ids=project_ids,
+        deadline=ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS),
+    )
+    # The resolver also returns, for each project, the id a new session of that
+    # name would get: keep only sessions that exist.
+    existing = resolve_session_fields(
+        [str(value) for value in resolved["filter_config"]["filter_value"]],
+        project_ids=project_ids,
+        include_canonical_id=True,
+    )
+    found = {}
+    for candidate in list(existing)[:20]:
+        # This read is the tenant gate and knows the deleted sessions.
+        fields = _resolve_ch_session_fields(request, str(candidate))
+        if fields:
+            found[str(fields.get("canonical_session_id") or candidate)] = True
+    return list(found)
+
+
 def _resolve_end_user_ids_for_user_id(
     user_id,
     *,
@@ -1379,6 +1440,9 @@ def _soft_delete_trace_session_tree(trace_sessions):
 
 class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
+    # A session also opens by the name its app gave it, which can hold a dot, as in
+    # an email address.
+    lookup_value_regex = r"[^/]+"
     _gm = GeneralMethods()
     serializer_class = TraceSessionSerializer
     pagination_class = HeavyListPagination
@@ -1405,9 +1469,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             {
                 "metadata": {"total_rows": 0},
                 "table": [],
-                "config": ensure_project_session_property_identities(
-                    (project.session_config if project else None)
-                    or get_default_project_session_config()
+                **(
+                    {}
+                    if for_agent(getattr(self, "request", None))
+                    else {
+                        "config": ensure_project_session_property_identities(
+                            (project.session_config if project else None)
+                            or get_default_project_session_config()
+                        )
+                    }
                 ),
             }
         )
@@ -1829,6 +1899,18 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         """Read the same authorized detail without putting filters in the URL."""
         return self.retrieve(request, *args, **kwargs)
 
+    def _session_name_error(self, name, matches):
+        shown = repr(str(name)[:100])
+        if not matches:
+            return self._gm.bad_request(
+                f"No session has the ID or the name {shown} in this workspace. "
+                "list_sessions gives the IDs."
+            )
+        return self._gm.bad_request(
+            f"{len(matches)} sessions are called {shown}. "
+            f"Open one by its ID: {', '.join(matches)}."
+        )
+
     def retrieve(self, request, *args, **kwargs):
         try:
             query_data = getattr(request, "validated_query_data", None)
@@ -1841,6 +1923,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 query_data = query_serializer.validated_data
 
             trace_session_id = self.kwargs.get("pk")
+            agent = for_agent(request)
+            if agent:
+                query_data = {**query_data, "navigation": "none"}
+                if not _is_uuid(trace_session_id):
+                    matches = _session_ids_by_name(request, str(trace_session_id))
+                    if len(matches) != 1:
+                        return self._session_name_error(trace_session_id, matches)
+                    trace_session_id = matches[0]
+                    # ``get_queryset`` reads the id from the route.
+                    self.kwargs = {**self.kwargs, "pk": trace_session_id}
 
             analytics = V2AnalyticsQueryService()
 
@@ -1850,6 +1942,16 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 session_name = trace_session.name
             except TraceSession.DoesNotExist:
                 session_fields = _resolve_ch_session_fields(request, trace_session_id)
+                if not session_fields and agent:
+                    # Many apps use a UUID of their own as the session name.
+                    matches = _session_ids_by_name(request, str(trace_session_id))
+                    if len(matches) != 1:
+                        return self._session_name_error(trace_session_id, matches)
+                    trace_session_id = matches[0]
+                    self.kwargs = {**self.kwargs, "pk": trace_session_id}
+                    session_fields = _resolve_ch_session_fields(
+                        request, trace_session_id
+                    )
                 if not session_fields:
                     return self._gm.bad_request("Session not found.")
                 project_id = session_fields["project_id"]
@@ -1857,7 +1959,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     "external_session_id"
                 )
 
-            return self._retrieve_clickhouse(
+            response = self._retrieve_clickhouse(
                 request,
                 trace_session_id,
                 project_id,
@@ -1865,6 +1967,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 query_data,
                 session_name=session_name,
             )
+            if agent and response.status_code == drf_status.HTTP_200_OK:
+                return self._gm.success_response(
+                    compact_session(response.data["result"])
+                )
+            return response
         except OperationalError as e:
             logger.exception(
                 "trace_session_retrieve_timeout",
@@ -2179,6 +2286,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         "name": config.name,
                         "explanation": None,
                     }
+                    if for_agent(request):
+                        eval_metrics[config_id_str]["output_type"] = output_types.get(
+                            config_id_str
+                        )
                 elif data and data["type"] == "error":
                     eval_metrics[config_id_str] = {
                         "score": None,
@@ -2768,6 +2879,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     @validated_request(
         read_post=True,
         query_serializer=TraceSessionListTopicQuerySerializer,
+        serializer_context=lambda request: {"for_agent": for_agent(request)},
         responses={
             200: TraceSessionListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -2863,6 +2975,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         topic_meta,
                     )
                 org_project_ids = None
+            agent = for_agent(request) and not kwargs.get("bounded_export")
+            if agent:
+                validated_data = list_query(
+                    validated_data, SESSION, org_project_ids or [project_id]
+                )
 
             # The physical ClickHouse timestamp is non-null. A valid datetime
             # contradiction (including ``is_null``) is therefore an exact
@@ -2911,6 +3028,24 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     read_deadline=read_deadline,
                     export=export,
                 )
+                if agent and session_page.status_code == drf_status.HTTP_200_OK:
+                    result = session_page.data["result"]
+                    session_page = self._gm.success_response(
+                        list_page(
+                            result,
+                            SESSION,
+                            query=validated_data,
+                            # Beside the fixed columns, one per annotation label.
+                            names={
+                                column["id"]: column["name"]
+                                for column in result["config"]
+                                if column.get("group_by") == "Annotation Metrics"
+                            },
+                            window=BaseQueryBuilder.parse_time_range(
+                                validated_data["filters"]
+                            ),
+                        )
+                    )
                 return attach_topic_meta(session_page, topic_meta)
             except UnsupportedFilterShapeError:
                 raise
@@ -3279,8 +3414,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.custom_error_response(
                 drf_status.HTTP_400_BAD_REQUEST, str(exc), code=exc.code
             )
-        except UnsupportedFilterShapeError:
-            return self._gm.bad_request("Session filter configuration is invalid")
+        except AgentFilterError as exc:
+            return self._gm.bad_request(str(exc))
+        except UnsupportedFilterShapeError as exc:
+            return self._gm.bad_request(
+                f"These filters cannot be used together: {exc}."
+                if for_agent(request)
+                else "Session filter configuration is invalid"
+            )
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
         except Exception as exc:

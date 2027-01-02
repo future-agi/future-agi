@@ -117,7 +117,9 @@ def test_the_media_of_an_imported_file(media, uploads):
 
     def work():
         for cell in cells:  # a second try finds them as the first one did
-            Cell.objects.filter(id=cell.id).update(value=cell.value)
+            Cell.objects.filter(id=cell.id).update(
+                value=cell.value, status=CellStatus.RUNNING.value
+            )
         file_upload.process_media_batch._original_func(
             str(media.dataset.id), [str(cell.id) for cell in cells]
         )

@@ -16,6 +16,12 @@ export interface McpSession {
 // tfc/asgi.py serves /mcp as stateless streamable HTTP with JSON responses (mcp_app.py).
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 const LIST_PAGES = 20;
+// mcp_server/catalog/surface.yaml, hidden: tools that tools/list and search_tools leave out; a call by name works.
+export const UNLISTED_TOOLS = [
+  'get_workspace', 'get_knowledge_base', 'get_annotation_queue', 'list_gateway_session_requests',
+  'list_agent_version_code_changes', 'get_environment_readiness_for_scenarios', 'unlock_environment_version',
+  'preview_skill_release_request', 'submit_skill_release_request',
+];
 
 export class McpHttpError extends Error {
   constructor(readonly method: string, readonly status: number, readonly body: string) {
@@ -55,14 +61,18 @@ export function parseToolError(result: McpToolResult): McpToolError {
 }
 
 export async function mcpSession(apiUrl: string, credentials: McpCredentials,
-  options: { signal?: AbortSignal; clientName?: string } = {}): Promise<McpSession> {
-  const origin = mcpOrigin(apiUrl);
+  options: { signal?: AbortSignal; clientName?: string; toolsets?: string; readOnly?: boolean } = {}): Promise<McpSession> {
+  // mcp_server/surface.py: the URL chooses which tools tools/list names. Every tool can be called either way.
+  const query = new URLSearchParams();
+  if (options.toolsets) query.set('toolsets', options.toolsets);
+  if (options.readOnly) query.set('read_only', 'true');
+  const endpoint = `${mcpOrigin(apiUrl)}/mcp${query.size ? `?${query}` : ''}`;
   let id = 0;
   let protocolVersion = MCP_PROTOCOL_VERSION;
   const headers = () => ({ 'X-Api-Key': credentials.apiKey, 'X-Secret-Key': credentials.secretKey,
     'X-Workspace-Id': credentials.workspaceId, 'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': protocolVersion });
-  const post = (body: unknown) => fetch(`${origin}/mcp`, { method: 'POST', headers: headers(),
+  const post = (body: unknown) => fetch(endpoint, { method: 'POST', headers: headers(),
     signal: options.signal ?? AbortSignal.timeout(60_000), redirect: 'error', body: JSON.stringify(body) });
   async function rpc<T>(method: string, params: unknown): Promise<T> {
     const response = await post({ jsonrpc: '2.0', id: ++id, method, params });

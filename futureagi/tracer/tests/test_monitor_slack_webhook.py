@@ -180,10 +180,29 @@ def test_dispatch_skips_saved_legacy_destination(legacy_monitor, no_dns, monkeyp
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("status", [200, 204, 301, 302, 303, 307, 308, 500, "timeout"])
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (200, None),
+        (204, "unexpected_status"),
+        (301, "unexpected_status"),
+        (302, "unexpected_status"),
+        (303, "unexpected_status"),
+        (307, "unexpected_status"),
+        (308, "unexpected_status"),
+        (404, "client_error"),
+        (500, "server_error"),
+        (503, "server_error"),
+        pytest.param(None, "timeout", id="timeout"),
+    ],
+)
 def test_dispatch_posts_blocks_once_without_redirects(
-    user_alert_monitor, status, no_dns, monkeypatch
-):
+    user_alert_monitor: UserAlertMonitor,
+    status: int | None,
+    reason: str | None,
+    no_dns: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monitor = user_alert_monitor
     monitor.slack_webhook_url = SLACK_URL
     monitor.slack_notes = "Synthetic notes"
@@ -194,10 +213,11 @@ def test_dispatch_posts_blocks_once_without_redirects(
     monkeypatch.setattr("tfc.utils.webhook_delivery._open_pinned_pool", open_pool)
     pool = open_pool.return_value
     response = pool.request.return_value
-    if status == "timeout":
+    if status is None:
         pool.request.side_effect = TimeoutError(SLACK_URL)
     else:
         response.status = status
+        response.data = b"Synthetic response"
         response.headers = {"Location": "https://other.example.invalid/event"}
     logger = Mock()
     monkeypatch.setattr("tracer.utils.monitor.logger", logger)
@@ -215,22 +235,23 @@ def test_dispatch_posts_blocks_once_without_redirects(
     assert blocks[1]["text"]["text"] == "Synthetic message"
     assert blocks[-1]["text"]["text"] == "*Notes:*\nSynthetic notes"
     if status == 200:
-        logger.info.assert_called_once()
+        logger.info.assert_called_once_with(
+            "monitor_slack_sent", monitor_id=str(monitor.id)
+        )
+        logger.error.assert_not_called()
     else:
-        logger.error.assert_called_once()
         logger.info.assert_not_called()
-        log_args, log_kwargs = logger.error.call_args
-        assert log_args == ("monitor_slack_failed",)
-        assert log_kwargs["monitor_id"] == str(monitor.id)
-        if status == "timeout":
-            assert log_kwargs["error_type"] == "TimeoutError"
-            assert log_kwargs["status_code"] is None
-            assert log_kwargs["reason"] == "timeout"
-        else:
-            assert log_kwargs["error_type"] == "ValueError"
-            assert log_kwargs["status_code"] is None
-            assert log_kwargs["reason"] == "unexpected_status"
-    assert SLACK_PATH not in str(logger.mock_calls)
+        logger.error.assert_called_once_with(
+            "monitor_slack_failed",
+            monitor_id=str(monitor.id),
+            error_type="TimeoutError" if status is None else "WebhookRejected",
+            status_code=status,
+            reason=reason,
+        )
+    rendered = str(logger.mock_calls)
+    assert SLACK_PATH not in rendered
+    assert "Synthetic message" not in rendered
+    assert "Synthetic response" not in rendered
 
 
 @pytest.mark.django_db
@@ -266,11 +287,10 @@ def test_slack_failure_logs_status_code_without_leaking_url_or_exception_text(
 
 
 @pytest.mark.unit
-def test_slack_notification_escapes_mrkdwn_in_message_and_notes(monkeypatch):
-    posted = []
-
-    def fake_post(url, **kwargs):
-        posted.append((url, kwargs))
+def test_slack_notification_escapes_mrkdwn_in_message_and_notes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_post = Mock()
 
     monkeypatch.setattr("tracer.utils.monitor.post_webhook", fake_post)
     monitor = Mock(
@@ -285,8 +305,8 @@ def test_slack_notification_escapes_mrkdwn_in_message_and_notes(monkeypatch):
         "warning",
     )
 
-    assert len(posted) == 1
-    blocks = posted[0][1]["json"]["blocks"]
+    fake_post.assert_called_once()
+    blocks = fake_post.call_args_list[0].kwargs["json"]["blocks"]
     body_text = blocks[1]["text"]["text"]
     assert "<!channel>" not in body_text
     assert "<https://example.invalid|link>" not in body_text

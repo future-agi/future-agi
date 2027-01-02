@@ -5,6 +5,8 @@ bank-transfer invoice controls, and customer-safe billing summary engine.
 from __future__ import annotations
 
 import calendar
+import hashlib
+import os
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -12,11 +14,13 @@ from typing import Any
 
 import structlog
 from django.apps import apps
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
 from ee.usage.models.custom_billing import (
+    BUNDLE_CREDIT_SCOPES,
     CADENCE_TO_MONTHS,
     CREDIT_SCOPE_LABELS,
     GRANT_CADENCE_TO_MONTHS,
@@ -39,6 +43,23 @@ from ee.usage.models.custom_billing import (
 from ee.usage.services.config import BillingConfig
 
 logger = structlog.get_logger(__name__)
+
+BUNDLE_SCOPE_OSS = "oss_bundle"
+BUNDLE_SCOPE_ALL_MODELS = "all_models_bundle"
+
+OSS_MODEL_CLASSES = frozenset({"oss", "oss_flash", "oss_flagship", "oss_premium"})
+FRONTIER_MODEL_CLASSES = frozenset({"frontier", "frontier_bundle"})
+EXCLUDED_MODEL_CLASSES = frozenset(
+    {
+        "excluded",
+        "excluded_from_bundle",
+        "video",
+        "image",
+        "audio",
+        "realtime_audio",
+        "deep_research",
+    }
+)
 
 
 def _add_months_date(d: date, months: int) -> date:
@@ -82,6 +103,69 @@ def _exact_usd(usd: Decimal) -> Decimal:
 
 def _micros_to_usd_text(micros: int) -> str:
     return str(_exact_usd(Decimal(micros) / _MICROS_PER_USD))
+
+
+def _org_namespaced_idempotency_key(organization, idem: str) -> str:
+    """Build a collision-free, exact org-namespaced idempotency key (<= 80 chars).
+
+    Fixed-length SHA-256 digest guarantees that distinct caller keys (e.g.
+    ``"req-1"`` vs ``"req-10"`` vs ``"req-1#g2"``) and identical keys across
+    different organizations can never prefix-collide or match ambiguously.
+    """
+    org_ns = str(getattr(organization, "pk", "") or "").strip()
+    digest = hashlib.sha256(f"{org_ns}\x00{idem}".encode()).hexdigest()[:40]
+    if org_ns:
+        return f"sc:{org_ns[:36]}:{digest}"
+    return f"sc:global:{digest}"
+
+
+def _lookup_exact_consume_entries(
+    organization, scoped_idem: str, raw_idem: str = ""
+) -> list:
+    """Look up existing consume ledger rows by exact org-namespaced key (or legacy fallback)."""
+    org_grant_ids = [
+        g.id for g in ScopedCreditGrant.objects.filter(organization=organization)
+    ]
+    scoped_keys = [scoped_idem, *(f"{scoped_idem}#g{gid}" for gid in org_grant_ids)]
+    scoped_rows = list(
+        ScopedCreditLedgerEntry.objects.select_related("grant")
+        .filter(
+            organization=organization,
+            entry_type=ScopedCreditEntryTypeChoices.CONSUME,
+            idempotency_key__in=scoped_keys,
+        )
+        .order_by("id")
+    )
+    if scoped_rows:
+        return scoped_rows
+
+    if not raw_idem or raw_idem == scoped_idem:
+        return []
+
+    legacy_keys = [raw_idem, *(f"{raw_idem}#g{gid}" for gid in org_grant_ids)]
+    legacy_rows = list(
+        ScopedCreditLedgerEntry.objects.select_related("grant")
+        .filter(
+            organization=organization,
+            entry_type=ScopedCreditEntryTypeChoices.CONSUME,
+            idempotency_key__in=legacy_keys,
+        )
+        .order_by("id")
+    )
+    filtered: list = []
+    for row in legacy_rows:
+        meta = row.metadata or {}
+        req_key = meta.get("request_idempotency_key")
+        if req_key is not None and req_key not in (scoped_idem, raw_idem):
+            continue
+        raw_key = meta.get("raw_idempotency_key")
+        if raw_key is not None and raw_key != raw_idem:
+            continue
+        filtered.append(row)
+    # A legacy split debit for raw_idem always wrote the base row with idempotency_key == raw_idem.
+    if not any(e.idempotency_key == raw_idem for e in filtered):
+        return []
+    return filtered
 
 
 def consume_scoped_credits(
@@ -143,21 +227,12 @@ def consume_scoped_credits(
                 pk=org_pk
             ).first()
 
-        # Check idempotent replay first (handles both single-grant and split multi-grant keys)
-        existing_entries = list(
-            ScopedCreditLedgerEntry.objects.select_related("grant")
-            .filter(
-                organization=organization,
-                entry_type=ScopedCreditEntryTypeChoices.CONSUME,
-                idempotency_key__startswith=idem,
-            )
-            .order_by("id")
+        # Check idempotent replay first via exact org-namespaced key match
+        # (no startswith prefix scan or cross-org key collision).
+        scoped_idem = _org_namespaced_idempotency_key(organization, idem)
+        matched_entries = _lookup_exact_consume_entries(
+            organization, scoped_idem, raw_idem=idem
         )
-        matched_entries = [
-            e
-            for e in existing_entries
-            if e.idempotency_key == idem or e.idempotency_key.startswith(f"{idem}#g")
-        ]
         if matched_entries:
             applied = sum(
                 (abs(e.amount_usd) for e in matched_entries), Decimal("0.000000")
@@ -213,7 +288,9 @@ def consume_scoped_credits(
             grant.remaining_balance_usd = new_balance
             grant.save(update_fields=["remaining_balance_usd", "updated_at"])
 
-            entry_key = idem if entry_index == 0 else f"{idem}#g{grant.id}"
+            entry_key = (
+                scoped_idem if entry_index == 0 else f"{scoped_idem}#g{grant.id}"
+            )
             entry_index += 1
 
             ScopedCreditLedgerEntry.objects.create(
@@ -227,7 +304,8 @@ def consume_scoped_credits(
                 reference_id=str(reference_id or ""),
                 metadata={
                     **extra_meta,
-                    "request_idempotency_key": idem,
+                    "request_idempotency_key": scoped_idem,
+                    "raw_idempotency_key": idem,
                     "requested_amount_usd": str(req_amount),
                 },
             )
@@ -1932,3 +2010,661 @@ def get_org_custom_billing_summary(
             "netting_available": netting_available,
         },
     }
+
+
+# ── Model Bundle Scoped Credits (Zero-Debt, Deterministic Draw Order, Config-Driven Expiry) ──
+
+
+def configured_bundle_promo_expire_at() -> datetime | None:
+    """Return configured bundle promo expiry timestamp, or ``None`` if unset.
+
+    100% config-driven (reads ``BUNDLE_PROMO_EXPIRE_AT`` or ``PROMO_EXPIRE_AT``
+    from Django settings / environment); no commercial promo dates are hardcoded
+    in this open/EE module.
+    """
+    raw = (
+        getattr(settings, "BUNDLE_PROMO_EXPIRE_AT", None)
+        or os.environ.get("BUNDLE_PROMO_EXPIRE_AT")
+        or getattr(settings, "PROMO_EXPIRE_AT", None)
+        or os.environ.get("PROMO_EXPIRE_AT")
+        or ""
+    )
+    if isinstance(raw, datetime):
+        return raw.astimezone(UTC) if raw.tzinfo else raw.replace(tzinfo=UTC)
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(text)
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def bundle_draw_order_for_model_class(
+    model_class: str,
+    *,
+    allow_all_models_fallback_for_oss: bool = True,
+) -> tuple[str, ...]:
+    """Return the strict deterministic bundle credit draw order for ``model_class``.
+
+    - OSS models (``oss``, ``oss_flash``, ``oss_flagship``, ``oss_premium``):
+      draw ``oss_bundle`` FIRST, optionally followed by ``all_models_bundle``
+      (for multi-pool accounts after their OSS pool is exhausted).
+    - Frontier models (``frontier``, ``frontier_bundle``):
+      draw ``all_models_bundle`` ONLY — NEVER draws ``oss_bundle``.
+    - Excluded models (video, image, realtime audio, deep-research):
+      empty tuple — ZERO bundle credit applied.
+    """
+    norm = str(model_class or "").strip().lower()
+    if norm in OSS_MODEL_CLASSES:
+        if allow_all_models_fallback_for_oss:
+            return (BUNDLE_SCOPE_OSS, BUNDLE_SCOPE_ALL_MODELS)
+        return (BUNDLE_SCOPE_OSS,)
+    if norm in FRONTIER_MODEL_CLASSES:
+        return (BUNDLE_SCOPE_ALL_MODELS,)
+    if norm in EXCLUDED_MODEL_CLASSES:
+        return ()
+    raise ValueError(
+        f"Unknown model_class '{model_class}'. Expected OSS, Frontier, or Excluded class."
+    )
+
+
+_PROMO_GRANT_NAME_MARKERS: tuple[str, ...] = (
+    "promo",
+    "promotional",
+    "complimentary",
+    "free ",
+    "free_",
+    "free-",
+)
+
+
+def _grant_is_promo(grant: ScopedCreditGrant) -> bool:
+    """True only for explicitly promotional/free bundle grants (never paid grants)."""
+    if bool(getattr(grant, "is_promo", False)):
+        return True
+    name = str(getattr(grant, "name", "") or "").lower()
+    return any(marker in name for marker in _PROMO_GRANT_NAME_MARKERS)
+
+
+def consume_bundle_scoped_credits(
+    organization,
+    *,
+    model_class: str,
+    amount_usd: Decimal | int | float | str | None = None,
+    amount_micros: int | None = None,
+    idempotency_key: str,
+    reference_id: str = "",
+    metadata: dict | None = None,
+    now: datetime | None = None,
+    billing_mode: str = "bundle_only",
+    is_promo_request: bool = False,
+    allow_all_models_fallback_for_oss: bool = True,
+    redis_client=None,
+) -> dict:
+    """Atomically draw model-bundle scoped credits with strict zero-debt isolation.
+
+    Security & financial invariants:
+    1. **Zero-debt invariant**: ``remaining_balance_usd`` NEVER goes below
+       ``0.000000``, NEVER writes debt, and NEVER touches general ``PROMO`` in
+       ``ee.usage.services.funding`` (``ManagedCreditAccount``).
+    2. **Deterministic draw order**: ``oss_bundle`` is drawn FIRST on OSS models
+       (before ``all_models_bundle``); Frontier models draw ``all_models_bundle``
+       ONLY (NEVER ``oss_bundle``).
+    3. **Kill-switch**: when ``FREEZE_OSS_BUNDLE_PROMO`` is active, promo
+       requests and promo-tagged bundle grants are immediately blocked.
+    4. **Idempotent**: replays on ``idempotency_key`` return the exact recorded
+       breakdown without double-deducting.
+    """
+    from ee.usage.services.money_freeze import (
+        OSS_BUNDLE_PROMO_FROZEN,
+        is_oss_bundle_promo_frozen,
+    )
+
+    draw_order = bundle_draw_order_for_model_class(
+        model_class,
+        allow_all_models_fallback_for_oss=allow_all_models_fallback_for_oss,
+    )
+    if amount_micros is not None:
+        if int(amount_micros) <= 0:
+            raise ValueError("amount_micros must be positive.")
+        req_amount = (Decimal(int(amount_micros)) / _MICROS_PER_USD).quantize(_MICRO_Q)
+        out_q = _MICRO_Q
+    else:
+        if amount_usd is None:
+            raise ValueError("amount_usd or amount_micros is required.")
+        req_amount = _to_decimal(amount_usd)
+        if req_amount <= Decimal("0"):
+            raise ValueError("amount_usd must be positive.")
+        out_q = _CENT_Q if req_amount == req_amount.quantize(_CENT_Q) else _MICRO_Q
+        req_amount = req_amount.quantize(_MICRO_Q)
+
+    idem = str(idempotency_key or "").strip()
+    if not idem:
+        raise ValueError("idempotency_key is required.")
+
+    now = now or timezone.now()
+    # Fail closed on Redis errors by default so a Redis outage never bypasses
+    # an active promo kill-switch.
+    promo_frozen = is_oss_bundle_promo_frozen(
+        redis_client=redis_client,
+        fail_closed_on_redis_error=True,
+    )
+
+    if is_promo_request and promo_frozen:
+        return {
+            "applied_usd": Decimal("0").quantize(out_q),
+            "remainder_to_bill_usd": req_amount.quantize(out_q),
+            "applied_micros": 0,
+            "remainder_micros": _usd_to_micros(req_amount),
+            "draw_order": list(draw_order),
+            "scopes_used": [],
+            "grants_used": [],
+            "billing_mode": billing_mode,
+            "hard_stopped": True,
+            "frozen": True,
+            "freeze_reason": OSS_BUNDLE_PROMO_FROZEN,
+            "idempotent_replay": False,
+        }
+
+    if not draw_order:
+        return {
+            "applied_usd": Decimal("0").quantize(out_q),
+            "remainder_to_bill_usd": req_amount.quantize(out_q),
+            "applied_micros": 0,
+            "remainder_micros": _usd_to_micros(req_amount),
+            "draw_order": [],
+            "scopes_used": [],
+            "grants_used": [],
+            "billing_mode": billing_mode,
+            "hard_stopped": billing_mode == "bundle_only",
+            "frozen": False,
+            "freeze_reason": "",
+            "idempotent_replay": False,
+        }
+
+    extra_meta = dict(metadata or {})
+
+    with transaction.atomic():
+        org_pk = getattr(organization, "pk", None)
+        if org_pk is not None:
+            from accounts.models.organization import Organization
+
+            Organization.objects.select_for_update().filter(pk=org_pk).first()
+
+        scoped_idem = _org_namespaced_idempotency_key(organization, idem)
+        matched_entries = _lookup_exact_consume_entries(
+            organization, scoped_idem, raw_idem=idem
+        )
+        if matched_entries:
+            applied = sum(
+                (abs(e.amount_usd) for e in matched_entries), Decimal("0.000000")
+            )
+            orig_req = _to_decimal(
+                matched_entries[0].metadata.get("requested_amount_usd", req_amount)
+            )
+            remainder = max(Decimal("0.000000"), orig_req - applied)
+            grants_used = [
+                {
+                    "grant_id": e.grant_id,
+                    "grant_name": e.grant.name,
+                    "scope": e.category,
+                    "applied_usd": abs(e.amount_usd).quantize(out_q),
+                    "applied_micros": _usd_to_micros(abs(e.amount_usd)),
+                    "balance_after_usd": e.balance_after_usd.quantize(out_q),
+                }
+                for e in matched_entries
+            ]
+            scopes_used = [g["scope"] for g in grants_used]
+            return {
+                "applied_usd": applied.quantize(out_q),
+                "remainder_to_bill_usd": remainder.quantize(out_q),
+                "applied_micros": _usd_to_micros(applied),
+                "remainder_micros": _usd_to_micros(remainder),
+                "draw_order": list(draw_order),
+                "scopes_used": scopes_used,
+                "grants_used": grants_used,
+                "billing_mode": billing_mode,
+                "hard_stopped": remainder > Decimal("0")
+                and billing_mode == "bundle_only",
+                "frozen": False,
+                "freeze_reason": "",
+                "idempotent_replay": True,
+            }
+
+        locked_grants = list(
+            ScopedCreditGrant.objects.select_for_update()
+            .filter(organization=organization, active=True, remaining_balance_usd__gt=0)
+            .order_by(F("expires_at").asc(nulls_last=True), "created_at", "id")
+        )
+
+        remaining_to_cover = req_amount
+        total_applied = Decimal("0.000000")
+        grants_used = []
+        scopes_used = []
+        seen_grant_ids: set[int] = set()
+        entry_index = 0
+        skipped_frozen_promo = False
+
+        # Deterministic scope-priority pass: oss_bundle first on OSS, all_models_bundle on Frontier.
+        for scope in draw_order:
+            if remaining_to_cover <= Decimal("0.000000"):
+                break
+            for grant in locked_grants:
+                if remaining_to_cover <= Decimal("0.000000"):
+                    break
+                if grant.id in seen_grant_ids:
+                    continue
+                if not grant.is_active_at(now):
+                    continue
+                if not grant.applies_to(scope):
+                    continue
+                if promo_frozen and _grant_is_promo(grant):
+                    skipped_frozen_promo = True
+                    continue
+
+                available = grant.remaining_balance_usd.quantize(_MICRO_Q)
+                if available <= Decimal("0.000000"):
+                    continue
+
+                # Strict zero-debt clamp: never deduct more than available balance.
+                deduct = min(available, remaining_to_cover).quantize(_MICRO_Q)
+                new_balance = (available - deduct).quantize(_MICRO_Q)
+                if new_balance < Decimal(
+                    "0.000000"
+                ):  # pragma: no cover - defensive guard
+                    raise ValueError(
+                        "Zero-debt invariant violated on bundle scoped credit."
+                    )
+
+                grant.remaining_balance_usd = new_balance
+                grant.save(update_fields=["remaining_balance_usd", "updated_at"])
+                seen_grant_ids.add(grant.id)
+
+                entry_key = (
+                    scoped_idem if entry_index == 0 else f"{scoped_idem}#g{grant.id}"
+                )
+                entry_index += 1
+
+                ScopedCreditLedgerEntry.objects.create(
+                    grant=grant,
+                    organization=organization,
+                    entry_type=ScopedCreditEntryTypeChoices.CONSUME,
+                    category=scope,
+                    amount_usd=-deduct,
+                    balance_after_usd=new_balance,
+                    idempotency_key=entry_key,
+                    reference_id=str(reference_id or ""),
+                    metadata={
+                        **extra_meta,
+                        "model_class": model_class,
+                        "billing_mode": billing_mode,
+                        "request_idempotency_key": scoped_idem,
+                        "raw_idempotency_key": idem,
+                        "requested_amount_usd": str(req_amount),
+                    },
+                )
+
+                total_applied += deduct
+                remaining_to_cover -= deduct
+                scopes_used.append(scope)
+                grants_used.append(
+                    {
+                        "grant_id": grant.id,
+                        "grant_name": grant.name,
+                        "scope": scope,
+                        "applied_usd": deduct.quantize(out_q),
+                        "applied_micros": _usd_to_micros(deduct),
+                        "balance_after_usd": new_balance.quantize(out_q),
+                    }
+                )
+
+        remainder = max(Decimal("0.000000"), remaining_to_cover)
+        return {
+            "applied_usd": total_applied.quantize(out_q),
+            "remainder_to_bill_usd": remainder.quantize(out_q),
+            "applied_micros": _usd_to_micros(total_applied),
+            "remainder_micros": _usd_to_micros(remainder),
+            "draw_order": list(draw_order),
+            "scopes_used": scopes_used,
+            "grants_used": grants_used,
+            "billing_mode": billing_mode,
+            "hard_stopped": remainder > Decimal("0") and billing_mode == "bundle_only",
+            "frozen": skipped_frozen_promo and total_applied == Decimal("0.000000"),
+            "freeze_reason": (
+                OSS_BUNDLE_PROMO_FROZEN
+                if (skipped_frozen_promo and total_applied == Decimal("0.000000"))
+                else ""
+            ),
+            "idempotent_replay": False,
+        }
+
+
+def expire_bundle_scoped_credits(
+    *,
+    now: datetime | None = None,
+    scopes: Iterable[str] = BUNDLE_CREDIT_SCOPES,
+    actor=None,
+) -> dict:
+    """Idempotent expiry sweep for expired bundle scoped credits.
+
+    - Sweeps only grants whose ``eligible_categories`` intersect ``scopes``
+      (``oss_bundle`` / ``all_models_bundle``) and whose ``expires_at <= now``.
+    - Strictly idempotent via unique ``expire:<grant_id>:<expires_at>`` ledger
+      keys: running the sweep repeatedly writes ZERO duplicate entries.
+    - Enforces zero-debt invariant (balance clamped to ``0.000000``) and NEVER
+      triggers auto-charge or touches non-bundle grants / ``funding.py``.
+    """
+    sweep_at = now or timezone.now()
+    target_scopes = {normalize_credit_scope(s) for s in scopes}
+
+    candidates = list(
+        ScopedCreditGrant.objects.filter(
+            active=True,
+            expires_at__isnull=False,
+            expires_at__lte=sweep_at,
+        ).order_by("id")
+    )
+
+    checked = 0
+    expired_count = 0
+    already_expired = 0
+    total_expired_usd = Decimal("0.000000")
+    expired_grant_ids: list[int] = []
+
+    for candidate in candidates:
+        grant_scopes = {
+            normalize_credit_scope(c) for c in (candidate.eligible_categories or [])
+        }
+        if not (grant_scopes & target_scopes):
+            continue
+        checked += 1
+        with transaction.atomic():
+            locked = ScopedCreditGrant.objects.select_for_update().get(pk=candidate.pk)
+            if (
+                not locked.active
+                or locked.expires_at is None
+                or locked.expires_at > sweep_at
+            ):
+                continue
+
+            idem_key = f"expire:{locked.id}:{locked.expires_at.isoformat()}"
+            prior_entry = ScopedCreditLedgerEntry.objects.filter(
+                idempotency_key=idem_key
+            ).first()
+            if prior_entry is not None:
+                locked.remaining_balance_usd = Decimal("0.000000")
+                locked.active = False
+                locked.save(
+                    update_fields=["remaining_balance_usd", "active", "updated_at"]
+                )
+                already_expired += 1
+                continue
+
+            forfeited = max(
+                Decimal("0.000000"), locked.remaining_balance_usd.quantize(_MICRO_Q)
+            )
+            locked.remaining_balance_usd = Decimal("0.000000")
+            locked.active = False
+            locked.save(update_fields=["remaining_balance_usd", "active", "updated_at"])
+
+            primary_scope = sorted(grant_scopes & target_scopes)[0]
+            ScopedCreditLedgerEntry.objects.create(
+                grant=locked,
+                organization=locked.organization,
+                entry_type=ScopedCreditEntryTypeChoices.EXPIRE,
+                category=primary_scope,
+                amount_usd=-forfeited,
+                balance_after_usd=Decimal("0.000000"),
+                idempotency_key=idem_key,
+                reference_id=locked.expires_at.isoformat(),
+                metadata={
+                    "reason": "bundle_expiry_sweep",
+                    "swept_at": sweep_at.isoformat(),
+                    "auto_charged": False,
+                },
+                actor=actor,
+            )
+
+            expired_count += 1
+            total_expired_usd += forfeited
+            expired_grant_ids.append(locked.id)
+
+    return {
+        "swept_at": sweep_at.isoformat(),
+        "checked": checked,
+        "expired_count": expired_count,
+        "already_expired": already_expired,
+        "total_expired_usd": total_expired_usd.quantize(_MICRO_Q),
+        "expired_grant_ids": expired_grant_ids,
+        "auto_charged": False,
+    }
+
+
+def revoke_org_bundle_grants(
+    organization,
+    *,
+    reason: str = "dispute",
+    reference_id: str = "",
+    actor=None,
+    now: datetime | None = None,
+) -> dict:
+    """Instantly revoke active ``oss_bundle`` / ``all_models_bundle`` grants for an org."""
+    ts = now or timezone.now()
+    ref = str(reference_id or reason or "revoke").strip()
+    candidates = list(
+        ScopedCreditGrant.objects.filter(
+            organization=organization,
+            active=True,
+        ).order_by("id")
+    )
+
+    revoked_count = 0
+    revoked_usd = Decimal("0.000000")
+    revoked_ids: list[int] = []
+
+    for candidate in candidates:
+        grant_scopes = {
+            normalize_credit_scope(c) for c in (candidate.eligible_categories or [])
+        }
+        if not (grant_scopes & BUNDLE_CREDIT_SCOPES):
+            continue
+        with transaction.atomic():
+            locked = ScopedCreditGrant.objects.select_for_update().get(pk=candidate.pk)
+            if not locked.active:
+                continue
+            idem_key = f"revoke:{locked.id}:{ref}"
+            forfeited = max(
+                Decimal("0.000000"), locked.remaining_balance_usd.quantize(_MICRO_Q)
+            )
+            locked.remaining_balance_usd = Decimal("0.000000")
+            locked.active = False
+            locked.save(update_fields=["remaining_balance_usd", "active", "updated_at"])
+
+            if not ScopedCreditLedgerEntry.objects.filter(
+                idempotency_key=idem_key
+            ).exists():
+                primary_scope = sorted(grant_scopes & BUNDLE_CREDIT_SCOPES)[0]
+                ScopedCreditLedgerEntry.objects.create(
+                    grant=locked,
+                    organization=locked.organization,
+                    entry_type=ScopedCreditEntryTypeChoices.EXPIRE,
+                    category=primary_scope,
+                    amount_usd=-forfeited,
+                    balance_after_usd=Decimal("0.000000"),
+                    idempotency_key=idem_key,
+                    reference_id=ref,
+                    metadata={
+                        "reason": str(reason),
+                        "revoked_at": ts.isoformat(),
+                    },
+                    actor=actor,
+                )
+            revoked_count += 1
+            revoked_usd += forfeited
+            revoked_ids.append(locked.id)
+
+    return {
+        "revoked_count": revoked_count,
+        "revoked_usd": revoked_usd.quantize(_MICRO_Q),
+        "revoked_grant_ids": revoked_ids,
+        "reason": str(reason),
+    }
+
+
+# ── Model Bundle Eval Per-Run Fee Waiver (Config-Driven, Atomic Redis Counter) ──
+
+_EVAL_WAIVER_KEY_PREFIX = "bundle:eval_waiver:"
+_EVAL_WAIVER_IDEM_PREFIX = "bundle:eval_waiver_idem:"
+_EVAL_WAIVER_TTL_SECONDS = 45 * 86_400
+
+_EVAL_WAIVER_CONSUME_LUA = """
+local count_key = KEYS[1]
+local idem_key  = KEYS[2]
+local limit     = tonumber(ARGV[1])
+local delta     = tonumber(ARGV[2])
+local ttl       = tonumber(ARGV[3])
+local idem      = ARGV[4]
+
+if idem ~= "" then
+  local prev = redis.call("HGET", idem_key, idem)
+  if prev then
+    return tonumber(prev)
+  end
+end
+
+local cur = tonumber(redis.call("GET", count_key) or "0")
+if cur + delta <= limit then
+  redis.call("INCRBY", count_key, delta)
+  redis.call("EXPIRE", count_key, ttl)
+  if idem ~= "" then
+    redis.call("HSET", idem_key, idem, "1")
+    redis.call("EXPIRE", idem_key, ttl)
+  end
+  return 1
+end
+
+if idem ~= "" then
+  redis.call("HSET", idem_key, idem, "0")
+  redis.call("EXPIRE", idem_key, ttl)
+end
+return 0
+"""
+
+
+def _resolve_cloud_eval_fee_waiver_limit(org_id: str) -> int:
+    """Read monthly waived eval runs for ``org_id`` from ``ee.cloud``, or ``0`` in CE."""
+    try:
+        if not apps.ready or not apps.is_installed("ee.cloud.control_plane"):
+            return 0
+        from ee.cloud.billing.packs import get_org_eval_fee_waiver
+    except (ImportError, LookupError):
+        return 0
+    try:
+        info = get_org_eval_fee_waiver(org_id=org_id)
+        return max(0, int((info or {}).get("waived_eval_runs_monthly") or 0))
+    except Exception:  # noqa: BLE001 - best-effort cloud waiver boundary
+        logger.warning(
+            "cloud_eval_fee_waiver_lookup_failed", org_id=org_id, exc_info=True
+        )
+        return 0
+
+
+def resolve_eval_per_run_fee_for_org(
+    org_id: str | int | None,
+    base_fee: float | Decimal | int,
+    *,
+    run_count: int = 1,
+    idempotency_key: str = "",
+    now: datetime | None = None,
+    redis_client: Any = None,
+) -> tuple[float, bool]:
+    """Return ``(effective_fee_usd, waived)`` applying any active bundle eval-fee waiver.
+
+    - Clean cloud-only hook: reads the org's monthly waived eval run allowance
+      via ``ee.cloud.billing.packs.get_org_eval_fee_waiver`` when ``ee.cloud``
+      is installed; strictly returns ``(float(base_fee), False)`` in CE /
+      self-hosted installs or when no bundle waiver is configured.
+    - Enforces the monthly cap atomically in Redis via Lua (with optional
+      ``idempotency_key`` deduplication so retries never double-consume a
+      waived run).
+    - Fails safe on Redis/DB errors by returning ``(float(base_fee), False)``
+      so eval execution is never disrupted and waivers never become unbounded.
+    """
+    fee_val = float(base_fee or 0.0)
+    oid = str(org_id or "").strip()
+    delta = max(1, int(run_count))
+    if fee_val <= 0 or not oid:
+        return fee_val, False
+
+    waiver_limit = _resolve_cloud_eval_fee_waiver_limit(oid)
+    if waiver_limit <= 0:
+        return fee_val, False
+
+    ts = now or timezone.now()
+    ts = ts.astimezone(UTC) if ts.tzinfo else ts.replace(tzinfo=UTC)
+    cycle_key = ts.strftime("%Y-%m")
+
+    client = redis_client
+    if client is None:
+        try:
+            from ee.usage.services import emitter
+
+            client = emitter.get_redis()
+        except Exception:  # noqa: BLE001 - fail-safe Redis boundary
+            logger.warning(
+                "eval_fee_waiver_redis_unavailable", org_id=oid, exc_info=True
+            )
+            return fee_val, False
+    if client is None:
+        return fee_val, False
+
+    try:
+        count_key = f"{_EVAL_WAIVER_KEY_PREFIX}{{{oid}}}:{cycle_key}"
+        idem_hash_key = f"{_EVAL_WAIVER_IDEM_PREFIX}{{{oid}}}:{cycle_key}"
+        try:
+            waived_flag = client.eval(
+                _EVAL_WAIVER_CONSUME_LUA,
+                2,
+                count_key,
+                idem_hash_key,
+                str(waiver_limit),
+                str(delta),
+                str(_EVAL_WAIVER_TTL_SECONDS),
+                str(idempotency_key or ""),
+            )
+            if int(waived_flag or 0) == 1:
+                return 0.0, True
+            return fee_val, False
+        except Exception as eval_exc:
+            msg = str(eval_exc).lower()
+            if "lupa" not in msg and "unknown command" not in msg:
+                raise
+            # In-memory Redis test doubles (e.g., fakeredis without optional
+            # lupa) lack EVAL; emulate the exact atomic cap + idempotency logic
+            # using standard Redis HGET/HSET/INCRBY/DECRBY commands.
+            idem = str(idempotency_key or "")
+            if idem:
+                prev = client.hget(idem_hash_key, idem)
+                if prev is not None:
+                    prev_str = (
+                        prev.decode("utf-8", errors="ignore")
+                        if isinstance(prev, bytes)
+                        else str(prev)
+                    )
+                    return (0.0, True) if prev_str == "1" else (fee_val, False)
+            new_val = int(client.incrby(count_key, delta))
+            client.expire(count_key, _EVAL_WAIVER_TTL_SECONDS)
+            if new_val <= waiver_limit:
+                if idem:
+                    client.hset(idem_hash_key, idem, "1")
+                    client.expire(idem_hash_key, _EVAL_WAIVER_TTL_SECONDS)
+                return 0.0, True
+            client.decrby(count_key, delta)
+            if idem:
+                client.hset(idem_hash_key, idem, "0")
+                client.expire(idem_hash_key, _EVAL_WAIVER_TTL_SECONDS)
+            return fee_val, False
+    except Exception:  # noqa: BLE001 - fail-safe Redis boundary
+        logger.warning("eval_fee_waiver_redis_failed", org_id=oid, exc_info=True)
+        return fee_val, False

@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import PropTypes from "prop-types";
-import React, { forwardRef, useId, useState } from "react";
+import React, { forwardRef, useId, useRef, useState } from "react";
 import {
   alpha,
   Box,
@@ -166,7 +166,7 @@ const matches = (text, query) =>
 // W9 A4 (integration H1): the per-browser ☆ "Pin to the top" is gone; the
 // list's Name column wraps this cell with the per-user server star
 // (DatasetStarToggle, datasetListColumns.jsx).
-export const NameCell = ({ row, query }) => {
+export const NameCell = ({ row, query, onOpen }) => {
   // A scenarios dataset shows its kind chip; its `scenarios`
   // tag would repeat it, and the chip takes the inline tag's place.
   const kindChip = row.kind === "scenarios";
@@ -194,10 +194,19 @@ export const NameCell = ({ row, query }) => {
           component={RouterLink}
           to={`/dashboard/develop/${row.id}?tab=data`}
           state={{ dataset: row }}
-          // The row click opens it too; Cmd/middle-click opens a new tab.
+          // Plain left-click opens directly via onOpen (never relying solely on
+          // DataGrid row-click bubbling); Cmd/Ctrl/Shift/middle-click keeps
+          // native link behavior.
           onClick={(ev) => {
-            if (ev.metaKey || ev.ctrlKey || ev.shiftKey) ev.stopPropagation();
-            else ev.preventDefault();
+            if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) {
+              ev.stopPropagation();
+              return;
+            }
+            ev.preventDefault();
+            if (typeof onOpen === "function") {
+              ev.stopPropagation();
+              onOpen(row);
+            }
           }}
           typography="s1"
           fontWeight="fontWeightMedium"
@@ -732,18 +741,25 @@ export const TimeCell = ({
         placement="bottom-start"
       >
         <Box
-          component="time"
-          tabIndex={0}
-          data-testid={testId}
-          dateTime={d.toISOString()}
-          sx={{
-            typography: "s2",
-            color: "text.secondary",
-            whiteSpace: "nowrap",
-            fontVariantNumeric: "tabular-nums",
-          }}
+          component="span"
+          role="presentation"
+          onClick={(e) => e.stopPropagation()}
+          sx={{ display: "inline-flex" }}
         >
-          {fmtTimeRelative(iso)}
+          <Box
+            component="time"
+            tabIndex={0}
+            data-testid={testId}
+            dateTime={d.toISOString()}
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              whiteSpace: "nowrap",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {fmtTimeRelative(iso)}
+          </Box>
         </Box>
       </Tooltip>
     );
@@ -1064,30 +1080,47 @@ export const RowMenuList = ({
   );
 };
 
-/** Row ⋮ button + menu. */
+/** Row ⋮ button + menu. Full-cell hit target so padding around ⋮ never navigates. */
 export const RowMenu = ({ row, actions, canEdit, canDelete }) => {
   const [anchor, setAnchor] = useState(null);
+  const buttonRef = useRef(null);
+  const openMenu = (e) => {
+    e.stopPropagation();
+    setAnchor(buttonRef.current ?? e.currentTarget);
+  };
   return (
     <>
-      <CustomTooltip
-        show
-        size="small"
-        title={<KeyHintTitle title="Actions · or right-click the row" />}
+      <Box
+        role="presentation"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={openMenu}
+        sx={{
+          width: "100%",
+          height: "100%",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          cursor: "pointer",
+        }}
       >
-        <IconButton
+        <CustomTooltip
+          show
           size="small"
-          aria-label={`${row.name} actions`}
-          // The grid focuses (and re-renders) the cell on mousedown, which
-          // would swallow the click.
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            setAnchor(e.currentTarget);
-          }}
+          title={<KeyHintTitle title="Actions · or right-click the row" />}
         >
-          <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
-        </IconButton>
-      </CustomTooltip>
+          <IconButton
+            ref={buttonRef}
+            size="small"
+            aria-label={`${row.name} actions`}
+            // The grid focuses (and re-renders) the cell on mousedown, which
+            // would swallow the click.
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={openMenu}
+          >
+            <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
+          </IconButton>
+        </CustomTooltip>
+      </Box>
       <RowMenuList
         row={row}
         actions={actions}

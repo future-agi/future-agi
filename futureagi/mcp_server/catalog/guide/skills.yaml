@@ -1,0 +1,255 @@
+list_skills:
+  title: Find team skills
+  description: >
+    Find the skills (SKILL.md instruction packs) that the team saved in Future AGI:
+    id, name, description, tags, latest_version, labels with their version numbers,
+    and release_revision. To load one, call read_skill_file with id as skill_id,
+    path SKILL.md and, as number, the version under the label production, or
+    latest_version when there is no such label. For bundles with an AGENTS.md use
+    list_agent_contexts.
+  keywords:
+    [playbook, instructions, runbook, prompt library, best practices, agent guide, production
+     label, publish, policy, loaded]
+  params:
+    page: Page number, starting at 1. There is another page while page is below total_pages.
+    page_size: Skills per page, 1 to 100. Default 25.
+    search: Text to find in the name, description or tags, any case.
+    content_search: Text to find inside the files of the latest versions, 3 to 128 characters. Slower than search.
+    tag: 'One tag, or a list; a skill with any of them matches. For example "support" or ["support","billing"].'
+    label: 'One label, or a list; a skill with any of them matches. For example "production".'
+    sort: updated (default), name or created.
+    order: desc (default) or asc.
+    frontmatter_key: 'Field at the top of the latest SKILL.md, with dots for nested ones, for example metadata.owner. With frontmatter_op "equals" and frontmatter_value "payments" it finds the skills of that owner.'
+    frontmatter_op: How the field is compared; default equals. Only together with frontmatter_key.
+    frontmatter_value: Text to compare with. Only together with frontmatter_key, and not with is_set or is_not_set.
+    latest_test_failed: true keeps the skills whose newest skill test failed.
+    no_runtime_load_days: Finds unused skills, not loaded by a traced agent in this many days (1 to 30). Only skills whose clients can report loads are looked at.
+    regressed_after_last_label_move: true keeps skills whose traced runs got worse after a label last moved. Send at most one label with it.
+    used_by_agent_id: Agent UUID from list_agents. Keeps the skills attached to the current version of that agent.
+
+get_skill:
+  title: List the files of a skill
+  description: >
+    List the files of one skill version (path, size, sha256), found by the exact
+    skill name, and say which version a label points at. Without label or version
+    it opens production. It returns no file text: read_skill_file does. 25 files
+    per answer; while next_file_offset is not null, call again with file_offset set
+    to it and the returned version.
+  keywords: [manifest, folder contents, reference, scripts, skill md, edit file, production]
+  params:
+    name: Exact skill name, for example refund-policy. Find it with list_skills.
+    label: Label to open, for example production. latest gives the newest version. Not together with version.
+    version: Version number, for example 7. Not together with label.
+    file_offset: Files to skip. next_file_offset of the last answer, with the same name and its version.
+    file_limit: Files per answer, 1 to 25. Default 25.
+    include_content: Has no effect here. File texts come from read_skill_file.
+
+read_skill_file:
+  title: Read a skill file
+  description: >
+    Return the text of one file of a skill version. Start with path SKILL.md, which
+    holds the instructions; get_skill lists the other files. skill_id and number
+    come from list_skills (id, and the version of a label or latest_version). A
+    long file comes in parts of 24,000 bytes: while eof is false, call again with
+    offset set to next_offset and join the texts.
+  keywords: [load skill, open, markdown, follow a skill, contents]
+  params:
+    skill_id: "UUID: id in list_skills, or skill_id in get_skill."
+    number: Version number, for example 7. Not the UUID of the version.
+    path: File path inside the skill, for example SKILL.md or references/limits.md.
+    offset: Characters to skip. 0 for the first part, then next_offset of the last answer.
+    max_bytes: Leave it out. A part holds at most 24,000 bytes here, whatever is sent.
+
+publish_skill:
+  title: Publish a skill version
+  description: >
+    Publish a whole skill folder as a new version, or create the skill if the name
+    in SKILL.md is new. files is the complete skill: a file that is not sent is not
+    in the new version, so to change one file read the others first and send them
+    all. dry_run counts added, changed and removed files and lists all problems
+    without writing. Agents that load a label keep the old version until the label moves
+    here. A published version cannot be edited.
+  keywords: [upload, save, push, release, share, update a skill]
+  drop: [files.sha256]
+  params:
+    files: 'Every file of the skill, as text: [{"path":"SKILL.md","content":"---\nname: refund-policy\ndescription: Use when a customer asks for a refund. Gives limits and steps.\n---\n# Steps"},{"path":"references/limits.md","content":"..."}].'
+    files.path: Path inside the skill. SKILL.md is required, in the top folder.
+    files.content: Full text of the file. SKILL.md starts with name (lowercase letters, digits, single hyphens, at most 64) and description (at most 1,024 characters) between two --- lines.
+    dry_run: "true checks everything and writes nothing. In the answer, changes.removed is how many files of the current version this call would drop."
+    acknowledge_warnings: "true publishes in spite of warnings the user has seen. A suspected password or key (secret_suspected) is refused here even with true: take it out, or the user publishes that version in the app."
+    labels: 'Labels to move to this version, for example ["staging"]. Left out, none moves. production is protected by default: it needs a workspace admin and expected_release_revision.'
+    tags: 'The full new tag list, for example ["support"]; it replaces the old one. Left out, the tags stay.'
+    note: What changed in this version, up to 2,000 characters.
+    expected_head_version: latest_version from list_skills that this change was made from, or null for a new skill. If somebody published since, the call fails with stale_base and writes nothing. Left out, their change is replaced silently.
+    expected_head_digest: digest of that version from list_skill_versions, or null for a new skill. Send it with expected_head_version.
+    expected_release_revision: release_revision from list_skills, or 0 for a new skill. Required to move a protected label.
+    expected_digest: candidate_digest from a dry run. Publishing stops if the files are not the ones that were checked.
+    evidence_run_id: ID of a finished test run of exactly these files in the app. No tool returns it; leave it out unless the user gives it.
+
+set_skill_label:
+  title: Move a skill label
+  description: >
+    Point a label such as production or staging at another published version of a
+    skill, for a release or a rollback. Every agent that loads the skill by this
+    label gets that version from then on. Version numbers come from
+    list_skill_versions; skill_id, the version the label is on now and
+    release_revision come from list_skills. A protected label (production by
+    default) needs a workspace admin. To take a label away use
+    replace_skill_version_labels.
+  keywords: [promote, roll back, go live, deploy, switch version]
+  params:
+    skill_id: "UUID: id in list_skills."
+    label: Label name, for example production. Lowercase letters, digits and hyphens. latest cannot be set.
+    version: Number of the version the label moves to, for example 6.
+    expected_version: Version the label is on now, or null for a new label. Required for a protected label. If somebody moved it since, nothing changes.
+    expected_release_revision: release_revision from list_skills. Required for a protected label. An old value is refused with release_conflict.
+    expected_digest: digest of the target version from list_skill_versions. The move stops if it is another one.
+    note: Reason for the move, up to 500 characters.
+    evidence_run_id: ID of a finished test run of the target version in the app. No tool returns it; leave it out unless the user gives it.
+    require_note_without_evidence: true refuses the move when there is no note and no test run of the version.
+
+replace_skill_version_labels:
+  title: Set the labels of a version
+  description: >
+    Make the labels of one skill version exactly the list sent. Labels that are not
+    in the list are removed, and listed labels move here from other versions. It is
+    the way to take a label away; to move one label use set_skill_label. Current
+    labels are in list_skill_versions. Protected labels (production by default)
+    cannot change here: one that is on the version has to be in the list, or the
+    call is refused.
+  keywords: [remove label, unlabel, delete label, clear labels]
+  params:
+    skill_id: "UUID: id in list_skills."
+    number: Version number, for example 4.
+    labels: 'All labels the version has afterwards, for example ["production","staging"]. [] removes every label that is not protected.'
+    expected_release_revision: release_revision from list_skills. An old value is refused with release_conflict and changes nothing.
+    expected_digest: digest of this version from list_skill_versions. The call stops if it is another one.
+    note: Reason for the change, up to 500 characters.
+
+update_skill_tags:
+  title: Replace the tags of a skill
+  description: >
+    Replace all tags of a skill. Versions and labels stay as they are. A tag that is
+    not in the new list is removed, so read the current tags with list_skills first.
+    Tags are what people filter list_skills by.
+  keywords: [categorize, organize, topic, retag]
+  params:
+    skill_id: "UUID: id in list_skills."
+    tags: 'The full new list, for example ["support","billing"]. Lowercase letters, digits, dot, underscore and hyphen; up to 40 characters each. [] removes all.'
+
+list_skill_versions:
+  title: List the versions of a skill
+  description: >
+    List the published versions of one skill, newest first: number, digest, note,
+    author, date, file count and the labels on each. Use it to see what changed and
+    when, and to choose a version for set_skill_label. To read the text of a version
+    call read_skill_file with its number.
+  keywords:
+    [history, changelog, changes, rollback, previous version, production label, newest, sign off,
+     moved]
+  params:
+    skill_id: "UUID: id in list_skills. Not the ID of an agent context."
+    page: Page number, starting at 1. There is another page while page is below total_pages.
+    page_size: Versions per page, 1 to 25. Default 25.
+
+list_agent_contexts:
+  title: List agent contexts
+  description: >
+    List agent contexts: versioned bundles that an agent loads as a whole, with an
+    entry file such as AGENTS.md, more files and fixed versions of skills. Rows hold
+    id, name, description, tags, latest_version and labels. Use the id in
+    list_agent_context_versions. For single skills use list_skills. An organization
+    system key gets 403 here; a signed-in user or a personal key works.
+  keywords: [CLAUDE.md, rules file, agent instructions, memory bank]
+  params:
+    page: Page number, starting at 1. There is another page while page is below total_pages.
+    page_size: Contexts per page, 1 to 25. Default 25.
+    search: Text to find in the name or description, any case.
+    tag: 'One tag, or a list; a context with any of them matches. For example "support" or ["support","billing"].'
+    label: 'One label, or a list; a context with any of them matches. For example "production".'
+    sort: updated (default), name or created.
+    order: desc (default) or asc.
+
+get_agent_context:
+  title: Open an agent context
+  description: >
+    Return one agent context: its labels with their versions, latest version, release
+    state and what the caller may do with it. list_agent_contexts already holds most
+    of this; the files and skills of a version are in get_agent_context_snapshot. An
+    organization system key gets 403 here.
+  keywords: [AGENTS.md, permissions, CLAUDE.md, draft]
+  params:
+    context_id: "UUID: id in list_agent_contexts."
+
+list_agent_context_versions:
+  title: List versions of an agent context
+  description: >
+    List the published versions of one agent context, newest first: number, digest,
+    note, author, date, file count and the labels on each. Use a number in
+    get_agent_context_snapshot to see its files and skills. An organization system
+    key gets 403 here.
+  keywords: [AGENTS.md history, changelog, previous version]
+  params:
+    context_id: "UUID: id in list_agent_contexts."
+    page: Page number, starting at 1. There is another page while page is below total_pages.
+    page_size: Versions per page, 1 to 25. Default 25.
+
+get_agent_context_snapshot:
+  title: See what a context version holds
+  description: >
+    Show one version of an agent context: its entry file, the exact skill versions it
+    fixes (descriptor.links) and its file list with path and size. It returns no file
+    text, and no tool reads the context's own files; for a linked skill use
+    read_skill_file. A version with distribution_blocked true is withheld and must
+    not be loaded. An organization system key gets 403 here.
+  keywords: [AGENTS.md, pinned skills, dependencies, contents, manifest]
+  params:
+    context_id: "UUID: id in list_agent_contexts."
+    number: Version number from list_agent_context_versions, for example 3.
+    file_offset: Files to skip. 0 first, then manifest.next_file_offset while it is not null.
+    file_limit: Files per answer, 1 to 25. Default 25.
+
+get_skill_usage:
+  title: Compare skill use in agent runs
+  description: >
+    Show how skills did in traced agent runs of a period: traces, failed requests,
+    latency, cost, tokens and eval pass rate per skill version, or per skill, agent,
+    context or file. Use it to see whether a version is in use, or got better or
+    worse. It counts loads that agents reported; a load does not prove that the
+    agent followed the skill. To check only whether a load arrived, use
+    get_latest_skill_load. The period is at most 30 days.
+  keywords:
+    [adoption, unused, regression, usage per version, statistics, which agent loaded, dead, read]
+  params:
+    from: Start of the period, ISO 8601 with a time zone, for example 2026-12-24T00:00:00Z.
+    to: End of the period, ISO 8601 with a time zone. At most 30 days after from, and not in the future.
+    resource_id: UUID of one skill (id in list_skills), or of an agent context together with kind. Left out, all skills. Required for group_by file.
+    kind: What resource_id is, skill (default) or agent_context.
+    group_by: "One row per version (default, with a row per agent inside), skill, agent, context or file. file shows which files of the skill were read. agent gives the smallest rows."
+    project_id: One tracing project, UUID from list_projects. Required with service and agent.
+    project_ids: 'Several tracing projects as one text with commas, "uuid1,uuid2", not a list. Left out, the projects of the workspace, up to 50.'
+    version_ids: 'Skill version UUIDs (id in list_skill_versions, not the number) as one text with commas, not a list.'
+    skill_ids: 'Skill UUIDs (id in list_skills) as one text with commas, not a list.'
+    context_version_id: UUID of one agent context version (id in list_agent_context_versions). Only with kind agent_context.
+    label: Only loads that asked for this label, for example production.
+    service: Service name of one agent, exactly as in rows[].agent.key of a group_by agent call, which is [project, service, agent]. Always together with agent and project_id; an empty text for an agent without one.
+    agent: Agent name, exactly as in rows[].agent.key of a group_by agent call. Always together with service and project_id; an empty text for an agent without one.
+    projection: table (default) gives rows. series adds points over time for metric, so the answer is larger.
+    metric: 'Only for series: traces, failed_requests (default), latency_p95, cost_per_trace, or eval:<config_id> with config_id from rows[].evals.'
+    bucket: "Only for series: day (default) or hour."
+    limit: Rows per page, 1 to 100. Rows are large, so 5 is a good start. Keep it the same while paging.
+    cursor: next_cursor of the last answer. Valid for one hour, with all other inputs unchanged.
+
+get_latest_skill_load:
+  title: Check for a skill load
+  description: >
+    Say whether a traced agent loaded a skill or agent context since a given time, and
+    which version. load is the newest one (version, agent, project, received_at) or
+    null. fetch is the newest download, which is not proof of a load, and says
+    whether that client can report loads. Use it after adding skill tracing or after
+    a release. For counts, cost and failures use get_skill_usage.
+  keywords: [who loaded, anyone used, last read, picked up, when]
+  params:
+    resource_id: "UUID: id in list_skills or list_agent_contexts."
+    kind: What resource_id is, skill or agent_context.
+    since: ISO 8601 with a time zone, within the last 30 days, for example 2026-12-31T09:00:00Z.

@@ -61,10 +61,29 @@ const modalStyle = {
   gap: 2,
 };
 
+const MAX_AUDIO_FILE_SIZE = 50 * 1024 * 1024; // 50 MB (matches backend MAX_AUDIO_FILE_SIZE)
+
 const extensionToType = {
   mp3: "audio/mp3",
   wav: "audio/wav",
   mpeg: "audio/mpeg",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  flac: "audio/flac",
+  webm: "audio/webm",
+};
+
+const validateAudioLink = (raw) => {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (!["http:", "https:"].includes(parsed.protocol)) return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
 };
 
 const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
@@ -120,6 +139,14 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
     setUserCanceled(false);
     if (acceptedFiles.length > 0) {
       const file = acceptedFiles[0];
+      if (file.size > MAX_AUDIO_FILE_SIZE) {
+        setError(true);
+        setErrorMessage("Audio file size must be below 50 MB.");
+        enqueueSnackbar("Audio file size must be below 50 MB", {
+          variant: "error",
+        });
+        return;
+      }
       setHasChanged(true);
       const blobUrl = URL.createObjectURL(file);
       setAudioURL(blobUrl);
@@ -127,7 +154,7 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
 
       const fileExtension = file.name.split(".").pop().toLowerCase();
 
-      const mappedFileType = extensionToType[fileExtension] || "";
+      const mappedFileType = extensionToType[fileExtension] || file.type || "";
 
       setAudioData({
         url: blobUrl,
@@ -182,39 +209,30 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
   };
 
   const onFetchAudio = (data) => {
-    setLoading(true);
-    setError(false);
-    setAudioURL(data.audioUrl);
-    if (data.audioUrl !== params?.value) {
-      setHasChanged(true);
+    const validUrl = validateAudioLink(data?.audioUrl);
+    if (!validUrl) {
+      setError(true);
+      setErrorMessage("Enter a valid http:// or https:// audio URL.");
+      return;
     }
-    const fileExtension = data.audioUrl.split(".").pop().toLowerCase();
-    const mappedFileType = extensionToType[fileExtension] || "";
-
-    setTimeout(() => {
-      (async () => {
-        try {
-          if (audioData) {
-            onClose();
-            await onCellValueChanged({ ...params, newValue: data.audioUrl });
-          }
-
-          const newAudioData = {
-            url: data.audioUrl,
-            fileName: "Web Link Audio",
-            fileType: mappedFileType,
-            size: null,
-          };
-
-          setFileType(mappedFileType);
-          setAudioData(newAudioData);
-        } catch (err) {
-          setError(
-            err?.errors?.[0]?.message || err?.message || "An error occurred",
-          );
-        }
-      })();
-    }, 50);
+    setError(false);
+    setErrorMessage("");
+    try {
+      onCellValueChanged({
+        ...params,
+        newValue: validUrl,
+        onSuccess: () => {
+          refreshGrid();
+          enqueueSnackbar("Audio has been updated", { variant: "success" });
+        },
+      });
+      onClose();
+    } catch (err) {
+      setError(true);
+      setErrorMessage(
+        err?.errors?.[0]?.message || err?.message || "An error occurred",
+      );
+    }
   };
 
   const handleRemoveAudio = () => {
@@ -238,9 +256,14 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     accept: {
+      "audio/mpeg": [".mp3", ".mpeg"],
       "audio/mp3": [".mp3"],
       "audio/wav": [".wav"],
-      "audio/mpeg": [".mpeg"],
+      "audio/ogg": [".ogg"],
+      "audio/mp4": [".m4a"],
+      "audio/aac": [".aac"],
+      "audio/flac": [".flac"],
+      "audio/webm": [".webm"],
     },
     onDrop,
     multiple: false,
@@ -373,7 +396,7 @@ const AudioWaveformModal = ({ onClose, params, onCellValueChanged }) => {
                           : "Choose a file or drag & drop it here"}
                       </Typography>
                       <Typography sx={{ fontSize: "11px", color: grey[500] }}>
-                        MP3, WAV, MPEG format
+                        MP3, WAV, MPEG, OGG, M4A, AAC, FLAC, WebM (up to 50 MB)
                       </Typography>
                       <Button
                         variant="outlined"

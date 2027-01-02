@@ -24,9 +24,19 @@ import { useDatasetOptimizationStoreShallow } from "./states";
 import CustomTooltip from "src/components/tooltip";
 import { formatStartTimeByRequiredFormat } from "src/utils/utils";
 import { format } from "date-fns";
+import { useParams } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import StopOptimizationModal from "./StopOptimizationModal";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import {
+  PERMISSIONS,
+  RolePermission,
+  viewerCant,
+} from "src/utils/rolePermissionMapping";
+import { endpoints } from "src/utils/axios";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 
 // Statuses that allow rerun
 const RERUN_ALLOWED_STATUSES = [
@@ -141,8 +151,23 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
   } = optimization || {};
 
   const [anchorRef, setAnchorRef] = useState(null);
+  const { dataset: routeDatasetId } = useParams();
   const [searchParams] = useSearchParams();
   const optimizationId = searchParams.get("optimizationId");
+  const { role } = useSafeAuthContext();
+  const datasetId = routeDatasetId || optimization?.w6?.dataset_id || null;
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  const roleAllowsMutate =
+    !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+  const aclAllowsRun = !datasetId || access?.can?.run !== false;
+  const canManageRun = roleAllowsMutate && aclAllowsRun;
+  const manageDenyReason = !roleAllowsMutate
+    ? viewerCant("manage optimizations")
+    : access?.reason?.("run") ||
+      "Your access to this dataset doesn't include Run.";
   const {
     setRerunDefaultValues,
     setIsCreateDrawerOpen,
@@ -155,10 +180,16 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
 
   const queryClient = useQueryClient();
   const handleStopSuccess = () => {
-    queryClient.invalidateQueries(["dataset-optimization-details"]);
+    queryClient.invalidateQueries({
+      queryKey: ["dataset-optimization-details"],
+    });
+    queryClient.invalidateQueries({
+      queryKey: ["dataset-optimization-runs"],
+    });
   };
 
   const handleRerunOptimization = () => {
+    if (!canManageRun || modelDeprecated) return;
     // Convert configuration keys from camelCase (API response) to snake_case (form expects)
     const snakeCaseConfig = convertKeysToSnakeCase(configuration);
 
@@ -201,7 +232,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
           <Typography variant="m3" fontWeight="fontWeightSemiBold">
             {optimiserName}
           </Typography>
-          <CallStatus value={status ?? "completed"} />
+          {status ? <CallStatus value={status} /> : null}
         </Box>
 
         <ShowComponent condition={!!startTime && !!formattedStartTime}>
@@ -283,30 +314,40 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
           </ShowComponent>
         </Box>
         <ShowComponent condition={STOP_ALLOWED_STATUS.includes(status)}>
-          <Button
-            variant="outlined"
-            size="small"
-            sx={{ borderColor: "border.default" }}
-            startIcon={<SvgColor src="/assets/icons/ic_stop_v2.svg" />}
-            onClick={() => {
-              setStopOptimizationId(optimizationId);
-            }}
-          >
-            Stop Optimization
-          </Button>
+          <CustomTooltip show={!canManageRun} title={manageDenyReason}>
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!canManageRun}
+                sx={{ borderColor: "border.default" }}
+                startIcon={<SvgColor src="/assets/icons/ic_stop_v2.svg" />}
+                onClick={() => {
+                  if (!canManageRun) return;
+                  setStopOptimizationId(optimizationId);
+                }}
+              >
+                Stop Optimization
+              </Button>
+            </span>
+          </CustomTooltip>
         </ShowComponent>
         {/* Rerun Optimization Button - shows when completed or failed */}
         <ShowComponent condition={RERUN_ALLOWED_STATUSES.includes(status)}>
           <Box sx={{ display: "flex", gap: 1 }}>
             <CustomTooltip
-              show={Boolean(modelDeprecated)}
-              title="Model is no longer available. Select a new model to rerun."
+              show={Boolean(modelDeprecated) || !canManageRun}
+              title={
+                modelDeprecated
+                  ? "Model is no longer available. Select a new model to rerun."
+                  : manageDenyReason
+              }
             >
               <span>
                 <Button
                   variant="outlined"
                   size="small"
-                  disabled={modelDeprecated}
+                  disabled={Boolean(modelDeprecated) || !canManageRun}
                   sx={{ borderColor: "divider" }}
                   startIcon={
                     <SvgColor src="/assets/icons/navbar/ic_optimize.svg" />
@@ -441,6 +482,9 @@ DatasetOptimizationHeaderComponent.propTypes = {
     columnName: PropTypes.string,
     optimizerModelId: PropTypes.string,
     userEvalTemplates: PropTypes.array,
+    w6: PropTypes.shape({
+      dataset_id: PropTypes.string,
+    }),
   }),
   isLoading: PropTypes.bool,
 };

@@ -88,6 +88,14 @@ from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
 from simulate.serializers.run_resume import RunResumeSerializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
+from simulate.services.agent_answers import compact_call
+from simulate.services.agent_run_answers import (
+    RUN_CALLS_PAGE_SIZE,
+    compact_analytics,
+    compact_reliability,
+    compact_run_calls,
+    compact_workers,
+)
 from simulate.services.browser_surface import build_visual_evidence
 from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
 from simulate.services.harness_cancel import stop_summary
@@ -1555,6 +1563,9 @@ class RunCallsV3View(CallersCreditUnitMixin, APIView):
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         query = request.validated_query_data
+        for_agent = getattr(request, "mcp_response", False)
+        if for_agent and "page_size" not in request.query_params:
+            query = {**query, "page_size": RUN_CALLS_PAGE_SIZE}
         execution = _execution_for_request(request, test_execution_id)
         page = query["page"]
         page_size = query["page_size"]
@@ -1731,6 +1742,8 @@ class RunCallsV3View(CallersCreditUnitMixin, APIView):
                 for one in scenarios["scenarios"]
             ]
             response["result_counts"] = scenarios["result_counts"]
+        if for_agent:
+            response = compact_run_calls(response)
         return Response(response)
 
 
@@ -2338,10 +2351,10 @@ class CallExecutionV3DetailView(APIView):
                 "test_execution__simulator_agent",
             ).prefetch_related("transcripts", "chat_messages", "snapshots"),
         )
-        return Response(
-            build_call_execution_detail(call, request=request),
-            headers=cache_headers,
-        )
+        detail = build_call_execution_detail(call, request=request)
+        if getattr(request, "mcp_response", False):
+            detail = compact_call(detail)
+        return Response(detail, headers=cache_headers)
 
 
 def _call_for_request(
@@ -2388,9 +2401,10 @@ class CallExecutionV3WorkersView(APIView):
             call, request.validated_query_data.get("attempt"), timezone.now()
         )
         if reply.record is not None:
-            return Response(
-                CallWorkersResponseSerializer(reply.record).data, status=reply.status
-            )
+            record: dict = CallWorkersResponseSerializer(reply.record).data
+            if getattr(request, "mcp_response", False):
+                record = compact_workers(record)
+            return Response(record, status=reply.status)
         if reply.next_read_at is not None:
             return Response(
                 CallWorkersPendingSerializer(
@@ -2444,7 +2458,10 @@ class RunAnalyticsV3View(APIView):
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        return Response(build_run_analytics(execution))
+        analytics = build_run_analytics(execution)
+        if getattr(request, "mcp_response", False):
+            analytics = compact_analytics(analytics)
+        return Response(analytics)
 
 
 class RunReliabilityV3View(APIView):
@@ -2468,6 +2485,8 @@ class RunReliabilityV3View(APIView):
                 failing_only=bool(query.get("failing_only")),
                 include_failure_context=query.get("include") == "failure_context",
             )
+        if getattr(request, "mcp_response", False):
+            reliability = compact_reliability(reliability)
         return Response(reliability)
 
 

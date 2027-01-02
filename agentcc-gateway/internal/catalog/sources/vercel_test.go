@@ -380,3 +380,140 @@ func TestVercelFetchFailureKeepsPreviousSnapshot(t *testing.T) {
 		t.Fatal("failed fetch dropped previously known model")
 	}
 }
+
+func TestParseVercelNoTrainingMapping(t *testing.T) {
+	body := []byte(`{
+		"object": "list",
+		"data": [
+			{"id":"vendor/chat-all","type":"language","zdr":"all","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-some","type":"language","zdr":"some","no_training":"some","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-none","type":"language","zdr":"none","no_training":"none","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-unknown","type":"language","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-empty-type","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"typesafe-ai/jev","type":"evaluation","zdr":"all","no_training":"all","pricing":{"input":"0.000000042","output":"0"}},
+			{"id":"vendor/image-all","type":"image","zdr":"all","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/speech-none","type":"speech","zdr":"none","no_training":"none","pricing":{"input":"0.000001","output":"0.000002"}}
+		]
+	}`)
+	models, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	cases := map[string]string{
+		"vendor/chat-all":        catalog.DataCollectionDeny,
+		"vendor/chat-some":       catalog.DataCollectionDeny,
+		"vendor/chat-none":       catalog.DataCollectionAllow,
+		"vendor/chat-unknown":    catalog.DataCollectionUnknown,
+		"vendor/chat-empty-type": catalog.DataCollectionDeny,
+		"typesafe-ai/jev":        catalog.DataCollectionUnknown,
+		"vendor/image-all":       catalog.DataCollectionUnknown,
+		"vendor/speech-none":     catalog.DataCollectionAllow,
+	}
+	for id, wantDC := range cases {
+		m := models[id]
+		if m == nil || len(m.Endpoints) != 1 {
+			t.Fatalf("%s: unexpected model/endpoints: %+v", id, m)
+		}
+		ep := m.Endpoints[0]
+		if ep.DataCollection != wantDC {
+			t.Errorf("%s: DataCollection = %q, want %q", id, ep.DataCollection, wantDC)
+		}
+		if ep.ZDR != nil {
+			t.Errorf("%s: ZDR = %v, want nil (strict ZDR stays fail-closed)", id, *ep.ZDR)
+		}
+	}
+}
+
+func TestBundledVercelNoTrainingClassification(t *testing.T) {
+	models, _, err := BundledVercel()
+	if err != nil {
+		t.Fatalf("BundledVercel: %v", err)
+	}
+	for id, m := range models {
+		for _, ep := range m.Endpoints {
+			if ep.ZDR != nil {
+				t.Fatalf("%s: bundled endpoint set ZDR=%v, want nil (strict ZDR stays fail-closed)", id, *ep.ZDR)
+			}
+		}
+	}
+	for _, id := range []string{"openai/gpt-4o", "alibaba/qwen-3-32b", "zai/glm-5"} {
+		m := models[id]
+		if m == nil || len(m.Endpoints) != 1 || m.Endpoints[0].DataCollection != catalog.DataCollectionDeny {
+			t.Errorf("%s: got %+v, want DataCollection=%q", id, m, catalog.DataCollectionDeny)
+		}
+	}
+	if m := models["callstack/apex"]; m == nil || len(m.Endpoints) != 1 || m.Endpoints[0].DataCollection != catalog.DataCollectionAllow {
+		t.Errorf("callstack/apex: got %+v, want DataCollection=%q", m, catalog.DataCollectionAllow)
+	}
+	if m := models["typesafe-ai/jev"]; m == nil || len(m.Endpoints) != 1 || m.Endpoints[0].DataCollection != catalog.DataCollectionUnknown {
+		t.Errorf("typesafe-ai/jev: got %+v, want DataCollection=%q (evaluation stays fail-closed)", m, catalog.DataCollectionUnknown)
+	}
+}
+
+func TestParseAndApplyVercelEndpoints(t *testing.T) {
+	models, err := ParseVercel([]byte(`{
+		"object": "list",
+		"data": [
+			{"id":"vendor/downgrade","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/upgrade-chat","type":"language","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/keep-none","type":"language","no_training":"none","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/eval-keep-closed","type":"evaluation","pricing":{"input":"0.000001","output":"0.000002"}}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	eps, err := ParseVercelEndpoints([]byte(`{
+		"data": [
+			{"model_id":"vendor/downgrade","provider":"p1","has_no_training":false,"has_zdr":false},
+			{"model_id":"vendor/upgrade-chat","provider":"p1","has_no_training":true,"has_zdr":true},
+			{"model_id":"vendor/upgrade-chat","provider":"p2","has_no_training":false,"has_zdr":false},
+			{"model_id":"vendor/keep-none","provider":"p1","has_no_training":true,"has_zdr":true},
+			{"model_id":"vendor/eval-keep-closed","provider":"p1","has_no_training":true,"has_zdr":true}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("ParseVercelEndpoints: %v", err)
+	}
+	if len(eps) != 5 {
+		t.Fatalf("len(eps) = %d, want 5", len(eps))
+	}
+	ApplyVercelEndpoints(models, eps)
+
+	want := map[string]string{
+		"vendor/downgrade":        catalog.DataCollectionAllow,
+		"vendor/upgrade-chat":     catalog.DataCollectionDeny,
+		"vendor/keep-none":        catalog.DataCollectionAllow,
+		"vendor/eval-keep-closed": catalog.DataCollectionUnknown,
+	}
+	for id, wantDC := range want {
+		ep := models[id].Endpoints[0]
+		if ep.DataCollection != wantDC {
+			t.Errorf("%s: DataCollection = %q, want %q", id, ep.DataCollection, wantDC)
+		}
+		if ep.ZDR != nil {
+			t.Errorf("%s: ZDR = %v, want nil", id, *ep.ZDR)
+		}
+	}
+}
+
+func TestParseVercelSkipsMetaRouterModels(t *testing.T) {
+	body := []byte(`{"data":[
+		{"id":"vercel/auto","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":"Vercel/Router","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":" vercel/fast ","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":"openai/gpt-4o","type":"language","no_training":"all","pricing":{"input":"0.0000025","output":"0.00001"}}
+	]}`)
+	got, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	for _, meta := range []string{"vercel/auto", "Vercel/Router", " vercel/fast "} {
+		if _, ok := got[meta]; ok {
+			t.Errorf("ParseVercel ingested meta-router %q; must skip vercel/* on live refresh", meta)
+		}
+	}
+	if _, ok := got["openai/gpt-4o"]; !ok {
+		t.Fatal("ParseVercel dropped valid model openai/gpt-4o")
+	}
+}

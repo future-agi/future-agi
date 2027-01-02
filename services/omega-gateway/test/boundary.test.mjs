@@ -80,7 +80,12 @@ test("a pre-minted customer assertion is forwarded once, unchanged, without an e
     calls.upstream[0].url,
     `${REMOTE}/workspace/x-fixture/alpha?limit=5`,
   );
-  assert.deepEqual(withoutTrace(calls.upstream[0].init.headers), {
+  const forwardedHeaders = withoutTrace(calls.upstream[0].init.headers);
+  const forwardedIp = forwardedHeaders["x-forwarded-for"];
+  assert.match(forwardedIp, /^(::ffff:)?127\.0\.0\.1$|^::1$/);
+  assert.notEqual(forwardedIp, "10.0.0.1");
+  delete forwardedHeaders["x-forwarded-for"];
+  assert.deepEqual(forwardedHeaders, {
     accept: "*/*",
     authorization: `Bearer ${assertion}`,
     "idempotency-key": "k-1",
