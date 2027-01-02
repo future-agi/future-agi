@@ -1,9 +1,11 @@
 import React, { useState, useMemo } from "react";
 import {
+  Alert,
   Box,
   Typography,
   Breadcrumbs,
   Button,
+  Stack,
   Switch,
   Tab,
 } from "@mui/material";
@@ -114,7 +116,13 @@ const DatasetOptimizationTrialDetail = ({
   };
 
   // Fetch trial prompt data
-  const { data: trialData, isLoading } = useQuery({
+  const {
+    data: trialData,
+    isLoading,
+    isError: isTrialError,
+    error: trialError,
+    refetch: refetchTrial,
+  } = useQuery({
     queryKey: ["dataset-optimization-trial-prompt", optimizationId, trialId],
     queryFn: async () => {
       const response = await axios.get(
@@ -126,6 +134,7 @@ const DatasetOptimizationTrialDetail = ({
       return response.data?.result || response.data;
     },
     enabled: !!optimizationId && !!trialId,
+    retry: false,
   });
 
   // Fetch full trial detail (for future use)
@@ -141,10 +150,16 @@ const DatasetOptimizationTrialDetail = ({
       return response.data?.result || response.data;
     },
     enabled: !!optimizationId && !!trialId,
+    retry: false,
   });
 
   // Fetch trial scenarios (trial items) - matching simulation's pattern
-  const { data: trialScenarios } = useQuery({
+  const {
+    data: trialScenarios,
+    isError: isScenariosError,
+    error: scenariosError,
+    refetch: refetchScenarios,
+  } = useQuery({
     queryKey: ["dataset-optimization-trial-scenarios", optimizationId, trialId],
     queryFn: async () => {
       const response = await axios.get(
@@ -156,6 +171,7 @@ const DatasetOptimizationTrialDetail = ({
       return response.data?.result || response.data;
     },
     enabled: !!optimizationId && !!trialId && activeTab === "trial-items",
+    retry: false,
   });
 
   // Column definitions for trial items grid - using simulation's pattern
@@ -179,6 +195,67 @@ const DatasetOptimizationTrialDetail = ({
       <Box sx={{ p: 3, display: "flex", justifyContent: "center" }}>
         <ContentSkeleton variant="panel" />
       </Box>
+    );
+  }
+
+  if (isTrialError) {
+    const errorStatus =
+      trialError?.response?.status ?? trialError?.statusCode;
+    return (
+      <Stack spacing={2} alignItems="flex-start" sx={{ p: 2, pt: 0 }}>
+        <Breadcrumbs
+          sx={{
+            "& .MuiBreadcrumbs-separator": {
+              marginLeft: 0,
+              marginRight: 0,
+            },
+          }}
+          separator={
+            <SvgColor
+              src="/assets/icons/custom/lucide--chevron-right.svg"
+              sx={{ width: 14, height: 14, bgcolor: "text.primary" }}
+            />
+          }
+        >
+          <Button
+            size="small"
+            variant="text"
+            onClick={onBackToList}
+            sx={{ color: "text.secondary" }}
+          >
+            Optimization Runs
+          </Button>
+          <Button
+            size="small"
+            variant="text"
+            onClick={onBack}
+            sx={{ color: "text.secondary" }}
+          >
+            Optimization Detail
+          </Button>
+        </Breadcrumbs>
+        <Alert severity="error" sx={{ maxWidth: 560, width: "100%" }}>
+          {trialError?.response?.data?.detail ||
+            trialError?.response?.data?.result ||
+            trialError?.response?.data?.message ||
+            trialError?.message ||
+            "Couldn't load trial details."}
+        </Alert>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" size="small" onClick={onBack}>
+            Back to Run
+          </Button>
+          {errorStatus !== 404 && errorStatus !== 403 && (
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => refetchTrial()}
+            >
+              Retry
+            </Button>
+          )}
+        </Stack>
+      </Stack>
     );
   }
 
@@ -365,25 +442,46 @@ const DatasetOptimizationTrialDetail = ({
                 Iterations ran to optimize the prompt
               </Typography>
             </Box>
-            <Typography typography="s1" fontWeight="fontWeightMedium">
-              Trial Items : {trialScenarios?.table?.length || 0}
-            </Typography>
-            <Box sx={{ width: "100%", flex: 1, minHeight: 0 }}>
-              <AgGridReact
-                theme={agTheme}
-                rowHeight={100}
-                rowSelection={undefined}
-                columnDefs={trialItemsColumnDefs}
-                defaultColDef={defaultColDef}
-                pagination={true}
-                paginationPageSizeSelector={false}
-                rowData={trialScenarios?.table || []}
-                getRowId={({ data }) => data.id}
-                paginationPageSize={10}
-                tooltipShowDelay={200}
-                tooltipInteraction={true}
-              />
-            </Box>
+            {isScenariosError ? (
+              <Stack spacing={1.5} alignItems="flex-start">
+                <Alert severity="error">
+                  {scenariosError?.response?.data?.detail ||
+                    scenariosError?.response?.data?.result ||
+                    scenariosError?.response?.data?.message ||
+                    scenariosError?.message ||
+                    "Couldn't load trial items."}
+                </Alert>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => refetchScenarios()}
+                >
+                  Retry
+                </Button>
+              </Stack>
+            ) : (
+              <>
+                <Typography typography="s1" fontWeight="fontWeightMedium">
+                  Trial Items : {trialScenarios?.table?.length || 0}
+                </Typography>
+                <Box sx={{ width: "100%", flex: 1, minHeight: 0 }}>
+                  <AgGridReact
+                    theme={agTheme}
+                    rowHeight={100}
+                    rowSelection={undefined}
+                    columnDefs={trialItemsColumnDefs}
+                    defaultColDef={defaultColDef}
+                    pagination={true}
+                    paginationPageSizeSelector={false}
+                    rowData={trialScenarios?.table || []}
+                    getRowId={({ data }) => data.id}
+                    paginationPageSize={10}
+                    tooltipShowDelay={200}
+                    tooltipInteraction={true}
+                  />
+                </Box>
+              </>
+            )}
           </Box>
         </ShowComponent>
       </Box>

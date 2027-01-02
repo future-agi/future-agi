@@ -66,6 +66,7 @@ export default function ClassicDatasetSummary({
       {tab === "evals" ? (
         <EvalsCard
           classic
+          showAction={Boolean(setCurrentTabs)}
           setCurrentTab={setCurrentTabs}
           datasetId={id}
           datasetIndex={datasetIndex}
@@ -78,6 +79,7 @@ export default function ClassicDatasetSummary({
         />
       ) : (
         <PromptCard
+          showAction={Boolean(setCurrentTabs)}
           setCurrentTab={setCurrentTabs}
           datasetId={id}
           datasetIndex={datasetIndex}

@@ -90,13 +90,16 @@ class DatasetVersionChangesView(APIView):
         index = by_id[str(target.id)]
         query = request.validated_query_data
         against = query["against"]
-        baseline = (
-            index - 1
-            if against == "parent"
-            else max(by_id.values())
-            if against == "latest"
-            else by_id.get(against)
-        )
+        baseline: int | None
+        if against == "parent":
+            baseline = next(
+                (i for i in range(index - 1, -1, -1) if not versions[i].deleted),
+                -1,
+            )
+        elif against == "latest":
+            baseline = max(by_id.values())
+        else:
+            baseline = by_id.get(against)
         if baseline is None:
             return gm.not_found("Version to compare against not found")
         start, end = sorted((index, baseline))

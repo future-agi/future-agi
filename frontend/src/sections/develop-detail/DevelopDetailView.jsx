@@ -62,7 +62,7 @@ const TabOptions = [
   { label: "Optimization", value: "optimization" },
 ];
 
-const DevelopDetailView = () => {
+const DevelopDetailViewContent = () => {
   const { dataset } = useParams();
   // Tab title: `Support agent - golden set · Data · Future AGI`.
   const { dataset: datasetMeta } = useDatasetKind(dataset);
@@ -414,15 +414,14 @@ const DevelopDetailView = () => {
   }
 
   return (
-    <DevelopDetailProvider>
-      <Box
-        sx={{
-          backgroundColor: "background.paper",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
+    <Box
+      sx={{
+        backgroundColor: "background.paper",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
         <Helmet>
           <title>
             {datasetTitle(datasetMeta?.name, currentTab, isCompareDataset)}
@@ -596,8 +595,13 @@ const DevelopDetailView = () => {
         <ExtractJsonKey />
         <Retrieval />
       </Box>
-    </DevelopDetailProvider>
   );
 };
+
+const DevelopDetailView = () => (
+  <DevelopDetailProvider>
+    <DevelopDetailViewContent />
+  </DevelopDetailProvider>
+);
 
 export default DevelopDetailView;

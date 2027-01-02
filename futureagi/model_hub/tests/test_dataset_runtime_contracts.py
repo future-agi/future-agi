@@ -772,6 +772,9 @@ def test_delete_datasets_service_sets_deleted_at():
 
 @pytest.mark.django_db
 def test_delete_dataset_api_sets_deleted_at():
+    from accounts.models.workspace import Workspace
+    from conftest import WorkspaceAwareAPIClient
+
     organization = Organization.objects.create(name="Delete Dataset API Org")
     user = User.objects.create_user(
         email="delete-dataset-api@example.com",
@@ -779,21 +782,32 @@ def test_delete_dataset_api_sets_deleted_at():
         name="Delete Dataset API User",
         organization=organization,
     )
+    workspace = Workspace.objects.create(
+        name="Delete Dataset API Workspace",
+        organization=organization,
+        is_default=True,
+        created_by=user,
+    )
     dataset = Dataset.objects.create(
         name="Delete Dataset API Contract",
         organization=organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
     )
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
 
-    response = client.delete(
-        "/model-hub/develops/delete_dataset/",
-        {"dataset_ids": [str(dataset.id)]},
-        format="json",
-    )
+    try:
+        response = client.delete(
+            "/model-hub/develops/delete_dataset/",
+            {"dataset_ids": [str(dataset.id)]},
+            format="json",
+        )
+    finally:
+        client.stop_workspace_injection()
 
     assert response.status_code == status.HTTP_200_OK
     dataset.refresh_from_db()

@@ -52,6 +52,7 @@ vi.mock("../StepperComponentExperiment/ReviewStep", () => ({
   default: () => null,
 }));
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { runOnRowsTarget } from "src/sections/common/RunSources/runOnRows";
 import { useRunExperimentStore } from "src/sections/develop-detail/states";
 import { withExperimentRows } from "../../DataTab/Versions/experimentRowsUrl";
@@ -94,7 +95,24 @@ async function load(search) {
 beforeEach(() => {
   vi.clearAllMocks();
   store().reset();
-  h.get.mockResolvedValue({ data: { status: true, result: {} } });
+  h.get.mockImplementation((url) => {
+    if (String(url).includes("/access/")) {
+      return Promise.resolve({
+        data: {
+          me: {
+            perms: {
+              view: true,
+              download: true,
+              edit: true,
+              run: true,
+              manage: true,
+            },
+          },
+        },
+      });
+    }
+    return Promise.resolve({ data: { status: true, result: {} } });
+  });
 });
 afterEach(() => {
   cleanup();
@@ -162,5 +180,84 @@ it("opens on every row when the link names none", async () => {
   await load("?tab=data&new_experiment=1");
   expect(store().openRunExperiment).toBe(true);
   expect(store().prefill.row_ids).toBeUndefined();
+  expect(h.snack).not.toHaveBeenCalled();
+});
+
+it("refuses ?new_experiment=1 and strips URL params for a Viewer", async () => {
+  window.history.replaceState(
+    null,
+    "",
+    `/dashboard/develop/${DATASET}?tab=data&new_experiment=1`,
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <AuthContext.Provider value={{ authenticated: true, role: "Viewer" }}>
+      <QueryClientProvider client={client}>
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="/dashboard/develop/:dataset"
+              element={<RunExperiment />}
+            />
+          </Routes>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </AuthContext.Provider>,
+  );
+  await waitFor(() => expect(h.snack).toHaveBeenCalled());
+  expect(store().openRunExperiment).toBe(false);
+  expect(window.location.search).toBe("?tab=data");
+});
+
+it("fails closed on ?new_experiment=1 when dataset access is unavailable", async () => {
+  h.get.mockImplementation((url) => {
+    if (String(url).includes("/access/")) {
+      return Promise.reject(new Error("Access check failed"));
+    }
+    return Promise.resolve({ data: { status: true, result: {} } });
+  });
+  await load("?tab=data&new_experiment=1");
+  await waitFor(() => expect(h.snack).toHaveBeenCalled());
+  expect(store().openRunExperiment).toBe(false);
+  expect(window.location.search).toBe("?tab=data");
+});
+
+it("keeps ?new_experiment=1 blocked while dataset access is loading and opens only after permission resolves", async () => {
+  let resolveAccess;
+  const pendingAccess = new Promise((resolve) => {
+    resolveAccess = resolve;
+  });
+  h.get.mockImplementation((url) => {
+    if (String(url).includes("/access/")) {
+      return pendingAccess;
+    }
+    return Promise.resolve({ data: { status: true, result: {} } });
+  });
+
+  await load("?tab=data&new_experiment=1");
+  // While ACL is still loading: drawer MUST remain closed, URL intact, no false-denial snackbar.
+  expect(store().openRunExperiment).toBe(false);
+  expect(h.snack).not.toHaveBeenCalled();
+  expect(window.location.search).toBe("?tab=data&new_experiment=1");
+
+  // Once ACL resolves with run: true, create mode opens cleanly.
+  await act(async () => {
+    resolveAccess({
+      data: {
+        me: {
+          perms: {
+            view: true,
+            download: true,
+            edit: true,
+            run: true,
+            manage: false,
+          },
+        },
+      },
+    });
+  });
+  await waitFor(() => expect(store().openRunExperiment).toBe(true));
   expect(h.snack).not.toHaveBeenCalled();
 });

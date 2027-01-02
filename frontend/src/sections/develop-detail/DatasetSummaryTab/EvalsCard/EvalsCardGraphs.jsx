@@ -47,6 +47,7 @@ const EvalsCardGraphs = ({
     const redarLabel = [];
     const redarData = [];
     const radarOutputType = [];
+    const radarItems = [];
     const passFailSummary = [];
 
     data?.forEach((item) => {
@@ -57,20 +58,23 @@ const EvalsCardGraphs = ({
       ) {
         redarData.push(item.total_avg);
         redarLabel.push(item.name);
+        radarOutputType.push(item.output_type);
+        radarItems.push(item);
         passFailSummary.push(null);
-      }
-      if (item.output_type === "Pass/Fail") {
+      } else if (item.output_type === "Pass/Fail") {
         const summary = summarizePassFailEval(item);
         redarLabel.push(item.name);
         redarData.push(summary.average);
+        radarOutputType.push(item.output_type);
+        radarItems.push(item);
         passFailSummary.push(summary);
       }
-      radarOutputType.push(item.output_type);
     });
 
     if (redarLabel.length < 3) {
       return {
         label: redarLabel,
+        items: radarItems,
         passFailSummary,
         data: redarLabel.map((item, index) => ({
           name: item,
@@ -82,6 +86,7 @@ const EvalsCardGraphs = ({
 
     return {
       label: redarLabel,
+      items: radarItems,
       passFailSummary,
       data: [
         { value: redarData, name: redarLabel, outputType: radarOutputType },
@@ -169,7 +174,7 @@ const EvalsCardGraphs = ({
         >
           {redarChart.label.map((temp, ind) => (
             <Box
-              key={temp}
+              key={redarChart.items?.[ind]?.id ?? `${temp}-${ind}`}
               sx={{ display: "flex", alignItems: "center", gap: 2 }}
             >
               <Box
@@ -209,7 +214,7 @@ const EvalsCardGraphs = ({
                   const isUnknown = pf && (pf.isEmpty || pf.average == null);
                   const displayValue = isUnknown
                     ? "Unknown"
-                    : `${rawValue ?? 0} ${getSuffixForCharts(data, ind)}`.trim();
+                    : `${rawValue ?? 0} ${getSuffixForCharts(redarChart.items, ind)}`.trim();
                   const breakdownParts = [];
                   if (pf && (pf.errorCount > 0 || pf.errorRate > 0)) {
                     breakdownParts.push(
