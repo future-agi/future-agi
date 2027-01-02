@@ -171,12 +171,22 @@ class RunKnowledge:
         return " ".join(dict.fromkeys(filter(None, self._missing.values())))
 
     def search(self, kb_id: str, query: str, limit: int = PER_SEARCH) -> Found:
-        """One search in a knowledge base of this run. Raises when it fails."""
+        """One search in a knowledge base of this run.
+
+        Whatever makes it fail (the store, the embedding, the database) is raised as
+        ``KnowledgeBaseNotReadError``, whose text names no address.
+        """
         from model_hub.services.knowledge_base_search import closest_passages
 
         if kb_id not in self.kb_ids:
             raise KeyError(kb_id)
-        found = closest_passages(kb_id, query, limit)
+        try:
+            found = closest_passages(kb_id, query, limit)
+        except Exception as error:
+            logger.warning(
+                "eval_knowledge_base_search_failed", error_type=type(error).__name__
+            )
+            raise KnowledgeBaseNotReadError(KB_NOT_SEARCHED) from error
         known = self._passages.setdefault(kb_id, [])
         known.extend(p for p in found.passages if p.text not in {k.text for k in known})
         return found
@@ -189,17 +199,11 @@ class RunKnowledge:
         """
         queries = [*_texts(inputs), self._criteria[:MAX_QUERY_CHARS]]
         queries = [query for query in queries if query] or ["overview"]
-        try:
-            ranked = [
-                self.search(kb_id, query).passages
-                for query in dict.fromkeys(queries)
-                for kb_id in self.kb_ids
-            ]
-        except Exception as error:
-            logger.warning(
-                "eval_knowledge_base_search_failed", error_type=type(error).__name__
-            )
-            raise KnowledgeBaseNotReadError(KB_NOT_SEARCHED) from error
+        ranked = [
+            self.search(kb_id, query).passages
+            for query in dict.fromkeys(queries)
+            for kb_id in self.kb_ids
+        ]
         # The nearest of every search first, then the second nearest.
         nearest = (p for place in zip_longest(*ranked) for p in place if p is not None)
         passages = list({p.text: p for p in nearest}.values())

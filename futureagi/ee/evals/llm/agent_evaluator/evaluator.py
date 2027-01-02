@@ -4023,10 +4023,7 @@ class AgentEvaluator:
                     return ToolResult.permission_denied(
                         f"Knowledge base '{params.kb_id}' is not one of this evaluation."
                     )
-                except Exception as error:
-                    logger.warning(
-                        "agent_eval_kb_search_failed", error_type=type(error).__name__
-                    )
+                except KnowledgeBaseNotReadError:
                     return ToolResult.error(NOT_SEARCHED, error_code="KB_SEARCH_ERROR")
                 return search_result(params.query, params.kb_id, found)
 
