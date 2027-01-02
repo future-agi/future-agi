@@ -142,7 +142,9 @@ def contents_of(kb_id: str) -> tuple[KnowledgeBaseFile | None, Contents]:
         # Without files the status of the knowledge base is the one of its rows.
         rows=bool(files)
         or kb.status in (_COMPLETED, StatusType.PARTIAL_COMPLETED.value),
-        filling=not files and _in_work(shown_knowledge_base_status(kb), kb.updated_at),
+        filling=not files
+        and shown_knowledge_base_status(kb) == StatusType.PROCESSING.value
+        and _in_work(kb.status, kb.updated_at),
     )
 
 
