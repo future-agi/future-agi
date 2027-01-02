@@ -526,10 +526,14 @@ class TestBackendViewAndMiddlewareEnforcement:
         response = custom_exception_handler(exc_info.value, context={})
         assert response.status_code == 402
         assert response.data["error"]["detail"]["feature"] == feature.value
-        # A version that already runs it is kept, and so is what other routes
-        # of a self-hosted install turn on.
+        # A version that already runs it is kept. Other routes of a self-hosted
+        # install check audit export only.
         require_licence_to_turn_on(config, config, self_hosted=[feature])
-        require_licence_to_turn_on(None, config)
+        if feature is EEFeature.AUDIT_LOGS:
+            with pytest.raises(FeatureUnavailable):
+                require_licence_to_turn_on(None, config)
+        else:
+            require_licence_to_turn_on(None, config)
 
         _configure_self_hosted_ee(
             _snapshot(state=LicenseState.ACTIVE, features=frozenset({feature.value}))

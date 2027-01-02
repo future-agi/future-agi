@@ -1,8 +1,8 @@
 """Org config settings that need a paid plan or a licence to turn on.
 
 Every route that activates a config version calls this check. On self-hosted
-installations, the full save checks data masking, Protect and audit export.
-The console save also checks for Audit Logs when it turns on audit export.
+installations, every route checks for Audit Logs when it turns on audit export,
+and the full save also checks data masking and Protect.
 Guardrail policy routes have a separate check.
 """
 
@@ -38,12 +38,12 @@ def require_licence_to_turn_on(
     A feature that ``active``, the version it replaces, already runs is not
     checked: its settings can be kept, changed or turned off.
 
-    Off the cloud only the features in ``self_hosted`` are checked. Self-hosted
-    users turn the others on without a licence today, and keep that.
+    Off the cloud only audit export and the features in ``self_hosted`` are
+    checked. Self-hosted users turn the others on without a licence today, and
+    keep that.
     """
     on_cloud = capability_service.get_deployment_location() == DeploymentLocation.CLOUD
-    if not on_cloud and not self_hosted:
-        return
+    self_hosted = {EEFeature.AUDIT_LOGS, *self_hosted}
     stored = active or AgentccOrgConfig()
     turned_on = []
     if _is_on(config.privacy) and not _is_on(stored.privacy):

@@ -23,6 +23,8 @@ const test = base.extend({
 // tfc/urls.py name="audit-log-list"; accounts/views/audit_logs.py:AuditLogListView.
 const AUDIT_LOGS = '/api/audit-logs/';
 const ORGANIZATION_AUDIT_LOGS = '/accounts/organization/audit-logs/';
+// model_hub/views/dataset_audit.py:DatasetAuditView, read by the Workspace tab of Settings > Audit log.
+const SCOPED_AUDIT = '/model-hub/audit/';
 // AuditLogPagination.max_page_size; a fresh pair of organizations has far fewer events.
 const PAGE = { limit: 100 };
 // accounts/models/audit_log.py:AuditAction and AuditScope.
@@ -59,18 +61,18 @@ test('SET-E2E-013: an organization admin lists its audit events and a member, an
       "as organization B's owner, list /api/audit-logs/ for organization B",
       "as organization A's Member, list /api/audit-logs/",
       "as organization B's owner, select organization A with X-Organization-Id and list /api/audit-logs/",
-      'as the owner of an ordinary (unlicensed) organization, request both audit log lists',
+      'as the owner of an ordinary (unlicensed) organization, request both audit log lists and the workspace and organization scopes of /model-hub/audit/',
     ],
     backendChecks: [
       "the admin's list is exactly accounts_audit_log's rows for organization A, newest first, each with only the summary fields",
       "it carries the minted workspace.created row for the extra workspace (actor: owner A) and the Member's invite.accepted row (actor: the Member)",
       "organization B's list is exactly its own rows and carries none of organization A's",
       'the Member and the foreign admin get 403 "Organization admin access required." and no results',
-      'both lists return the same 402 for audit_logs with no events for the unlicensed owner',
+      'both lists and both scopes return the same 402 for audit_logs with no events for the unlicensed owner',
     ],
   }),
 }, async ({ scopeActors, scopeProbe }, testInfo) => {
-  // Provisioning three orgs and two invitations, then six API reads.
+  // Provisioning three orgs and two invitations, then eight API reads.
   test.setTimeout(180_000);
   const ownerA = scopeActors.ownerA;
   const ownerB = scopeActors.ownerB;
@@ -151,6 +153,11 @@ test('SET-E2E-013: an organization admin lists its audit events and a member, an
       const reader = await ordinary.api.request<Locked>('get', ORGANIZATION_AUDIT_LOGS, { params: PAGE });
       expect(reader.status).toBe(402);
       expect(reader.body).toEqual(response.body);
+      for (const scope of [`workspace:${ordinary.workspaceId}`, `organization:${ordinary.organizationId}`]) {
+        const scoped = await ordinary.api.request<Locked>('get', SCOPED_AUDIT, { params: { scope } });
+        expect(scoped.status, scope).toBe(402);
+        expect(scoped.body, scope).toEqual(response.body);
+      }
     } finally {
       await req.dispose();
     }

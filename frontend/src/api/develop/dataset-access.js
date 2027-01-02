@@ -29,7 +29,11 @@ const inWorkspace = (workspaceId) => ({
 });
 const auditWorkspace = (params) => {
   const [kind, id] = String(params?.scope ?? "").split(":");
-  return kind === "workspace" && id ? inWorkspace(id) : {};
+  // Workspace history can need a license: the page says so, with no error toast
+  // as well.
+  return kind === "workspace" && id
+    ? { ...inWorkspace(id), upgradeRefusalHandled: true }
+    : {};
 };
 
 /** Whether this build has the audit log route; without it nothing is read. */
