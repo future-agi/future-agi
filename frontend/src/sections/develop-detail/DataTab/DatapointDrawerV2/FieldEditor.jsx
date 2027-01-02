@@ -25,8 +25,10 @@ import {
   validateEdit,
   validateYamlEdit,
 } from "./editValue";
+import { MEDIA_TYPES } from "../Versions/versionedCellEdit";
 
 const JSON_TYPES = new Set(["json", "array"]);
+const MEDIA_TYPE_SET = new Set(MEDIA_TYPES);
 
 /**
  * Inline editor for one row field (PRODUCT-SPEC §3.4 Editing): multiline
@@ -42,6 +44,7 @@ const JSON_TYPES = new Set(["json", "array"]);
 const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   const theme = useTheme();
   const isJson = JSON_TYPES.has(dataType);
+  const isMedia = MEDIA_TYPE_SET.has(dataType);
   const initial = useMemo(() => {
     if (value == null) return "";
     if (dataType === "boolean") {
@@ -118,7 +121,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   const stats = editStats(draft, isJson && format === "json" ? dataType : "");
 
   const apply = async () => {
-    if (!check.ok || applying.current) return;
+    if (isMedia || !check.ok || applying.current) return;
     applying.current = true;
     setSaving(true);
     try {
@@ -150,7 +153,18 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
   };
 
   let input;
-  if (isJson) {
+  if (isMedia) {
+    input = (
+      <Typography
+        typography="s2"
+        color="text.secondary"
+        data-testid="field-editor-media-notice"
+        sx={{ py: 0.5 }}
+      >
+        {`This ${dataType} field cannot be edited as plain text. Use the table cell editor to upload, replace, or remove media.`}
+      </Typography>
+    );
+  } else if (isJson) {
     const lines = Math.max(6, draft.split("\n").length + 1);
     input = (
       <Stack gap={0.75}>
@@ -338,7 +352,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
           size="small"
           variant="contained"
           color="primary"
-          disabled={!check.ok || saving}
+          disabled={isMedia || !check.ok || saving}
           onClick={apply}
           endIcon={
             <Box component="span" sx={{ display: "inline-flex", opacity: 0.8 }}>

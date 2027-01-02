@@ -631,7 +631,7 @@ class TestUpdateCellValueViewFalsyPreservation:
         "data_type,new_value,expected_saved",
         [
             (DataTypeChoices.INTEGER.value, 0, "0"),
-            (DataTypeChoices.FLOAT.value, 0.0, "0.0"),
+            (DataTypeChoices.FLOAT.value, 0.0, 0.0),
             (DataTypeChoices.BOOLEAN.value, False, "false"),
             (DataTypeChoices.ARRAY.value, [], "[]"),
             (DataTypeChoices.JSON.value, {}, "{}"),

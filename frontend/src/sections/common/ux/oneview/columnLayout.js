@@ -14,6 +14,16 @@
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/** Context-aware lock tooltip so non-grid lists (e.g. Dataset List) never show grid copy. */
+export const DEFAULT_GRID_LOCK_TIP =
+  "Row and Input stay frozen so you never lose the row";
+
+export const lockTipOf = (col) =>
+  col?.lockReason ??
+  (col?.id === "row" || col?.id === "input"
+    ? DEFAULT_GRID_LOCK_TIP
+    : `${col?.label ?? "This column"} is always shown`);
+
 /** Column defaults filled in. */
 export const columnDefaults = (c) => ({
   ...c,

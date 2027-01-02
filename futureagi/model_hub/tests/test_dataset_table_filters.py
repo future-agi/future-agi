@@ -870,10 +870,10 @@ def test_update_cell_value_skips_metadata_write_for_falsy_duration(
 
 
 @patch("model_hub.views.develop_dataset.upload_audio_to_s3_duration")
-def test_update_cell_value_clears_cell_for_non_string_value(
+def test_update_cell_value_rejects_non_string_value_without_wiping(
     mock_upload, auth_client, audio_col_seed
 ):
-    """A non-string new_value with no file upload degrades to an empty cell, not an error."""
+    """A malformed non-string new_value with no file upload returns 400 and preserves the cell."""
     dataset, row, audio_col = audio_col_seed
 
     cell = Cell.objects.create(
@@ -894,17 +894,17 @@ def test_update_cell_value_clears_cell_for_non_string_value(
         format="json",
     )
 
-    assert response.status_code == status.HTTP_200_OK
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     mock_upload.assert_not_called()
 
     cell.refresh_from_db()
-    assert cell.value is None
+    assert cell.value == "https://bucket/audio/old.mp3"
     assert cell.status == CellStatus.PASS.value
-    assert "audio_duration_seconds" not in (cell.column_metadata or {})
+    assert cell.column_metadata == {"audio_duration_seconds": 12.5}
 
 
-@pytest.mark.parametrize("new_value", ["", None, " \t ", 12345])
+@pytest.mark.parametrize("new_value", ["", None, " \t "])
 def test_clear_audio_preserves_other_metadata(auth_client, audio_col_seed, new_value):
     dataset, row, column = audio_col_seed
     cell = Cell.objects.create(

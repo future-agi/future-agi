@@ -18,7 +18,7 @@ export const MODALITY_ICONS = [
   { kind: "audio", types: ["audio"], icon: "solar:soundwave-linear", label: "Audio" },
   {
     kind: "document",
-    types: ["document", "file"],
+    types: ["document", "file", "pdf"],
     icon: "solar:document-text-linear",
     label: "Documents",
   },
