@@ -67,9 +67,10 @@ INSTRUCTIONS = (
     "prompts, experiments and agent simulations. Use it for questions about how "
     "their AI app or agent behaves, not for reading or editing local code.\n"
     "Traces, errors and run_sql need a project ID from list_projects. Why is it failing: "
-    "list_error_clusters, then get_error_cluster. One run: search_traces, then "
-    "get_trace. One chat: list_sessions, then get_session. Totals, cost, latency, "
-    "percentages: run_sql, never counting a page of rows. A test set: "
+    "list_error_clusters, then get_error_cluster, or if you lack them, search_traces "
+    "with its filter for failed runs. One run: search_traces, then get_trace. One "
+    "chat: list_sessions, then get_session. Totals, cost, latency, percentages: "
+    "run_sql, never counting a page of rows. A test set: "
     "create_dataset_with_columns, then add_dataset_rows or add_traces_to_dataset.\n"
     # One text for every tool list: toolsets=core and =all list no search_tools.
     "If search_tools is in your list, it finds everything else: making or changing "

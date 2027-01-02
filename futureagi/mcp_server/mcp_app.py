@@ -682,8 +682,8 @@ async def call_generated_tool(name: str, arguments: dict):
     if name not in enabled_names:
         return _error_result(
             f"Tool is disabled: {name}. Its group ({tool.group}) or the tool is off "
-            "for this connection, or the plan does not include it. A person can "
-            "change this in Settings > MCP Server.",
+            "for this connection, or this server or its plan does not include it. A "
+            "person can switch the group on in Settings > MCP Server.",
             code="FORBIDDEN",
             data={"group": tool.group},
         )
