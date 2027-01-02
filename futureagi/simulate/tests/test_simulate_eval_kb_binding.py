@@ -17,7 +17,7 @@ from django.conf import settings
 
 import model_hub.views.utils.evals as evals_module
 from model_hub.models.choices import DatasetSourceChoices, StatusType
-from model_hub.models.develop_dataset import Dataset, KnowledgeBaseFile
+from model_hub.models.develop_dataset import Dataset, Files, KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import AgentDefinition, Scenarios
 from simulate.models.agent_version import AgentVersion
@@ -197,6 +197,9 @@ def knowledge_base(db, organization, workspace):
         status=StatusType.COMPLETED.value,
         created_by="test-user",
     )
+    kb.files.add(
+        Files.objects.create(name="policy.pdf", status=StatusType.COMPLETED.value)
+    )
     assert str(kb) == KB_DISPLAY_NAME
     assert str(kb) != str(kb.id)
     return kb
@@ -297,6 +300,7 @@ def test_simulate_eval_binding_passes_kb_uuid_not_name(
     class _SpyEvaluator:
         cost = {"total_cost": 0}
         token_usage = {}
+        _evaluate = None  # run() answers for it
 
         def __init__(self, **kwargs):
             seen_kwargs.append(dict(kwargs))
@@ -375,6 +379,7 @@ def test_unbound_simulate_eval_passes_no_kb_id(
     class _SpyEvaluator:
         cost = {"total_cost": 0}
         token_usage = {}
+        _evaluate = None  # run() answers for it
 
         def __init__(self, **kwargs):
             seen_kwargs.append(dict(kwargs))
@@ -467,7 +472,8 @@ def test_deterministic_simulate_eval_receives_bound_kb_files(
 
     del grading_runtime
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-    expected_key = f"knowledge-base/{knowledge_base.id}/policy.pdf"
+    file_id = knowledge_base.files.get().id
+    expected_key = f"knowledge-base/{knowledge_base.id}/{file_id}.pdf"
     expected_url = get_object_url(UPLOAD_BUCKET_NAME, expected_key)
     fake_storage = _FakeKBStorageClient([expected_key])
     monkeypatch.setattr("tfc.utils.storage.get_storage_client", lambda: fake_storage)

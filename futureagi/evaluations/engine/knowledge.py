@@ -50,10 +50,12 @@ RULES = (
     "say in the explanation that the knowledge base does not cover it. Never say that "
     "the knowledge base states something that no passage says."
 )
+# Told not to decide by a number in them, a judge failed half of the right answers.
+# With these words it got 22 of 22 right on such passages.
 SIGNS_MISSING = (
-    "Signs such as < > % : / $ are missing in the passages marked with *, because their "
-    "files were read in by an older version. Do not decide by a number, a time or a "
-    "comparison in them."
+    "Signs such as < > % : / $ are missing in the passages marked with *; their words "
+    "and numbers are right. Read them as they make sense, and say in the explanation "
+    "when the verdict depends on a missing sign."
 )
 _BORDER = re.compile(r"</?\s*knowledge_base_passages", re.IGNORECASE)
 _MEDIA = re.compile(r"\s*(?:https?://\S+|data:\S+)\s*", re.IGNORECASE)

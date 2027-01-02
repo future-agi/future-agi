@@ -400,6 +400,17 @@ def test_finished_text_is_found_behind_many_unfinished_pieces(store, organizatio
     assert _texts(kb, limit=5) == ["finished"]
 
 
+@pytest.mark.parametrize("document", ["", "policy"])
+def test_a_piece_that_names_no_document_does_not_stop_the_search(
+    store, organization, document
+):
+    kb = _base(organization)
+    _store(store, kb, document, "from nowhere", 0.1)
+    _store(store, kb, _file(kb).pk, "finished", 0.9)
+
+    assert _texts(kb) == ["finished"]
+
+
 def test_a_file_that_is_read_again_loses_its_earlier_pieces(
     store, organization, monkeypatch, mocker
 ):

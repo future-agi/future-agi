@@ -58,6 +58,9 @@ class _StubEvaluator:
         self.read_inputs_as_text = False
         self.run_calls = []
 
+    def _evaluate(self, **_):
+        raise AssertionError("run() answers for it")
+
     def run(self, **kwargs):
         self.run_calls.append(kwargs)
         return SimpleNamespace(

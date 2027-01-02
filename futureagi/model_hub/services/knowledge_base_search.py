@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -211,8 +212,18 @@ def _contents(kb: KnowledgeBaseFile) -> Contents:
     )
 
 
+def _is_id(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _finished(kb: KnowledgeBaseFile, passages: Iterable[Passage]) -> set[str]:
     """The documents of ``passages`` that are finished now."""
+    # Old pieces can name no document, or one that is no ID.
+    passages = [passage for passage in passages if _is_id(passage.document)]
     rows = {p.document for p in passages if p.is_row}
     files = {p.document for p in passages if not p.is_row}
     finished = kb.files.filter(
