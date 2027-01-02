@@ -7,9 +7,11 @@ import {
   fireEvent,
   renderHook,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
+import axios from "src/utils/axios";
 import AddColumnHeader from "../DataGrid/AddColumnHeader";
 import EmptyColumnHeader from "../DataGrid/EmptyColumnHeader";
 import { clampPopupToViewport } from "../DataGrid/postProcessDatasetPopup";
@@ -20,6 +22,7 @@ import JsonCellEditor from "../DoubleClickEditCell/JsonCellEditor";
 import FieldEditor from "../DatapointDrawerV2/FieldEditor";
 import { validateEdit, validateYamlEdit } from "../DatapointDrawerV2/editValue";
 import RowMoreMenu from "../DatapointDrawerV2/RowMoreMenu";
+import CommentCard from "src/sections/common/Collab/CommentCard";
 import useRowKeyboardNav from "src/sections/common/RowPanel/useRowKeyboardNav";
 import { isPendingRowId } from "../Versions/pendingRows";
 import {
@@ -28,6 +31,7 @@ import {
 } from "src/sections/develop/AddRowDrawer/validation";
 import { columnTypeProblem } from "src/sections/develop/AddRowDrawer/pasteMapping";
 import BlankGridColumns from "src/sections/develop/AddDatasetDrawer/BlankGridColumns";
+import ManuallyCreateDataset from "src/sections/develop/AddDatasetDrawer/ManuallyCreateDataset";
 import useDataGridLayout from "../DataGrid/useDataGridLayout";
 import { useAddColumnDrawerStore } from "../../states";
 
@@ -66,6 +70,14 @@ describe("Track D — Grid headers & Add Column", () => {
     render(<AddColumnHeader datasetId="ds-1" />);
     fireEvent.click(screen.getByTestId("grid-add-column"));
     expect(useAddColumnDrawerStore.getState().openAddColumnDrawer).toBe(true);
+  });
+
+  it("AddColumnHeader stays disabled and does not open drawer when read-only", () => {
+    render(<AddColumnHeader datasetId="ds-1" disabled />);
+    const btn = screen.getByTestId("grid-add-column");
+    expect(btn).toBeDisabled();
+    fireEvent.click(btn);
+    expect(useAddColumnDrawerStore.getState().openAddColumnDrawer).toBe(false);
   });
 
   it("EmptyColumnHeader exposes column menu without expanding", () => {
@@ -270,6 +282,34 @@ describe("Track D — Row drawer editors, permissions & keyboard nav", () => {
     expect(queueItem).toHaveAttribute("aria-disabled", "true");
     expect(screen.queryByRole("separator")).not.toBeInTheDocument();
   });
+
+  it("CommentCard hides reply/resolve/edit/delete and disables reactions when readOnly", () => {
+    render(
+      <CommentCard
+        root
+        readOnly
+        comment={{
+          id: "c1",
+          body: "Historical note",
+          author: { id: "u1", name: "Alice" },
+          created_at: "2026-01-01T00:00:00Z",
+          reactions: { "👍": ["u1"] },
+        }}
+        thread={{ root: { id: "c1" }, replies: [], can_resolve: true }}
+        data={{
+          me: { id: "u1", is_admin: true, perms: { view: true, edit: true } },
+          limits: { reactions: ["👍"] },
+        }}
+        mutations={{ patch: vi.fn(), remove: vi.fn() }}
+        onReply={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("comment-reply")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("comment-resolve")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("comment-edit-open")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("comment-delete")).not.toBeInTheDocument();
+    expect(screen.getByTestId("comment-reaction")).toBeDisabled();
+  });
 });
 
 describe("Track D — Pending rows, Paste typing, Blank Grid & Column Ordering", () => {
@@ -326,6 +366,64 @@ describe("Track D — Pending rows, Paste typing, Blank Grid & Column Ordering",
     expect(screen.getByRole("option", { name: "Document" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Image" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Audio" })).toBeInTheDocument();
+  });
+
+  it("BlankGridColumns flags column names exceeding 255 characters", () => {
+    function Wrapper() {
+      const [columns, setColumns] = useState([
+        { name: "x".repeat(256), role: "input" },
+      ]);
+      return (
+        <BlankGridColumns
+          columns={columns}
+          setColumns={setColumns}
+          roles={[{ value: "input", label: "Input" }]}
+        />
+      );
+    }
+    render(<Wrapper />);
+    expect(screen.getByText(/under 255 characters/i)).toBeInTheDocument();
+  });
+
+  it("ManuallyCreateDataset cleans up half-created empty dataset when media addColumn fails", async () => {
+    const postSpy = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({ data: { result: { dataset_id: "ds-half" } } })
+      .mockRejectedValueOnce(new Error("Column creation failed"));
+    const deleteSpy = vi
+      .spyOn(axios, "delete")
+      .mockResolvedValueOnce({ data: { status: true } });
+    const getSpy = vi
+      .spyOn(axios, "get")
+      .mockResolvedValue({ data: { result: [] } });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <ManuallyCreateDataset
+          open
+          onClose={vi.fn()}
+          initialName="Media DS"
+        />
+      </QueryClientProvider>,
+    );
+
+    // Switch column 1 type to Document to exercise the empty+addColumn path.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Column 1 type" }));
+    fireEvent.click(screen.getByRole("option", { name: "Document" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create dataset" }));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ data: { dataset_ids: ["ds-half"] } }),
+      );
+    });
+    postSpy.mockRestore();
+    deleteSpy.mockRestore();
+    getSpy.mockRestore();
   });
 
   it("useDataGridLayout places newly added columns before system:source immediately", () => {

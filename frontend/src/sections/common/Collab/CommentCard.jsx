@@ -37,16 +37,25 @@ export default function CommentCard({
   runLabel,
   onReply,
   mutations,
+  readOnly = false,
 }) {
   const [editing, setEditing] = useState(false);
   const me = data?.me ?? {};
-  const actions = commentActions(comment, {
-    meId: me.id,
-    canEdit: Boolean(me.perms?.edit),
-    isAdmin: Boolean(me.is_admin),
-    mentionedInThread: (thread.mention_ids ?? []).includes(me.id),
-    canView: Boolean(me.perms?.view ?? true),
-  });
+  const actions = readOnly
+    ? {
+        react: false,
+        reply: false,
+        resolve: false,
+        edit: false,
+        remove: false,
+      }
+    : commentActions(comment, {
+        meId: me.id,
+        canEdit: Boolean(me.perms?.edit),
+        isAdmin: Boolean(me.is_admin),
+        mentionedInThread: (thread.mention_ids ?? []).includes(me.id),
+        canView: Boolean(me.perms?.view ?? true),
+      });
   const reactions = reactionList(comment.reactions, data?.limits?.reactions, {
     meId: me.id,
   });
@@ -77,7 +86,7 @@ export default function CommentCard({
         >
           {anchor}
         </Typography>
-        {root && onReply && me.perms?.view !== false && (
+        {!readOnly && root && onReply && me.perms?.view !== false && (
           <ButtonBase onClick={onReply} sx={linkSx} data-testid="comment-reply">
             Reply
           </ButtonBase>
@@ -261,4 +270,5 @@ CommentCard.propTypes = {
   runLabel: PropTypes.string,
   onReply: PropTypes.func,
   mutations: PropTypes.object.isRequired,
+  readOnly: PropTypes.bool,
 };

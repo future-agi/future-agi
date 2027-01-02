@@ -3,6 +3,7 @@ import base64
 import copy
 import io
 import json
+import math
 import os
 import re
 import time
@@ -2960,7 +2961,8 @@ class GetDatasetTableView(APIView):
         """
 
         order_exprs = []
-        for idx, sort_item in enumerate(sort_configs):
+        applied_idx = 0
+        for sort_item in sort_configs:
             column_id = str(sort_item.get("column_id") or "")
             sort_type = sort_item.get("type")
             if not column_id or not sort_type:
@@ -2982,8 +2984,15 @@ class GetDatasetTableView(APIView):
                 sort_value = Subquery(value_subquery)
 
             # Sorting only orders. A row whose cell is missing, blank or not a
-            # number stays in the table, last in both directions.
-            annotation_name = f"_dataset_sort_value_{idx}"
+            # number stays in the table, last in both directions. Keep the first
+            # annotation named `_dataset_sort_value` for single-sort callers and
+            # use numbered names for secondary sort keys.
+            annotation_name = (
+                "_dataset_sort_value"
+                if applied_idx == 0
+                else f"_dataset_sort_value_{applied_idx}"
+            )
+            applied_idx += 1
             rows = rows.annotate(**{annotation_name: sort_value})
             value_order = F(annotation_name)
             if sort_type == "descending":
@@ -4440,28 +4449,47 @@ class GetRowDataView(APIView):
                 if current_row is None:
                     return self._gm.not_found("Dataset row not found.")
 
+                applied_sorts: list[tuple[str, str]] = []
                 if sort_configs:
-                    sort_type = sort_configs[0].get("type", "ascending")
-                    sort_value = getattr(current_row, "_dataset_sort_value", None)
-                    if sort_value is None:
-                        after_current = Q(
-                            _dataset_sort_value__isnull=True,
-                            id__gt=current_row.id,
+                    for sort_item in sort_configs:
+                        col_id = str(sort_item.get("column_id") or "")
+                        sort_type = sort_item.get("type")
+                        if not col_id or not sort_type:
+                            continue
+                        if col_id != ROW_ORDER_SORT and col_id not in columns_map:
+                            continue
+                        ann_name = (
+                            "_dataset_sort_value"
+                            if not applied_sorts
+                            else f"_dataset_sort_value_{len(applied_sorts)}"
                         )
-                    else:
-                        value_lookup = (
-                            "_dataset_sort_value__lt"
-                            if sort_type == "descending"
-                            else "_dataset_sort_value__gt"
-                        )
-                        after_current = (
-                            Q(**{value_lookup: sort_value})
-                            | Q(
-                                _dataset_sort_value=sort_value,
-                                id__gt=current_row.id,
+                        applied_sorts.append((ann_name, sort_type))
+
+                if applied_sorts:
+                    after_parts: list[Q] = []
+                    prefix_eq = Q()
+                    for ann_name, sort_type in applied_sorts:
+                        sort_value = getattr(current_row, ann_name, None)
+                        if sort_value is None:
+                            prefix_eq &= Q(**{f"{ann_name}__isnull": True})
+                        else:
+                            value_lookup = (
+                                f"{ann_name}__lt"
+                                if sort_type == "descending"
+                                else f"{ann_name}__gt"
                             )
-                            | Q(_dataset_sort_value__isnull=True)
-                        )
+                            after_parts.append(
+                                prefix_eq
+                                & (
+                                    Q(**{value_lookup: sort_value})
+                                    | Q(**{f"{ann_name}__isnull": True})
+                                )
+                            )
+                            prefix_eq &= Q(**{ann_name: sort_value})
+                    after_parts.append(prefix_eq & Q(id__gt=current_row.id))
+                    after_current = after_parts[0]
+                    for part in after_parts[1:]:
+                        after_current |= part
                     next_rows = rows.filter(after_current)
                 else:
                     next_rows = rows.filter(
@@ -6436,6 +6464,8 @@ class AddDataRowsView(APIView):
             DataTypeChoices.INTEGER.value,
             DataTypeChoices.FLOAT.value,
             DataTypeChoices.BOOLEAN.value,
+        }
+        json_like_types = {
             DataTypeChoices.JSON.value,
             DataTypeChoices.ARRAY.value,
         }
@@ -6451,7 +6481,17 @@ class AddDataRowsView(APIView):
             cell_data = cells_by_name.get(column.name)
             if cell_data is not None:
                 raw_value = cell_data.get("value", "")
-                if column.data_type in typed_normalize_types and not (
+                if column.data_type in json_like_types:
+                    # Preserve valid JSON/Array strings verbatim (no float
+                    # rounding or \uXXXX Unicode escaping); serialize native
+                    # Python dicts/lists with ensure_ascii=False.
+                    if isinstance(raw_value, str):
+                        cell_value = raw_value
+                    elif isinstance(raw_value, (dict, list)):
+                        cell_value = json.dumps(raw_value, ensure_ascii=False)
+                    else:
+                        cell_value = _serialize_cell_value(column.data_type, raw_value)
+                elif column.data_type in typed_normalize_types and not (
                     raw_value is None
                     or (isinstance(raw_value, str) and raw_value.strip() == "")
                 ):
@@ -6745,7 +6785,7 @@ def _serialize_cell_value(data_type: str, value: Any) -> Any:
         DataTypeChoices.ARRAY.value,
         DataTypeChoices.IMAGES.value,
     ) and isinstance(value, (dict, list)):
-        return json.dumps(value)
+        return json.dumps(value, ensure_ascii=False)
     return value
 
 
@@ -7364,8 +7404,8 @@ class UpdateCellValueView(APIView):
             if schema_refusal is not None:
                 return schema_refusal
 
-            # Handle empty values for all data types
-            if not new_value or (
+            # Handle empty values for all data types (preserve falsy values: 0, 0.0, False, [], {})
+            if new_value is None or (
                 isinstance(new_value, str) and new_value.strip() == ""
             ):
                 cell.value = None
@@ -7380,11 +7420,25 @@ class UpdateCellValueView(APIView):
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.BOOLEAN.value:
-                if new_value in BooleanChoices.TRUE_OPTIONS.value:
+                true_options = BooleanChoices.TRUE_OPTIONS.value
+                false_options = BooleanChoices.FALSE_OPTIONS.value
+                true_lower = {str(opt).lower() for opt in true_options}
+                false_lower = {str(opt).lower() for opt in false_options}
+                if isinstance(new_value, bool):
+                    cell.value = "true" if new_value else "false"
+                    cell.value_infos = json.dumps({})
+                    cell.status = CellStatus.PASS.value
+                elif new_value in true_options or (
+                    isinstance(new_value, str)
+                    and new_value.strip().lower() in true_lower
+                ):
                     cell.value = "true"
                     cell.value_infos = json.dumps({})
                     cell.status = CellStatus.PASS.value
-                elif new_value in BooleanChoices.FALSE_OPTIONS.value:
+                elif new_value in false_options or (
+                    isinstance(new_value, str)
+                    and new_value.strip().lower() in false_lower
+                ):
                     cell.value = "false"
                     cell.value_infos = json.dumps({})
                     cell.status = CellStatus.PASS.value
@@ -7393,29 +7447,49 @@ class UpdateCellValueView(APIView):
                     return self._gm.bad_request(
                         f"{get_error_message('INVALID_BOOLEAN_VALUE')}"
                         " \
-                    {}".format(
-                            BooleanChoices.TRUE_OPTIONS.value
-                            + BooleanChoices.FALSE_OPTIONS.value
-                        )
+                    {}".format(true_options + false_options)
                     )
             elif column_data_type == DataTypeChoices.INTEGER.value:
                 # check if the value can be converted to an integer
-                try:
-                    int(float(new_value))
-                except (ValueError, TypeError):
+                if isinstance(new_value, bool):
                     return self._gm.bad_request(get_error_message("INVALID_INTEGER"))
-                cell.value = int(float(new_value))
+                try:
+                    if isinstance(new_value, int):
+                        parsed_int = new_value
+                    elif isinstance(new_value, float):
+                        if not math.isfinite(new_value) or not new_value.is_integer():
+                            return self._gm.bad_request(
+                                get_error_message("INVALID_INTEGER")
+                            )
+                        parsed_int = int(new_value)
+                    elif isinstance(new_value, str):
+                        parsed_int = int(new_value.strip())
+                    else:
+                        return self._gm.bad_request(
+                            get_error_message("INVALID_INTEGER")
+                        )
+                except (ValueError, TypeError, OverflowError):
+                    return self._gm.bad_request(get_error_message("INVALID_INTEGER"))
+                cell.value = str(parsed_int)
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.FLOAT.value:
                 # check if the value can be converted to a float
-                try:
-                    float(new_value)
-                except (ValueError, TypeError):
+                if isinstance(new_value, bool):
                     return self._gm.bad_request(
                         get_error_message("INVALID_FLOAT_VALUE")
                     )
-                cell.value = float(new_value)
+                try:
+                    parsed_float = float(new_value)
+                except (ValueError, TypeError, OverflowError):
+                    return self._gm.bad_request(
+                        get_error_message("INVALID_FLOAT_VALUE")
+                    )
+                if not math.isfinite(parsed_float):
+                    return self._gm.bad_request(
+                        get_error_message("INVALID_FLOAT_VALUE")
+                    )
+                cell.value = str(parsed_float)
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.DATETIME.value:
@@ -7435,22 +7509,35 @@ class UpdateCellValueView(APIView):
             elif column_data_type == DataTypeChoices.ARRAY.value:
                 # check if the value can be converted to a json
                 try:
-                    if new_value.strip().startswith("["):
-                        json_value = json.loads(new_value)
+                    if isinstance(new_value, list):
+                        array_value = new_value
+                    elif isinstance(new_value, str) and new_value.strip().startswith(
+                        "["
+                    ):
+                        parsed_array = json.loads(new_value)
+                        if not isinstance(parsed_array, list):
+                            return self._gm.bad_request(
+                                get_error_message("INVALID_ARRAY")
+                            )
+                        array_value = parsed_array
                     else:
                         return self._gm.bad_request(get_error_message("INVALID_ARRAY"))
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(
                         get_error_message("INVALID_ARRAY_VALUE")
                     )
-                cell.value = json.dumps(json_value)
+                cell.value = json.dumps(array_value, ensure_ascii=False)
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
             elif column_data_type == DataTypeChoices.JSON.value:
                 # check if the value can be converted to a json
                 try:
-                    if new_value.strip().startswith("{"):
+                    if isinstance(new_value, (dict, list)):
+                        json_value: Any = new_value
+                    elif isinstance(new_value, str) and new_value.strip().startswith(
+                        ("{", "[")
+                    ):
                         json_value = json.loads(new_value)
                     else:
                         return self._gm.bad_request(
@@ -7458,7 +7545,7 @@ class UpdateCellValueView(APIView):
                         )
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(get_error_message("INVALID_JSON_VALUE"))
-                cell.value = json.dumps(json_value)
+                cell.value = json.dumps(json_value, ensure_ascii=False)
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
@@ -7732,7 +7819,7 @@ class UpdateRowView(APIView):
                         return self._gm.bad_request(val_err)
 
                     schema_refusal = cell_edit_refusal(
-                        dataset.id, row.id, column, raw_value
+                        dataset.id, row.id, column, converted_value
                     )
                     if schema_refusal is not None:
                         return schema_refusal

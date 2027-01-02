@@ -4,8 +4,10 @@ import io
 import uuid
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from django.http import Http404
 from rest_framework import status
 from rest_framework.response import Response
@@ -62,6 +64,19 @@ class TestSearchCellsByTextNoDDL:
         monkeypatch.setattr(SQLQueryHandler, "execute_query", fail_execute)
         assert SQLQueryHandler.search_cells_by_text("", "ds-1") == []
         assert called is False
+
+    def test_unicode_lowercase_length_expansion_preserves_original_offsets(
+        self, monkeypatch
+    ):
+        # Turkish dotted capital 'İ' (U+0130, 1 char) lowercases to 'i\u0307' (2 chars).
+        # The match for "abc" in "İabc" must still map to original indices [1, 4].
+        monkeypatch.setattr(
+            SQLQueryHandler,
+            "execute_query",
+            lambda query, params=None, fetch_results=True: [("cell-tr", "İabc")],
+        )
+        results = SQLQueryHandler.search_cells_by_text("abc", "ds-1")
+        assert results == [("cell-tr", True, [[1, 4]])]
 
 
 class TestJsonImportHeaderDeduplication:
@@ -187,19 +202,163 @@ class TestMultiColumnSorting:
         )
 
         assert [list(a.keys())[0] for a in annotations] == [
-            "_dataset_sort_value_0",
+            "_dataset_sort_value",
             "_dataset_sort_value_1",
         ]
         assert len(order_by_calls) == 1
         assert len(order_by_calls[0]) == 3
         assert order_by_calls[0][-1] == "id"
 
+    def test_get_row_data_view_sorted_adjacency_uses_matching_sort_annotations(
+        self, monkeypatch
+    ):
+        """GetRowDataView must filter against `_dataset_sort_value` (never missing `_dataset_sort_value_0`)."""
+        dataset = SimpleNamespace(
+            id=uuid.uuid4(),
+            pk=uuid.uuid4(),
+            name="ds",
+            organization_id=uuid.uuid4(),
+            source="others",
+        )
+        col_a = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="a",
+            data_type=DataTypeChoices.TEXT.value,
+            order=0,
+            source=SourceChoices.OTHERS.value,
+            source_id=None,
+            is_visible=True,
+            is_frozen=False,
+            is_output=False,
+            role=None,
+            config={},
+            average_score=None,
+            status=None,
+        )
+        row_id = uuid.uuid4()
+        current_row = SimpleNamespace(
+            id=row_id,
+            order=0,
+            created_at=None,
+            updated_at=None,
+            _dataset_sort_value="alpha",
+        )
+        seen_filter_q = []
+
+        class FakeDatasetQS:
+            def filter(self, **kwargs):
+                return self
+
+            def first(self):
+                return dataset
+
+        class FakeRowsQS:
+            def __init__(self, annotated_names=None):
+                self.annotated_names = set(annotated_names or ())
+
+            def annotate(self, **kwargs):
+                return FakeRowsQS(self.annotated_names | set(kwargs.keys()))
+
+            def alias(self, **kwargs):
+                return self
+
+            def exclude(self, *args, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return self
+
+            def filter(self, *args, **kwargs):
+                if args:
+                    seen_filter_q.append((set(self.annotated_names), args[0]))
+                return self
+
+            def first(self):
+                return current_row
+
+            def values_list(self, *args, **kwargs):
+                return []
+
+        class FakeCellsQS:
+            def filter(self, *args, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return self
+
+            def select_related(self, *args):
+                return self
+
+            def __iter__(self):
+                return iter([])
+
+        class FakeColumnQS:
+            def filter(self, **kwargs):
+                return self
+
+            def exclude(self, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return [col_a]
+
+        monkeypatch.setattr(
+            views, "_request_dataset_queryset", lambda r: FakeDatasetQS()
+        )
+        monkeypatch.setattr(views, "_request_row_queryset", lambda r, ds: FakeRowsQS())
+        monkeypatch.setattr(views, "_request_column_queryset", lambda r: FakeColumnQS())
+        monkeypatch.setattr(
+            views,
+            "Cell",
+            SimpleNamespace(no_workspace_objects=FakeCellsQS()),
+        )
+        fake_subquery = MagicMock()
+        fake_subquery.__getitem__.return_value = MagicMock()
+        monkeypatch.setattr(views, "sort_key_values", lambda cells, dt: fake_subquery)
+        monkeypatch.setattr(views, "Subquery", lambda expr: ("SUBQUERY", expr))
+        monkeypatch.setattr(
+            views, "assert_dataset_table_cells_within_limits", lambda **kw: None
+        )
+        monkeypatch.setattr(views, "attach_row_meta", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            views,
+            "BoundedDatasetReadDeadline",
+            SimpleNamespace(
+                start=lambda: SimpleNamespace(
+                    before_query=lambda: None, checkpoint=lambda: None
+                )
+            ),
+        )
+        monkeypatch.setattr(views.transaction, "atomic", lambda: nullcontext())
+
+        factory = APIRequestFactory()
+        req: Any = factory.post(
+            "/get_row/",
+            {
+                "row_id": str(row_id),
+                "sort": [
+                    {"column_id": str(col_a.id), "type": "ascending"},
+                ],
+            },
+            format="json",
+        )
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        force_authenticate(req, user=user)
+        resp = views.GetRowDataView.as_view()(req, dataset_id=dataset.id)
+        assert resp.status_code == status.HTTP_200_OK
+        assert len(seen_filter_q) == 1
+        annotated_names, q_expr = seen_filter_q[0]
+        assert annotated_names == {"_dataset_sort_value"}
+        q_str = str(q_expr)
+        assert "_dataset_sort_value__gt" in q_str
+        assert "_dataset_sort_value_0" not in q_str
+
 
 class TestCrossTenantDatasetScoping:
-    def _authed_request(self, method, path, data=None):
+    def _authed_request(self, method: str, path: str, data: Any = None) -> Any:
         factory = APIRequestFactory()
-        req = getattr(factory, method)(path, data or {}, format="json")
-        user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        req: Any = getattr(factory, method)(path, data or {}, format="json")
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
         force_authenticate(req, user=user)
         req.organization = SimpleNamespace(id=uuid.uuid4(), pk=uuid.uuid4())
         req.workspace = SimpleNamespace(id=uuid.uuid4())
@@ -343,12 +502,12 @@ class TestAddDataRowsTypedValidation:
         monkeypatch.setattr(views, "added_rows_refusal", lambda *a, **kw: None)
 
         factory = APIRequestFactory()
-        req = factory.post(
+        req: Any = factory.post(
             "/add_rows/",
             {"rows": [{"cells": [{"column_name": "count", "value": "abc"}]}]},
             format="json",
         )
-        user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
         force_authenticate(req, user=user)
         req.organization = SimpleNamespace(id=dataset.organization_id)
         req.workspace = SimpleNamespace(id=uuid.uuid4())
@@ -356,6 +515,129 @@ class TestAddDataRowsTypedValidation:
         resp = views.AddDataRowsView.as_view()(req, dataset_id=str(dataset.id))
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "Invalid integer" in str(resp.data)
+
+    def test_prepare_row_cells_preserves_json_precision_and_unicode(self):
+        dataset = SimpleNamespace(
+            id=uuid.uuid4(), pk=uuid.uuid4(), organization_id=uuid.uuid4()
+        )
+        col_json = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="payload",
+            data_type=DataTypeChoices.JSON.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        col_arr = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="tags",
+            data_type=DataTypeChoices.ARRAY.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        raw_json_str = '{"p": 0.1234567890123456789, "city": "東京"}'
+        prepared = views.AddDataRowsView._prepare_row_cells(
+            dataset,
+            str(dataset.id),
+            [col_json, col_arr],
+            {
+                "cells": [
+                    {"column_name": "payload", "value": raw_json_str},
+                    {"column_name": "tags", "value": ["東京", "大阪"]},
+                ]
+            },
+        )
+        by_col = {col.name: val for col, val, _info, _meta in prepared}
+        assert by_col["payload"] == raw_json_str
+        assert by_col["tags"] == '["東京", "大阪"]'
+
+
+class TestUpdateCellValueViewFalsyPreservation:
+    @pytest.mark.parametrize(
+        "data_type,new_value,expected_saved",
+        [
+            (DataTypeChoices.INTEGER.value, 0, "0"),
+            (DataTypeChoices.FLOAT.value, 0.0, "0.0"),
+            (DataTypeChoices.BOOLEAN.value, False, "false"),
+            (DataTypeChoices.ARRAY.value, [], "[]"),
+            (DataTypeChoices.JSON.value, {}, "{}"),
+        ],
+    )
+    def test_preserves_falsy_values_instead_of_clearing(
+        self, monkeypatch, data_type, new_value, expected_saved
+    ):
+        dataset_pk = uuid.uuid4()
+        row_id = uuid.uuid4()
+        column_id = uuid.uuid4()
+        dataset = SimpleNamespace(
+            id=dataset_pk, pk=dataset_pk, organization_id=uuid.uuid4()
+        )
+        column = SimpleNamespace(
+            id=column_id,
+            name="col",
+            data_type=data_type,
+            source=SourceChoices.OTHERS.value,
+        )
+        saved = []
+
+        class FakeCell:
+            def __init__(self):
+                self.id = uuid.uuid4()
+                self.column = column
+                self.dataset = dataset
+                self.value = "old"
+                self.value_infos = "{}"
+                self.status = None
+                self.column_metadata = {}
+
+            def save(self):
+                saved.append(self.value)
+
+        cell = FakeCell()
+
+        class FakeDatasetQS:
+            def filter(self, **kwargs):
+                return self
+
+            def values_list(self, *args):
+                return self
+
+            def first(self):
+                return (dataset_pk, dataset.organization_id)
+
+        class FakeCellQS:
+            def select_related(self, *args):
+                return self
+
+            def filter(self, *args, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return [cell]
+
+        monkeypatch.setattr(
+            views, "_request_dataset_queryset", lambda r: FakeDatasetQS()
+        )
+        monkeypatch.setattr(
+            views,
+            "Cell",
+            SimpleNamespace(objects=FakeCellQS()),
+        )
+        monkeypatch.setattr(views, "cell_edit_refusal", lambda *a, **kw: None)
+        monkeypatch.setattr(views, "mark_dataset_updated", lambda pk: None)
+
+        factory = APIRequestFactory()
+        req: Any = factory.post(
+            "/update_cell/",
+            {
+                "row_id": str(row_id),
+                "column_id": str(column_id),
+                "new_value": new_value,
+            },
+            format="json",
+        )
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        force_authenticate(req, user=user)
+        resp = views.UpdateCellValueView.as_view()(req, dataset_id=dataset_pk)
+        assert resp.status_code == status.HTTP_200_OK
+        assert saved == [expected_saved]
 
 
 class TestUpdateRowViewSafety:
@@ -402,10 +684,10 @@ class TestUpdateRowViewSafety:
         monkeypatch.setattr(views, "mark_dataset_updated", lambda pk: marked.append(pk))
         return dataset, writes, marked
 
-    def _put(self, payload, dataset_id):
+    def _put(self, payload: Any, dataset_id: Any) -> Any:
         factory = APIRequestFactory()
-        req = factory.put("/update_row/", payload, format="json")
-        user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        req: Any = factory.put("/update_row/", payload, format="json")
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
         force_authenticate(req, user=user)
         return views.UpdateRowView.as_view()(req, dataset_id=dataset_id)
 
@@ -521,3 +803,35 @@ class TestUpdateRowViewSafety:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert writes == []
         assert marked == []
+
+    def test_schema_refusal_receives_converted_json_string(self, monkeypatch):
+        col = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="meta",
+            data_type=DataTypeChoices.JSON.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        row = SimpleNamespace(id=uuid.uuid4())
+        dataset, writes, marked = self._setup_update_row(monkeypatch, [col], row)
+        seen_values = []
+
+        def capture_refusal(ds_id, r_id, c, val):
+            seen_values.append(val)
+            return None
+
+        monkeypatch.setattr(views, "cell_edit_refusal", capture_refusal)
+        resp = self._put(
+            {
+                "rows": [
+                    {
+                        "id": str(row.id),
+                        "cells": [{"column_name": "meta", "value": {"a": 1}}],
+                    }
+                ]
+            },
+            dataset.id,
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        assert seen_values == ['{"a": 1}']
+        assert len(writes) == 1
+        assert marked == [dataset.pk]

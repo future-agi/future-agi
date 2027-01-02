@@ -54,11 +54,15 @@ const MANUAL_ENDPOINT_COLUMN_TYPES = new Set([
   "datetime",
 ]);
 
+const COLUMN_NAME_MAX = 255;
+
 /** Why the columns block Create, or "" when all of them are usable. */
 const getColumnsError = (columns, cols) => {
   if (!cols.length) return "Add at least one column";
   if (cols.length !== columns.length)
     return "Give every column a unique, non-empty name";
+  if (cols.some((c) => c.name.length > COLUMN_NAME_MAX))
+    return `Keep column names under ${COLUMN_NAME_MAX} characters`;
   return "";
 };
 
@@ -134,18 +138,31 @@ const ManuallyCreateDataset = ({
         { headers: { "Content-Type": "application/json" } },
       );
       const createdId = getCreatedDatasetId(createdRes);
-      if (!createdId) return createdRes;
-      for (const col of body.columns ?? []) {
-        await axios.post(endpoints.develop.addColumn(createdId), {
-          new_column_name: col.name,
-          column_type: col.type ?? "text",
-          role: col.role,
-        });
+      if (!createdId) {
+        throw new Error("Dataset creation did not return a dataset id.");
       }
-      if (body.number_of_rows > 0) {
-        await axios.post(endpoints.develop.addEmptyRow(createdId), {
-          num_rows: body.number_of_rows,
-        });
+      try {
+        for (const col of body.columns ?? []) {
+          await axios.post(endpoints.develop.addColumn(createdId), {
+            new_column_name: col.name,
+            column_type: col.type ?? "text",
+            role: col.role,
+          });
+        }
+        if (body.number_of_rows > 0) {
+          await axios.post(endpoints.develop.addEmptyRow(createdId), {
+            num_rows: body.number_of_rows,
+          });
+        }
+      } catch (err) {
+        // Best-effort cleanup so a failed column/row step never strands a
+        // half-created empty dataset.
+        await axios
+          .delete(endpoints.develop.deleteDataset(), {
+            data: { dataset_ids: [createdId] },
+          })
+          .catch(() => {});
+        throw err;
       }
       return createdRes;
     },

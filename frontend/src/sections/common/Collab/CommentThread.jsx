@@ -23,7 +23,7 @@ import {
   resolvedLine,
 } from "./commentModel";
 
-function Thread({ thread, data, mutations, runLabel }) {
+function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
   const [replying, setReplying] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
   const { root, replies } = thread;
@@ -52,7 +52,7 @@ function Thread({ thread, data, mutations, runLabel }) {
         >
           Show
         </ButtonBase>
-        {thread.can_resolve && (
+        {!readOnly && thread.can_resolve && (
           <ButtonBase
             onClick={() =>
               mutations.patch(root, { resolved: false }, "Thread reopened")
@@ -83,7 +83,8 @@ function Thread({ thread, data, mutations, runLabel }) {
         data={data}
         runLabel={runLabel}
         mutations={mutations}
-        onReply={() => setReplying(true)}
+        readOnly={readOnly}
+        onReply={readOnly ? undefined : () => setReplying(true)}
       />
       {replies.length > 0 && (
         <Stack gap={1} sx={{ mt: 1, pl: 3.75 }}>
@@ -94,6 +95,7 @@ function Thread({ thread, data, mutations, runLabel }) {
               thread={thread}
               data={data}
               mutations={mutations}
+              readOnly={readOnly}
             />
           ))}
         </Stack>
@@ -108,7 +110,7 @@ function Thread({ thread, data, mutations, runLabel }) {
           <Typography typography="s3" color="text.secondary">
             {resolvedLine(root, me.id)}
           </Typography>
-          {thread.can_resolve && (
+          {!readOnly && thread.can_resolve && (
             <ButtonBase
               onClick={() =>
                 mutations.patch(root, { resolved: false }, "Thread reopened")
@@ -124,7 +126,7 @@ function Thread({ thread, data, mutations, runLabel }) {
           </ButtonBase>
         </Stack>
       )}
-      {replying && (
+      {!readOnly && replying && (
         <Box sx={{ mt: 1, pl: 3.75 }}>
           <CommentComposer
             limits={data?.limits}
@@ -151,6 +153,7 @@ Thread.propTypes = {
   data: PropTypes.object,
   mutations: PropTypes.object.isRequired,
   runLabel: PropTypes.string,
+  readOnly: PropTypes.bool,
 };
 
 /**
@@ -174,6 +177,7 @@ const CommentThreads = ({
   stepOptions,
   emptyText = "No comments on this row yet. Comments are visible to people on this dataset.",
   showComposer = true,
+  readOnly = false,
   focusComposer = "",
   onComposerFocused,
   composerAnchorKey = "",
@@ -274,10 +278,11 @@ const CommentThreads = ({
             data={data}
             mutations={mutations}
             runLabel={t.run_label ?? runLabel}
+            readOnly={readOnly}
           />
         ))
       )}
-      {showComposer && data?.me?.perms?.view !== false && (
+      {showComposer && !readOnly && data?.me?.perms?.view !== false && (
         <Box
           sx={{
             position: "sticky",
@@ -316,6 +321,7 @@ CommentThreads.propTypes = {
   emptyText: PropTypes.string,
   composerAnchorKey: PropTypes.string,
   showComposer: PropTypes.bool,
+  readOnly: PropTypes.bool,
   focusComposer: PropTypes.string,
   onComposerFocused: PropTypes.func,
 };

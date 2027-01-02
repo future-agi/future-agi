@@ -1,5 +1,6 @@
 import {
   Box,
+  ButtonBase,
   CircularProgress,
   IconButton,
   Tooltip,
@@ -509,10 +510,18 @@ export const CustomDevelopDetailColumn = (props) => {
     return "background.neutral";
   };
 
+  const labelContainerProps = canSort
+    ? {
+        component: ButtonBase,
+        type: "button",
+        disableRipple: true,
+        onClick: onHeaderSortClick,
+      }
+    : {};
+
   if (versioned) {
     return (
       <Box
-        onClick={onHeaderSortClick}
         sx={{
           display: "flex",
           flexDirection: "column",
@@ -525,7 +534,6 @@ export const CustomDevelopDetailColumn = (props) => {
           pr: 0.25,
           height: "100%",
           boxSizing: "border-box",
-          cursor: canSort ? "pointer" : "default",
         }}
         style={style}
         data-label-shift={shift || undefined}
@@ -540,11 +548,16 @@ export const CustomDevelopDetailColumn = (props) => {
           }}
         >
           <Box
+            {...labelContainerProps}
             sx={{
               display: "flex",
               alignItems: "center",
+              justifyContent: "flex-start",
+              flex: 1,
               gap: 0.5,
               minWidth: 0,
+              textAlign: "left",
+              cursor: canSort ? "pointer" : "default",
             }}
           >
             {!compact && (
@@ -606,7 +619,6 @@ export const CustomDevelopDetailColumn = (props) => {
 
   return (
     <Box
-      onClick={onHeaderSortClick}
       sx={{
         display: "flex",
         alignItems: "center",
@@ -615,10 +627,21 @@ export const CustomDevelopDetailColumn = (props) => {
         backgroundColor: getBackgroundColor(col?.originType),
         paddingX: 1,
         height: "100%",
-        cursor: canSort ? "pointer" : "default",
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+      <Box
+        {...labelContainerProps}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          flex: 1,
+          gap: 0.5,
+          minWidth: 0,
+          textAlign: "left",
+          cursor: canSort ? "pointer" : "default",
+        }}
+      >
         {renderIcon()}
         <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
           {displayName}

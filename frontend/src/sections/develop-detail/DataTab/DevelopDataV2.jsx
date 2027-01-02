@@ -1854,6 +1854,13 @@ const DevelopDataV2 = ({
       },
       ...(def.children && { children: def.children.map(menuFor) }),
     });
+    const canAddColumn =
+      !isViewerRole &&
+      !asOf?.isAsOf &&
+      !asOfLink.isAsOf &&
+      !liveRowsHeld &&
+      !averageMetaData?.isProcessingData &&
+      !getResultIsProcessingData(tableData?.data?.result);
     return toGridColumnDefs([
       ...withSystemColumns(locked.map(menuFor).map(withExpressionColumnDef), {
         dataset,
@@ -1864,11 +1871,14 @@ const DevelopDataV2 = ({
         wrap: rowHeightFor(gridView.density) == null,
         collab: collabColumnIds,
       }),
-      // IT-R2 G5 P5: `+` at the end of the header → Add column from path.
-      ...(isViewerRole ? [] : [addColumnDef(dataset)]),
+      // Hide `+` on read-only views (viewer/ACL, historical `?version=N`, or processing).
+      ...(canAddColumn ? [addColumnDef(dataset)] : []),
     ]);
   }, [
     asOf,
+    asOfLink.isAsOf,
+    liveRowsHeld,
+    tableData?.data?.result,
     columnConfig,
     averageMetaData?.columnConfig,
     showSummary,

@@ -304,15 +304,36 @@ class SQLQueryHandler:
         needle_len = len(needle)
         results = []
         for cell_id, value in rows:
-            text = (value or "").lower()
-            indices = []
-            pos = 0
-            while True:
-                idx = text.find(needle, pos)
-                if idx == -1:
-                    break
-                indices.append([idx, idx + needle_len])
-                pos = idx + 1
+            raw_text = value or ""
+            lowered = raw_text.lower()
+            indices: list[list[int]] = []
+            if len(lowered) == len(raw_text):
+                pos = 0
+                while True:
+                    idx = lowered.find(needle, pos)
+                    if idx == -1:
+                        break
+                    indices.append([idx, idx + needle_len])
+                    pos = idx + 1
+            else:
+                # Some Unicode characters expand on .lower() (e.g. 'İ' -> 'i\u0307').
+                # Map folded offsets back to exact original character indices.
+                char_map: list[int] = []
+                lower_parts: list[str] = []
+                for orig_idx, ch in enumerate(raw_text):
+                    low_ch = ch.lower()
+                    lower_parts.append(low_ch)
+                    char_map.extend([orig_idx] * len(low_ch))
+                folded = "".join(lower_parts)
+                pos = 0
+                while True:
+                    idx = folded.find(needle, pos)
+                    if idx == -1:
+                        break
+                    span = [char_map[idx], char_map[idx + needle_len - 1] + 1]
+                    if not indices or indices[-1] != span:
+                        indices.append(span)
+                    pos = idx + 1
             results.append((cell_id, True, indices))
         return results
 

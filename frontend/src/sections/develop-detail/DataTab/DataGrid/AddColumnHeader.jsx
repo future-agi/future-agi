@@ -13,29 +13,36 @@ import { useAddColumnDrawerStore } from "src/sections/develop-detail/states";
  */
 export const ADD_COLUMN_COL_ID = "__add_column__";
 
-const AddColumnHeader = () => (
+const AddColumnHeader = ({ disabled = false }) => (
   <CustomTooltip show title="Add column" placement="bottom" size="small">
-    <IconButton
-      size="small"
-      aria-label="Add column"
-      data-testid="grid-add-column"
-      onClick={(e) => {
-        e.stopPropagation();
-        useAddColumnDrawerStore.getState().setOpenAddColumnDrawer(true);
-      }}
-      sx={{
-        border: "1px dashed",
-        borderColor: "divider",
-        color: "text.secondary",
-        "&:hover": { color: "primary.main", borderColor: "primary.main" },
-      }}
-    >
-      <Iconify icon="solar:add-linear" width={14} />
-    </IconButton>
+    <span>
+      <IconButton
+        size="small"
+        aria-label="Add column"
+        data-testid="grid-add-column"
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (disabled) return;
+          useAddColumnDrawerStore.getState().setOpenAddColumnDrawer(true);
+        }}
+        sx={{
+          border: "1px dashed",
+          borderColor: "divider",
+          color: "text.secondary",
+          "&:hover": { color: "primary.main", borderColor: "primary.main" },
+        }}
+      >
+        <Iconify icon="solar:add-linear" width={14} />
+      </IconButton>
+    </span>
   </CustomTooltip>
 );
 
-AddColumnHeader.propTypes = { datasetId: PropTypes.string };
+AddColumnHeader.propTypes = {
+  datasetId: PropTypes.string,
+  disabled: PropTypes.bool,
+};
 
 // MUI `sm` (600 px). Below it (phones) the `+` column scrolls with the grid
 // instead of being pinned right, so the last data column peeks at the edge

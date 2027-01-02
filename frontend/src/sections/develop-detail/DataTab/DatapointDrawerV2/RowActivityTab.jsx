@@ -383,6 +383,8 @@ const RowActivityTab = ({ datasetId, rowId, onOpenVersion, readOnly = false }) =
             includeRuns
             status={commentStatus}
             anchorOptions={anchorOptions}
+            showComposer={!readOnly}
+            readOnly={readOnly}
             focusComposer={view.rcompose}
             onComposerFocused={() => setView({ rcompose: "" })}
             composerAnchorKey={view.ranchor}
