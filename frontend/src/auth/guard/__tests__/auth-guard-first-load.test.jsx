@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
 import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
@@ -140,13 +140,89 @@ describe("auth guard first load after sign-in", () => {
     expect(localStorage.getItem("initial-render")).toBe("done");
   });
 
-  it("keeps social sign-in handoff on /dashboard/develop on first visit when no section is remembered", () => {
+  it("keeps social sign-in handoff on /dashboard/develop on first visit when no section is remembered", async () => {
     vi.stubEnv("VITE_OMEGA_CONSOLE", "1");
     window.history.replaceState({}, "", "/dashboard/develop");
     sessionStorage.setItem("fai_oauth_handoff", "1");
 
     renderGuard("cloud");
 
+    expect(await screen.findByText("protected content")).toBeInTheDocument();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("fai_oauth_handoff")).toBeNull();
+  });
+
+  it("renders children without hanging when OAuth handoff redirectUrl matches /dashboard/develop", async () => {
+    window.history.replaceState({}, "", "/dashboard/develop");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    localStorage.setItem("redirectUrl", "/dashboard/develop");
+
+    renderGuard("cloud");
+
+    expect(await screen.findByText("protected content")).toBeInTheDocument();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(localStorage.getItem("initial-render")).toBe("done");
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+    expect(sessionStorage.getItem("fai_oauth_handoff")).toBeNull();
+  });
+
+  it("replaces URL and renders children when OAuth handoff lands with ?sso_code=xyz and redirectUrl is /dashboard/develop", async () => {
+    window.history.replaceState({}, "", "/dashboard/develop?sso_code=xyz");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    localStorage.setItem("redirectUrl", "/dashboard/develop");
+
+    renderGuard("cloud");
+
+    expect(await screen.findByText("protected content")).toBeInTheDocument();
+    expect(mocks.replace).toHaveBeenCalledWith("/dashboard/develop");
+    expect(localStorage.getItem("initial-render")).toBe("done");
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("replaces URL and renders children when OAuth handoff lands with #sso_code=xyz and redirectUrl is /dashboard/develop", async () => {
+    window.history.replaceState({}, "", "/dashboard/develop#sso_code=xyz");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    localStorage.setItem("redirectUrl", "/dashboard/develop");
+
+    renderGuard("cloud");
+
+    expect(await screen.findByText("protected content")).toBeInTheDocument();
+    expect(mocks.replace).toHaveBeenCalledWith("/dashboard/develop");
+    expect(localStorage.getItem("initial-render")).toBe("done");
+  });
+
+  it("replaces query and renders children without hanging when OAuth handoff redirectUrl changes only query on /dashboard/develop", async () => {
+    window.history.replaceState({}, "", "/dashboard/develop");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    localStorage.setItem("redirectUrl", "/dashboard/develop?tab=mine");
+
+    renderGuard("cloud");
+
+    expect(await screen.findByText("protected content")).toBeInTheDocument();
+    expect(mocks.replace).toHaveBeenCalledWith("/dashboard/develop?tab=mine");
+    expect(localStorage.getItem("initial-render")).toBe("done");
+  });
+
+  it("redirects OAuth handoff from /dashboard/develop to a different stored redirectUrl like /dashboard/observe", () => {
+    window.history.replaceState({}, "", "/dashboard/develop");
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    localStorage.setItem("redirectUrl", "/dashboard/observe");
+
+    renderGuard("cloud");
+
+    expect(mocks.replace).toHaveBeenCalledWith("/dashboard/observe");
+    expect(localStorage.getItem("initial-render")).toBe("done");
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("renders children without hanging when OAuth handoff already lands on the user's remembered section", async () => {
+    window.history.replaceState({}, "", paths.dashboard.gateway.root);
+    sessionStorage.setItem("fai_oauth_handoff", "1");
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderGuard("cloud");
+
+    expect(await screen.findByText("protected content")).toBeInTheDocument();
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(sessionStorage.getItem("fai_oauth_handoff")).toBeNull();
   });
