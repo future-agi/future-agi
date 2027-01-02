@@ -1,12 +1,16 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Tab, Typography } from "@mui/material";
 
 import { CustomTabs } from "src/components/tabs/tabs";
+import { copyText } from "src/sections/omega/code/clipboard";
 
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayEndpointAlert from "./GatewayEndpointAlert";
-import { isPlaceholderEndpoint, resolveModelEndpoint } from "./endpointResolver";
+import {
+  isPlaceholderEndpoint,
+  resolveModelEndpoint,
+} from "./endpointResolver";
 import { buildModelQuickstartSnippets } from "./providerBrand";
 
 export default function QuickstartCodeCard({
@@ -18,7 +22,10 @@ export default function QuickstartCodeCard({
   deploymentModeConfirmed,
 }) {
   const [lang, setLang] = useState("python");
-  const [copied, setCopied] = useState(false);
+  // null, "copied" or "failed": the result of the last copy of this snippet.
+  const [copyState, setCopyState] = useState(null);
+  const latestAttempt = useRef(0);
+  const resetTimer = useRef(null);
   const resolvedEndpoint = resolveModelEndpoint({
     endpoint: endpointProp,
     baseUrl,
@@ -32,12 +39,27 @@ export default function QuickstartCodeCard({
   });
   const current = snippets[lang];
 
-  const handleCopy = () => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(current.code).catch(() => {});
+  // The result belongs to the snippet on screen: another snippet starts clean,
+  // and a copy still pending when it changes or unmounts reports nothing.
+  useEffect(() => {
+    setCopyState(null);
+    return () => {
+      latestAttempt.current += 1;
+      clearTimeout(resetTimer.current);
+    };
+  }, [current.code]);
+
+  const handleCopy = async () => {
+    latestAttempt.current += 1;
+    const attempt = latestAttempt.current;
+    clearTimeout(resetTimer.current);
+    setCopyState(null);
+    const didCopy = await copyText(current.code).catch(() => false);
+    if (attempt !== latestAttempt.current) return;
+    setCopyState(didCopy ? "copied" : "failed");
+    if (didCopy) {
+      resetTimer.current = setTimeout(() => setCopyState(null), 1600);
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
   };
 
   return (
@@ -64,7 +86,14 @@ export default function QuickstartCodeCard({
           borderColor: "divider",
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            flexWrap: "wrap",
+          }}
+        >
           <Typography typography="s1" fontWeight={600} sx={{ pb: 1 }}>
             Quickstart
           </Typography>
@@ -93,9 +122,20 @@ export default function QuickstartCodeCard({
           sx={{ mb: 1 }}
           data-testid="quickstart-copy-btn"
         >
-          {copied ? "Copied!" : "Copy code"}
+          {copyState === "copied" ? "Copied!" : "Copy code"}
         </Button>
       </Box>
+      {copyState === "failed" && (
+        <Typography
+          role="alert"
+          typography="s2"
+          color="status.danger.fg"
+          sx={{ px: 2, py: 1 }}
+          data-testid="quickstart-copy-error"
+        >
+          Couldn&apos;t copy. Select the code below and copy it.
+        </Typography>
+      )}
       <Box
         component="pre"
         sx={{
