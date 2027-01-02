@@ -53,6 +53,14 @@
     {
       "sku": "futureagi.egress_gb",
       "unit": "gb",
+      "usd_per_unit": 0.09,
+      "free_on_failure": false,
+      "max_units_per_call": 1000,
+      "max_usd_per_call": 5.0
+    },
+    {
+      "sku": "futureagi.egress_premium_gb",
+      "unit": "gb",
       "usd_per_unit": 0.16,
       "free_on_failure": false,
       "max_units_per_call": 1000,
