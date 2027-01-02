@@ -280,17 +280,15 @@ class FileProcessor:
                 saw_unclosed_quote = True
                 continue
             try:
-                rows = list(
-                    itertools.islice(
-                        csv.reader(
-                            StringIO(text),
-                            delimiter=delim,
-                            quotechar='"',
-                            strict=True,
-                        ),
-                        MAX_IMPORT_ROWS + 2,
-                    )
+                # newline="": a single CR ends a line too. Blank lines are no rows,
+                # as in the preview.
+                reader = csv.reader(
+                    StringIO(text, newline=""),
+                    delimiter=delim,
+                    quotechar='"',
+                    strict=True,
                 )
+                rows = list(itertools.islice(filter(None, reader), MAX_IMPORT_ROWS + 2))
             except (csv.Error, ValueError):
                 # ValueError: csv.reader rejects the delimiter char itself
                 # (e.g. a quote or newline) — skip it, never abort the whole

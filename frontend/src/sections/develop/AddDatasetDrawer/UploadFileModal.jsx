@@ -60,6 +60,7 @@ import {
   SAMPLE_CSV_NAME,
   UNREADABLE_FILE,
 } from "./importFile";
+import { CsvTextError } from "./csvText";
 
 /** Saves the sample CSV (no server round trip). */
 const downloadSampleCsv = () => {
@@ -210,7 +211,11 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
             "The file has no rows. Add a header line and at least one row.",
           );
       })
-      .catch(() => setProblem(UNREADABLE_FILE));
+      .catch((error) =>
+        setProblem(
+          error instanceof CsvTextError ? error.message : UNREADABLE_FILE,
+        ),
+      );
     field.onChange({
       file,
       preview: <UploadedFileIllustration width={100} height={100} />,

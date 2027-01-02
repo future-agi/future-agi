@@ -354,7 +354,7 @@ describe("upload completion lifecycle", () => {
 
     expect(
       await screen.findByText(
-        "Couldn't read the file. Try saving it again as UTF-8.",
+        /^Line 2 of the file has a character that can't be read\. Save the file again as UTF-8/,
       ),
     ).toBeInTheDocument();
     const submit = screen.getByRole("button", { name: /^Import/ });

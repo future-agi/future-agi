@@ -1,6 +1,7 @@
 // File import (DL#1, DL#2): check, parse and pre-map a CSV / JSON / JSONL
 // file in the browser before upload. Pure; tested in __tests__.
-import { readBlobBytes, readBlobText } from "src/utils/readBlob";
+import { readBlobText } from "src/utils/readBlob";
+import { LINE_END, readCsvFile } from "./csvText";
 
 export const MAX_BYTES = 25 * 1024 * 1024;
 export const ACCEPTED = Object.freeze(["csv", "json", "jsonl"]);
@@ -32,62 +33,9 @@ export function fileProblem({ name, size }) {
 export const UNREADABLE_FILE =
   "Couldn't read the file. Try saving it again as UTF-8.";
 
-const UTF_16 = [
-  { mark: [0xff, 0xfe], encoding: "utf-16le" },
-  { mark: [0xfe, 0xff], encoding: "utf-16be" },
-];
-const UTF_8_MARK = [0xef, 0xbb, 0xbf];
-
-// Windows-1252 from 0x80 to 0x9F, with a space for a byte without a meaning.
-// Some runtimes leave these bytes as they are (Node 22, browsers do not).
-const WINDOWS_1252 = "€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ";
-
-/** More characters beyond ASCII are right UTF-8 than places are wrong. */
-function isDamagedUtf8(bytes) {
-  let right = 0;
-  let wrong = 0;
-  for (const character of new TextDecoder("utf-8").decode(bytes)) {
-    if (character === "\uFFFD") wrong += 1;
-    else if (character > "\x7F") right += 1;
-  }
-  // A replacement character that the file itself has is not a wrong place.
-  for (let i = bytes.indexOf(0xef); i !== -1; i = bytes.indexOf(0xef, i + 1)) {
-    if (bytes[i + 1] === 0xbf && bytes[i + 2] === 0xbd) {
-      wrong -= 1;
-      right += 1;
-    }
-  }
-  return right > wrong;
-}
-
-/**
- * The text of a CSV file, as the server reads it (csv_text.py): by its byte
- * order mark, else as UTF-8, else as Windows-1252, in which Excel saves a CSV
- * in western countries. Throws for a byte without a meaning there.
- */
-export function csvText(bytes) {
-  const startsWith = (mark) => mark.every((byte, i) => bytes[i] === byte);
-  const marked = UTF_16.find(({ mark }) => startsWith(mark))?.encoding;
-  try {
-    return new TextDecoder(marked ?? "utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    if (marked || startsWith(UTF_8_MARK) || isDamagedUtf8(bytes))
-      throw new Error(UNREADABLE_FILE);
-  }
-  return new TextDecoder("windows-1252")
-    .decode(bytes)
-    .replace(/[\x80-\x9F]/g, (character) => {
-      const meaning = WINDOWS_1252[character.charCodeAt(0) - 0x80];
-      if (meaning === " ") throw new Error(UNREADABLE_FILE);
-      return meaning;
-    });
-}
-
 /** The text of a chosen file, for the preview. */
 export const readImportText = async (file) =>
-  extOf(file.name) === "csv"
-    ? csvText(await readBlobBytes(file))
-    : readBlobText(file);
+  extOf(file.name) === "csv" ? readCsvFile(file) : readBlobText(file);
 
 /** One CSV line → cells (quotes, escaped quotes, commas inside quotes). */
 export function splitCsvLine(line) {
@@ -133,7 +81,7 @@ function scanCsv(text, delimiter) {
         i += 1;
       } else if (ch === '"') quoted = false;
       else {
-        if (ch === "\n") line += 1;
+        if (ch === "\n" || (ch === "\r" && src[i + 1] !== "\n")) line += 1;
         cur += ch;
       }
     } else if (ch === '"' && atStart) {
@@ -250,7 +198,7 @@ function preferredCsvDelimiter(text) {
  * also tries one it guesses.
  */
 function readsWithOtherDelimiter(text) {
-  const header = text.split("\n", 1)[0];
+  const header = text.split(LINE_END, 1)[0];
   if (CSV_DELIMITERS.some((delimiter) => header.includes(delimiter)))
     return false;
   const others = new Set(header.match(/[^\p{L}\p{N}\r"]/gu));
@@ -447,7 +395,7 @@ export function parseImport(text, ext, opts = {}) {
   let records = [];
   let header = null;
   let warning = null;
-  const srcLines = String(text ?? "").split(/\r?\n/);
+  const srcLines = String(text ?? "").split(LINE_END);
   const lineText = (n) => srcLines[n - 1] ?? "";
   if (ext === "csv") {
     const { records: recs, openQuoteLine } = csvImportRecords(
@@ -554,7 +502,7 @@ export function parseImport(text, ext, opts = {}) {
 export function rawSourceLines(text, rejected = [], n = 40) {
   const bad = new Set((rejected ?? []).map((r) => r.line));
   return String(text ?? "")
-    .split(/\r?\n/)
+    .split(LINE_END)
     .slice(0, n)
     .map((t, i) => ({ no: i + 1, text: t, bad: bad.has(i + 1) }));
 }
