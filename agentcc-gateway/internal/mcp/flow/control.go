@@ -20,7 +20,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-const maxFlowInspectBytes = 64 << 10
+const (
+	flowChunkBytes    = 64 << 10
+	flowChunkOverlap  = 4 << 10
+	maxFlowTotalBytes = 4 << 20
+)
 
 // Controller enforces MCPFlowControlConfig and implements mcp.FlowControl.
 type Controller struct {
@@ -258,12 +262,11 @@ func (c *Controller) detectTaintReason(cc *mcp.CallContext, result json.RawMessa
 		}
 	}
 
-	// 3. Prior scanner hits (canonical guardrail tokens only — never unknown_check).
-	for _, list := range [][]string{cc.Guardrail.Blocked, cc.Guardrail.Masked, cc.Guardrail.Shadow} {
-		for _, hit := range list {
-			if reason := canonicalGuardrailTaintReason(hit); reason != "" {
-				return reason
-			}
+	// 3. Result-phase scanner hits only (canonical guardrail tokens — never
+	// unknown_check and never pre-call argument masking on a clean result, P2-8).
+	for _, hit := range cc.Guardrail.ResultPhaseHits() {
+		if reason := canonicalGuardrailTaintReason(hit); reason != "" {
+			return reason
 		}
 	}
 
@@ -274,15 +277,23 @@ func (c *Controller) detectTaintReason(cc *mcp.CallContext, result json.RawMessa
 		}
 	}
 
-	// 5. Lightweight bounded content check for prompt injection or PII in result.
-	if text := extractBoundedText(result, maxFlowInspectBytes); text != "" {
-		inp := singleTextInput(text)
+	// 5. Chunked overlapping content inspection across result text (up to 4 MiB)
+	// so PII or prompt injection placed past 64 KiB still taints the run (P2-8).
+	chunks, exceeded := extractFlowChunks(result, flowChunkBytes, flowChunkOverlap, maxFlowTotalBytes)
+	for _, chunk := range chunks {
+		if chunk == "" {
+			continue
+		}
+		inp := singleTextInput(chunk)
 		if res := c.injDetector.Check(cc.Context(), inp); res != nil && !res.Pass {
 			return "injection_detected"
 		}
 		if res := c.piiDetector.Check(cc.Context(), inp); res != nil && !res.Pass {
 			return "pii_detected"
 		}
+	}
+	if exceeded {
+		return "oversized_result"
 	}
 	return ""
 }
@@ -397,9 +408,19 @@ func taintScopes(cc *mcp.CallContext) []string {
 	return scopes
 }
 
+func flowEndUser(cc *mcp.CallContext) string {
+	if cc == nil {
+		return ""
+	}
+	if eu := strings.TrimSpace(cc.EndUserHeader); eu != "" {
+		return eu
+	}
+	return strings.TrimSpace(cc.EndUser)
+}
+
 func principalFallbackKey(cc *mcp.CallContext) string {
 	p := cc.Principal
-	parts := []string{string(p.Kind), p.KeyID, p.UserID, p.ClientID, p.TokenID, cc.EndUser}
+	parts := []string{string(p.Kind), p.KeyID, p.UserID, p.ClientID, p.TokenID, flowEndUser(cc)}
 	joined := strings.Join(parts, "|")
 	if strings.Trim(joined, "|") == "" {
 		return "anon"
@@ -432,36 +453,68 @@ func sourceSummaries(sources []TaintSource) []string {
 	return out
 }
 
-func extractBoundedText(raw json.RawMessage, limit int) string {
+func extractFlowChunks(raw json.RawMessage, chunkSize, overlap, maxTotal int) ([]string, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return ""
+		return nil, false
 	}
+	var all string
+	exceeded := false
 	strs, err := protocol.Strings(trimmed)
 	if err != nil {
-		if len(trimmed) > limit {
-			return string(trimmed[:limit])
+		if len(trimmed) > maxTotal {
+			all = string(trimmed[:maxTotal])
+			exceeded = true
+		} else {
+			all = string(trimmed)
 		}
-		return string(trimmed)
-	}
-	var b strings.Builder
-	for _, s := range strs {
-		if strings.TrimSpace(s) == "" {
-			continue
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		if b.Len()+len(s) > limit {
-			rem := limit - b.Len()
-			if rem > 0 {
-				b.WriteString(s[:rem])
+	} else {
+		var b strings.Builder
+		for _, s := range strs {
+			if strings.TrimSpace(s) == "" {
+				continue
 			}
+			if b.Len() > 0 {
+				if b.Len()+1 > maxTotal {
+					exceeded = true
+					break
+				}
+				b.WriteByte('\n')
+			}
+			if b.Len()+len(s) > maxTotal {
+				rem := maxTotal - b.Len()
+				if rem > 0 {
+					b.WriteString(s[:rem])
+				}
+				exceeded = true
+				break
+			}
+			b.WriteString(s)
+		}
+		all = b.String()
+	}
+	if all == "" {
+		return nil, exceeded
+	}
+	if chunkSize <= 0 || len(all) <= chunkSize {
+		return []string{all}, exceeded
+	}
+	step := chunkSize - overlap
+	if step <= 0 {
+		step = chunkSize
+	}
+	var chunks []string
+	for start := 0; start < len(all); start += step {
+		end := start + chunkSize
+		if end > len(all) {
+			end = len(all)
+		}
+		chunks = append(chunks, all[start:end])
+		if end == len(all) {
 			break
 		}
-		b.WriteString(s)
 	}
-	return b.String()
+	return chunks, exceeded
 }
 
 func singleTextInput(text string) *guardrails.CheckInput {

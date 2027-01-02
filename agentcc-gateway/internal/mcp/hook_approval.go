@@ -80,7 +80,29 @@ func (s *Server) checkApprovalWithElicitation(cc *CallContext) *Denial {
 // ApprovalManager is wired), (true, denial) on validation error or explicit
 // user rejection/decline/cancel, and (false, nil) only when interactive
 // delivery is unavailable so the caller falls back to ApprovalManager.
+type elicitedApprovalRecorder interface {
+	RecordElicitedApproval(cc *CallContext, canonical []byte, argsHash, ruleLabel, note string) (ApprovalRecord, error)
+}
+
+func resolveElicitedRecorder(p Approvals) (elicitedApprovalRecorder, bool) {
+	if p == nil {
+		return nil, false
+	}
+	if am, ok := p.(*ApprovalManager); ok && am == nil {
+		return nil, false
+	}
+	rec, ok := p.(elicitedApprovalRecorder)
+	return rec, ok && rec != nil
+}
+
 func (s *Server) elicitToolApproval(cc *CallContext, tr InteractiveApprovalTranslator) (bool, *Denial) {
+	// P2-10: Opted-in interactive elicitation must NEVER proceed unless an audit
+	// ApprovalRecord can be persisted (fail closed when Approvals is missing or
+	// does not support recording elicited approvals).
+	recorder, canRecord := resolveElicitedRecorder(s.Deps().Approvals)
+	if !canRecord {
+		return true, approvalUnavailable()
+	}
 	if !validApprovalPrincipal(cc.Principal) || cc.VirtualServer == "" {
 		logUnchecked(cc, "approval", missingIdentity(cc))
 		return true, approvalUnavailable()
@@ -155,14 +177,11 @@ func (s *Server) elicitToolApproval(cc *CallContext, tr InteractiveApprovalTrans
 	switch strings.ToLower(strings.TrimSpace(resp.Action)) {
 	case "accept":
 		if resp.Content.Approved != nil && *resp.Content.Approved {
-			approvalID := ""
-			if am, ok := s.Deps().Approvals.(*ApprovalManager); ok && am != nil {
-				rec, err := am.RecordElicitedApproval(cc, canonical, argsHash, ruleLabel, resp.Content.Note)
-				if err != nil {
-					return true, approvalUnavailable()
-				}
-				approvalID = rec.ID
+			rec, err := recorder.RecordElicitedApproval(cc, canonical, argsHash, ruleLabel, resp.Content.Note)
+			if err != nil {
+				return true, approvalUnavailable()
 			}
+			approvalID := rec.ID
 			cc.ApprovalGranted = true
 			cc.ApprovedArgsHash = argsHash
 			meta := map[string]any{

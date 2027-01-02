@@ -188,3 +188,29 @@ func TestWebhook_LegacyChatBackwardsCompat(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestWebhook_P2_4_NonStringActionBackwardsCompatInChat(t *testing.T) {
+	// P2-4: Legacy chat webhooks returning non-string action values alongside
+	// boolean pass (e.g. {"pass":true,"action":1}) must still pass in Check(),
+	// while CheckMCP strictly requires string continue|block|override.
+	for _, body := range []string{
+		`{"pass":true,"action":1,"message":"legacy numeric action"}`,
+		`{"pass":true,"action":{"kind":"audit"},"score":0.2}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}))
+		g := newGuard("legacy-nonstring", map[string]interface{}{"url": srv.URL})
+		res := g.Check(context.Background(), makeInput("hello"))
+		if !res.Pass || res.RealtimeErr != nil {
+			srv.Close()
+			t.Fatalf("chat Check(%s) = %+v, want pass with nil RealtimeErr", body, res)
+		}
+		if _, err := g.CheckMCP(context.Background(), MCPHookPayload{Event: "before_execute", Tool: "t"}); err == nil {
+			srv.Close()
+			t.Fatalf("CheckMCP(%s) unexpectedly succeeded; want strict string action validation error", body)
+		}
+		srv.Close()
+	}
+}

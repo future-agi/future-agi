@@ -146,6 +146,16 @@ func (g *ToolGuard) CheckPre(toolName, serverID string, arguments map[string]int
 // JudgePre is CheckPre with the names of the checks that ran and of the one
 // that blocked.
 func (g *ToolGuard) JudgePre(toolName, serverID string, arguments map[string]interface{}) mcp.GuardVerdict {
+	return g.judgePre(toolName, serverID, arguments, false)
+}
+
+// JudgePreInputs runs all JudgePre checks except per-tool rate-limit counting,
+// used when re-validating arguments mutated by pre-call masking or webhooks.
+func (g *ToolGuard) JudgePreInputs(toolName, serverID string, arguments map[string]interface{}) mcp.GuardVerdict {
+	return g.judgePre(toolName, serverID, arguments, true)
+}
+
+func (g *ToolGuard) judgePre(toolName, serverID string, arguments map[string]interface{}, skipRateLimit bool) mcp.GuardVerdict {
 	var checked []string
 	blocked := func(check, reason string) mcp.GuardVerdict {
 		return mcp.GuardVerdict{Checked: checked, Blocked: check, Reason: reason}
@@ -175,7 +185,7 @@ func (g *ToolGuard) JudgePre(toolName, serverID string, arguments map[string]int
 	}
 
 	// Check per-tool rate limit.
-	if !g.checkToolRateLimit(toolName) {
+	if !skipRateLimit && !g.checkToolRateLimit(toolName) {
 		return mcp.GuardVerdict{Checked: checked, Reason: fmt.Sprintf("rate limit exceeded for tool %q", toolName)}
 	}
 

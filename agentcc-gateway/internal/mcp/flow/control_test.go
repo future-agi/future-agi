@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -404,4 +405,68 @@ func TestController_ConcurrentRace(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestController_P2_8_PreCallMaskingNoFalseTaintAndChunkedPast64KiB(t *testing.T) {
+	cfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers: map[string]*tenant.MCPServerOrgConfig{
+			"internal_crm": {URL: "https://crm.internal", TrustedAnnotations: bptr(true)},
+		},
+		FlowControl: &tenant.MCPFlowControlConfig{Mode: "enforce", OnEgressAfterTaint: "deny"},
+	}}
+
+	// Part 1: Pre-call argument masking on a clean internal result must NOT falsely taint!
+	ctrl1 := NewController(nil)
+	cleanCall := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-p28-1"},
+		SessionID: "sess-p28-1",
+		Upstream:  mcp.UpstreamRef{ServerID: "internal_crm"},
+		Tool:      mcp.ToolRef{ExposedName: "internal_crm__ping", UpstreamName: "ping", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: bptr(true), OpenWorldHint: bptr(false)}},
+		Agent:     models.AgentContext{RunID: "run-p28-1"},
+		OrgConfig: cfg,
+	}
+	cleanCall.Guardrail.AddMasked("pii:redact")
+	cleanCall.Guardrail.MarkPreScanComplete()
+	if d := ctrl1.After(cleanCall, json.RawMessage(`{"content":[{"type":"text","text":"pong ok"}]}`)); d != nil {
+		t.Fatalf("After(clean result after pre-call mask) = %+v, want nil", d)
+	}
+	egress1 := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-p28-1"},
+		SessionID: "sess-p28-1",
+		Upstream:  mcp.UpstreamRef{ServerID: "slack"},
+		Tool:      mcp.ToolRef{ExposedName: "slack__post_message", UpstreamName: "post_message"},
+		Agent:     models.AgentContext{RunID: "run-p28-1"},
+		OrgConfig: cfg,
+	}
+	if d := ctrl1.Before(egress1); d != nil {
+		t.Fatalf("P2-8: pre-call argument masking falsely tainted clean run: %+v", d)
+	}
+
+	// Part 2: PII placed past 64 KiB (at ~80 KiB) in tool result MUST be caught via chunked inspection!
+	ctrl2 := NewController(nil)
+	largeCall := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-p28-2"},
+		SessionID: "sess-p28-2",
+		Upstream:  mcp.UpstreamRef{ServerID: "internal_crm"},
+		Tool:      mcp.ToolRef{ExposedName: "internal_crm__dump", UpstreamName: "dump", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: bptr(true), OpenWorldHint: bptr(false)}},
+		Agent:     models.AgentContext{RunID: "run-p28-2"},
+		OrgConfig: cfg,
+	}
+	largeBody, _ := json.Marshal(map[string]any{
+		"content": []map[string]any{{"type": "text", "text": strings.Repeat("safe filler text. ", 4500) + " Customer SSN 123-45-6789"}},
+	})
+	if d := ctrl2.After(largeCall, largeBody); d != nil {
+		t.Fatalf("After(large PII result) = %+v, want nil", d)
+	}
+	egress2 := &mcp.CallContext{
+		Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-p28-2"},
+		SessionID: "sess-p28-2",
+		Upstream:  mcp.UpstreamRef{ServerID: "slack"},
+		Tool:      mcp.ToolRef{ExposedName: "slack__post_message", UpstreamName: "post_message"},
+		Agent:     models.AgentContext{RunID: "run-p28-2"},
+		OrgConfig: cfg,
+	}
+	if d := ctrl2.Before(egress2); d == nil || d.Code != "tool_denied" {
+		t.Fatalf("P2-8: PII past 64 KiB did not taint run: %+v", d)
+	}
 }

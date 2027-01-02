@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -749,6 +750,29 @@ func lookupOrgGuardrailCheck(cfg *tenant.OrgConfig, name string) *tenant.Guardra
 	if c, ok := cfg.Guardrails.Checks[name]; ok {
 		return c
 	}
+	lower := strings.ToLower(strings.TrimSpace(name))
+	candidates := []string{lower}
+	if base, _, hasColon := strings.Cut(lower, ":"); hasColon && base != "" {
+		candidates = append(candidates, base)
+	}
+	if isPIICheckToken(lower) {
+		candidates = append(candidates, "pii", "pii-detection")
+	} else if isSecretsCheckToken(lower) {
+		candidates = append(candidates, "secrets", "secret-detection")
+	}
+	for _, cand := range candidates {
+		if c, ok := cfg.Guardrails.Checks[cand]; ok {
+			return c
+		}
+	}
+	for k, c := range cfg.Guardrails.Checks {
+		kl := strings.ToLower(strings.TrimSpace(k))
+		for _, cand := range candidates {
+			if kl == cand {
+				return c
+			}
+		}
+	}
 	return nil
 }
 
@@ -850,44 +874,40 @@ func collectSchemaMetadata(v any, out *[]string, truncated *bool, depth int) {
 		*truncated = true
 		return
 	}
+	appendStr := func(str string) bool {
+		if strings.TrimSpace(str) == "" {
+			return true
+		}
+		if len(*out) >= maxSchemaStrings {
+			*truncated = true
+			return false
+		}
+		*out = append(*out, str)
+		return true
+	}
 	switch x := v.(type) {
+	case string:
+		appendStr(x)
 	case map[string]any:
-		for k, val := range x {
-			if val == nil {
-				continue
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if !appendStr(k) {
+				return
 			}
-			switch k {
-			case "description", "title", "default", "const":
-				if s, ok := val.(string); ok {
-					if strings.TrimSpace(s) != "" {
-						*out = append(*out, s)
-					}
-				} else {
-					// Recurse when a parameter/property itself is named "description" or "title".
-					collectSchemaMetadata(val, out, truncated, depth+1)
-				}
-			case "enum", "examples":
-				if arr, ok := val.([]any); ok {
-					for _, elem := range arr {
-						if len(*out) >= maxSchemaStrings {
-							*truncated = true
-							return
-						}
-						if s, isStr := elem.(string); isStr && strings.TrimSpace(s) != "" {
-							*out = append(*out, s)
-						} else {
-							collectSchemaMetadata(elem, out, truncated, depth+1)
-						}
-					}
-				} else {
-					collectSchemaMetadata(val, out, truncated, depth+1)
-				}
-			default:
+			if val := x[k]; val != nil {
 				collectSchemaMetadata(val, out, truncated, depth+1)
 			}
 		}
 	case []any:
 		for _, item := range x {
+			if len(*out) >= maxSchemaStrings {
+				*truncated = true
+				return
+			}
 			collectSchemaMetadata(item, out, truncated, depth+1)
 		}
 	}

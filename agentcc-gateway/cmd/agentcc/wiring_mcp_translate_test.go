@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
@@ -948,5 +949,254 @@ func TestMCPFlowApproval_P1_2_AdminTryToolCreatesNoApprovalRecord(t *testing.T) 
 	}
 	if h.deleteExecCount.Load() != 0 {
 		t.Fatalf("Admin Try-a-tool executed blocked tool %d times", h.deleteExecCount.Load())
+	}
+}
+
+type nonRecordingApprovals struct{}
+
+func (nonRecordingApprovals) Check(*mcp.CallContext) *mcp.Denial { return nil }
+
+func TestMCPPolicy_P1_B_StatelessEndUserHeaderComboOverHTTP(t *testing.T) {
+	// P1-B E2E: Real HTTP toolsCallChain with X-Agentcc-End-User and NO MCP-Session-Id
+	// (stateless) + empty/rotated X-Agentcc-Run-Id MUST fire the 2-tool deny combo!
+	orgCfg := &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Enabled: true,
+			VirtualServers: map[string]*tenant.MCPVirtualServerConfig{
+				"ops": {
+					ID:      "vs_ops",
+					Members: []string{"db"},
+					Access:  &tenant.MCPVirtualServerAccess{DefaultForOrg: boolPtr(true)},
+				},
+			},
+			Policy: &tenant.MCPPolicyConfig{
+				Combos: []*tenant.MCPPolicyCombo{{
+					ID:       "deny-fetch-then-delete",
+					Sequence: []string{"db/fetch_*", "db/delete_*"},
+					Within:   "run",
+					Action:   "deny",
+				}},
+			},
+		},
+	}
+
+	h := newFirewallE2EHarness(t, orgCfg, false, nil)
+	ks := auth.NewKeyStore(config.AuthConfig{Enabled: true})
+	_, rawEUKey := ks.Create("eu-key", "", nil, nil, map[string]string{"org_id": "org-elicit", "end_users": "true"})
+	h.srv.SetIdentity(mcp.Identity{Keys: ks})
+
+	postStatelessEndUser := func(toolName, runID, endUser string, body any) string {
+		b, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, h.gw.URL+"/mcp", bytes.NewReader(b))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+rawEUKey)
+		req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+		req.Header.Set("Mcp-Method", "tools/call")
+		req.Header.Set("Mcp-Name", toolName)
+		req.Header.Set("X-Agentcc-End-User", endUser)
+		if runID != "" {
+			req.Header.Set("X-Agentcc-Run-Id", runID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /mcp: %v", err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return string(raw)
+	}
+
+	statelessMeta := map[string]any{
+		"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+	}
+	// Call 1 (stateless, empty RunID, X-Agentcc-End-User: cust_42): fetch_web succeeds & records at step 18.
+	r1 := postStatelessEndUser("db__fetch_web", "", "cust_42", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "db__fetch_web", "arguments": map[string]any{"url": "https://example.com"}, "_meta": statelessMeta},
+	})
+	if strings.Contains(r1, `"error"`) {
+		t.Fatalf("stateless fetch_web failed: %s", r1)
+	}
+
+	// Call 2 (stateless, rotated RunID, same X-Agentcc-End-User: cust_42): step 6 MUST hit deny-fetch-then-delete!
+	r2 := postStatelessEndUser("db__delete_record", "rotated-run-id", "cust_42", map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "db__delete_record", "arguments": map[string]any{"id": "rec-eu"}, "_meta": statelessMeta},
+	})
+	if !strings.Contains(r2, "tool_denied") && !strings.Contains(r2, "deny-fetch-then-delete") {
+		t.Fatalf("P1-B stateless X-Agentcc-End-User combo did not deny: %s", r2)
+	}
+	if h.deleteExecCount.Load() != 0 {
+		t.Fatalf("P1-B denied combo executed delete_record %d times", h.deleteExecCount.Load())
+	}
+}
+
+func TestMCPScanArgs_P2_3_MaskedArgsDoNotDoubleCountToolRateLimit(t *testing.T) {
+	// P2-3 E2E: A tool with tool_rate_limits=1 and pre-call PII masking must
+	// succeed on the first masked call (not double-counted by post-mutation recheck)
+	// and rate-limit only on the second call.
+	orgCfg := &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Enabled: true,
+			VirtualServers: map[string]*tenant.MCPVirtualServerConfig{
+				"ops": {
+					ID:      "vs_ops",
+					Members: []string{"db"},
+					Access:  &tenant.MCPVirtualServerAccess{DefaultForOrg: boolPtr(true)},
+				},
+			},
+			Guardrails: &tenant.MCPGuardrailOrgConfig{
+				Enabled:        true,
+				ToolRateLimits: map[string]int{"db__update_record": 1},
+			},
+			Scanning: &tenant.MCPScanningConfig{
+				Arguments: []string{"pii:redact"},
+				Shadow:    boolPtr(false),
+			},
+		},
+	}
+
+	h := newFirewallE2EHarness(t, orgCfg, false, nil)
+	sid := h.initSession(t, false)
+
+	r1, _ := h.post(t, sid, "run-rl-1", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "db__update_record", "arguments": map[string]any{"target": "alice@example.com"}},
+	})
+	if !strings.Contains(r1, "updated-ok") {
+		t.Fatalf("P2-3 first masked call was falsely rate-limited: %s", r1)
+	}
+	if h.updateExecCount.Load() != 1 {
+		t.Fatalf("update_record exec count = %d, want 1", h.updateExecCount.Load())
+	}
+
+	r2, _ := h.post(t, sid, "run-rl-1", map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "db__update_record", "arguments": map[string]any{"target": "bob@example.com"}},
+	})
+	if !strings.Contains(r2, "rate limit exceeded") {
+		t.Fatalf("P2-3 second call was not rate-limited: %s", r2)
+	}
+}
+
+func TestMCPElicitation_P2_10_RefusesWhenAuditRecorderUnavailable(t *testing.T) {
+	// P2-10 E2E: Even when InteractiveElicitation=true, if Deps.Approvals cannot
+	// record an audit ApprovalRecord, elicitation MUST refuse with policy_unavailable
+	// and NEVER execute upstream!
+	orgCfg := &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Enabled: true,
+			VirtualServers: map[string]*tenant.MCPVirtualServerConfig{
+				"ops": {
+					ID:      "vs_ops",
+					Members: []string{"db"},
+					Access:  &tenant.MCPVirtualServerAccess{DefaultForOrg: boolPtr(true)},
+				},
+			},
+			Policy: &tenant.MCPPolicyConfig{
+				Rules: []*tenant.MCPPolicyRule{{
+					ID:     "approve-delete",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"db/delete_*"}},
+					Action: "approve",
+				}},
+			},
+		},
+	}
+
+	h := newFirewallE2EHarness(t, orgCfg, true, nil)
+	deps := *h.srv.Deps()
+	deps.Approvals = nonRecordingApprovals{}
+	h.srv.SetDeps(deps)
+
+	sid := h.initSession(t, true)
+	seen, _ := h.openSSEAutoRespond(t, sid, map[string]any{
+		"action":  "accept",
+		"content": map[string]any{"approved": true},
+	})
+
+	body, _ := h.post(t, sid, "run-no-audit", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "db__delete_record", "arguments": map[string]any{"id": "rec-no-audit"}},
+	})
+	if !strings.Contains(body, "policy_unavailable") {
+		t.Fatalf("P2-10 elicitation without audit recorder did not refuse with policy_unavailable: %s", body)
+	}
+	if h.deleteExecCount.Load() != 0 {
+		t.Fatalf("P2-10 call executed %d times without audit record", h.deleteExecCount.Load())
+	}
+	select {
+	case p := <-seen:
+		t.Fatalf("P2-10 emitted elicitation/create despite missing audit recorder: %s", p)
+	default:
+	}
+}
+
+type failingComboHistoryStore struct{}
+
+func (failingComboHistoryStore) Seen(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+func (failingComboHistoryStore) Record(context.Context, string, string, []string) error {
+	return context.DeadlineExceeded
+}
+
+func TestMCPPolicy_P1_C_ComboHistoryWriteErrorWithholdsResultOverHTTP(t *testing.T) {
+	// P1-C E2E: When PolicyRecorder.RecordExecuted fails for a combo source tool,
+	// hook_scan_result MUST withhold the upstream result with policy_unavailable,
+	// and subsequent combo sink calls MUST fail closed with tool_denied!
+	orgCfg := &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Enabled: true,
+			VirtualServers: map[string]*tenant.MCPVirtualServerConfig{
+				"ops": {
+					ID:      "vs_ops",
+					Members: []string{"db"},
+					Access:  &tenant.MCPVirtualServerAccess{DefaultForOrg: boolPtr(true)},
+				},
+			},
+			Policy: &tenant.MCPPolicyConfig{
+				Combos: []*tenant.MCPPolicyCombo{{
+					ID:       "deny-fetch-then-delete",
+					Sequence: []string{"db/fetch_*", "db/delete_*"},
+					Within:   "run",
+					Action:   "deny",
+				}},
+			},
+		},
+	}
+
+	h := newFirewallE2EHarness(t, orgCfg, false, nil)
+	deps := *h.srv.Deps()
+	deps.ToolPolicy = policy.NewEvaluator(failingComboHistoryStore{})
+	h.srv.SetDeps(deps)
+
+	sid := h.initSession(t, false)
+	// Step 1: fetch_web executes upstream, RecordExecuted fails -> result MUST be withheld with policy_unavailable!
+	r1, _ := h.post(t, sid, "run-p1c-http", map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "db__fetch_web", "arguments": map[string]any{"url": "https://example.com"}},
+	})
+	if !strings.Contains(r1, "policy_unavailable") {
+		t.Fatalf("P1-C HTTP: failed RecordExecuted did not withhold result with policy_unavailable: %s", r1)
+	}
+	if strings.Contains(r1, "alice@example.com") || strings.Contains(r1, "ZZZZ") {
+		t.Fatalf("P1-C HTTP: leaked upstream result despite policy_unavailable: %s", r1)
+	}
+
+	// Step 2: delete_record on degraded scope MUST fail closed (tool_denied), even though Seen() returns nil, nil!
+	r2, _ := h.post(t, sid, "run-p1c-http", map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "db__delete_record", "arguments": map[string]any{"id": "rec-p1c"}},
+	})
+	if !strings.Contains(r2, "tool_denied") && !strings.Contains(r2, "deny-fetch-then-delete") {
+		t.Fatalf("P1-C HTTP: degraded scope did not fail closed on combo sink: %s", r2)
+	}
+	if h.deleteExecCount.Load() != 0 {
+		t.Fatalf("P1-C HTTP: combo sink executed %d times on degraded scope", h.deleteExecCount.Load())
 	}
 }

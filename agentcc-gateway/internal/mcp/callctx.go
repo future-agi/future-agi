@@ -237,6 +237,40 @@ type GuardrailState struct {
 	Blocked []string
 	Masked  []string
 	Shadow  []string
+
+	preBlocked int
+	preMasked  int
+	preShadow  int
+}
+
+// MarkPreScanComplete records the slice boundaries of pre-call detections so
+// post-call FlowControl.After inspects only result-phase detections (P2-8).
+func (g *GuardrailState) MarkPreScanComplete() {
+	if g == nil {
+		return
+	}
+	g.preBlocked = len(g.Blocked)
+	g.preMasked = len(g.Masked)
+	g.preShadow = len(g.Shadow)
+}
+
+// ResultPhaseHits returns guardrail check tags recorded during the post-call
+// result scan phase (after MarkPreScanComplete).
+func (g *GuardrailState) ResultPhaseHits() []string {
+	if g == nil {
+		return nil
+	}
+	var out []string
+	if g.preBlocked < len(g.Blocked) {
+		out = append(out, g.Blocked[g.preBlocked:]...)
+	}
+	if g.preMasked < len(g.Masked) {
+		out = append(out, g.Masked[g.preMasked:]...)
+	}
+	if g.preShadow < len(g.Shadow) {
+		out = append(out, g.Shadow[g.preShadow:]...)
+	}
+	return out
 }
 
 // CallTimings are the call's clock readings; a zero time was not reached.

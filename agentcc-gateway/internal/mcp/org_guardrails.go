@@ -170,6 +170,10 @@ func (s *Server) checkOrgToolRateLimit(orgID string, g *tenant.MCPGuardrailOrgCo
 // upstream dispatch: allowed_servers, blocked_tools, tool_rate_limits, and
 // (when validate_inputs is true and orgGuardFactory is wired) input scanning.
 func (s *Server) checkOrgGuardPre(cc *CallContext) *Denial {
+	return s.checkOrgGuardPreWithOptions(cc, false)
+}
+
+func (s *Server) checkOrgGuardPreWithOptions(cc *CallContext, skipRateLimit bool) *Denial {
 	og := orgGuardrails(cc)
 	if og == nil || cc.legacy.tool == nil {
 		return nil
@@ -201,7 +205,7 @@ func (s *Server) checkOrgGuardPre(cc *CallContext) *Denial {
 		)
 		return rpcDenial(ErrCodeInvalidRequest, "tool_call_blocked", "guardrail: "+reason)
 	}
-	if s.checkOrgToolRateLimit(cc.Principal.OrgID, og, exposed, serverID, upstream) {
+	if !skipRateLimit && s.checkOrgToolRateLimit(cc.Principal.OrgID, og, exposed, serverID, upstream) {
 		reason := fmt.Sprintf("rate limit exceeded for tool %q", exposed)
 		slog.Warn("mcp tool call blocked by org guardrails (tool_rate_limits)",
 			"tool", exposed,

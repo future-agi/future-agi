@@ -88,7 +88,7 @@ type webhookResponse struct {
 	Score             float64                `json:"score"`
 	Message           string                 `json:"message"`
 	Details           map[string]interface{} `json:"details,omitempty"`
-	Action            string                 `json:"action,omitempty"`
+	Action            string                 `json:"-"`
 	OverrideArguments json.RawMessage        `json:"override_arguments,omitempty"`
 	OverrideResult    json.RawMessage        `json:"override_result,omitempty"`
 }
@@ -96,53 +96,71 @@ type webhookResponse struct {
 // UnmarshalJSON requires a real verdict (boolean pass, or explicit MCP action
 // when pass is omitted) while preserving full backwards compatibility for
 // legacy chat webhooks returning {pass, score, message} with arbitrary extra
-// keys.
+// keys (including non-string "action" values such as {"pass":true,"action":1}, P2-4).
 func (wr *webhookResponse) UnmarshalJSON(data []byte) error {
-	type fields webhookResponse
-	var value fields
-	if err := json.Unmarshal(data, &value); err != nil {
+	var raw struct {
+		Pass              *bool                  `json:"pass"`
+		Score             json.RawMessage        `json:"score"`
+		Message           string                 `json:"message"`
+		Details           map[string]interface{} `json:"details,omitempty"`
+		Action            json.RawMessage        `json:"action,omitempty"`
+		OverrideArguments json.RawMessage        `json:"override_arguments,omitempty"`
+		OverrideResult    json.RawMessage        `json:"override_result,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	var verdict struct {
-		Pass              *bool           `json:"pass"`
-		Score             json.RawMessage `json:"score"`
-		Action            *string         `json:"action"`
-		OverrideArguments json.RawMessage `json:"override_arguments"`
-		OverrideResult    json.RawMessage `json:"override_result"`
+	var score float64
+	if len(raw.Score) > 0 {
+		if bytes.Equal(bytes.TrimSpace(raw.Score), []byte("null")) {
+			return fmt.Errorf("webhook score must be numeric")
+		}
+		if err := json.Unmarshal(raw.Score, &score); err != nil {
+			return err
+		}
 	}
-	if err := json.Unmarshal(data, &verdict); err != nil {
-		return err
+	if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 || score > 1 {
+		return fmt.Errorf("webhook score must be finite and in [0,1]")
 	}
-	if verdict.Pass == nil {
-		if verdict.Action == nil {
+
+	result := webhookResponse{
+		Score:             score,
+		Message:           raw.Message,
+		Details:           raw.Details,
+		OverrideArguments: raw.OverrideArguments,
+		OverrideResult:    raw.OverrideResult,
+	}
+
+	if raw.Pass == nil {
+		if !isNonNullJSON(raw.Action) {
 			return fmt.Errorf("webhook requires a boolean pass")
 		}
-		passFromAction, err := validateMCPAction(*verdict.Action, verdict.OverrideArguments, verdict.OverrideResult)
+		var actionStr string
+		if err := json.Unmarshal(raw.Action, &actionStr); err != nil {
+			return fmt.Errorf("webhook action must be a string")
+		}
+		passFromAction, err := validateMCPAction(actionStr, raw.OverrideArguments, raw.OverrideResult)
 		if err != nil {
 			return err
 		}
-		value.Action = *verdict.Action
-		value.Pass = passFromAction
+		result.Action = actionStr
+		result.Pass = passFromAction
 	} else {
-		value.Pass = *verdict.Pass
+		result.Pass = *raw.Pass
 		// Keep legacy chat webhooks with arbitrary extra "action" fields
-		// (e.g. {"pass":true,"action":"allow"}) working identically to before.
-		if verdict.Action != nil {
-			switch *verdict.Action {
-			case ActionContinue, ActionBlock, ActionOverride:
-				value.Action = *verdict.Action
-			default:
-				value.Action = ""
+		// (e.g. {"pass":true,"action":"allow"} or {"pass":true,"action":1})
+		// working identically to before.
+		if isNonNullJSON(raw.Action) {
+			var actionStr string
+			if json.Unmarshal(raw.Action, &actionStr) == nil {
+				switch actionStr {
+				case ActionContinue, ActionBlock, ActionOverride:
+					result.Action = actionStr
+				}
 			}
 		}
 	}
-	if len(verdict.Score) > 0 && string(verdict.Score) == "null" {
-		return fmt.Errorf("webhook score must be numeric")
-	}
-	if math.IsNaN(value.Score) || math.IsInf(value.Score, 0) || value.Score < 0 || value.Score > 1 {
-		return fmt.Errorf("webhook score must be finite and in [0,1]")
-	}
-	*wr = webhookResponse(value)
+	*wr = result
 	return nil
 }
 

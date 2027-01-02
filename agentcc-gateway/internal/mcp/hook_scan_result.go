@@ -23,13 +23,15 @@ const (
 // PolicyRecorder is an optional ToolPolicy extension notified after a tool call
 // executes so 2-tool combo histories only record actually executed tools.
 type PolicyRecorder interface {
-	RecordExecuted(cc *CallContext)
+	RecordExecuted(cc *CallContext) *Denial
 }
 
 func scanResult(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanResult)
 	if rec, ok := s.Deps().ToolPolicy.(PolicyRecorder); ok {
-		rec.RecordExecuted(cc)
+		if d := rec.RecordExecuted(cc); d != nil {
+			return d
+		}
 	}
 	if d := s.Deps().Scanner.ScanResult(cc); d != nil {
 		return d

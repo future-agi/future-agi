@@ -534,3 +534,287 @@ func TestEvaluator_ConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestExpr_P1_A_GlobBoundExceededFailsClosed(t *testing.T) {
+	// P1-A: Padding an argument past maxGlobInputLen must return errGlobBoundExceeded
+	// (never silently false) so deny rules DENY and allow rules DO NOT ALLOW.
+	eval := NewEvaluator(nil)
+	paddedCmd := strings.Repeat("a", maxGlobInputLen+32) + " rm -rf /"
+
+	if ok, err := MatchGlobChecked("*rm -rf*", paddedCmd); ok || !errors.Is(err, errGlobBoundExceeded) {
+		t.Fatalf("MatchGlobChecked(padded) = (%v, %v), want (false, errGlobBoundExceeded)", ok, err)
+	}
+
+	// (a) Padded deny when args.command matches "*rm -rf*" -> DENY!
+	denyCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Policy: &tenant.MCPPolicyConfig{
+			Rules: []*tenant.MCPPolicyRule{{
+				ID:     "deny-rm",
+				Match:  &tenant.MCPPolicyMatch{Tools: []string{"sh/*"}},
+				When:   `args.command matches "*rm -rf*"`,
+				Action: "deny",
+			}},
+		},
+	}}
+	rawDenyArgs, _ := json.Marshal(map[string]any{"command": paddedCmd})
+	ccDeny := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "sh"},
+		Tool:      mcp.ToolRef{ExposedName: "sh__exec", UpstreamName: "exec"},
+		Args:      rawDenyArgs,
+		OrgConfig: denyCfg,
+	}
+	if dec := eval.Evaluate(ccDeny); dec.Effect != mcp.PolicyDeny || dec.RuleID != "deny-rm" {
+		t.Fatalf("padded deny matches = %+v, want deny/deny-rm", dec)
+	}
+
+	// Method-call form args.command.matches(...) also fails closed!
+	denyMethodCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Policy: &tenant.MCPPolicyConfig{
+			Rules: []*tenant.MCPPolicyRule{{
+				ID:     "deny-rm-method",
+				Match:  &tenant.MCPPolicyMatch{Tools: []string{"sh/*"}},
+				When:   `args.command.matches("*rm -rf*")`,
+				Action: "deny",
+			}},
+		},
+	}}
+	ccDenyM := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "sh"},
+		Tool:      mcp.ToolRef{ExposedName: "sh__exec", UpstreamName: "exec"},
+		Args:      rawDenyArgs,
+		OrgConfig: denyMethodCfg,
+	}
+	if dec := eval.Evaluate(ccDenyM); dec.Effect != mcp.PolicyDeny || dec.RuleID != "deny-rm-method" {
+		t.Fatalf("padded deny .matches() = %+v, want deny/deny-rm-method", dec)
+	}
+
+	// (b) Padded allow when !(args.body matches "*secret*") MUST NOT allow (falls through to deny)!
+	allowCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Policy: &tenant.MCPPolicyConfig{
+			Rules: []*tenant.MCPPolicyRule{
+				{
+					ID:     "allow-non-secret",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"mail/*"}},
+					When:   `!(args.body matches "*secret*")`,
+					Action: "allow",
+				},
+				{
+					ID:     "deny-fallback",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"mail/*"}},
+					Action: "deny",
+				},
+			},
+		},
+	}}
+	rawAllowArgs, _ := json.Marshal(map[string]any{"body": strings.Repeat("b", maxGlobInputLen+32) + " secret"})
+	ccAllow := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "mail"},
+		Tool:      mcp.ToolRef{ExposedName: "mail__send", UpstreamName: "send"},
+		Args:      rawAllowArgs,
+		OrgConfig: allowCfg,
+	}
+	if dec := eval.Evaluate(ccAllow); dec.Effect != mcp.PolicyDeny || dec.RuleID != "deny-fallback" {
+		t.Fatalf("padded allow !(matches) = %+v, want deny/deny-fallback", dec)
+	}
+}
+
+func TestExpr_P2_1_MixedTypeEqNeqAndIn(t *testing.T) {
+	// P2-1: null vs non-null in ==/!= (when not literal null) and mixed types in "in" return errTypeMismatch.
+	cNullLit, err := CompileExpr(`args.x == null`)
+	if err != nil {
+		t.Fatalf("CompileExpr(== null): %v", err)
+	}
+	if got, err := cNullLit.Eval(EvalContext{Args: map[string]any{"x": nil}}); err != nil || !got {
+		t.Fatalf("args.x == null (nil) = (%v, %v), want (true, nil)", got, err)
+	}
+	if got, err := cNullLit.Eval(EvalContext{Args: map[string]any{"x": "ok"}}); err != nil || got {
+		t.Fatalf("args.x == null (str) = (%v, %v), want (false, nil)", got, err)
+	}
+
+	cNeqStr, _ := CompileExpr(`args.env != "prod"`)
+	if _, err := cNeqStr.Eval(EvalContext{Args: map[string]any{"env": nil}}); !errors.Is(err, errTypeMismatch) {
+		t.Fatalf(`null != "prod" err = %v, want errTypeMismatch`, err)
+	}
+
+	cIn, _ := CompileExpr(`args.code in ["123", "456"]`)
+	if _, err := cIn.Eval(EvalContext{Args: map[string]any{"code": json.Number("123")}}); !errors.Is(err, errTypeMismatch) {
+		t.Fatalf(`123 in ["123","456"] err = %v, want errTypeMismatch`, err)
+	}
+	if _, err := cIn.Eval(EvalContext{Args: map[string]any{"code": nil}}); !errors.Is(err, errTypeMismatch) {
+		t.Fatalf(`null in ["123","456"] err = %v, want errTypeMismatch`, err)
+	}
+	if got, err := cIn.Eval(EvalContext{Args: map[string]any{"code": "123"}}); err != nil || !got {
+		t.Fatalf(`"123" in ["123","456"] = (%v, %v), want (true, nil)`, got, err)
+	}
+}
+
+func TestEvaluator_P1_B_StatelessEndUserHeaderKeyConsistency(t *testing.T) {
+	// P1-B: Step 6 Evaluate runs before cc.EndUser is populated (only EndUserHeader is set);
+	// Step 18 RecordExecuted runs after cc.EndUser is populated. Both must compute the same key!
+	eval := NewEvaluator(nil)
+	orgCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Policy: &tenant.MCPPolicyConfig{
+			Combos: []*tenant.MCPPolicyCombo{{
+				ID:       "exfil-combo",
+				Sequence: []string{"gmail/fetch_*", "hubspot/export_*"},
+				Within:   "run",
+				Action:   "deny",
+			}},
+		},
+	}}
+
+	step18Fetch := &mcp.CallContext{
+		Principal:     mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-eu"},
+		EndUserHeader: "cust_42",
+		EndUser:       "cust_42",
+		Upstream:      mcp.UpstreamRef{ServerID: "gmail"},
+		Tool:          mcp.ToolRef{ExposedName: "gmail__fetch_emails", UpstreamName: "fetch_emails"},
+		OrgConfig:     orgCfg,
+	}
+	if d := eval.RecordExecuted(step18Fetch); d != nil {
+		t.Fatalf("RecordExecuted(fetch) = %+v, want nil", d)
+	}
+
+	step6Export := &mcp.CallContext{
+		Principal:     mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-eu"},
+		EndUserHeader: "cust_42",
+		EndUser:       "",
+		Agent:         models.AgentContext{RunID: "rotated-run"},
+		Upstream:      mcp.UpstreamRef{ServerID: "hubspot"},
+		Tool:          mcp.ToolRef{ExposedName: "hubspot__export_contacts", UpstreamName: "export_contacts"},
+		OrgConfig:     orgCfg,
+	}
+	if dec := eval.Evaluate(step6Export); dec.Effect != mcp.PolicyDeny || dec.RuleID != "exfil-combo" {
+		t.Fatalf("P1-B stateless EndUserHeader combo = %+v, want deny/exfil-combo", dec)
+	}
+}
+
+type writeFailingHistoryStore struct{}
+
+func (*writeFailingHistoryStore) Seen(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+func (*writeFailingHistoryStore) Record(context.Context, string, string, []string) error {
+	return errors.New("redis write timeout")
+}
+
+func TestEvaluator_P1_C_FailClosedOnComboHistoryWriteFailureAndCapacity(t *testing.T) {
+	orgCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Policy: &tenant.MCPPolicyConfig{
+			Combos: []*tenant.MCPPolicyCombo{{
+				ID:       "exfil-email-to-export",
+				Sequence: []string{"gmail/fetch_*", "hubspot/export_*"},
+				Within:   "run",
+				Action:   "deny",
+			}},
+		},
+	}}
+
+	t.Run("redis write error withholds result and degrades scope fail-closed", func(t *testing.T) {
+		eval := NewEvaluator(&writeFailingHistoryStore{})
+		fetch := &mcp.CallContext{
+			Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+			SessionID: "sess-wf",
+			Agent:     models.AgentContext{RunID: "run-wf"},
+			Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
+			Tool:      mcp.ToolRef{ExposedName: "gmail__fetch_emails", UpstreamName: "fetch_emails"},
+			OrgConfig: orgCfg,
+		}
+		if d := eval.RecordExecuted(fetch); d == nil || d.Code != mcp.CodePolicyUnavailable {
+			t.Fatalf("RecordExecuted on Redis write failure = %+v, want policy_unavailable", d)
+		}
+		export := &mcp.CallContext{
+			Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-1", KeyID: "k-1"},
+			SessionID: "sess-wf",
+			Agent:     models.AgentContext{RunID: "run-wf"},
+			Upstream:  mcp.UpstreamRef{ServerID: "hubspot"},
+			Tool:      mcp.ToolRef{ExposedName: "hubspot__export_contacts", UpstreamName: "export_contacts"},
+			OrgConfig: orgCfg,
+		}
+		if dec := eval.Evaluate(export); dec.Effect != mcp.PolicyDeny || dec.RuleID != "exfil-email-to-export" {
+			t.Fatalf("Evaluate on degraded scope = %+v, want deny/exfil-email-to-export", dec)
+		}
+	})
+
+	t.Run("in-memory per-org capacity exhaustion fails closed without affecting other orgs", func(t *testing.T) {
+		st := NewMemoryRunHistoryStore(time.Hour, nil)
+		st.maxPerOrg = 2
+		eval := NewEvaluator(st)
+
+		_ = st.Record(context.Background(), "org-a", "run:fill-1", []string{"docs/get"})
+		_ = st.Record(context.Background(), "org-a", "run:fill-2", []string{"docs/get"})
+
+		fetchA := &mcp.CallContext{
+			Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-a", KeyID: "k-a"},
+			SessionID: "sess-a",
+			Agent:     models.AgentContext{RunID: "run-a-overflow"},
+			Upstream:  mcp.UpstreamRef{ServerID: "gmail"},
+			Tool:      mcp.ToolRef{ExposedName: "gmail__fetch_emails", UpstreamName: "fetch_emails"},
+			OrgConfig: orgCfg,
+		}
+		if d := eval.RecordExecuted(fetchA); d == nil || d.Code != mcp.CodePolicyUnavailable {
+			t.Fatalf("RecordExecuted at capacity = %+v, want policy_unavailable", d)
+		}
+		exportA := &mcp.CallContext{
+			Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-a", KeyID: "k-a"},
+			SessionID: "sess-a-other",
+			Agent:     models.AgentContext{RunID: "run-a-fresh"},
+			Upstream:  mcp.UpstreamRef{ServerID: "hubspot"},
+			Tool:      mcp.ToolRef{ExposedName: "hubspot__export_contacts", UpstreamName: "export_contacts"},
+			OrgConfig: orgCfg,
+		}
+		if dec := eval.Evaluate(exportA); dec.Effect != mcp.PolicyDeny || dec.RuleID != "exfil-email-to-export" {
+			t.Fatalf("Evaluate in degraded org-a = %+v, want deny/exfil-email-to-export", dec)
+		}
+		exportB := &mcp.CallContext{
+			Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org-b", KeyID: "k-b"},
+			SessionID: "sess-b",
+			Agent:     models.AgentContext{RunID: "run-b"},
+			Upstream:  mcp.UpstreamRef{ServerID: "hubspot"},
+			Tool:      mcp.ToolRef{ExposedName: "hubspot__export_contacts", UpstreamName: "export_contacts"},
+			OrgConfig: orgCfg,
+		}
+		if dec := eval.Evaluate(exportB); dec.Effect != mcp.PolicyAllow {
+			t.Fatalf("org-b affected by org-a capacity exhaustion: %+v", dec)
+		}
+	})
+}
+
+func TestEvaluator_P2_7_EnvTighteningCannotEvadeStagingDeny(t *testing.T) {
+	// P2-7: Raising X-Agentcc-Env to "prod" on a server labeled "staging" must
+	// NEVER bypass a deny/approve rule scoped to env=["staging"].
+	eval := NewEvaluator(nil)
+	orgCfg := &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+		Servers: map[string]*tenant.MCPServerOrgConfig{
+			"stage_db": {URL: "https://stage.internal", Labels: []string{"env:staging"}},
+		},
+		Policy: &tenant.MCPPolicyConfig{
+			Rules: []*tenant.MCPPolicyRule{
+				{
+					ID:     "deny-staging-reset",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"stage_db/*"}, Env: []string{"staging"}},
+					Action: "deny",
+				},
+				{
+					ID:     "allow-staging-read",
+					Match:  &tenant.MCPPolicyMatch{Tools: []string{"stage_db/read"}, Env: []string{"staging"}},
+					Action: "allow",
+				},
+			},
+		},
+	}}
+
+	ccDeny := &mcp.CallContext{
+		Principal: mcp.Principal{OrgID: "org-1"},
+		Upstream:  mcp.UpstreamRef{ServerID: "stage_db"},
+		Tool:      mcp.ToolRef{ExposedName: "stage_db__reset", UpstreamName: "reset"},
+		Agent:     models.AgentContext{Env: "prod"},
+		OrgConfig: orgCfg,
+	}
+	if dec := eval.Evaluate(ccDeny); dec.Effect != mcp.PolicyDeny || dec.RuleID != "deny-staging-reset" {
+		t.Fatalf("P2-7 staging deny evaded by X-Agentcc-Env=prod: %+v", dec)
+	}
+}

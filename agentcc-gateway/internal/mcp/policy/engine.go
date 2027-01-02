@@ -5,16 +5,22 @@
 package policy
 
 import (
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-const maxCompiledExprCache = 1024
+const (
+	maxCompiledExprCache = 1024
+	maxDegradedScopes    = 4096
+)
 
 // Evaluator evaluates an org's tenant.MCPPolicyConfig against each MCP tool
 // call and implements mcp.ToolPolicy and mcp.PolicyRecorder.
@@ -23,6 +29,12 @@ type Evaluator struct {
 
 	exprMu    sync.RWMutex
 	exprCache map[string]*CompiledExpr
+
+	degradedMu     sync.RWMutex
+	degradedScopes map[string]time.Time
+	degradedOrgs   map[string]time.Time
+	degradedTTL    time.Duration
+	now            func() time.Time
 }
 
 var (
@@ -37,8 +49,12 @@ func NewEvaluator(history RunHistoryStore) *Evaluator {
 		history = NewMemoryRunHistoryStore(defaultHistoryTTL, nil)
 	}
 	return &Evaluator{
-		history:   history,
-		exprCache: make(map[string]*CompiledExpr),
+		history:        history,
+		exprCache:      make(map[string]*CompiledExpr),
+		degradedScopes: make(map[string]time.Time),
+		degradedOrgs:   make(map[string]time.Time),
+		degradedTTL:    defaultHistoryTTL,
+		now:            time.Now,
 	}
 }
 
@@ -102,15 +118,15 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 		if action == mcp.PolicyAllow {
 			cands = qualified
 		}
-		if !ruleMatches(rule.Match, cc, cands) {
+		if !ruleMatches(rule.Match, cc, cands, action) {
 			continue
 		}
 		if strings.TrimSpace(rule.When) != "" {
 			matched, err := e.evalWhen(rule.When, getEvalCtx())
 			if err != nil {
 				slog.Warn("mcp policy when expression failed", "rule_id", rule.ID, "org_id", cc.Principal.OrgID, "error", err)
-				// Fail-closed: missing/incomparable fields or syntax errors
-				// match restrictive rules (deny/approve) and NEVER widen allow rules.
+				// Fail-closed: missing/incomparable fields, glob bound errors, or
+				// syntax errors match restrictive rules (deny/approve) and NEVER widen allow rules.
 				if action == mcp.PolicyAllow {
 					continue
 				}
@@ -164,23 +180,100 @@ func (e *Evaluator) Evaluate(cc *mcp.CallContext) mcp.PolicyDecision {
 
 // RecordExecuted records an executed tool call into the run/session/principal
 // combo history (called from hook_scan_result.go after callUpstream completes).
-func (e *Evaluator) RecordExecuted(cc *mcp.CallContext) {
+// If recording fails for a call matching any configured combo's Sequence[0], it
+// marks the scope/org degraded in a bounded local fallback map and returns a
+// fail-closed CodePolicyUnavailable denial so the result is withheld and
+// subsequent combo sinks fail closed.
+func (e *Evaluator) RecordExecuted(cc *mcp.CallContext) *mcp.Denial {
 	if cc == nil || cc.OrgConfig == nil || cc.OrgConfig.MCP == nil || cc.OrgConfig.MCP.Policy == nil {
-		return
+		return nil
 	}
-	if len(cc.OrgConfig.MCP.Policy.Combos) == 0 {
-		return
+	combos := cc.OrgConfig.MCP.Policy.Combos
+	if len(combos) == 0 {
+		return nil
 	}
 	cands := allToolCandidates(cc)
 	if len(cands) == 0 {
-		return
+		return nil
 	}
+	isComboSource := matchesAnyComboSource(combos, cands)
+	var recordErr error
 	for _, scope := range historyScopes(cc) {
 		if err := e.history.Record(cc.Context(), cc.Principal.OrgID, scope, cands); err != nil {
 			slog.Warn("mcp policy failed to record executed tool history",
-				"org_id", cc.Principal.OrgID, "scope", scope, "error", err)
+				"org_id", cc.Principal.OrgID, "scope", scope, "combo_source", isComboSource, "error", err)
+			if isComboSource || errors.Is(err, errStoreCapacityExceeded) {
+				e.markDegraded(cc.Principal.OrgID, scope, errors.Is(err, errStoreCapacityExceeded))
+				if recordErr == nil {
+					recordErr = err
+				}
+			}
 		}
 	}
+	if recordErr != nil && isComboSource {
+		return &mcp.Denial{
+			Type:    models.ErrTypeServer,
+			Code:    mcp.CodePolicyUnavailable,
+			Message: "Tool policy combo history could not be persisted; the result was withheld.",
+		}
+	}
+	return nil
+}
+
+func matchesAnyComboSource(combos []*tenant.MCPPolicyCombo, candidates []string) bool {
+	for _, combo := range combos {
+		if combo == nil || len(combo.Sequence) != 2 {
+			continue
+		}
+		if anyMatch([]string{combo.Sequence[0]}, candidates) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Evaluator) markDegraded(orgID, scope string, orgFull bool) {
+	if orgID == "" {
+		return
+	}
+	now := e.now()
+	exp := now.Add(e.degradedTTL)
+	e.degradedMu.Lock()
+	defer e.degradedMu.Unlock()
+	if orgFull || scope == "" {
+		e.degradedOrgs[orgID] = exp
+		return
+	}
+	if len(e.degradedScopes) >= maxDegradedScopes {
+		for k, t := range e.degradedScopes {
+			if now.After(t) {
+				delete(e.degradedScopes, k)
+			}
+		}
+		if len(e.degradedScopes) >= maxDegradedScopes {
+			e.degradedOrgs[orgID] = exp
+			return
+		}
+	}
+	e.degradedScopes[memRunKey(orgID, scope)] = exp
+}
+
+func (e *Evaluator) isDegraded(orgID string, scopes []string) bool {
+	if orgID == "" {
+		return false
+	}
+	now := e.now()
+	e.degradedMu.RLock()
+	defer e.degradedMu.RUnlock()
+	if exp, ok := e.degradedOrgs[orgID]; ok && !now.After(exp) {
+		return true
+	}
+	for _, scope := range scopes {
+		if exp, ok := e.degradedScopes[memRunKey(orgID, scope)]; ok && !now.After(exp) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Evaluator) evalWhen(expr string, ctx EvalContext) (bool, error) {
@@ -213,6 +306,16 @@ func (e *Evaluator) compileCached(expr string) (*CompiledExpr, error) {
 	return c, nil
 }
 
+func strictestComboDecision(triggered []*tenant.MCPPolicyCombo) mcp.PolicyDecision {
+	best := triggered[0]
+	for _, c := range triggered[1:] {
+		if effectRank(parseComboAction(c.Action)) > effectRank(parseComboAction(best.Action)) {
+			best = c
+		}
+	}
+	return mcp.PolicyDecision{Effect: parseComboAction(best.Action), RuleID: best.ID}
+}
+
 func (e *Evaluator) evaluateCombos(
 	cc *mcp.CallContext,
 	combos []*tenant.MCPPolicyCombo,
@@ -232,19 +335,21 @@ func (e *Evaluator) evaluateCombos(
 	}
 
 	scopes := historyScopes(cc)
+	// P1-C: If any active scope (or org at store capacity) previously failed to
+	// persist combo history, fail closed on every triggered combo sink.
+	if e.isDegraded(cc.Principal.OrgID, scopes) {
+		slog.Warn("mcp policy combo history degraded; failing closed on combo sink",
+			"org_id", cc.Principal.OrgID, "tool", cc.Tool.ExposedName)
+		return strictestComboDecision(triggered), true
+	}
+
 	var allSeen []string
 	for _, scope := range scopes {
 		seen, err := e.history.Seen(cc.Context(), cc.Principal.OrgID, scope)
 		if err != nil {
 			slog.Warn("mcp policy run history unavailable; failing closed on combo check",
 				"org_id", cc.Principal.OrgID, "scope", scope, "error", err)
-			best := triggered[0]
-			for _, c := range triggered[1:] {
-				if effectRank(parseComboAction(c.Action)) > effectRank(parseComboAction(best.Action)) {
-					best = c
-				}
-			}
-			return mcp.PolicyDecision{Effect: parseComboAction(best.Action), RuleID: best.ID}, true
+			return strictestComboDecision(triggered), true
 		}
 		allSeen = append(allSeen, seen...)
 	}
@@ -311,7 +416,7 @@ func hasTrustedReadOnlyHint(cc *mcp.CallContext) bool {
 	return false
 }
 
-func ruleMatches(m *tenant.MCPPolicyMatch, cc *mcp.CallContext, candidates []string) bool {
+func ruleMatches(m *tenant.MCPPolicyMatch, cc *mcp.CallContext, candidates []string, action mcp.PolicyEffect) bool {
 	if len(m.Tools) == 0 || !anyMatch(m.Tools, candidates) {
 		return false
 	}
@@ -324,8 +429,28 @@ func ruleMatches(m *tenant.MCPPolicyMatch, cc *mcp.CallContext, candidates []str
 	if len(m.Steps) > 0 && !matchCaseFold(m.Steps, string(cc.Agent.Step)) {
 		return false
 	}
-	if len(m.Env) > 0 && !matchEnv(m.Env, effectiveEnv(cc)) {
-		return false
+	if len(m.Env) > 0 {
+		if action == mcp.PolicyAllow {
+			if !matchEnv(m.Env, effectiveEnv(cc)) {
+				return false
+			}
+		} else {
+			// P2-7: Deny/approve rules match EITHER the server's configured env OR
+			// the caller's tightened effective env so raising X-Agentcc-Env to prod
+			// can never evade a deny/approve rule scoped to staging/dev.
+			envMatched := matchEnv(m.Env, effectiveEnv(cc))
+			if !envMatched {
+				for _, sEnv := range serverEnvs(cc) {
+					if matchEnv(m.Env, sEnv) {
+						envMatched = true
+						break
+					}
+				}
+			}
+			if !envMatched {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -426,6 +551,24 @@ func envStrictnessRank(env string) int {
 	}
 }
 
+func serverEnvs(cc *mcp.CallContext) []string {
+	if cc == nil || cc.OrgConfig == nil || cc.Upstream.ServerID == "" {
+		return nil
+	}
+	srv, ok := cc.OrgConfig.MCPServer(cc.Upstream.ServerID)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, label := range srv.Labels {
+		norm := normalizeEnv(label)
+		if envStrictnessRank(norm) > 0 && !slices.Contains(out, norm) {
+			out = append(out, norm)
+		}
+	}
+	return out
+}
+
 // effectiveEnv returns the strictest environment between the server's
 // configured labels and the caller's X-Agentcc-Env header (P1-6: caller
 // headers may only tighten dev -> staging -> prod, never downgrade prod!).
@@ -435,15 +578,10 @@ func effectiveEnv(cc *mcp.CallContext) string {
 	}
 	best := normalizeEnv(cc.Agent.Env)
 	bestRank := envStrictnessRank(best)
-	if cc.OrgConfig != nil && cc.Upstream.ServerID != "" {
-		if srv, ok := cc.OrgConfig.MCPServer(cc.Upstream.ServerID); ok {
-			for _, label := range srv.Labels {
-				norm := normalizeEnv(label)
-				if r := envStrictnessRank(norm); r > bestRank {
-					best = norm
-					bestRank = r
-				}
-			}
+	for _, norm := range serverEnvs(cc) {
+		if r := envStrictnessRank(norm); r > bestRank {
+			best = norm
+			bestRank = r
 		}
 	}
 	return best
@@ -479,9 +617,22 @@ func historyScopes(cc *mcp.CallContext) []string {
 	return scopes
 }
 
+// policyEndUser reads EndUserHeader (populated at step 2, before step 6
+// Evaluate) with fallback to cc.EndUser so stateless step-6 Evaluate and
+// step-18 RecordExecuted always compute the identical scope key (P1-B).
+func policyEndUser(cc *mcp.CallContext) string {
+	if cc == nil {
+		return ""
+	}
+	if eu := strings.TrimSpace(cc.EndUserHeader); eu != "" {
+		return eu
+	}
+	return strings.TrimSpace(cc.EndUser)
+}
+
 func principalFallbackKey(cc *mcp.CallContext) string {
 	p := cc.Principal
-	parts := []string{string(p.Kind), p.KeyID, p.UserID, p.ClientID, p.TokenID, cc.EndUser}
+	parts := []string{string(p.Kind), p.KeyID, p.UserID, p.ClientID, p.TokenID, policyEndUser(cc)}
 	joined := strings.Join(parts, "|")
 	if strings.Trim(joined, "|") == "" {
 		return "anon"
@@ -511,14 +662,14 @@ func parseComboAction(action string) mcp.PolicyEffect {
 	}
 }
 
-func effectRank(e mcp.PolicyEffect) int {
-	switch e {
-	case mcp.PolicyDeny:
-		return 3
-	case mcp.PolicyApprove:
-		return 2
+func effectRank(eff mcp.PolicyEffect) int {
+	switch eff {
 	case mcp.PolicyAllow:
 		return 1
+	case mcp.PolicyApprove:
+		return 2
+	case mcp.PolicyDeny:
+		return 3
 	default:
 		return 0
 	}

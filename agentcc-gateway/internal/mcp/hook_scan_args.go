@@ -70,8 +70,9 @@ func scanArgs(s *Server, cc *CallContext) *Denial {
 		newHash := approvalHash(canonical)
 		cc.ArgsHash = newHash
 
-		// Re-run base mcpsec/org guardrails on rewritten arguments.
-		if d := (guardScanner{s: s}).ScanArgs(cc); d != nil {
+		// Re-run base mcpsec/org guardrails on rewritten arguments without
+		// double-counting per-tool rate limits (P2-3).
+		if d := (guardScanner{s: s}).scanRewrittenArgs(cc); d != nil {
 			return d
 		}
 		// Re-evaluate ToolPolicy on rewritten arguments.
@@ -88,6 +89,7 @@ func scanArgs(s *Server, cc *CallContext) *Denial {
 			return approvalMismatch("", "Tool arguments were modified by a firewall check after approval; fresh approval is required for the rewritten arguments.")
 		}
 	}
+	cc.Guardrail.MarkPreScanComplete()
 	return nil
 }
 
@@ -112,14 +114,26 @@ type upstreamToolBlocker interface {
 	BlocksUpstreamTool(serverID, tool string) bool
 }
 
+type preInputJudger interface {
+	JudgePreInputs(toolName, serverID string, arguments map[string]interface{}) GuardVerdict
+}
+
 func (g guardScanner) ScanArgs(cc *CallContext) *Denial {
+	return g.scanArgsWithOptions(cc, false)
+}
+
+func (g guardScanner) scanRewrittenArgs(cc *CallContext) *Denial {
+	return g.scanArgsWithOptions(cc, true)
+}
+
+func (g guardScanner) scanArgsWithOptions(cc *CallContext, skipRateLimit bool) *Denial {
 	if cc.legacy.tool == nil {
 		return nil
 	}
 	// Enforce org-level MCP guardrails (allowed_servers, blocked_tools,
 	// tool_rate_limits, validate_inputs) first, regardless of whether the
 	// static operator YAML guard is enabled.
-	if d := g.s.checkOrgGuardPre(cc); d != nil {
+	if d := g.s.checkOrgGuardPreWithOptions(cc, skipRateLimit); d != nil {
 		return d
 	}
 	if g.s.guard == nil {
@@ -131,6 +145,12 @@ func (g guardScanner) ScanArgs(cc *CallContext) *Denial {
 	if b, ok := g.s.guard.(upstreamToolBlocker); ok && b.BlocksUpstreamTool(cc.Upstream.ServerID, cc.Tool.UpstreamName) {
 		errMsg = cc.Guardrail.add(GuardVerdict{Checked: []string{CheckBlockedTools}, Blocked: CheckBlockedTools,
 			Reason: fmt.Sprintf("tool %q is blocked", cc.Tool.ExposedName)})
+	} else if skipRateLimit {
+		if j, ok := g.s.guard.(preInputJudger); ok {
+			errMsg = cc.Guardrail.add(j.JudgePreInputs(cc.Tool.ExposedName, cc.Upstream.ServerID, cc.legacy.arguments))
+		} else {
+			errMsg = cc.guardPre(g.s.guard)
+		}
 	} else {
 		errMsg = cc.guardPre(g.s.guard)
 	}

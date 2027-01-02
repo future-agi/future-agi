@@ -17,16 +17,17 @@ const (
 	maxTokens         = 256
 	maxASTDepth       = 32
 	maxEvalSteps      = 1024
-	maxGlobPatternLen = 512
-	maxGlobInputLen   = 4096
+	maxGlobPatternLen = 1024
+	maxGlobInputLen   = 65536
 )
 
 var (
-	errExprTooLong    = errors.New("policy expression exceeds max length")
-	errExprTooComplex = errors.New("policy expression exceeds complexity limit")
-	errExprSyntax     = errors.New("policy expression syntax error")
-	errMissingField   = errors.New("policy expression referenced missing field")
-	errTypeMismatch   = errors.New("policy expression compared incompatible types")
+	errExprTooLong       = errors.New("policy expression exceeds max length")
+	errExprTooComplex    = errors.New("policy expression exceeds complexity limit")
+	errExprSyntax        = errors.New("policy expression syntax error")
+	errMissingField      = errors.New("policy expression referenced missing field")
+	errTypeMismatch      = errors.New("policy expression compared incompatible types")
+	errGlobBoundExceeded = errors.New("policy glob exceeds max length")
 )
 
 // EvalContext holds the safe, read-only data available to a policy "when"
@@ -94,8 +95,17 @@ func (c *CompiledExpr) Eval(ctx EvalContext) (bool, error) {
 // exponential backtracking. Pattern and input lengths are capped at
 // maxGlobPatternLen and maxGlobInputLen bytes.
 func MatchGlob(pattern, s string) bool {
+	ok, err := MatchGlobChecked(pattern, s)
+	return err == nil && ok
+}
+
+// MatchGlobChecked performs bounded glob matching and returns an explicit
+// errGlobBoundExceeded error when pattern or input exceeds the configured byte
+// limits so policy "when" predicates fail closed instead of silently returning
+// false on padded inputs.
+func MatchGlobChecked(pattern, s string) (bool, error) {
 	if len(pattern) > maxGlobPatternLen || len(s) > maxGlobInputLen {
-		return false
+		return false, fmt.Errorf("%w: pattern=%d input=%d", errGlobBoundExceeded, len(pattern), len(s))
 	}
 	pr := []rune(pattern)
 	sr := []rune(s)
@@ -116,13 +126,13 @@ func MatchGlob(pattern, s string) bool {
 			matchIdx++
 			si = matchIdx
 		} else {
-			return false
+			return false, nil
 		}
 	}
 	for pi < len(pr) && pr[pi] == '*' {
 		pi++
 	}
-	return pi == len(pr)
+	return pi == len(pr), nil
 }
 
 // --- Lexer ---
@@ -864,7 +874,7 @@ func (n methodCallNode) eval(s *evalState) (any, error) {
 		if !ok1 || !ok2 {
 			return false, fmt.Errorf("%w: matches requires string operands", errTypeMismatch)
 		}
-		return MatchGlob(ps, rs), nil
+		return MatchGlobChecked(ps, rs)
 	case "toLowerCase", "lower":
 		rs, ok := rv.(string)
 		if !ok {
@@ -949,10 +959,12 @@ func (n cmpNode) eval(s *evalState) (any, error) {
 	}
 	switch n.op {
 	case "==":
-		eq, err := valuesEqualStrict(lv, rv)
+		allowNull := isNullLiteral(n.left) || isNullLiteral(n.right)
+		eq, err := valuesEqualStrict(lv, rv, allowNull)
 		return eq, err
 	case "!=":
-		eq, err := valuesEqualStrict(lv, rv)
+		allowNull := isNullLiteral(n.left) || isNullLiteral(n.right)
+		eq, err := valuesEqualStrict(lv, rv, allowNull)
 		if err != nil {
 			return false, err
 		}
@@ -997,7 +1009,7 @@ func (n cmpNode) eval(s *evalState) (any, error) {
 		if !ok1 || !ok2 {
 			return false, fmt.Errorf("%w: matches requires string operands", errTypeMismatch)
 		}
-		return MatchGlob(rs, ls), nil
+		return MatchGlobChecked(rs, ls)
 	}
 	return false, fmt.Errorf("%w: unsupported operator %s", errExprSyntax, n.op)
 }
@@ -1062,15 +1074,23 @@ func toNumber(v any) (float64, bool) {
 	}
 }
 
-// valuesEqualStrict compares a and b, returning errTypeMismatch when both are
-// non-nil and have incompatible types so rules fail closed instead of silently
-// evaluating false.
-func valuesEqualStrict(a, b any) (bool, error) {
+func isNullLiteral(n exprNode) bool {
+	lit, ok := n.(litNode)
+	return ok && lit.val == nil
+}
+
+// valuesEqualStrict compares a and b, returning errTypeMismatch when types are
+// incompatible (including null vs non-null unless an explicit literal null
+// comparison is written, e.g. args.x == null).
+func valuesEqualStrict(a, b any, allowNull bool) (bool, error) {
 	if a == nil && b == nil {
 		return true, nil
 	}
 	if a == nil || b == nil {
-		return false, nil
+		if allowNull {
+			return false, nil
+		}
+		return false, fmt.Errorf("%w: cannot compare null with %T/%T", errTypeMismatch, a, b)
 	}
 	if af, ok1 := toNumber(a); ok1 {
 		if bf, ok2 := toNumber(b); ok2 {
@@ -1096,11 +1116,6 @@ func valuesEqualStrict(a, b any) (bool, error) {
 	}
 }
 
-func valuesEqualLoose(a, b any) bool {
-	eq, err := valuesEqualStrict(a, b)
-	return err == nil && eq
-}
-
 func evalContainsStrict(container, needle any) (bool, error) {
 	switch c := container.(type) {
 	case string:
@@ -1110,10 +1125,21 @@ func evalContainsStrict(container, needle any) (bool, error) {
 		}
 		return strings.Contains(c, ns), nil
 	case []any:
+		var typeErr error
 		for _, item := range c {
-			if valuesEqualLoose(item, needle) {
+			eq, err := valuesEqualStrict(item, needle, false)
+			if err != nil {
+				if typeErr == nil {
+					typeErr = err
+				}
+				continue
+			}
+			if eq {
 				return true, nil
 			}
+		}
+		if typeErr != nil {
+			return false, typeErr
 		}
 		return false, nil
 	case map[string]any:
