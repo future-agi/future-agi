@@ -5,9 +5,17 @@
 // after a short pause while typing). Several rows of data (imported or
 // added in the Variables drawer) keep the drawer one click away:
 // `Row 1 of 3 · Edit all rows`.
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { Box, InputBase, Stack, Typography } from "@mui/material";
+import { useEventCallback } from "@mui/material/utils";
+import { usePromptWorkbenchContext } from "../WorkbenchContext";
 
 const firstOf = (v) => (Array.isArray(v) ? v[0] : v);
 const hasValue = (v) =>
@@ -21,28 +29,38 @@ function VariableRow({
   onCommit,
   disabled,
 }) {
-  const timer = useRef(null);
+  const { pendingVariableCommits } = usePromptWorkbenchContext();
+  const pending = useRef(null);
   const latest = useRef(value);
-  useEffect(() => {
-    // An outside change (drawer, import, a reload) wins over the draft.
-    if (value !== latest.current) {
-      latest.current = value;
-      onDraftChange(name);
-    }
-  }, [name, onDraftChange, value]);
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-      onDraftChange(name);
-    },
-    [name, onDraftChange],
-  );
-  const commit = (next) => {
-    clearTimeout(timer.current);
-    if (next === latest.current) return;
+  // The draft can acquire its version between the paste and this timer.
+  // Commit through the current render, including the latest sibling values.
+  const commit = useEventCallback(() => {
+    if (!pending.current) return;
+    const { next, timer } = pending.current;
+    clearTimeout(timer);
+    pending.current = null;
+    pendingVariableCommits?.delete(commit);
+    if (next === value) return;
     latest.current = next;
     onCommit(next);
-  };
+  });
+  useLayoutEffect(() => {
+    // This row's own save is not an outside change: keep a newer edit.
+    if (value === latest.current) return;
+    latest.current = value;
+    // A drawer edit, import or reload supersedes an outstanding timer.
+    clearTimeout(pending.current?.timer);
+    pending.current = null;
+    pendingVariableCommits?.delete(commit);
+    onDraftChange(name);
+  }, [commit, name, onDraftChange, pendingVariableCommits, value]);
+  useEffect(
+    () => () => {
+      commit();
+      onDraftChange(name);
+    },
+    [commit, name, onDraftChange],
+  );
   const filled = String(draft).trim() !== "";
   return (
     <Stack direction="row" alignItems="center" gap={1} sx={{ minWidth: 0 }}>
@@ -76,14 +94,15 @@ function VariableRow({
         onChange={(e) => {
           const next = e.target.value;
           onDraftChange(name, next);
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => commit(next), 700);
+          clearTimeout(pending.current?.timer);
+          pendingVariableCommits?.add(commit);
+          pending.current = { next, timer: setTimeout(commit, 700) };
         }}
-        onBlur={() => commit(draft)}
+        onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            commit(draft);
+            commit();
           }
         }}
         sx={{
@@ -129,6 +148,19 @@ export default function VariableValuesInline({
       return next;
     });
   }, []);
+  const set = useEventCallback((name, value) => {
+    if (!names?.includes(name)) return;
+    setVariableData((current) => {
+      const next = { ...current };
+      names.forEach((n) => {
+        if (!(n in next)) next[n] = [""];
+      });
+      const col = Array.isArray(next[name]) ? [...next[name]] : [next[name]];
+      col[0] = value;
+      next[name] = col;
+      return next;
+    });
+  });
   if (!names?.length) return null;
   const rows = Math.max(
     1,
@@ -145,16 +177,6 @@ export default function VariableValuesInline({
       !(Array.isArray(values) && hasValue(values.slice(1)))
     );
   }).length;
-  const set = (name, value) => {
-    const next = { ...(variableData ?? {}) };
-    names.forEach((n) => {
-      if (!(n in next)) next[n] = [""];
-    });
-    const col = Array.isArray(next[name]) ? [...next[name]] : [next[name]];
-    col[0] = value;
-    next[name] = col;
-    setVariableData(next);
-  };
   return (
     <Stack
       gap={0.75}

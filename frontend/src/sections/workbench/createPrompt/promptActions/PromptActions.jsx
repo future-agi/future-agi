@@ -163,7 +163,8 @@ const PromptActions = () => {
     if (!RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]) {
       return "You don't have permission to run prompts.";
     }
-    if (isAddingDraft) {
+    // The playground waits for its draft and any edits made during creation.
+    if (isAddingDraft && !isSingleVersion) {
       return "Creating new version...";
     }
     if (noModelIndex !== -1) {
@@ -182,6 +183,7 @@ const PromptActions = () => {
     isVariablesDefined,
     noModelIndex,
     isAddingDraft,
+    isSingleVersion,
     userRole,
     // areAllPlaceholdersPresent,
   ]);
