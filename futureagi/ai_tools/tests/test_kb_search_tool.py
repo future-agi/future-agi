@@ -16,6 +16,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from agentic_eval.core.database.ch_vector import ANY_DISTANCE
 from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tools.web import kb_search
@@ -69,8 +70,9 @@ def test_kb_search_scopes_retrieval_by_tool_context_org(
         meta_data_col="chunk_text",
         input_type="text",
         top_k=3,
-        threshold=kb_search.MAX_DISTANCE,
+        threshold=ANY_DISTANCE,
         filter_by={"organization_id": str(organization_id)},
+        raise_errors=True,
     )
     assert not result.is_error
     assert result.data == {
@@ -80,8 +82,9 @@ def test_kb_search_scopes_retrieval_by_tool_context_org(
     }
     if has_results:
         assert "Relevant content" in result.content
+        assert kb_search.CLOSEST_PIECES in result.content
     else:
-        assert "No relevant content found" in result.content
+        assert result.content == kb_search.NOTHING_TO_READ
 
 
 def _workspace(tool_context, name):
@@ -634,21 +637,37 @@ def test_exact_spelling_decides_between_two_kbs(tool_context, embedding_manager)
     assert result.data["kb_id"] == str(wanted.id)
 
 
-def test_the_best_piece_has_the_highest_relevance(
+def test_the_nearest_piece_comes_first_and_a_far_one_is_still_shown(
     indexed_kb, tool_context, embedding_manager
 ):
-    """The store answers with distances, the nearest piece first."""
+    """The store answers with distances. A German question about an English text, or
+    an order number alone, lies as far from its answer as an unrelated question."""
     embedding_manager.retrieve_rag_based_examples.return_value = [
         {"similarity": distance, "metadata": {"chunk_text": text}}
-        for distance, text in ((0.48, "near"), (0.66, "further"))
+        for distance, text in ((0.48, "near"), (0.97, "further"))
     ]
     caller = _member_context(tool_context, indexed_kb.kb.workspace)
 
     result = _search(indexed_kb.kb, caller)
 
-    assert [round(r["score"], 2) for r in result.data["results"]] == [0.52, 0.34]
-    assert result.content.index("near") < result.content.index("further")
-    assert "(relevance: 0.52)" in result.content
+    assert [round(r["score"], 2) for r in result.data["results"]] == [0.52, 0.03]
+    assert result.content.index("near\n") < result.content.index("further\n")
+    # A low number would tell the reader to skip a piece that holds the answer.
+    assert "0.03" not in result.content and "0.52" not in result.content
     _, kwargs = embedding_manager.retrieve_rag_based_examples.call_args
-    # A question about a document is seldom closer than 0.3 to its answer.
-    assert 0.78 <= kwargs["threshold"] < 0.85
+    assert kwargs["threshold"] == ANY_DISTANCE == 2
+
+
+def test_a_search_that_failed_is_not_one_that_found_nothing(
+    indexed_kb, tool_context, embedding_manager
+):
+    embedding_manager.retrieve_rag_based_examples.side_effect = ConnectionError(
+        "http://serving:8080 refused"
+    )
+    caller = _member_context(tool_context, indexed_kb.kb.workspace)
+
+    result = _search(indexed_kb.kb, caller)
+
+    assert result.is_error and result.error_code == "KB_SEARCH_ERROR"
+    assert kb_search.NOT_SEARCHED in result.content
+    assert "serving" not in result.content

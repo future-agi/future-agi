@@ -938,6 +938,7 @@ class EmbeddingManager:
         syn_data_flag=False,
         organization_id=None,
         workspace_id=None,
+        raise_errors=False,
     ):
         """
         Retrieves examples based on similarity using RAG-based logic.
@@ -948,6 +949,8 @@ class EmbeddingManager:
             top_k (int, optional): Number of top similar items to retrieve. Defaults to 5.
             organization_id (str, optional): Organization ID for data isolation.
             workspace_id (str, optional): Workspace ID for data isolation.
+            raise_errors (bool, optional): Raise when the search fails. Without
+                it a failed search looks like one that found nothing.
 
         Returns:
             list: List of similar items for the query.
@@ -1013,10 +1016,16 @@ class EmbeddingManager:
                     syn_data_flag,
                 )
             except Exception:
+                if raise_errors:
+                    raise
                 traceback.print_exc()
+            if raise_errors and results is None:
+                raise RuntimeError("The vector store did not answer")
             # print(f"[FEEDBACK QUERY] retrieve_rag_based_examples: returned {len(results)} results", flush=True)
 
         except Exception as e:
+            if raise_errors:
+                raise
             traceback.print_exc()
             logger.exception(f"Error in retrieve_rag_based_examples: {e}")
         return results
@@ -1138,7 +1147,12 @@ class EmbeddingManager:
             all_items = []
             for _input_key, items in results.items():
                 all_items.extend(items)
-            top_results = sorted(all_items, key=lambda x: x["similarity"], reverse=True)[:top_k]
+            # "similarity" holds cosineDistance: the nearest piece comes first, and
+            # one that is near to several inputs comes once.
+            nearest: dict[str, dict] = {}
+            for item in sorted(all_items, key=lambda x: x["similarity"]):
+                nearest.setdefault(item["chunk_text"], item)
+            top_results = list(nearest.values())[:top_k]
         else:
             top_results = self.get_top_union_items(results, top_k)
         end_time = datetime.now()

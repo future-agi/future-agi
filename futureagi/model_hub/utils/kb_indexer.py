@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import structlog
 from django.db import close_old_connections
 
+from agentic_eval.core.database.ch_vector import ANY_DISTANCE
 from agentic_eval.core.embeddings.embedding_manager import (
     EmbeddingManager,
     log_performance,
@@ -375,7 +376,8 @@ class KBIndexer:
             eval_id=kb_id,
             input_cols=input_cols,
             top_k=top_k,
-            threshold=0.35,
+            # No distance tells an answer from other text, see ``kb_search``.
+            threshold=ANY_DISTANCE,
         )
 
         return metadata

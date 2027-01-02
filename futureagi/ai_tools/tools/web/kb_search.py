@@ -28,11 +28,27 @@ logger = structlog.get_logger(__name__)
 MAX_NAMED = 10
 MAX_NAME_CHARS = 80
 
-# The largest cosine distance between a question and a piece of text that is
-# still an answer. Measured on five documentation pages: the best piece for 15
-# questions about them lies at 0.33 to 0.78, for unrelated questions at 0.85 and
-# more. A limit of 0.25 let only near copies of the question through.
-MAX_DISTANCE = 0.8
+# No distance tells an answer from other text, so the closest pieces are always
+# shown and the reader decides. Measured on ten documents (manuals, price lists,
+# tables, contracts, short rows; English and German): the piece with the answer to
+# 56 questions lies at 0.27 to 1.03, the closest piece for 20 questions without an
+# answer at 0.56 to 1.09. A limit of 0.25 hid nearly every answer.
+CLOSEST_PIECES = (
+    "These are the closest pieces of this knowledge base, the nearest first. Close does "
+    "not mean that they hold the answer: read them, and name this knowledge base as a "
+    "source only for what they say. If they do not answer the question, search once more "
+    "with other words, in the language of the documents, and with a larger top_k. After "
+    "that say that you did not find it there."
+)
+NOTHING_TO_READ = (
+    "Nothing was read from this knowledge base: it holds no text that can be searched. "
+    "Its files may still be in work, or none of them could be read. Say so, and do not "
+    "name it as a source."
+)
+NOT_SEARCHED = (
+    "This knowledge base could not be searched just now, so nothing was read from it. "
+    "Say so, and do not name it as a source."
+)
 
 
 def _caller_has_organization_wide_access(
@@ -227,7 +243,8 @@ class KBSearchTool(BaseTool):
     name = "search_knowledge_base"
     description = (
         "Search a knowledge base (RAG) for relevant content. "
-        "Returns the most relevant text chunks based on semantic similarity. "
+        "Returns the text chunks that are closest in meaning, whether or not they "
+        "answer the query. "
         "Use this to find specific information from uploaded documents, "
         "PDFs, or other knowledge sources."
     )
@@ -245,6 +262,7 @@ class KBSearchTool(BaseTool):
                     return _which_one(params, found, total)
                 kb_id = str(found[0].pk)
 
+            from agentic_eval.core.database.ch_vector import ANY_DISTANCE
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
             manager = EmbeddingManager()
@@ -256,18 +274,21 @@ class KBSearchTool(BaseTool):
                 meta_data_col="chunk_text",
                 input_type="text",
                 top_k=params.top_k,
-                threshold=MAX_DISTANCE,
+                threshold=ANY_DISTANCE,
                 filter_by={"organization_id": str(context.organization_id)},
+                raise_errors=True,
             )
 
             if not results:
                 return ToolResult(
-                    content=f"No relevant content found in knowledge base for: **{params.query}**",
+                    content=NOTHING_TO_READ,
                     data={"query": params.query, "kb_id": kb_id, "results": []},
                 )
 
             # Format results for LLM consumption
-            lines = [f"## Knowledge Base Results for: {params.query}\n"]
+            lines = [
+                f"## Knowledge Base Results for: {params.query}\n\n{CLOSEST_PIECES}\n"
+            ]
             result_data = []
 
             for i, result in enumerate(results, 1):
@@ -300,7 +321,7 @@ class KBSearchTool(BaseTool):
                     chunk_text[:800] + "..." if len(chunk_text) > 800 else chunk_text
                 )
 
-                lines.append(f"### Chunk {i} (relevance: {score:.2f})")
+                lines.append(f"### Piece {i}")
                 lines.append(f"{display_text}\n")
 
                 result_data.append(
@@ -313,7 +334,7 @@ class KBSearchTool(BaseTool):
 
             if not result_data:
                 return ToolResult(
-                    content=f"No relevant content found in knowledge base for: **{params.query}**",
+                    content=NOTHING_TO_READ,
                     data={"query": params.query, "kb_id": kb_id, "results": []},
                 )
 
@@ -328,7 +349,4 @@ class KBSearchTool(BaseTool):
 
         except Exception as e:
             logger.error("kb_search_error", error=str(e), kb_id=params.kb_id)
-            return ToolResult.error(
-                f"Knowledge base search failed: {str(e)}",
-                error_code="KB_SEARCH_ERROR",
-            )
+            return ToolResult.error(NOT_SEARCHED, error_code="KB_SEARCH_ERROR")
