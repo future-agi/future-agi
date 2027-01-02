@@ -282,6 +282,9 @@ func (h *Handlers) resolveNonChatProvider(ctx context.Context, rc *models.Reques
 					return nil, "", err
 				}
 			} else if ok {
+				if shouldApplyOrgProviderOverride(rc) {
+					p = h.overrideWithOrgKey(rc, orgID, orgCfg, p)
+				}
 				return p, upstream, nil
 			}
 		}
@@ -307,7 +310,7 @@ func (h *Handlers) resolveNonChatProvider(ctx context.Context, rc *models.Reques
 		}
 		return nil, "", err
 	}
-	if rc.Metadata["billing_mode"] != billingManaged && shouldApplyOrgProviderOverride(rc) {
+	if shouldApplyOrgProviderOverride(rc) {
 		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	return provider, upstreamModel, nil

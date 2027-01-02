@@ -105,6 +105,8 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	sent := rc.Model
 	if rc.Request != nil {
 		sent = rc.Request.Model
+	} else if m := rc.Metadata["managed_model"]; m != "" {
+		sent = m
 	}
 	modelFor := func(modelOverride string) string {
 		if modelOverride != "" {

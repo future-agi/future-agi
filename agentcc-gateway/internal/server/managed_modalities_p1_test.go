@@ -1169,3 +1169,83 @@ func TestP1_B_UnsentNonChatAndResponsesCallsVoidHoldToZero(t *testing.T) {
 		}
 	})
 }
+
+// When an org has Future AGI models enabled AND its own key saved under a managed
+// provider ID (e.g. "openrouter") whose model list omits the requested non-chat
+// model, the request must still go out on the org's own key (overrideWithOrgKey),
+// spending 0 Future AGI credits and succeeding even at $0 credit balance.
+func TestP1_OrgOwnKeyUnderManagedProviderIDNeverBillsCreditsOnNonChat(t *testing.T) {
+	var lastAuth atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/embeddings") {
+			lastAuth.Store(r.Header.Get("Authorization"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2]}],"model":"openai/text-embedding-3-small","usage":{"prompt_tokens":10,"total_tokens":10}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	orgCfg := orgKeyUnderFutureAGIID()
+	off := false
+	g := newManagedTestGatewayWith(t, orgCfg, managedGatewayOptions{
+		configure: func(cfg *config.Config) {
+			cfg.Providers["openrouter"] = config.ProviderConfig{
+				BaseURL:      upstream.URL,
+				APIKey:       "fagi-openrouter-key",
+				APIFormat:    "openai",
+				Type:         "openrouter",
+				Managed:      true,
+				AutoDiscover: &off,
+			}
+		},
+	})
+	g.srv.handlers.catalog.Put(&catalog.Snapshot{
+		ProviderID:    "openrouter",
+		Source:        catalog.OriginPriceCard,
+		CatalogSource: catalog.SourceOpenRouter,
+		FetchedAt:     time.Now(),
+		Models: map[string]*catalog.Model{
+			"openai/text-embedding-3-small": {
+				ID:        "openai/text-embedding-3-small",
+				Mode:      modeldb.ModeEmbedding,
+				Prices:    catalog.Prices{Prompt: 0.001},
+				Endpoints: []catalog.Endpoint{{Source: catalog.SourceOpenRouter, DataCollection: catalog.DataCollectionDeny, Prices: catalog.Prices{Prompt: 0.001}}},
+			},
+		},
+	})
+	g.srv.RefreshModelDB()
+
+	for _, tc := range []struct {
+		name    string
+		balance int64
+	}{
+		{"funded_balance_spends_zero_credits", auth.USDToMicros(10)},
+		{"zero_balance_succeeds_on_org_key", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lastAuth.Store("")
+			g.ledger.SetMicros("org-m", tc.balance)
+			before := g.account(t, "org-m").SpentMicros
+
+			req := httptest.NewRequest(http.MethodPost, "/v1/embeddings", strings.NewReader(`{"model":"openai/text-embedding-3-small","input":"use my own openrouter key"}`))
+			req.Header.Set("Authorization", "Bearer "+managedOrgKey)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			g.srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s: status=%d body=%s, want 200", tc.name, w.Code, w.Body.String())
+			}
+			gotAuth, _ := lastAuth.Load().(string)
+			if gotAuth != "Bearer org-or-key" {
+				t.Fatalf("%s: upstream Authorization = %q, want %q", tc.name, gotAuth, "Bearer org-or-key")
+			}
+			acct := g.account(t, "org-m")
+			if acct.HeldMicros != 0 || acct.SpentMicros != before {
+				t.Fatalf("%s: org's own key billed Future AGI credits! held=%d spent_delta=%d", tc.name, acct.HeldMicros, acct.SpentMicros-before)
+			}
+		})
+	}
+}
