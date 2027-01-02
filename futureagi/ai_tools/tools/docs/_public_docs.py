@@ -1,8 +1,8 @@
-"""Documentation lookup for a server that cannot reach the documentation service.
+"""Documentation lookup for an install without a documentation service.
 
-A self-hosted install has no such service. The public docs site publishes a list
-of its pages (llms.txt), so the search runs here, over that list. The requests
-made here are for the list itself and for a page that is on it. They carry
+The public docs site publishes a list of its pages (llms.txt), so the search runs
+here, over that list. The requests made here are for the list itself, for a page
+that is on it, and for a reference file that such a page links to. They carry
 nothing of the question.
 """
 
@@ -36,7 +36,8 @@ INDEX_TTL_SECONDS = 6 * 60 * 60
 # After a failed download the next questions do not wait for it again.
 INDEX_RETRY_SECONDS = 5 * 60
 # The site has more than 2,000 pages. A much shorter list is a fault of the site,
-# for example an error page with a link in it, and must not replace a good one.
+# for example an error page with a link in it, and must not replace a good one
+# unless the same short list comes twice in a row.
 MIN_PAGES = 200
 MIN_SHARE_OF_LAST = 0.5
 MAX_RESULTS = 20
@@ -56,19 +57,22 @@ class _PageIndex:
         self._next_fetch = 0.0
         self.pages: dict[str, DocsPage] = {}
         self.search = PageSearch([])
+        self._refused: set[str] = set()
 
     def refresh(self) -> None:
         with self._lock:
             if time.monotonic() < self._next_fetch:
                 return
             pages = _parse_index((_fetch(INDEX_URL) or "").splitlines())
-            needed = max(MIN_PAGES, len(self.pages) * MIN_SHARE_OF_LAST)
-            good = len(pages) >= needed
+            enough = len(pages) >= MIN_PAGES
+            shorter = len(pages) < len(self.pages) * MIN_SHARE_OF_LAST
+            good = enough and (not shorter or pages.keys() == self._refused)
+            self._refused = set(pages) if enough and not good else set()
             if good:
                 self.pages, self.search = pages, PageSearch(pages.values())
             elif pages:
                 logger.warning(
-                    "public_docs_list_refused", pages=len(pages), needed=needed
+                    "public_docs_list_refused", pages=len(pages), last=len(self.pages)
                 )
             self._next_fetch = time.monotonic() + (
                 INDEX_TTL_SECONDS if good else INDEX_RETRY_SECONDS
@@ -149,9 +153,9 @@ def find_public_pages(query: str, limit: int = 5) -> ToolResult:
         )
     lines = [
         f"## Documentation pages that may help ({len(best)})\n",
-        "The documentation service cannot be reached from this server, so this is "
-        "a list of pages and not an answer. It was made from page titles and "
-        "summaries. Read a page with get_docs_page before you answer from it.\n",
+        "This server has no documentation service, so this is a list of pages and "
+        "not an answer. It was made from page titles and summaries. Read a page "
+        "with get_docs_page before you answer from it.\n",
     ]
     for i, page in enumerate(best, 1):
         lines.append(f"### {i}. {page.title}\n**Link:** {DOCS_BASE}/{page.path}")
@@ -160,14 +164,34 @@ def find_public_pages(query: str, limit: int = 5) -> ToolResult:
     return ToolResult(content="\n".join(lines), data={"source": "docs-index"})
 
 
-def _listed_page(path: str) -> DocsPage | None:
-    """The entry for a path or link, with or without its "docs/" and its ending."""
+def _site_path(path: str) -> str:
+    """The path of a page from a path or a link to it."""
     path = re.sub(rf"^(https?://)?{re.escape(DOCS_HOST)}/?", "", path.strip())
-    path = re.split(r"[?#]", path)[0].strip("/")
+    return re.split(r"[?#]", path)[0].strip("/")
+
+
+def _listed_page(path: str) -> DocsPage | None:
+    """The entry for a path, with or without its "docs/" and its ending."""
     name = re.sub(r"(^|/)index$", "", re.sub(r"\.mdx?$", "", path))
     for known in (path, name, f"docs/{name}".rstrip("/"), f"{name}.md"):
         if page := _index.pages.get(known):
             return page
+    return None
+
+
+def _linked_page(path: str) -> DocsPage | None:
+    """A reference file that the listed file above it links to.
+
+    The list names one file for each reference, such as /reference/cli/omega.md,
+    and that file links to its parts, such as /reference/cli/omega/setup.md.
+    """
+    name = path.removesuffix(".md")
+    above = name.rpartition("/")[0]
+    while above.startswith("reference/"):
+        if page := _index.pages.get(f"{above}.md"):
+            linked = f"]({DOCS_BASE}/{name}.md)" in _read(page)
+            return DocsPage(name, f"{name}.md") if linked else None
+        above = above.rpartition("/")[0]
     return None
 
 
@@ -216,12 +240,13 @@ def _read(page: DocsPage) -> str:
 def read_public_page(path: str) -> ToolResult:
     """One page of the docs site as Markdown.
 
-    Only a page on the list is requested, so nothing a user wrote can end up in
-    an address.
+    Only a page on the list, or a reference file that one links to, is requested.
+    So nothing a user wrote can end up in an address.
     """
     if not _available():
         return _no_access()
-    page = _listed_page(path)
+    asked = _site_path(path)
+    page = _listed_page(asked) or _linked_page(asked)
     if page is None:
         return ToolResult(
             content=f"Page not found: {path}. Use search_docs to find the right path.",

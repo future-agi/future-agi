@@ -1088,7 +1088,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   so it must include the public roots:
   `cat /etc/ssl/certs/ca-certificates.crt corp.pem > bundle.pem`.
 - **Air-gap.** `global.airgap` turns off telemetry, the license heartbeat,
-  model downloads and reads of the public docs site. Telemetry sends nothing,
+  model downloads and Falcon AI's reads of the public docs site. Links that a
+  user pastes into a Falcon AI chat are still opened. Telemetry sends nothing,
   not even a registration.
   Mirror the chart and its images with the release's
   `futureagi-images-X.Y.Z.txt` or Hauler manifest, or with
@@ -1659,7 +1660,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.imageRegistry` | `""` | Registry that replaces every image's own, Future AGI and third-party alike (docker.io, and ghcr.io for the bundled MinIO): a mirror holding every image `hack/list-images.sh` lists, e.g. `registry.example.com/futureagi-mirror`. Not a pull-through cache of one upstream: for Docker Hub alone set `image.registry` and each Docker Hub `<datastore>.bundled.image.registry` to it instead, and leave `objectStorage.bundled.image.registry` on ghcr.io (or a ghcr.io cache). Empty keeps each image's own registry. |
 | `global.imagePullSecrets` | `[]` | Pull secrets added to every pod, e.g. `[{name: regcred}]`. |
 | `global.storageClass` | `""` | StorageClass of every PersistentVolumeClaim the chart creates. Empty uses the cluster default. Install-time only for the bundled datastores (see "Install-time settings" in README.md). |
-| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], stops the docs tools from reading docs.futureagi.com [FUTURE_AGI_PUBLIC_DOCS_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
+| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], stops Falcon AI from reading docs.futureagi.com, except links a user pastes into a chat [FUTURE_AGI_PUBLIC_DOCS_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.existingSecret` | `""` | Secret holding proxy URLs (`httpProxy` and/or `httpsProxy` keys), referenced via `secretKeyRef` on outbound workloads instead of plaintext pod env values. |

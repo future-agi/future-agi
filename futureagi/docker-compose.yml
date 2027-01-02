@@ -762,6 +762,7 @@ services:
   # Docs Agent (MCP server for documentation search)
   # NOTE: Requires ../new-landing-page/docs-agent to have a Dockerfile.
   #       If running separately, set DOCS_AGENT_URL in backend .env.
+  #       Without it Falcon AI searches the public list of docs pages.
   # ===========================================
 
   # docs-agent:

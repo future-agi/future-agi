@@ -45,12 +45,15 @@ def docs_agent(monkeypatch):
             return httpx.Response(202)
         return reply["response"]
 
+    real_client = httpx.Client
     transport = httpx.MockTransport(handler)
     monkeypatch.setattr(
-        _proxy, "_open_client", lambda backend: httpx.Client(transport=transport)
+        _proxy.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=transport, **kwargs),
     )
     monkeypatch.setattr(_proxy, "_pool", _proxy.MCPSessionPool())
-    monkeypatch.setattr(_proxy, "_next_try", 0.0)
+    monkeypatch.setattr(_proxy, "DOCS_AGENT_URL", "http://docs-agent:3002/mcp")
 
     def set_reply(response):
         reply["response"] = response

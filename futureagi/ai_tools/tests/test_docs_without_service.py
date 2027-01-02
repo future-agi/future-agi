@@ -1,10 +1,9 @@
-"""The docs tools on a server without the documentation service.
+"""The docs tools on a server without a documentation service.
 
-Only the network is replaced: the docs service refuses the connection, as on a
-self-hosted install, and the public docs site answers from ``site``.
+Only the network is replaced: DOCS_AGENT_URL is not set, as on a self-hosted
+install, and the public docs site answers from ``site``.
 """
 
-import httpx
 import pytest
 
 from ai_tools.base import ToolContext
@@ -65,15 +64,9 @@ def site(monkeypatch):
             raise ValueError("Cannot access URL: no route")
         return SsrfResponse(200, {}, pages[url].encode(), url)
 
-    def refuse(request):
-        raise httpx.ConnectError("Name or service not known", request=request)
-
-    transport = httpx.MockTransport(refuse)
-    monkeypatch.setattr(
-        _proxy, "_open_client", lambda backend: httpx.Client(transport=transport)
-    )
-    monkeypatch.setattr(_proxy, "_pool", _proxy.MCPSessionPool())
-    monkeypatch.setattr(_proxy, "_next_try", 0.0)
+    monkeypatch.setattr(_proxy, "DOCS_AGENT_URL", "")
+    # No address is tried when none is set.
+    monkeypatch.setattr(_proxy.httpx, "Client", None)
     monkeypatch.setattr(_public_docs, "safe_fetch", safe_fetch)
     monkeypatch.setattr(_public_docs, "_index", _public_docs._PageIndex())
     monkeypatch.delenv(_public_docs.DISABLED_ENV, raising=False)
@@ -98,7 +91,7 @@ def test_a_question_gets_a_list_of_pages_that_says_it_is_one(site, call):
 
     assert result.is_error is False
     assert result.data == {"source": "docs-index"}
-    assert "a list of pages and not an answer" in result.content
+    assert "a list of pages and not an answer" in " ".join(result.content.split())
     assert (
         f"### 1. Setup alerts\n**Link:** {BASE}/docs/observe/guides/setup-alerts"
         in result.content
@@ -159,29 +152,39 @@ def test_without_any_access_the_message_is_honest(site, call):
     assert "try again" not in result.content.lower()
 
 
+ERROR_PAGE = f"<html>Back soon. See\n- [Overview]({BASE}/docs): Home\n</html>"
+HALF = "\n".join(REST[:210])
+SHORT = "\n".join(REST[:201])  # less than half of INDEX
+OTHER_SHORT = "\n".join(REST[100:301])
+
+
 @pytest.mark.parametrize(
-    ("answer", "believed"),
+    ("answers", "believed"),
     [
-        (f"<html>Back soon. See\n- [Overview]({BASE}/docs): Home\n</html>", False),
-        ("\n".join(REST[:201]), False),  # less than half of the last one
-        ("\n".join(REST[:210]), True),
+        ([HALF], True),
+        ([SHORT], False),
+        ([SHORT, SHORT], True),
+        ([SHORT, OTHER_SHORT], False),
+        ([SHORT, None, SHORT], False),
+        ([ERROR_PAGE, ERROR_PAGE], False),
     ],
 )
-def test_a_much_shorter_list_does_not_replace_a_good_one(
-    site, monkeypatch, answer, believed
+def test_a_much_shorter_list_must_come_twice_in_a_row(
+    site, monkeypatch, answers, believed
 ):
     now = [1000.0]
     monkeypatch.setattr(_public_docs.time, "monotonic", lambda: now[0])
     assert "Setup alerts" in _search().content
 
-    site[f"{BASE}/llms.txt"] = answer
-    now[0] += _public_docs.INDEX_TTL_SECONDS
-    assert ("Setup alerts" in _search().content) is not believed
+    for answer in answers:
+        site.pop(f"{BASE}/llms.txt", None)
+        if answer:
+            site[f"{BASE}/llms.txt"] = answer
+        now[0] += _public_docs.INDEX_TTL_SECONDS
+        content = _search().content
 
-    # A list that was refused is asked for again soon, a good one is not.
-    now[0] += _public_docs.INDEX_RETRY_SECONDS
-    _search()
-    assert len(site.requested) == (2 if believed else 3)
+    assert ("Setup alerts" in content) is not believed
+    assert len(site.requested) == 1 + len(answers)
 
 
 def test_a_first_list_that_is_too_short_is_not_used(site):
@@ -283,6 +286,37 @@ def test_a_reference_file_is_read_as_it_is(site, path):
 
     assert "Link:** https://docs.futureagi.com/reference/cli/omega.md" in result.content
     assert result.content.endswith("# omega\n\n```bash\n  omega run\n```")
+
+
+def test_a_reference_file_that_a_listed_one_links_to_is_read(site):
+    site[f"{BASE}/reference/cli/omega.md"] = (
+        f"- [setup]({BASE}/reference/cli/omega/setup.md)\n"
+        f"- [deep]({BASE}/reference/cli/omega/-/deep.md)\n"
+    )
+    site[f"{BASE}/reference/cli/omega/setup.md"] = "# omega setup"
+    site[f"{BASE}/reference/cli/omega/-/deep.md"] = "# deep"
+
+    for path, text in (
+        ("reference/cli/omega/setup.md", "# omega setup"),
+        ("reference/cli/omega/setup", "# omega setup"),
+        (f"{BASE}/reference/cli/omega/-/deep.md", "# deep"),
+    ):
+        assert _read(path).content.endswith(text)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "reference/cli/omega/secret-word.md",  # its listed file has no such link
+        "reference/cli/other/setup.md",  # no listed file above it
+        "docs/observe/guides/setup-alerts/more",
+    ],
+)
+def test_a_page_that_nothing_links_to_is_not_requested(site, path):
+    site[f"{BASE}/reference/cli/omega.md"] = "# omega"
+
+    assert _read(path).error_code == "NOT_FOUND"
+    assert f"{BASE}/{path}" not in site.requested
 
 
 def test_an_error_page_is_not_taken_for_a_reference_file(site):

@@ -3696,7 +3696,13 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     keys = ["FUTURE_AGI_PUBLIC_DOCS_DISABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` stops the documentation lookups of Falcon AI from reading `https://docs.futureagi.com`. Otherwise, when no documentation service can be reached, the server downloads that site's list of pages (`llms.txt`), searches it itself and downloads the pages Falcon AI opens. These downloads do not carry the question. The switch does not cover links that a user writes into the chat. Helm: on with `global.airgap`."
+    text = "`true` stops Falcon AI from reading `https://docs.futureagi.com` when it looks something up in the documentation. Otherwise the server downloads that site's list of pages, searches it itself and downloads the pages it needs; the question is not sent. Links that a user pastes into a chat are still opened. Helm: on with `global.airgap`."
+
+    [[part.section.row]]
+    keys = ["DOCS_AGENT_URL", "DOCS_AGENT_API_KEY"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Address and key of a documentation service of your own. When the address is set, Falcon AI sends documentation questions to this service only, and tells when it fails."
 
     [[part.section.row]]
     keys = ["HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"]
