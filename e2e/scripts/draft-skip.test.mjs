@@ -629,24 +629,27 @@ for (const [file, spec] of Object.entries(WORKFLOWS)) {
   });
 }
 
-// Decision: AgentCC Gateway CI runs in full on a draft. Its one job runs the
-// generated-contract check together with the Go tests, the race-detector pass
-// and the image build; a draft condition would hide the contract check too. It
-// starts only on gateway paths and is not a required check. Gating it means
-// splitting the contract check into its own job first; until then this test
-// keeps it ungated, with GitHub's default activity types (no ready_for_review:
-// a draft's run is already the full run).
+// Decision: AgentCC Gateway CI runs in full on a draft: the generated-contract
+// check and the image build, the Go tests and the race-detector pass. On a pull
+// request these jobs run only for gateway paths. This test keeps them ungated,
+// with GitHub's default activity types (no ready_for_review: a draft's run is
+// already the full run).
+const GATEWAY_TESTS = [
+  "gateway-server-tests",
+  "gateway-package-tests",
+  "gateway-race",
+];
 test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
   const workflow = load("agentcc-gateway-ci.yml");
   assert.equal(workflow.on.pull_request?.types, undefined);
   assert.deepEqual(Object.keys(workflow.jobs), [
     "changes",
     "gateway",
-    "gateway-race",
+    ...GATEWAY_TESTS,
     "gateway-pass",
   ]);
-  const { gateway, "gateway-race": gatewayRace } = workflow.jobs;
-  for (const job of [gateway, gatewayRace]) {
+  const { changes, "gateway-pass": pass, ...heavy } = workflow.jobs;
+  for (const job of Object.values(heavy)) {
     assert.ok(!flat(job.if).includes("pull_request.draft"), flat(job.if));
     assert.ok(
       !(job.steps ?? []).some((step) =>
@@ -655,16 +658,84 @@ test("agentcc-gateway-ci.yml: not draft-gated, by decision", () => {
     );
   }
   assert.ok(
-    gateway.steps.some(
+    heavy.gateway.steps.some(
       (step) => step.name === "Check generated gateway contracts",
     ),
   );
-  assert.ok(gateway.steps.some((step) => step.name === "Run gateway tests"));
-  assert.ok(
-    gatewayRace.steps.some(
-      (step) => step.name === "Run gateway tests under the race detector",
-    ),
+});
+
+// Each test job runs the part that its place in the matrix names, out of as many
+// parts as the matrix has jobs. A number written by hand, or a job that a matrix
+// key leaves out, could leave tests that no job runs.
+test("agentcc-gateway-ci.yml: the parts of the gateway tests are the jobs of the matrix", () => {
+  const { jobs } = load("agentcc-gateway-ci.yml");
+  const part =
+    "--index ${{ strategy.job-index }} --total ${{ strategy.job-total }} ";
+  const commands = GATEWAY_TESTS.map((name) => {
+    const { strategy, steps } = jobs[name];
+    assert.deepEqual(Object.keys(strategy.matrix), ["part"], name);
+    assert.deepEqual(
+      strategy.matrix.part,
+      strategy.matrix.part.map((_, index) => index + 1),
+      name,
+    );
+    const runs = steps.filter((step) =>
+      flat(step.run).includes("ci_test_part"),
+    );
+    for (const step of runs) {
+      assert.ok(flat(step.run).includes(part), `${name}: ${flat(step.run)}`);
+      assert.ok([undefined, "${{ !cancelled() }}"].includes(step.if), name);
+    }
+    return runs.map((step) => flat(step.run));
+  });
+  // The package that one step leaves out is the one that another step divides.
+  const [[server], [packages], [raceAgentcc, racePackages]] = commands;
+  assert.deepEqual(
+    commands.map((runs) => runs.length),
+    [1, 1, 2],
   );
+  assert.ok(server.endsWith(" ./internal/server"));
+  assert.ok(packages.includes("--without ./internal/server "));
+  assert.ok(packages.endsWith(" ./..."));
+  assert.ok(raceAgentcc.endsWith(" ./cmd/agentcc"));
+  assert.ok(racePackages.includes("--without ./cmd/agentcc "));
+  assert.ok(racePackages.endsWith(" ./cmd/agentcc/..."));
+});
+
+test("Gateway Tests Pass needs every gateway job to succeed", () => {
+  const { jobs } = load("agentcc-gateway-ci.yml");
+  const pass = jobs["gateway-pass"];
+  const heavy = ["gateway", ...GATEWAY_TESTS];
+  assert.equal(flat(pass.if), GATE);
+  assert.deepEqual(pass.needs, ["changes", ...heavy]);
+  const [step] = pass.steps;
+  assert.equal(
+    flat(step.env.RESULTS),
+    heavy.map((job) => `\${{ needs.${job}.result }}`).join(" "),
+  );
+  const status = (results, changed = "true", changes = "success") =>
+    spawnSync("bash", ["-c", step.run], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        CHANGES: changes,
+        GATEWAY_CHANGED: changed,
+        RESULTS: results.join(" "),
+      },
+    }).status;
+  const all = (result) => heavy.map(() => result);
+  assert.equal(status(all("success")), 0);
+  assert.equal(status(all("skipped"), "false"), 0);
+  assert.equal(status(all("skipped"), "true"), 1);
+  assert.equal(status(all("skipped"), ""), 1);
+  assert.equal(status(all("success"), "true", "failure"), 1);
+  for (const index of heavy.keys()) {
+    for (const result of ["failure", "cancelled", "skipped", ""]) {
+      const results = all("success").with(index, result);
+      assert.equal(status(results), 1, `${heavy[index]}: ${result}`);
+      assert.equal(status(results, "false"), 1, `${heavy[index]}: ${result}`);
+    }
+  }
 });
 
 // Besides the draft step, the verdict steps fail on a draft's run whenever

@@ -20,6 +20,8 @@ const mergePath = [
   ["api-contracts.yml", "backend-contracts"],
   ["backend-queue-ci.yml", "backend-tests"],
   ["agentcc-gateway-ci.yml", "gateway"],
+  ["agentcc-gateway-ci.yml", "gateway-server-tests"],
+  ["agentcc-gateway-ci.yml", "gateway-package-tests"],
   ["agentcc-gateway-ci.yml", "gateway-race"],
 ];
 // Workflows whose jobs pick a schedule by comparing github.event.schedule to
