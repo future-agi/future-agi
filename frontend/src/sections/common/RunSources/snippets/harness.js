@@ -795,7 +795,7 @@ export function harnessScript({ entry, ids, recipe }) {
     '    """The headless command for one try at this permission level."""',
   );
   L.push(
-    '    return [task if a == "{task}" else a for a in CLI_ARGV[permissions]]',
+    '    return [a.replace("{task}", task) for a in CLI_ARGV[permissions]]',
   );
   L.push("");
   L.push("");

@@ -18,7 +18,6 @@ const pickColumn = (columns) => {
     list.find((c) => String(c?.role ?? "").toLowerCase() === "input")?.name ??
     list.find((c) => INPUT_HINT_COL.test(c.name) && !isExcludedCol(c))?.name ??
     list.find((c) => !isExcludedCol(c))?.name ??
-    list[0]?.name ??
     undefined
   );
 };

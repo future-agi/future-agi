@@ -252,6 +252,9 @@ describe("Agent harness", () => {
     fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
     expect(
       screen.getByTestId("sdk-door-standalone-command").textContent,
-    ).toContain("--rows r1,r2 --trials 3");
+    ).toContain("--rows 'r1,r2' --trials 3");
+    expect(screen.getByTestId("sdk-door-help").textContent).toContain(
+      "--rows r1",
+    );
   });
 });

@@ -57,12 +57,26 @@ function StandaloneRunner({
   const testId = "sdk-door-standalone";
   const isTs = lang === "typescript";
   const fileName = isTs ? TS_FILE : PY_FILE;
+  const runnerIds = useMemo(
+    () =>
+      ids?.rowIds?.length || (ids?.tries && ids.tries > 1)
+        ? {
+            ...ids,
+            run: {
+              ...ids.run,
+              ...(ids.rowIds?.length ? { rows: ids.rowIds } : {}),
+              ...(ids.tries && ids.tries > 1 ? { trials: ids.tries } : {}),
+            },
+          }
+        : ids,
+    [ids],
+  );
   const runner = useMemo(
     () =>
       isTs
-        ? traceUploadStepsTs({ entry: undefined, ids })
-        : traceUploadSteps({ entry: undefined, ids }),
-    [isTs, ids],
+        ? traceUploadStepsTs({ entry: undefined, ids: runnerIds })
+        : traceUploadSteps({ entry: undefined, ids: runnerIds }),
+    [isTs, runnerIds],
   );
   const pick = { lang, runId, rows: ids.rowIds, trials: ids.tries };
   const command = isUpload ? sdkUploadCommand(pick) : sdkRunCodeCommand(pick);
