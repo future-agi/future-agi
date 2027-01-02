@@ -107,6 +107,12 @@ describe("DatetimeCellRenderer", () => {
     expect(screen.getByLabelText("29/01/2026 00:00")).toBeInTheDocument();
   });
 
+  it("shows Invalid Date for an impossible calendar date", () => {
+    render(<DatetimeCellRenderer value="2026-02-31" {...rendererProps} />);
+
+    expect(screen.getByText("Invalid Date")).toBeInTheDocument();
+  });
+
   it("keeps showing Invalid Date for non-empty malformed date values", () => {
     render(<DatetimeCellRenderer value="not-a-date" {...rendererProps} />);
 
