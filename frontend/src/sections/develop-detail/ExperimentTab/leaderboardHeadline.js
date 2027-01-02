@@ -219,14 +219,18 @@ export function successPts(run, baseline) {
   return ptsDelta(a.rate, b.rate);
 }
 
-/** Finished = terminal, not stopped / failed, every task done. */
-export function isFinished(run) {
+const isTerminalComplete = (run) => {
   const st = getRunStatus(run);
   if (st.key !== "Completed" && st.key !== "PartialCompleted") return false;
   const p = run?.progress;
   if (p && isNum(p.total) && p.total > 0 && (p.done ?? 0) < p.total)
     return false;
-  return !!successOf(run);
+  return true;
+};
+
+/** Finished = terminal, not stopped / failed, every task done. */
+export function isFinished(run) {
+  return isTerminalComplete(run) && !!successOf(run);
 }
 
 const isActive = (run) => {
@@ -244,10 +248,20 @@ const isActive = (run) => {
 export function coverageOf(run, baseline) {
   const v = run?.dataset_version?.number ?? null;
   const bv = baseline?.dataset_version?.number ?? null;
+  const runVerId = run?.dataset_version?.id ?? null;
+  const baseVerId = baseline?.dataset_version?.id ?? null;
   const runHash = run?.dataset_version?.content_hash || null;
   const baseHash = baseline?.dataset_version?.content_hash || null;
   const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
-  const sameVersion = v == null || bv == null || v === bv || sameContent;
+  const sameVersion = !baseline
+    ? true
+    : runHash && baseHash
+      ? sameContent
+      : v != null && bv != null
+        ? v === bv
+        : runVerId && baseVerId
+          ? runVerId === baseVerId
+          : true;
   const done = run?.progress?.total;
   const total = baseline?.progress?.total;
   const full = !isNum(done) || !isNum(total) || done >= total;
@@ -277,11 +291,13 @@ export function bestLikeForLike(runs, rateOf, baseline) {
     (r) =>
       r &&
       r.listed !== false &&
-      isFinished(r) &&
+      isTerminalComplete(r) &&
       !isUnrankedRun(r) &&
       rateOf(r)?.rate != null,
   );
-  const like = done.filter((r) => coverageOf(r, baseline).likeForLike);
+  const like = baseline
+    ? done.filter((r) => coverageOf(r, baseline).likeForLike)
+    : [];
   const pool = like.length ? like : done;
   if (!pool.length) return null;
   const run = [...pool].sort(
