@@ -72,7 +72,6 @@ from sdk.utils.helpers import (
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.temporal import temporal_activity
-from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import (
     EvaluationDenied,
     raise_if_rate_limited,
@@ -136,6 +135,19 @@ except ImportError:
     log_and_deduct_cost_for_api_request = None
 
 
+def _judge_gave_no_answer(error: BaseException) -> bool:
+    """Whether a run failed because nobody answered for its model, whatever the
+    evaluator made of the lost connection or the timeout."""
+    from agentic_eval.core.llm.completion_result import is_model_unreachable
+
+    code = getattr(error, "code", None)
+    if code == "upstream_unavailable":
+        return True
+    # Any other code of the agent evaluator says that its judge did answer.
+    answered = isinstance(error, ValueError) and code not in (None, "upstream_error")
+    return not answered and is_model_unreachable(error)
+
+
 def failed_evaluation_reason(error: BaseException) -> str:
     """The reason recorded for a run that failed with ``error``.
 
@@ -143,7 +155,10 @@ def failed_evaluation_reason(error: BaseException) -> str:
     a model that did not answer its own text; any other failure gets
     ``EVALUATION_FAILED_REASON``, never its own text.
     """
-    from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_NOT_ANSWERING,
+        UpstreamUnavailableError,
+    )
     from tfc.ee_gates import jev_error_message
 
     jev_message = jev_error_message(error)
@@ -153,11 +168,12 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return error.public_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
-    if isinstance(error, (ProviderRequestRefusalError, UpstreamUnavailableError)):
+    if isinstance(error, ProviderRequestRefusalError):
         return str(error)
-    if getattr(error, "code", None) == "upstream_unavailable":
-        # The agent evaluator's code for a judge that did not answer.
-        return get_error_message("EVAL_MODEL_UNREACHABLE")
+    if isinstance(error, UpstreamUnavailableError):
+        return error.told
+    if _judge_gave_no_answer(error):
+        return EVAL_MODEL_NOT_ANSWERING
     if isinstance(error, ValueError):
         msg = str(error)
         if MISSING_INPUT_MESSAGE.fullmatch(msg):
@@ -182,7 +198,7 @@ def _did_not_answer(error: BaseException) -> bool:
     return isinstance(
         error,
         (MediaNotAccessibleError, ServingUnavailableError, UpstreamUnavailableError),
-    )
+    ) or _judge_gave_no_answer(error)
 
 
 def _resolve_preview_examples_for_run(

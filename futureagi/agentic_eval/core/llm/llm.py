@@ -43,6 +43,7 @@ from agentic_eval.core.llm.completion_result import (
     _walk_exception_chain,
     extract_provider_refusal,
     is_blank,
+    is_model_unreachable,
     require_choice,
     sanitize_provider_refusal_message,
 )
@@ -148,8 +149,32 @@ class GatewayTransportError(Exception):
 
 
 class GatewayModelUnknownError(Exception):
-    """The gateway answered 404: it has no model of the requested name. Raised
-    by ``_try_gateway_completion`` under the same opt-in, without a retry."""
+    """The gateway has no model of the requested name (404), or this
+    installation may not use it. Raised by ``_try_gateway_completion`` under
+    the same opt-in, without a retry."""
+
+
+_MANAGED_NOT_SET_UP = frozenset(
+    {
+        "NO_ENTERPRISE_LICENSE",
+        "FEATURE_DENIED",
+        "ACTIVATION_FAILED",
+        "GATEWAY_UNAUTHORIZED",
+        "GATEWAY_UNCONFIGURED",
+    }
+)
+
+
+def _managed_failure(
+    exc: BaseException,
+) -> GatewayModelUnknownError | GatewayTransportError | None:
+    """The typed error for a managed call that got no answer, else None."""
+    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+    if status_code == 404 or getattr(exc, "code", None) in _MANAGED_NOT_SET_UP:
+        return GatewayModelUnknownError("managed gateway cannot serve the model")
+    if is_model_unreachable(exc):
+        return GatewayTransportError("managed gateway gave no answer")
+    return None
 
 
 def _is_gateway_transport_error(exc: BaseException) -> bool:
@@ -1371,9 +1396,17 @@ class LLM:
                 "messages": sanitize_judge_messages(payload["messages"]),
             }
         if self._requires_managed_transport(model):
-            return self._try_managed_ai_completion(
-                payload, tools=tools, deadline_monotonic=deadline_monotonic
-            )
+            try:
+                return self._try_managed_ai_completion(
+                    payload, tools=tools, deadline_monotonic=deadline_monotonic
+                )
+            except GatewayDeadlineExceeded:
+                raise
+            except Exception as exc:
+                failure = _managed_failure(exc) if raise_on_transport_failure else None
+                if failure is None:
+                    raise
+                raise failure from exc
 
         if self._uses_caller_api_key():
             return self._try_org_byok_gateway_completion(

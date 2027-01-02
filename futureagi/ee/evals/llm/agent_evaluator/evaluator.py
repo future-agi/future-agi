@@ -62,6 +62,9 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    PROTECT_NOT_REACHED,
+    PROTECT_NOT_SET_UP,
+    PROTECT_TIMED_OUT,
     EvalConfigError,
     MediaNotAccessibleError,
     UpstreamUnavailableError,
@@ -107,7 +110,6 @@ from ee.licensing.activation_client import (
 )
 from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
-from tfc.utils.error_codes import get_error_message
 
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
@@ -262,7 +264,7 @@ class ProtectTimeoutError(GradingError, UpstreamUnavailableError):
 
     def __init__(self, **diagnostics):
         super().__init__("upstream_timeout", **diagnostics)
-        self.args = (get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),)
+        self.told = PROTECT_TIMED_OUT
 
 
 class ManagedGatewayRequiredError(ValueError):
@@ -2483,13 +2485,16 @@ class AgentEvaluator:
             raise ProtectTimeoutError(timeout_seconds=timeout_seconds) from exc
         except GatewayModelUnknownError as exc:
             raise UpstreamWithoutModelError(
-                get_error_message("PROTECT_NOT_SET_UP")
+                "Protect evaluation failed: the gateway cannot serve its model.",
+                told=PROTECT_NOT_SET_UP,
             ) from exc
         except GatewayTransportError as exc:
             # Only a transport outage (connection, timeout, gateway 5xx after
             # the retries) is upstream unavailability.
             raise UpstreamUnavailableError(
-                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE")
+                "Protect evaluation failed: gateway unreachable "
+                "(connection, timeout or 5xx).",
+                told=PROTECT_NOT_REACHED,
             ) from exc
 
         if response is None:

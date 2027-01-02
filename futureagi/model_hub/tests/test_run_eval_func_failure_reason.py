@@ -413,6 +413,7 @@ def test_a_source_that_did_not_answer_is_recorded_and_is_no_server_error(
         run(template, organization, workspace)
 
     [row] = judge.rows
-    assert json.loads(row.config)["output"]["reason"] == str(judge.error)
+    expected = getattr(judge.error, "told", str(judge.error))
+    assert json.loads(row.config)["output"]["reason"] == expected
     [failed] = [e for e in logs if e.get("error_type") == type(judge.error).__name__]
     assert failed["log_level"] == level

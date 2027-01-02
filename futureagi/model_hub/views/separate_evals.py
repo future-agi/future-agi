@@ -9399,11 +9399,6 @@ def _execute_playground_eval(
             logger.warning("eval_playground_jev_error", code=jev_error.data["code"])
             return jev_error
         status_code = getattr(exc, "status_code", None)
-        reason = failed_evaluation_reason(exc)
-        if status_code != 401 and reason != EVALUATION_FAILED_REASON:
-            # A retry cannot help: the reason of the provider or of the judge, as a
-            # dataset cell shows it. The runner recorded and logged the failed run.
-            return gm.bad_request(reason)
         if status_code in (401, 403):
             return gm.bad_request(
                 "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
@@ -9412,6 +9407,11 @@ def _execute_playground_eval(
             return gm.bad_request(
                 "Provider rate limit or quota exceeded. Check your provider account and retry."
             )
+        reason = failed_evaluation_reason(exc)
+        if reason != EVALUATION_FAILED_REASON:
+            # The same words as in a dataset cell. The runner has recorded and
+            # logged the failed run.
+            return gm.bad_request(reason)
         logger.error(
             "eval_playground_execution_failed",
             error_type=type(exc).__name__,

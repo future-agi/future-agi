@@ -6,12 +6,15 @@ body keeps its shape; a failure nobody can explain keeps the fixed text.
 
 from unittest.mock import patch
 
+import httpx
 import pytest
 from structlog.testing import capture_logs
 
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    EVAL_MODEL_NOT_ANSWERING,
+    PROTECT_NOT_SET_UP,
     MediaNotAccessibleError,
     UpstreamUnavailableError,
     UpstreamWithoutModelError,
@@ -41,23 +44,26 @@ def _playground(error):
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "told"),
     [
-        MediaNotAccessibleError(key="audio"),
-        ProviderKeyRejectedError("openai"),
-        ServingUnavailableError(),
-        UpstreamUnavailableError("The model server did not answer."),
-        UpstreamWithoutModelError("The gateway has no such model."),
-        ProviderRequestRefusalError("The gateway has no such model.", status_code=404),
+        (MediaNotAccessibleError(key="audio"), None),
+        (ProviderKeyRejectedError("openai"), None),
+        (ServingUnavailableError(), None),
+        (UpstreamUnavailableError("http://10.0.0.1"), EVAL_MODEL_NOT_ANSWERING),
+        (UpstreamWithoutModelError("x", told=PROTECT_NOT_SET_UP), PROTECT_NOT_SET_UP),
+        (httpx.ConnectError("http://10.0.0.1"), EVAL_MODEL_NOT_ANSWERING),
+        (ProviderRequestRefusalError("No such model.", status_code=404), None),
     ],
-    ids=lambda error: type(error).__name__,
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
 )
-def test_a_failure_with_a_known_reason_is_told(error):
+def test_a_failure_with_a_known_reason_is_told(error, told):
     response, errors = _playground(error)
 
     assert response.status_code == 400
     assert response.data["status"] is False
-    assert response.data["message"] == response.data["result"] == str(error)
+    expected = told or str(error)
+    assert response.data["message"] == response.data["result"] == expected
+    assert "10.0.0.1" not in str(response.data)
     # The runner has logged the run already.
     assert errors == []
 
@@ -70,9 +76,18 @@ def test_any_other_failure_keeps_the_fixed_text_and_is_logged():
     assert [e["event"] for e in errors] == ["eval_playground_execution_failed"]
 
 
-def test_a_rejected_key_of_a_provider_still_points_to_the_settings():
-    error = ProviderRequestRefusalError("Provider rejected", status_code=401)
+@pytest.mark.parametrize(
+    ("status_code", "guidance"),
+    [
+        (401, "Check your key in AI Gateway > Providers or Settings > AI Providers."),
+        (403, "Check your key in AI Gateway > Providers or Settings > AI Providers."),
+        (429, "Check your provider account and retry."),
+    ],
+)
+def test_a_refusal_with_its_own_guidance_keeps_it(status_code, guidance):
+    error = ProviderRequestRefusalError("Too many requests", status_code=status_code)
 
     response, _ = _playground(error)
 
-    assert "Settings > AI Providers" in response.data["message"]
+    assert response.status_code == 400
+    assert guidance in response.data["message"]

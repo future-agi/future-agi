@@ -58,7 +58,6 @@ from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
 from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
-from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 
@@ -968,7 +967,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
                 )
 
                 raise UpstreamUnavailableError(
-                    get_error_message("EVAL_MODEL_UNREACHABLE")
+                    "the model of the evaluation gave no answer"
                 ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug

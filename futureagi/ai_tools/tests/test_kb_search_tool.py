@@ -611,6 +611,19 @@ def test_two_kbs_with_one_name_are_both_named_and_none_is_searched(
     embedding_manager.retrieve_rag_based_examples.assert_not_called()
 
 
+def test_more_than_ten_kbs_with_one_name_are_counted(tool_context, embedding_manager):
+    """The newest ten are listed, and the answer says how many are not."""
+    made = [_named("Handbook", tool_context, tool_context.workspace) for _ in range(12)]
+
+    result = _search_by("Handbook", tool_context)
+
+    listed = [m["id"] for m in result.data["matches"]]
+    assert listed == [str(kb.id) for kb in reversed(made[2:])]
+    assert result.data["total_matches"] == 12
+    assert "12 knowledge bases are called" in result.content
+    assert "and 2 older one(s) with this name" in result.content
+
+
 def test_exact_spelling_decides_between_two_kbs(tool_context, embedding_manager):
     _named("handbook", tool_context, tool_context.workspace)
     wanted = _named("Handbook", tool_context, tool_context.workspace)

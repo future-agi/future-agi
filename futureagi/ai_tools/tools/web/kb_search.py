@@ -18,6 +18,8 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from model_hub.models.develop_dataset import KnowledgeBaseFile
 
 logger = structlog.get_logger(__name__)
@@ -113,29 +115,32 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
     return True
 
 
-def _newest(context: ToolContext, limit: int, **named: str) -> list[KnowledgeBaseFile]:
-    """The newest knowledge bases in the caller's scope that fit ``named``."""
+def _visible(context: ToolContext, **named: str) -> QuerySet[KnowledgeBaseFile] | None:
+    """The knowledge bases in the caller's scope that fit ``named``, newest first."""
     from model_hub.services.knowledge_base_scope import knowledge_base_files_for_scope
 
     scope = _search_scope(context)
     if scope is None:
-        return []
+        return None
     visible = knowledge_base_files_for_scope(**scope).filter(**named)
-    return list(visible.order_by("-created_at")[:limit])
+    return visible.order_by("-created_at")
 
 
-def knowledge_bases_named(name: str, context: ToolContext) -> list[KnowledgeBaseFile]:
-    """The knowledge bases called ``name`` among those the caller can see.
+def knowledge_bases_named(
+    name: str, context: ToolContext
+) -> tuple[list[KnowledgeBaseFile], int]:
+    """The newest knowledge bases called ``name`` among those the caller can see,
+    and how many there are.
 
     One that is written exactly like ``name`` goes before one that differs in
     upper and lower case only.
     """
     name = name.strip()
-    if not name:
-        return []
-    return _newest(context, MAX_NAMED, name=name) or _newest(
-        context, MAX_NAMED, name__iexact=name
-    )
+    for match in ({"name": name}, {"name__iexact": name}) if name else ():
+        found = _visible(context, **match)
+        if found is not None and (total := found.count()):
+            return list(found[:MAX_NAMED]), total
+    return [], 0
 
 
 def _shown(name: str) -> str:
@@ -143,7 +148,9 @@ def _shown(name: str) -> str:
     return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS] + "..."
 
 
-def _which_one(params: KBSearchInput, found: list[KnowledgeBaseFile]) -> ToolResult:
+def _which_one(
+    params: KBSearchInput, found: list[KnowledgeBaseFile], total: int
+) -> ToolResult:
     """Several knowledge bases have the name: name them, the user decides."""
     matches = [
         {
@@ -159,9 +166,11 @@ def _which_one(params: KBSearchInput, found: list[KnowledgeBaseFile]) -> ToolRes
         f"{kb['files']} file(s)"
         for kb in matches
     ]
+    if total > len(found):
+        lines.append(f"- and {total - len(found)} older one(s) with this name")
     return ToolResult(
         content=(
-            f"Nothing was searched: more than one knowledge base is called "
+            f"Nothing was searched: {total} knowledge bases are called "
             f"`{_shown(params.kb_id)}`.\n"
             + "\n".join(lines)
             + "\n\nAsk the user which one they mean, then search again with its ID."
@@ -171,13 +180,16 @@ def _which_one(params: KBSearchInput, found: list[KnowledgeBaseFile]) -> ToolRes
             "kb_id": None,
             "results": [],
             "matches": matches,
+            "total_matches": total,
         },
     )
 
 
 def _none_found(params: KBSearchInput, context: ToolContext) -> ToolResult:
     """No such ID or name here: say which knowledge bases there are instead."""
-    others = [f"`{_shown(kb.name)}`" for kb in _newest(context, MAX_NAMED)]
+    visible = _visible(context)
+    newest = visible[:MAX_NAMED] if visible is not None else ()
+    others = [f"`{_shown(kb.name)}`" for kb in newest]
     content = (
         f"**Not Found:** No knowledge base with the ID or the name "
         f"`{_shown(params.kb_id)}` was found in this workspace."
@@ -218,11 +230,11 @@ class KBSearchTool(BaseTool):
         try:
             kb_id = params.kb_id
             if not kb_visible_to_context(kb_id, context):
-                found = knowledge_bases_named(kb_id, context)
+                found, total = knowledge_bases_named(kb_id, context)
                 if not found:
                     return _none_found(params, context)
                 if len(found) > 1:
-                    return _which_one(params, found)
+                    return _which_one(params, found, total)
                 kb_id = str(found[0].pk)
 
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager

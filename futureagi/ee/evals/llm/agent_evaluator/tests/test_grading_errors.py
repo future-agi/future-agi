@@ -1717,53 +1717,68 @@ def test_protect_sdk_runtime_deadline_exceeded_still_errors(
 @pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
 @pytest.mark.parametrize("protect_runtime", [False, True])
 @pytest.mark.parametrize(
-    ("failure", "text", "set_up"),
+    ("failure", "told", "set_up"),
     [
-        ("GatewayTransportError", "PROTECT_UPSTREAM_UNAVAILABLE", True),
-        ("GatewayDeadlineExceeded", "PROTECT_UPSTREAM_UNAVAILABLE", True),
+        ("GatewayTransportError", "PROTECT_NOT_REACHED", True),
+        ("GatewayDeadlineExceeded", "PROTECT_TIMED_OUT", True),
         ("GatewayModelUnknownError", "PROTECT_NOT_SET_UP", False),
     ],
 )
 def test_protect_says_why_it_gave_no_verdict(
-    call_type, protect_runtime, failure, text, set_up
+    call_type, protect_runtime, failure, told, set_up
 ):
-    """Nobody is told to retry when the model of Protect is down or missing."""
+    """Trying again is suggested for a timeout only."""
     from agentic_eval.core.llm import llm as llm_module
-    from agentic_eval.core_evals.fi_utils.exceptions import (
-        UpstreamUnavailableError,
-        UpstreamWithoutModelError,
-    )
+    from agentic_eval.core_evals.fi_utils import exceptions
     from model_hub.views.utils.evals import failed_evaluation_reason
-    from tfc.utils.error_codes import get_error_message
 
     evaluator = AgentEvaluator(rule_prompt="Toxicity", model=call_type)
     inputs = {"input": "hello", "call_type": call_type}
     error = getattr(llm_module, failure)("http://10.0.0.1 synthetic")
     with patch("agentic_eval.core.llm.llm.LLM") as llm:
         llm.return_value._try_gateway_completion.side_effect = error
-        with pytest.raises(UpstreamUnavailableError) as raised:
+        with pytest.raises(exceptions.UpstreamUnavailableError) as raised:
             if protect_runtime:
                 evaluator.run_protect_runtime(inputs)
             else:
                 evaluator.run(**inputs)
 
-    assert isinstance(raised.value, UpstreamWithoutModelError) is not set_up
+    without_model = isinstance(raised.value, exceptions.UpstreamWithoutModelError)
+    assert without_model is not set_up
     reason = failed_evaluation_reason(raised.value)
-    assert reason == get_error_message(text)
-    assert "Protect is not available" in reason
-    assert "retry" not in reason and "10.0.0.1" not in reason
+    assert reason == raised.value.told == getattr(exceptions, told)
+    assert ("Try again in a few minutes" in reason) is (told == "PROTECT_TIMED_OUT")
 
 
-def test_a_judge_that_did_not_answer_has_its_own_reason():
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("http://10.0.0.1 refused"),
+        httpx.ReadTimeout("http://10.0.0.1 slow"),
+        http_error(503),
+    ],
+    ids=["connection", "timeout", "503"],
+)
+def test_an_agent_evaluation_says_that_its_judge_did_not_answer(drive, failure):
+    from agentic_eval.core_evals.fi_utils.exceptions import EVAL_MODEL_NOT_ANSWERING
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    _, result, error, _, _ = drive([failure, failure, failure, failure])
+
+    assert result is None
+    assert failed_evaluation_reason(error) == EVAL_MODEL_NOT_ANSWERING
+
+
+def test_a_judge_that_answered_badly_keeps_the_fixed_reason():
+    """Also when an earlier try in the same run had lost its connection."""
     from ee.evals.llm.agent_evaluator.evaluator import GradingError
     from model_hub.views.utils.evals import (
         EVALUATION_FAILED_REASON,
         failed_evaluation_reason,
     )
-    from tfc.utils.error_codes import get_error_message
 
-    assert failed_evaluation_reason(
-        GradingError("upstream_unavailable")
-    ) == get_error_message("EVAL_MODEL_UNREACHABLE")
-    for code in ("invalid_output", "upstream_error"):
-        assert failed_evaluation_reason(GradingError(code)) == EVALUATION_FAILED_REASON
+    for code in ("invalid_output", "empty_output", "upstream_error"):
+        error = GradingError(code)
+        if code != "upstream_error":
+            error.__context__ = httpx.ConnectError("an earlier try")
+        assert failed_evaluation_reason(error) == EVALUATION_FAILED_REASON

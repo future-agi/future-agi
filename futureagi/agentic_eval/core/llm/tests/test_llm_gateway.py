@@ -1,6 +1,7 @@
 """Tests for LLM gateway-first routing."""
 
 import sys
+import time
 import types
 from unittest.mock import MagicMock, patch
 
@@ -322,6 +323,51 @@ class TestGatewayTransportClassification:
         assert raised.value.__cause__ is error
         # Other callers fall back to litellm on None: unchanged.
         assert self._llm(gateway)._try_gateway_completion(dict(_PAYLOAD)) is None
+
+    @pytest.mark.parametrize(
+        ("code", "expected"),
+        [
+            ("GATEWAY_UNREACHABLE", "GatewayTransportError"),
+            ("SERVICE_ERROR", "GatewayTransportError"),
+            ("GATEWAY_TIMEOUT", "GatewayDeadlineExceeded"),
+            (404, "GatewayModelUnknownError"),
+            ("NO_ENTERPRISE_LICENSE", "GatewayModelUnknownError"),
+            ("FEATURE_DENIED", "GatewayModelUnknownError"),
+            ("ACTIVATION_FAILED", "GatewayModelUnknownError"),
+            # Not an outage: the caller keeps the error as it is.
+            ("RATE_LIMITED", "ManagedServiceError"),
+        ],
+    )
+    def test_managed_transport_ends_in_the_same_errors(
+        self, monkeypatch, code, expected
+    ):
+        """Protect on a licensed installation of one's own."""
+        from ee.licensing.activation_client import ManagedServiceError
+
+        if code == 404:
+            response = httpx.Response(404, request=_GATEWAY_REQUEST)
+            error = httpx.HTTPStatusError(
+                "x", request=_GATEWAY_REQUEST, response=response
+            )
+        else:
+            error = ManagedServiceError(code, "http://10.0.0.1 synthetic")
+        sent = MagicMock(side_effect=error)
+        monkeypatch.setattr("ee.licensing.managed_ai.chat_completion", sent)
+        llm = self._llm(None)
+        llm._requires_managed_transport = lambda model=None: True
+
+        with pytest.raises(Exception) as raised:
+            llm._try_gateway_completion(
+                dict(_PAYLOAD),
+                deadline_monotonic=time.monotonic() + 20,
+                raise_on_transport_failure=True,
+            )
+        assert type(raised.value).__name__ == expected
+        assert sent.call_count == 1
+
+        # Without the opt-in a caller gets what the transport raised.
+        with pytest.raises(type(error)):
+            llm._try_gateway_completion(dict(_PAYLOAD))
 
     def test_one_non_transport_attempt_is_not_an_outage(self):
         gateway = self._gateway(

@@ -5,6 +5,7 @@ from unittest.mock import patch
 import httpx
 import litellm
 import pytest
+from botocore.exceptions import EndpointConnectionError, ReadTimeoutError
 
 from agentic_eval.core.llm.completion_result import (
     ProviderRequestRefusalError,
@@ -455,29 +456,42 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
         assert priced_models == [ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name]
 
 
-def test_a_model_that_the_gateway_lacks_is_named_in_plain_words():
-    body = {
-        "error": {
-            "message": 'model "judge-x" not found in any configured provider. '
-            "Configure model_map or use 'provider/model' format.",
-            "code": "model_not_found",
-        }
-    }
+def _with_status(status_code, **body):
     request = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
-    response = httpx.Response(404, json=body, request=request)
-    error = httpx.HTTPStatusError("404", request=request, response=response)
-
-    assert extract_provider_refusal(error) == (
-        404,
-        'The AI gateway has no model called "judge-x". '
-        "Trying again will not help until it is set up there.",
-    )
-
-
-def _with_status(status_code):
-    request = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
-    response = httpx.Response(status_code, request=request)
+    response = httpx.Response(status_code, request=request, **body)
     return httpx.HTTPStatusError("failed", request=request, response=response)
+
+
+@pytest.mark.parametrize(
+    ("model", "told"),
+    [
+        ("openai/judge-x", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-6-v1:0", True),
+        # The platform's own name, an address, an account, a key, too long.
+        ("falcon_ai", False),
+        ("http://10.0.0.1:8000/judge", False),
+        ("10.0.0.1:8000/judge", False),
+        ("gpu-7.internal:8000/judge", False),
+        ("arn:aws:bedrock:us-east-1:123456789012:profile/judge", False),
+        ("sk-live-secret9876543210", False),
+        ("judge" * 60, False),
+    ],
+)
+def test_a_model_that_the_gateway_lacks_is_told_in_plain_words(model, told):
+    message = (
+        f'model "{model}" not found in any configured provider. '
+        "Configure model_map or use 'provider/model' format."
+    )
+    error = _with_status(404, json={"error": {"message": message}})
+
+    status_code, reason = extract_provider_refusal(error)
+
+    assert status_code == 404
+    which = f'no model called "{model}"' if told else "no model for this evaluation"
+    assert reason == (
+        f"The AI gateway has {which}. "
+        "Trying again will not help until it is set up there."
+    )
 
 
 @pytest.mark.parametrize(
@@ -485,6 +499,13 @@ def _with_status(status_code):
     [
         (httpx.ConnectError("refused"), True),
         (httpx.ReadTimeout("slow"), True),
+        (TimeoutError("the run took too long"), True),
+        # LiteLLM gives a lost connection the status 500.
+        (litellm.APIConnectionError("x", llm_provider="openai", model="m"), True),
+        (litellm.Timeout("x", llm_provider="openai", model="m"), True),
+        (EndpointConnectionError(endpoint_url="https://bedrock.invalid"), True),
+        (ReadTimeoutError(endpoint_url="https://bedrock.invalid"), True),
+        (_with_status(408), True),
         (_with_status(502), True),
         (_with_status(503), True),
         (_with_status(504), True),
@@ -493,9 +514,49 @@ def _with_status(status_code):
         (_with_status(429), False),
         (ValueError("bad answer"), False),
     ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
 )
 def test_is_model_unreachable(error, expected):
     assert is_model_unreachable(error) is expected
     wrapped = ValueError("LLM call failed")
     wrapped.__cause__ = error
     assert is_model_unreachable(wrapped) is expected
+
+
+@pytest.mark.parametrize("model", ["gpt-5", "turing_large"])
+@pytest.mark.parametrize("answered", [False, True], ids=["no-answer", "bad-answer"])
+def test_an_llm_evaluation_says_that_its_model_did_not_answer(
+    monkeypatch, model, answered
+):
+    """The address of the model is not told. Any other failure stays as it was."""
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_NOT_ANSWERING,
+        UpstreamUnavailableError,
+    )
+
+    # A Turing judge fetches its gateway client when it is made.
+    monkeypatch.setattr(LLM, "_init_client", lambda *_args, **_kwargs: None)
+    evaluator = CustomPromptEvaluator(
+        rule_prompt="Grade {{input}}", model=model, api_key="sk-secret-value-1234"
+    )
+    if answered:
+        failure: Exception = RuntimeError("no verdict in the answer")
+    elif model == "gpt-5":
+        failure = httpx.ConnectError("http://10.0.0.1:8000 refused")
+    else:
+        from ee.licensing.activation_client import ManagedServiceError
+
+        failure = ManagedServiceError("GATEWAY_UNREACHABLE", "http://10.0.0.1:8000")
+
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(evaluator, "call_llm", fail)
+    monkeypatch.setattr("ee.turing.client.TuringClient.chat_completion", fail)
+    with pytest.raises(ValueError) as raised:
+        evaluator._evaluate(required_keys=["input"], input="hello")
+
+    assert isinstance(raised.value, UpstreamUnavailableError) is not answered
+    if not answered:
+        assert raised.value.told == EVAL_MODEL_NOT_ANSWERING
+        assert "10.0.0.1" not in str(raised.value)

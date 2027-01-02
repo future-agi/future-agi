@@ -42,18 +42,44 @@ class EvalConfigError(ValueError):
 
 
 class UpstreamUnavailableError(ValueError):
-    """Raised when the model of an evaluation call could not be reached:
-    connection error, timeout or gateway 5xx, after the retries. Never for a
-    4xx/auth error (but see UpstreamWithoutModelError) or a missing gateway client.
+    """Raised when the model of an evaluation call gave no answer: connection
+    error, timeout or gateway 5xx, after the retries. Never for a 4xx/auth
+    error (but see UpstreamWithoutModelError) or a missing gateway client.
 
-    The request itself was not at fault. Its message is the backend's own
-    text, so callers may show it to users. A ValueError, so callers that
-    already catch ValueError keep handling it as before."""
+    The request itself was not at fault. ``told`` is what a person reads about
+    it; the message is for the log only. A ValueError, so callers that already
+    catch ValueError keep handling it as before."""
+
+    def __init__(self, message: str = "", *, told: str | None = None):
+        super().__init__(message)
+        self.told = told or EVAL_MODEL_NOT_ANSWERING
 
 
 class UpstreamWithoutModelError(UpstreamUnavailableError):
-    """Raised when the gateway has no model of the requested name. No retry
-    helps until somebody sets it up, so it is logged as an error."""
+    """Raised when the gateway has no such model, or this installation may not
+    use it. No retry helps until somebody sets it up, so it is logged as an
+    error."""
+
+
+# What a person reads when the model of an evaluation gave no answer. Trying
+# again is suggested only where it can help.
+EVAL_MODEL_NOT_ANSWERING = (
+    "The model of this evaluation did not answer or could not be reached, so "
+    "there is no result. Try again in a few minutes. If it happens again, select "
+    "another model."
+)
+PROTECT_TIMED_OUT = (
+    "Protect did not answer in time, so there is no result. Try again in a few "
+    "minutes. If it happens again, its model server is down."
+)
+PROTECT_NOT_REACHED = (
+    "Protect is not available right now: its model server could not be reached. "
+    "Trying again at once will not help; try again when the server is back."
+)
+PROTECT_NOT_SET_UP = (
+    "Protect is not set up on this server. Trying again will not help until an "
+    "administrator sets it up."
+)
 
 
 class CodeEvalSetupError(ValueError):
