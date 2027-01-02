@@ -26,6 +26,7 @@ import {
   harnessShortSpec,
   shortHarnessAgentFile,
 } from "../snippets/harnessAgent";
+import { shortWayFor } from "../snippets/sdkShort";
 import {
   HARNESS_FILE,
   harnessScript,
@@ -183,7 +184,12 @@ StepBlock.propTypes = {
 
 export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
   const [wrap] = useCodeWrap();
-  const [way, setWay] = useState("cli");
+  const defaultWay =
+    shortWayFor({ lang: "python", tries: ids?.tries, rowIds: ids?.rowIds }) ===
+    "cli"
+      ? "cli"
+      : "sdk";
+  const [way, setWay] = useState(defaultWay);
   const live = false;
   const key = recordKeyOf(entry, { mode: "local", form });
   const harnessSpec = useMemo(

@@ -91,11 +91,12 @@ describe("Agent harness", () => {
     expect(shortSdk.textContent).toContain('"claude"');
     expect(shortSdk.textContent).toContain('DATASET_ID = "ds-1"');
     expect(shortSdk.textContent).toContain('INPUT_COLUMN = "body"');
+    expect(shortSdk.textContent).toContain("def _copy_workdir(src, dst):");
     expect(shortSdk.textContent).toContain(
       'tempfile.TemporaryDirectory(prefix="harness-")',
     );
     expect(shortSdk.textContent).toContain('not k.startswith("FI_")');
-    expect(Number(shortSdk.getAttribute("data-lines"))).toBeLessThanOrEqual(56);
+    expect(Number(shortSdk.getAttribute("data-lines"))).toBeLessThanOrEqual(80);
     expect(screen.getByTestId("sdk-door-command")).toHaveTextContent(
       "python run_experiment.py",
     );
@@ -148,5 +149,20 @@ describe("Agent harness", () => {
       "claude",
     );
     expect(props.onAddCard).not.toHaveBeenCalled();
+  });
+
+  it("defaults to SDK when multiple tries are planned and warns if switched to CLI", () => {
+    window.history.replaceState({}, "", "/dashboard/develop/ds-1");
+    render(<SourcePicker {...props} tries={3} />);
+    fireEvent.click(screen.getByTestId("source-card-harness"));
+    fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
+    expect(
+      screen.getByTestId("sdk-door-way-sdk").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.getByTestId("sdk-door-script").textContent).toContain(
+      "range(1, 4)",
+    );
+    fireEvent.click(screen.getByTestId("sdk-door-way-cli"));
+    expect(screen.getByTestId("sdk-door-plan-note")).toBeInTheDocument();
   });
 });

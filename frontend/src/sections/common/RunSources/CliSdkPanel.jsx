@@ -28,6 +28,7 @@ import {
   cliCommands,
   cliSignIn,
   shortScript,
+  shortWayFor,
 } from "./snippets/sdkShort";
 import { buildExperimentNotebook, notebookFileName } from "./snippets/notebook";
 
@@ -513,8 +514,21 @@ export default function CliSdkPanel({
 }) {
   const hasStandalone = Boolean(children);
   const effectiveLang = harness ? "python" : way === "cli" ? "python" : lang;
+  const cliLacksPlan =
+    way === "cli" &&
+    shortWayFor({
+      lang: "python",
+      tries: ids?.tries,
+      rowIds: ids?.rowIds,
+    }) !== "cli";
   return (
     <Stack spacing={1.25}>
+      {cliLacksPlan ? (
+        <Hint testId={`${testId}-plan-note`}>
+          This run has picked rows or multiple tries — switch to SDK or the
+          standalone script so every planned try is filled.
+        </Hint>
+      ) : null}
       {way === "cli" ? (
         <CliSteps
           ids={ids}

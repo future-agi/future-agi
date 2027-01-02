@@ -141,7 +141,16 @@ export function buildExperimentNotebook(p = {}) {
       ...pyHarnessConstants(harness),
     ]),
     code("agent", [
-      ...(harness ? ["import shutil", "import subprocess", "import tempfile"] : []),
+      ...(harness
+        ? [
+            ...(harness.outputMode && harness.outputMode !== "stdout"
+              ? ["import json"]
+              : []),
+            "import shutil",
+            "import subprocess",
+            "import tempfile",
+          ]
+        : []),
       "from fi.platform import Client",
       "",
       "client = Client()",

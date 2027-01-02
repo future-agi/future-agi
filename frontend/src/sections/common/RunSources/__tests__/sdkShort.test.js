@@ -3,7 +3,13 @@
 // `fi` package, TypeScript through node against a stand-in SDK), because a
 // snippet that only looks right is what people paste.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -444,7 +450,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     );
 
   it.each(HARNESSES.map((entry) => [entry.id, entry]))(
-    "produces short, valid Python with isolated cwd and credential stripping for %s",
+    "produces short, valid Python with safe isolated copy and credential stripping for %s",
     (_id, entry) => {
       const harness = harnessShortSpec({ entry });
       expect(harness.argv).not.toContain("--json");
@@ -462,8 +468,9 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
         entry,
         inputColumn: IDS.inputColumn,
       });
-      expect(lines(agent).length).toBeLessThanOrEqual(36);
+      expect(lines(agent).length).toBeLessThanOrEqual(60);
       expect(agent).toContain("def target(row):");
+      expect(agent).toContain("def _copy_workdir(src, dst):");
       expect(agent).toContain('tempfile.TemporaryDirectory(prefix="harness-")');
       expect(agent).toContain('not k.startswith("FI_")');
       const agentRes = compilePy(agent);
@@ -471,9 +478,10 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       expect(agentRes.status).toBe(0);
 
       const script = shortScript({ ...IDS, harness });
-      expect(lines(script.code).length).toBeLessThanOrEqual(56);
+      expect(lines(script.code).length).toBeLessThanOrEqual(80);
       expect(script.code).toContain("from fi.platform import Client");
       expect(script.code).toContain("subprocess.run(");
+      expect(script.code).toContain("def _copy_workdir(src, dst):");
       expect(script.code).toContain(
         'tempfile.TemporaryDirectory(prefix="harness-")',
       );
@@ -484,7 +492,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     },
   );
 
-  it("applies harness-specific CLI flags, env defaults, and custom command tokenization", () => {
+  it("applies harness-specific CLI flags, env defaults, POSIX quoting, and recipe gap checks", () => {
     const aider = harnessShortSpec({
       entry: HARNESSES.find((e) => e.id === "aider"),
     });
@@ -504,41 +512,91 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       entry: HARNESSES.find((e) => e.id === "mini_swe_agent"),
     });
     expect(mini.argv).not.toContain("-c");
+    expect(mini.argv).toContain("-o");
+    expect(mini.argv).toContain("{traj}");
+    expect(mini.outputMode).toBe("mini_traj");
 
     const openhands = harnessShortSpec({
       entry: HARNESSES.find((e) => e.id === "openhands"),
     });
     expect(openhands.env.RUNTIME).toBe("local");
     expect(openhands.env.MAX_ITERATIONS).toBeTruthy();
+    expect(openhands.outputMode).toBe("openhands_traj");
 
+    // POSIX double-quoting preserves literal backslashes like \d+ and rejects unterminated quotes.
     expect(
-      tokenizeCommand(`my-agent --json --prompt "say hi" --task {task}`),
-    ).toEqual(["my-agent", "--json", "--prompt", "say hi", "--task", "{task}"]);
+      tokenizeCommand(
+        String.raw`my-agent --json --regex "\d+" --prompt "say \"hi\"" --task {task}`,
+      ),
+    ).toEqual([
+      "my-agent",
+      "--json",
+      "--regex",
+      String.raw`\d+`,
+      "--prompt",
+      'say "hi"',
+      "--task",
+      "{task}",
+    ]);
+    expect(() => tokenizeCommand('my-agent --prompt "unterminated')).toThrow(
+      SyntaxError,
+    );
+    expect(() => tokenizeCommand("my-agent --trailing \\")).toThrow(
+      SyntaxError,
+    );
+
     const custom = harnessShortSpec({
       entry: HARNESSES.find((e) => e.id === "custom_command"),
       recipe: {
         harness: "custom_command",
-        command: `my-agent --json --label "two words" {task}`,
+        command: String.raw`my-agent --json --regex "\d+" {task}`,
       },
     });
     expect(custom.argv).toEqual([
       "my-agent",
       "--json",
-      "--label",
-      "two words",
+      "--regex",
+      String.raw`\d+`,
       "{task}",
     ]);
-    expect(
-      harnessShortGapsLine({
-        entry: HARNESSES.find((e) => e.id === "openhands"),
-      }),
-    ).toMatch(/standalone script/);
+
+    // Recipe gap checks use normalized asRecipe + builtin_tools + max turns.
+    const geminiGap = harnessShortGapsLine({
+      entry: HARNESSES.find((e) => e.id === "gemini_cli"),
+      recipe: {
+        harness: "gemini_cli",
+        builtin_tools: { shell: false },
+        budget: { max_turns: 10 },
+      },
+    });
+    expect(geminiGap).toContain("built-in tool restrictions");
+    expect(geminiGap).toContain("max turns");
+
+    const miniReadOnlyGap = harnessShortGapsLine({
+      entry: HARNESSES.find((e) => e.id === "mini_swe_agent"),
+      recipe: { harness: "mini_swe_agent", permissions: "read_only" },
+    });
+    expect(miniReadOnlyGap).toContain("read-only isolation");
   });
 
-  it("executes a harness short script in an isolated copy without leaking FI_ credentials", () => {
-    const repoDir = mkdtempSync(join(tmpdir(), "fi-harness-repo-"));
+  it("isolates workdir copies from .env, .git, escaping symlinks, in-repo symlinks, and FI_ env", () => {
+    const parent = mkdtempSync(join(tmpdir(), "fi-harness-iso-"));
+    const repoDir = join(parent, "repo");
+    const outsideFile = join(parent, "outside_secret.txt");
     try {
+      mkdirSync(join(repoDir, "sub"), { recursive: true });
+      writeFileSync(outsideFile, "TOP_SECRET");
       writeFileSync(join(repoDir, "marker.txt"), "original");
+      writeFileSync(join(repoDir, ".env"), "FI_API_KEY=leaked_from_dotenv\n");
+      writeFileSync(join(repoDir, "sub", ".env.local"), "SECRET=1\n");
+      writeFileSync(
+        join(repoDir, ".git"),
+        "gitdir: /tmp/fake-parent/.git/worktrees/wt\n",
+      );
+      symlinkSync(outsideFile, join(repoDir, "escape_link.txt"));
+      symlinkSync(join(repoDir, "marker.txt"), join(repoDir, "inrepo_link.txt"));
+      symlinkSync(join(repoDir, "does_not_exist"), join(repoDir, "broken_link"));
+
       const harness = {
         id: "custom_command",
         name: "Custom command",
@@ -550,12 +608,15 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
           [
             "import os, pathlib, sys",
             "pathlib.Path('marker.txt').write_text('mutated')",
+            "pathlib.Path('inrepo_link.txt').write_text('mutated_via_link')",
+            "bad = [p for p in ('.env', 'sub/.env.local', '.git', 'escape_link.txt', 'broken_link') if os.path.lexists(p)]",
             "leaked = [k for k in os.environ if k.startswith('FI_')]",
-            "print(f'HARNESS:{sys.argv[1]}:leaked={len(leaked)}')",
+            "print(f'HARNESS:{sys.argv[1]}:bad={len(bad)}:leaked={len(leaked)}')",
           ].join("; "),
           "{task}",
         ],
         env: {},
+        outputMode: "stdout",
         timeoutS: 30,
       };
       // In this test fixture r2 has empty values {} and r1/r3 have question values.
@@ -574,18 +635,79 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
         },
       );
       expect(out.items).toEqual([
-        { row_id: "r1", output: "HARNESS:r1:leaked=0" },
+        { row_id: "r1", output: "HARNESS:r1:bad=0:leaked=0" },
         { row_id: "r2", error: "ValueError('missing question')" },
-        { row_id: "r3", output: "HARNESS:r3:leaked=0" },
+        { row_id: "r3", output: "HARNESS:r3:bad=0:leaked=0" },
       ]);
-      // Original repo must remain untouched across all rows.
+      // Original repo file must remain untouched even after writing via copied symlink.
       expect(
         spawnSync("cat", [join(repoDir, "marker.txt")], { encoding: "utf8" })
           .stdout,
       ).toBe("original");
     } finally {
-      rmSync(repoDir, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
     }
+  });
+
+  it("validates mini-SWE-agent exit_status and submission from its trajectory file", () => {
+    const okHarness = {
+      id: "mini_swe_agent",
+      name: "mini-SWE-agent",
+      custom: false,
+      install: "pip install mini-swe-agent",
+      argv: [
+        "python3",
+        "-c",
+        [
+          "import json, sys",
+          "status = 'Submitted' if sys.argv[2] == 'r1' else 'LimitsExceeded'",
+          "sub = 'PATCH_OK' if status == 'Submitted' else ''",
+          "open(sys.argv[1], 'w').write(json.dumps({'info': {'exit_status': status, 'submission': sub}}))",
+          "print('noisy transcript stdout')",
+        ].join("; "),
+        "{traj}",
+        "{task}",
+      ],
+      env: {},
+      outputMode: "mini_traj",
+      timeoutS: 30,
+    };
+    const out = runScript(
+      shortScript({ ...IDS, runId: RUN, rowIds: ["r1", "r3"], harness: okHarness }),
+    );
+    expect(out.items).toEqual([
+      { row_id: "r1", output: "PATCH_OK" },
+      { row_id: "r3", error: "RuntimeError('mini exit_status LimitsExceeded')" },
+    ]);
+  });
+
+  it("binds OpenHands 0.x WORKSPACE_BASE to tmp and extracts the final answer from its trajectory", () => {
+    const ohHarness = {
+      id: "openhands",
+      name: "OpenHands",
+      custom: false,
+      install: "pip install openhands-ai",
+      argv: [
+        "python3",
+        "-c",
+        [
+          "import json, os, sys",
+          "assert os.environ['RUNTIME'] == 'local'",
+          "assert os.path.realpath(os.environ['WORKSPACE_BASE']) == os.path.realpath(os.getcwd())",
+          "events = [{'source': 'agent', 'action': 'finish', 'args': {'final_thought': 'OH:' + sys.argv[1]}}]",
+          "open(os.environ['SAVE_TRAJECTORY_PATH'], 'w').write(json.dumps(events))",
+          "print('noisy openhands runtime logs')",
+        ].join("; "),
+        "{task}",
+      ],
+      env: { RUNTIME: "local", MAX_ITERATIONS: "40" },
+      outputMode: "openhands_traj",
+      timeoutS: 30,
+    };
+    const out = runScript(
+      shortScript({ ...IDS, runId: RUN, rowIds: ["r1"], harness: ohHarness }),
+    );
+    expect(out.items).toEqual([{ row_id: "r1", output: "OH:r1" }]);
   });
 
   it("records an error when a harness subprocess finishes with empty stdout", () => {
@@ -596,6 +718,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       install: null,
       argv: ["python3", "-c", "pass", "{task}"],
       env: {},
+      outputMode: "stdout",
       timeoutS: 30,
     };
     const out = runScript(

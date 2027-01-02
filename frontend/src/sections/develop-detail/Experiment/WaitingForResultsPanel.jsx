@@ -44,12 +44,11 @@ import {
 import ScriptBlock, {
   downloadText,
 } from "src/sections/common/RunSources/ScriptBlock";
-import CliSdkPanel, {
+import {
   CodeLine,
   Hint,
   ShortRunDownloads,
   StandaloneDisclosure,
-  WayToggle,
 } from "src/sections/common/RunSources/CliSdkPanel";
 import { fileFor } from "src/sections/common/RunSources/snippets";
 import { RUNNER_FILES } from "src/sections/common/RunSources/snippets/lines";
@@ -57,11 +56,6 @@ import {
   HARNESS_FILE,
   steps as harnessSteps,
 } from "src/sections/common/RunSources/snippets/prototypeHarness";
-import {
-  harnessShortGapsLine,
-  harnessShortSpec,
-  shortHarnessAgentFile,
-} from "src/sections/common/RunSources/snippets/harnessAgent";
 import {
   CLI_INSTALL,
   CLI_NEEDS,
@@ -71,7 +65,6 @@ import {
   cliCommands,
   cliSignIn,
   shortScript,
-  shortWayFor,
 } from "src/sections/common/RunSources/snippets/sdkShort";
 
 /**
@@ -217,35 +210,12 @@ const UploadResults = ({ ids }) => (
 UploadResults.propTypes = { ids: PropTypes.object.isRequired };
 
 /**
- * A harness run on the user's machine: reuses CliSdkPanel (`CLI | SDK` +
- * short script / Jupyter notebook + results upload), defaulting to SDK when
- * the run plan has multiple tries or picked rows, with the standalone runner
- * collapsed below.
+ * An existing waiting harness run on the user's machine: retains the pinned-plan
+ * runner (`run_harness_and_upload.py`) because it validates planned example IDs,
+ * pinned row inputs, and recipe controls before executing, plus `fagi experiments
+ * upload` when results were produced separately.
  */
 const HarnessRun = ({ entry, ids, recipe, command }) => {
-  const defaultWay =
-    shortWayFor({ lang: "python", tries: ids.tries, rowIds: ids.rowIds }) ===
-    "cli"
-      ? "cli"
-      : "sdk";
-  const [way, setWay] = useState(defaultWay);
-  const harnessSpec = useMemo(
-    () => harnessShortSpec({ entry, recipe }),
-    [entry, recipe],
-  );
-  const shortAgent = useMemo(
-    () =>
-      shortHarnessAgentFile({
-        entry,
-        recipe,
-        inputColumn: ids?.inputColumn,
-      }),
-    [entry, recipe, ids?.inputColumn],
-  );
-  const gaps = useMemo(
-    () => harnessShortGapsLine({ entry, recipe }),
-    [entry, recipe],
-  );
   const steps = useMemo(
     () => harnessSteps({ entry, ids: { ...ids, recipe } }),
     [entry, ids, recipe],
@@ -253,55 +223,32 @@ const HarnessRun = ({ entry, ids, recipe, command }) => {
   const codeOf = (id) => steps.find((s) => s.id === id)?.code ?? "";
   return (
     <Stack spacing={0.75}>
-      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <WayToggle way={way} onWay={setWay} testId="run-harness" />
-        {defaultWay === "sdk" && way === "cli" ? (
-          <Hint testId="run-harness-plan-note">
-            This run has picked rows or multiple tries — use the SDK tab or the
-            standalone runner so every planned try is filled.
-          </Hint>
-        ) : null}
-      </Stack>
-      <CliSdkPanel
-        way={way}
-        ids={ids}
-        lang="python"
-        langs={["python"]}
-        install={sdkShortInstall(sdkInstallInfo())}
-        credentials={SDK_CREDENTIALS_LINE}
-        testId="run-harness"
-        harness={harnessSpec}
-        harnessAgent={shortAgent}
-        standaloneLabel={`Need the standalone harness runner (${HARNESS_FILE})?`}
+      <CodeLine text={command} testId="run-command-line" copy="Copy command" />
+      <Hint testId="run-command-about">
+        {`Download ${HARNESS_FILE}, then run this command in its folder. It validates this run's pinned rows and recipe, runs ${entry.name} on every planned try, and uploads the results.`}
+      </Hint>
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={() => downloadText(HARNESS_FILE, codeOf("file"))}
+        startIcon={
+          <Iconify icon="solar:download-minimalistic-linear" width={14} />
+        }
+        data-testid="run-harness-download"
+        sx={{ typography: "s2", alignSelf: "flex-start" }}
       >
-        <CodeLine
-          text={command}
-          testId="run-standalone-command"
-          copy="Copy command"
-        />
-        <Hint>
-          {`Download ${HARNESS_FILE}, then run this command in its folder. It runs ${entry.name} on every row and fills this run; the run's id is already in the file.`}
-        </Hint>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => downloadText(HARNESS_FILE, codeOf("file"))}
-          startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={14} />
-          }
-          data-testid="run-harness-download"
-          sx={{ typography: "s2", alignSelf: "flex-start" }}
-        >
-          {`Download ${HARNESS_FILE}`}
-        </Button>
-        <CodeLine
-          text={codeOf("install")}
-          testId="run-install-line"
-          copy="Copy install commands"
-        />
-        <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
-      </CliSdkPanel>
-      {gaps ? <Hint testId="run-harness-gaps">{gaps}</Hint> : null}
+        {`Download ${HARNESS_FILE}`}
+      </Button>
+      <CodeLine
+        text={codeOf("install")}
+        testId="run-install-line"
+        copy="Copy install commands"
+      />
+      <Hint testId="run-credentials">{SDK_CREDENTIALS_LINE}</Hint>
+      <Typography typography="s2" fontWeight="fontWeightMedium">
+        Already have the results?
+      </Typography>
+      <UploadResults ids={ids} />
     </Stack>
   );
 };

@@ -266,7 +266,60 @@ export function pyHarnessConstants(harness) {
 
 export function pyHarnessRunAgent(harness) {
   const hasEnv = Object.keys(harness?.env ?? {}).length > 0;
+  const mode = harness?.outputMode || "stdout";
+  const runBody =
+    mode === "mini_traj"
+      ? [
+          '        traj = os.path.join(tmp, ".fi_traj.json")',
+          '        cmd = [p.replace("{task}", task).replace("{traj}", traj) for p in COMMAND]',
+          "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
+          "        if proc.returncode != 0:",
+          '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+          '        with open(traj, encoding="utf-8") as f:',
+          '            info = (json.load(f) or {}).get("info") or {}',
+          '        if info.get("exit_status") not in (None, "Submitted"):',
+          '            raise RuntimeError(f"mini exit_status {info.get(\'exit_status\')}")',
+          '        answer = str(info.get("submission") or "").strip()',
+        ]
+      : mode === "openhands_traj"
+        ? [
+            '        traj = os.path.join(tmp, ".fi_traj.json")',
+            '        env.update({"WORKSPACE_BASE": tmp, "SAVE_TRAJECTORY_PATH": traj})',
+            '        cmd = [p.replace("{task}", task) for p in COMMAND]',
+            "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
+            "        if proc.returncode != 0:",
+            '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+            '        with open(traj, encoding="utf-8") as f:',
+            "            events = json.load(f)",
+            '        answer = ""',
+            "        for ev in events if isinstance(events, list) else []:",
+            '            if ev.get("source") == "agent" and ev.get("action") in ("finish", "message"):',
+            '                args = ev.get("args") or {}',
+            '                answer = str(args.get("final_thought") or args.get("content") or answer).strip()',
+          ]
+        : [
+            '        cmd = [p.replace("{task}", task) for p in COMMAND]',
+            "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
+            "        if proc.returncode != 0:",
+            '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
+            "        answer = proc.stdout.strip()",
+          ];
   return [
+    "def _copy_workdir(src, dst):",
+    "    root = os.path.realpath(src)",
+    "    def _ignore(folder, names):",
+    "        skip = []",
+    "        for n in names:",
+    "            p = os.path.join(folder, n)",
+    '            if n == ".git" or n == ".env" or n.startswith(".env."):',
+    "                skip.append(n)",
+    "            elif os.path.islink(p):",
+    "                t = os.path.realpath(p)",
+    "                if not os.path.exists(p) or os.path.isdir(p) or (t != root and not t.startswith(root + os.sep)):",
+    "                    skip.append(n)",
+    "        return skip",
+    "    shutil.copytree(root, dst, dirs_exist_ok=True, symlinks=False, ignore=_ignore)",
+    "",
     "def run_agent(row):",
     '    task = str(row.get(INPUT_COLUMN) or "").strip()',
     "    if not task:",
@@ -275,15 +328,8 @@ export function pyHarnessRunAgent(harness) {
     ...(hasEnv ? ["    env.update(ENV)"] : []),
     '    with tempfile.TemporaryDirectory(prefix="harness-") as tmp:',
     "        if WORKDIR:",
-    "            shutil.copytree(WORKDIR, tmp, dirs_exist_ok=True, symlinks=True)",
-    '        cmd = [part.replace("{task}", task) for part in COMMAND]',
-    "        proc = subprocess.run(",
-    "            cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL,",
-    "            capture_output=True, text=True, timeout=TIMEOUT_S,",
-    "        )",
-    "    if proc.returncode != 0:",
-    '        raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
-    "    answer = proc.stdout.strip()",
+    "            _copy_workdir(WORKDIR, tmp)",
+    ...runBody,
     "    if not answer:",
     '        raise RuntimeError("finished without an answer")',
     "    return answer",
@@ -385,8 +431,10 @@ export function shortPythonScript(p = {}) {
       ? "your command"
       : harness.name
     : "your agent";
+  const needsJson = harness && harness.outputMode && harness.outputMode !== "stdout";
   const imports = harness
     ? [
+        ...(needsJson ? ["import json"] : []),
         "import os",
         "import shutil",
         "import subprocess",

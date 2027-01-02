@@ -129,9 +129,9 @@ Under either way, the panel offers the same SDK code as a file. Neither is requi
 
 Choosing an **Agent harness** (`Claude Code`, `Codex CLI`, `Gemini CLI`, `OpenHands`, `Aider`, `Goose`, `mini-SWE-agent`, or a custom command) opens the same **CLI | SDK** flow:
 
-- **CLI**: install `fagi`, the Python SDK, and the harness CLI, download the short ~20-line `agent.py` wrapper, and run `fagi eval run --dataset-id DATASET_ID agent.py:target` (or `python -m fi.experiments run agent.py:target --dataset-id DATASET_ID --upload`).
-- **SDK / Short script / Jupyter notebook**: run a ~38-line Python script (`run_experiment.py`) or 5-cell `.ipynb` notebook pre-filled with the dataset ID, input column, and harness CLI command. Set `AGENT_WORKDIR` to run in a specific repository.
-- **Standalone script**: open **Need a standalone script without SDK (with full step tracing)?** when you need full stream-JSON / trajectory parsing into trace spans, parallel rows, cost caps, or `--dry-run`, or while on an older CLI/SDK release.
+- **CLI**: install `fagi`, the Python SDK, and the harness CLI, download the short `agent.py` wrapper, and run `fagi eval run --dataset-id DATASET_ID agent.py:target` (or `python -m fi.experiments run agent.py:target --dataset-id DATASET_ID --upload`).
+- **SDK / Short script / Jupyter notebook**: run a short Python script (`run_experiment.py`) or 5-cell `.ipynb` notebook pre-filled with the dataset ID, input column, and harness CLI command. Each row executes in an isolated temporary copy (excluding `.git`, `.env*`, and escaping symlinks) without leaking `FI_*` workspace credentials. Set `AGENT_WORKDIR` to copy a specific repository per row.
+- **Standalone script**: open **Need a standalone script without SDK (with full step tracing)?** when you need full stream-JSON / trajectory parsing into trace spans, MCP servers, parallel rows, cost caps, or `--dry-run`, or while on an older CLI/SDK release.
 
 ## In CI
 

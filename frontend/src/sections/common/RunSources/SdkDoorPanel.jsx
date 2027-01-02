@@ -36,6 +36,7 @@ import {
   harnessShortSpec,
   shortHarnessAgentFile,
 } from "./snippets/harnessAgent";
+import { shortWayFor } from "./snippets/sdkShort";
 import { sampleRowsJsonl } from "./snippets/runLocal";
 import { useInstallCollectorUrl } from "./snippets/installCollector";
 import useDoorIds from "./useDoorIds";
@@ -225,11 +226,18 @@ HarnessStandaloneRunner.propTypes = {
 
 export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
   const install = sdkInstallInfo();
-  // A staging build with a release-candidate wheel opens on the SDK it pins.
-  const [way, setWay] = useState(install.label ? "sdk" : "cli");
-  const [lang, setLang] = useState("python");
   const publishedCollector = useInstallCollectorUrl();
   const { ids, sample } = useDoorIds(context, publishedCollector);
+  const defaultWay =
+    install.label ||
+    shortWayFor({ lang: "python", tries: ids.tries, rowIds: ids.rowIds }) !==
+      "cli"
+      ? "sdk"
+      : "cli";
+  // A staging build with a release-candidate wheel, or a multi-try/subset plan,
+  // opens on the SDK tab directly.
+  const [way, setWay] = useState(defaultWay);
+  const [lang, setLang] = useState("python");
   const isUpload = door === "upload";
   const harnessSpec = useMemo(
     () => (harness ? harnessShortSpec({ entry: harness }) : null),
