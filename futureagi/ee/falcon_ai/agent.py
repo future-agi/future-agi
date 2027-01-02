@@ -17,8 +17,11 @@ from ai_tools.registry import registry as tool_registry
 from ee.agenthub.untrusted_content import data_block, neutralize
 from ee.falcon_ai._compat import acts_in_organization
 from ee.falcon_ai.access_change_gate import (
+    MEMBER_REMOVAL_TOOLS,
     PENDING_REFUSED_ACCESS_KEY,
     build_access_change_effects,
+    confirms_member_removals,
+    describe_member_removal,
     effects_match,
     format_access_change_refusal,
     is_access_change_tool,
@@ -117,8 +120,8 @@ _ACCEPT_CONFIRMATION_RE = re.compile(
 
 
 # Falcon general-chat tools that discard work, ship/open PRs, publish or
-# relabel skills, or start spending runs always require explicit user
-# confirmation before executing.
+# relabel skills, start spending runs, or take a member out of the organization
+# always require explicit user confirmation before executing.
 _CONFIRM_BEFORE_RUN_TOOLS: frozenset[str] = frozenset(
     {
         "discard_evidence_import",
@@ -133,6 +136,7 @@ _CONFIRM_BEFORE_RUN_TOOLS: frozenset[str] = frozenset(
         "start_issue_epoch",
         "run_issue_epoch",
         "submit_epoch_attempt",
+        *MEMBER_REMOVAL_TOOLS,
     }
 )
 
@@ -715,13 +719,17 @@ class AgentLoop:
         )
         active_refused_access_effects = self._read_pending_refused_access_changes()
         persisted_refused_access_effects = list(active_refused_access_effects)
-        reply = _classify_confirmation_reply(
-            user_message if typed_message is None else typed_message
-        )
+        typed = user_message if typed_message is None else typed_message
+        reply = _classify_confirmation_reply(typed)
         if persisted_refused_access_effects and reply == "cancel":
             persisted_refused_access_effects = []
             await self._write_pending_refused_access_changes([])
         pending_confirmations = self._read_pending_destructive_confirmations()
+        if reply == "confirm" and not await database_sync_to_async(
+            confirms_member_removals
+        )(typed, pending_confirmations, self.tool_context):
+            # It says more than yes, so nothing runs and the question is asked again.
+            reply = "question"
         self._confirmed_destructive_calls = set()
         # Further changes this "yes" covers, by tool name.
         self._confirmed_changes = set()
@@ -1487,6 +1495,13 @@ class AgentLoop:
                     exec_info["tool"], exec_info["tool_name"]
                 ):
                     continue
+                digest = args_digest(_canonical_tool_args(exec_info["args"]))
+                if (
+                    exec_info["tool_name"],
+                    digest,
+                ) in self._confirmed_destructive_calls:
+                    # The person was asked about exactly this call and said yes.
+                    continue
                 candidate_effects = await database_sync_to_async(
                     build_access_change_effects
                 )(exec_info["tool_name"], exec_info["args"], self.tool_context)
@@ -1611,9 +1626,18 @@ class AgentLoop:
                         "args_digest": digest,
                     }
                 )
-                proposals.append(
-                    f"- `{exec_info['tool_name']}` with parameters "
+                proposal = (
+                    f"`{exec_info['tool_name']}` with parameters "
                     f"`{_canonical_tool_args(safe_params)}`"
+                )
+                if exec_info["tool_name"] in MEMBER_REMOVAL_TOOLS:
+                    removal = await database_sync_to_async(describe_member_removal)(
+                        exec_info["tool_name"], exec_info["args"], self.tool_context
+                    )
+                    proposals.append(f"- {removal}.\n  {proposal}")
+                    continue
+                proposals.append(
+                    f"- {proposal}"
                     + (DESTRUCTIVE_WARNING if _is_destructive_tool(tool) else "")
                 )
 

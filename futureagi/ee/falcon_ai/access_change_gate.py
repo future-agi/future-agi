@@ -11,6 +11,7 @@ from django.db import DatabaseError
 from pydantic import ValidationError as PydanticValidationError
 
 from ee.agenthub.untrusted_content import neutralize
+from ee.falcon_ai.change_confirmation import is_plain_yes_to_removal
 
 logger = structlog.get_logger(__name__)
 
@@ -27,6 +28,9 @@ ACCESS_CHANGE_TOOL_NAMES = frozenset(
         "update_user_role",
     }
 )
+
+# Both take a person out of the whole organization.
+MEMBER_REMOVAL_TOOLS = frozenset({"deactivate_user", "remove_user"})
 
 _MEMBER_ROLE_TOOLS = frozenset(
     {
@@ -284,22 +288,17 @@ def build_access_change_effects(
                 )
         return effects
 
-    if tool_name in {"remove_user", "deactivate_user"}:
-        raw_ws = given.get("workspace_id")
-        scope = (
-            "workspace"
-            if tool_name == "remove_user" and raw_ws is not None and str(raw_ws).strip()
-            else "org"
-        )
-        ws_id = _normalize_uuid_text(raw_ws) if scope == "workspace" else ""
+    if tool_name in MEMBER_REMOVAL_TOOLS:
+        # Both know no workspace. One in the arguments is dropped, and the person loses
+        # the whole organization.
         uid, addr = _lookup_counterpart_identity(
             user_id=given.get("user_id", ""), email=""
         )
         return [
             {
                 "kind": "member_remove",
-                "scope": scope,
-                "workspace_id": ws_id,
+                "scope": "org",
+                "workspace_id": "",
                 "role": "",
                 "user_id": uid,
                 "email": addr,
@@ -328,6 +327,63 @@ def build_access_change_effects(
             "args_canonical": _canonical_json(given),
         }
     ]
+
+
+def _member_to_remove(args: Any, tool_context: Any) -> tuple[str, str]:
+    """The ID in the call, and the address if a member of this organization has it."""
+    from accounts.models.user import User
+    from accounts.services.workspace_members import org_member_user_ids
+
+    given = args.get("user_id") if isinstance(args, dict) else None
+    try:
+        user_id = str(UUID(str(given).strip()))
+    except ValueError:
+        return "", ""
+    members = org_member_user_ids(getattr(tool_context, "organization", None))
+    try:
+        email = (
+            User._base_manager.filter(pk=user_id, pk__in=members)
+            .values_list("email", flat=True)
+            .first()
+        )
+    except DatabaseError as exc:
+        logger.warning("member_to_remove_not_read", error=type(exc).__name__)
+        email = None
+    return user_id, email or ""
+
+
+def describe_member_removal(tool_name: str, args: Any, tool_context: Any) -> str:
+    """Who is removed or deactivated, and how far that reaches, in plain words.
+
+    Of anybody who is no member of this organization only the ID is shown.
+    """
+    user_id, email = _member_to_remove(args, tool_context)
+    who = f"user `{user_id}`" if user_id else "a user who cannot be identified"
+    if email:
+        # As code, so that no sign in it is read as formatting.
+        who = "`{}`".format(" ".join(email.split()).replace("`", "'"))
+    if tool_name == "deactivate_user":
+        return (
+            f"Deactivate {who} in the whole organization, not only in this workspace. "
+            "They lose access to all of its workspaces, and their data is kept"
+        )
+    return f"Remove {who} from the whole organization, not only from this workspace"
+
+
+def confirms_member_removals(
+    reply: Any, held: list[dict[str, Any]], tool_context: Any
+) -> bool:
+    """Whether a yes may stand for the held calls. Where one of them takes a member out,
+    it has to be a plain yes, and name nobody else."""
+    return all(
+        is_plain_yes_to_removal(
+            str(reply),
+            call["tool_name"],
+            _member_to_remove(call.get("args"), tool_context)[1],
+        )
+        for call in held
+        if call.get("tool_name") in MEMBER_REMOVAL_TOOLS and call.get("args_digest")
+    )
 
 
 def _targets_match(left: dict[str, str], right: dict[str, str]) -> bool:

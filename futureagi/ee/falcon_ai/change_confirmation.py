@@ -47,6 +47,23 @@ _QUESTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# For a change that only a plain yes confirms: nothing but words of agreement, and those
+# that repeat the change. "Yes, but only here" and "yes, tomorrow" are none.
+_AGREES = (
+    rf"{_YES}|{_FILLER}|yes|(?:(?:i|we) )?(?:confirm|approve)(?: (?:it|this|that))?"
+    "|confirmed|approved|proceed|go ahead"
+)
+_PLAIN_YES_RE = re.compile(rf"(?:{_AGREES})(?: (?:{_AGREES}))*", re.IGNORECASE)
+_REPEATS_REMOVAL = frozenset(
+    "him her them the user member from in whole entire organization organisation org"
+    " remove deactivate".split()
+)
+# Any other sign may say something as well: a thumb down, an arrow.
+_OTHER_SIGN_RE = re.compile(
+    "[^\\w\\s.,;:!'\"`*()<>\u2013\u2014\u2018\u2019\u201c\u201d"
+    "\U0001f44d\U0001f64f\u2705\ufe0f\U0001f3fb-\U0001f3ff-]"
+)
+
 # Where one answer covers further changes of the same kind: a dashboard and its
 # widgets, a dataset with its columns and rows. Environments, epochs and published
 # skills are not here: each step there starts something large or leaves the workspace.
@@ -97,6 +114,30 @@ def is_yes(text: str) -> bool:
     if len(text) <= 80 and _SHORT_YES_RE.fullmatch(_words(text)):
         return True
     return any(_LEADING_YES_RE.match(_words(part)) for part in _PART_END_RE.split(text))
+
+
+def is_plain_yes_to_removal(text: str, tool_name: str, address: str) -> bool:
+    """Whether the reply agrees to remove or deactivate this member, and says no more."""
+    if len(text) > 200:
+        return False
+    if address:
+        # The whole address, and no longer one that ends or begins like it.
+        text = re.sub(
+            rf"(?<![^\s<('\"`:,*]){re.escape(address)}(?![\w@-]|\.\w)",
+            " ",
+            text,
+            flags=re.IGNORECASE,
+        )
+    if "@" in text or _OTHER_SIGN_RE.search(text):
+        return False
+    verb = tool_name.partition("_")[0]
+    other_verbs = {"remove", "deactivate"} - {verb}
+    words = [
+        word
+        for word in _words(text).split()
+        if word.lower() not in _REPEATS_REMOVAL - other_verbs
+    ]
+    return _PLAIN_YES_RE.fullmatch(" ".join(words)) is not None
 
 
 def args_digest(canonical_args: str) -> str:
