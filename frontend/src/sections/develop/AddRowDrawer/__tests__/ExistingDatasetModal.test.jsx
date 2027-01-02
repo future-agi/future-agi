@@ -200,23 +200,29 @@ describe("Copy from another dataset (PF-7)", () => {
     );
     expect(body).toMatchObject({
       op: "preview",
+      estimate_only: true,
       source: { kind: "dataset", dataset_id: "seed-1" },
     });
   });
 
-  it("a launch build that offers the imports route previews the copy into a new dataset", async () => {
+  it("previews a large copy without requesting an import batch", async () => {
     setLaunchOverrideForTest({
       showUnreleased: true,
       launch: true,
       experimentsBasic: false,
     });
-    h.post = vi.fn(async () => ({
-      data: {
-        result: {
-          v1: { name: "copy-of-seed", rows: 3, columns: 2, note: "Copied" },
-        },
-      },
-    }));
+    h.post = vi.fn(async (url) => {
+      if (String(url).includes(IMPORTS_PATH)) {
+        const v1 = {
+          name: "copy-of-seed",
+          rows: 101,
+          columns: 2,
+          note: "Copied",
+        };
+        return { data: { result: { v1 } } };
+      }
+      return { data: { result: { dataset_id: "new-1" } } };
+    });
     renderModal();
     fillAndChoose();
     await waitFor(() =>
@@ -227,11 +233,23 @@ describe("Copy from another dataset (PF-7)", () => {
     );
     expect(body).toMatchObject({
       op: "preview",
+      estimate_only: true,
       source: { kind: "dataset", dataset_id: "seed-1", version: "latest" },
       target: { new: { name: "copy-of-seed" } },
     });
     expect(await screen.findByTestId("copy-v1-note")).toHaveTextContent(
-      'Creates "copy-of-seed" at v1',
+      'Creates "copy-of-seed" at v1 · 101 rows · 2 columns',
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect((await screen.findByTestId("landed")).textContent).toBe("new-1");
+    expect(h.post).toHaveBeenCalledWith(
+      expect.stringMatching(/\/model-hub\/develops\/add-as-new\/$/),
+      {
+        name: "copy-of-seed",
+        dataset_id: "seed-1",
+        columns: { "col-q": "question", "col-a": "answer" },
+      },
     );
   });
 });
