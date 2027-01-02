@@ -43,6 +43,33 @@ describe("knowledge base ProcessingStatusCell", () => {
     expect(screen.queryByTestId("kb-file-error-icon")).not.toBeInTheDocument();
   });
 
+  it("offers to read a finished file again when it says why", () => {
+    const onRetry = vi.fn();
+    const row = { id: "file-1", read_again: "Signs such as < are missing." };
+    render(
+      <ProcessingStatusCell value="Completed" data={row} onRetry={onRetry} />,
+    );
+
+    expect(screen.getByText("Completed")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: `Read again: ${row.read_again}` }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    expect(onRetry).toHaveBeenCalledWith(row);
+  });
+
+  it("offers nothing for a finished file without a note", () => {
+    render(
+      <ProcessingStatusCell
+        value="Completed"
+        data={{ id: "file-1" }}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("exposes the failed-file error affordance as a keyboard-focusable button with aria-label", () => {
     const error = "Embedding service unavailable";
     render(<ProcessingStatusCell value="Failed" data={{ error }} />);

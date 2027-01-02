@@ -24,6 +24,7 @@ from model_hub.services.knowledge_base_search import (
     Passage,
     closest_passages,
     contents_of,
+    file_notes,
 )
 from model_hub.utils.kb_helpers import update_kb_status_from_files
 
@@ -123,7 +124,8 @@ def test_the_nearest_passages_come_first_and_a_far_one_is_not_left_out(
     assert _texts(kb) == ["near", "middle", "far"]
     assert _texts(kb, limit=2) == ["near", "middle"]
     [first] = closest_passages(str(kb.pk), "question", 1).passages
-    assert first == Passage("near", pytest.approx(0.3, abs=1e-5), str(file.pk))
+    near = pytest.approx(0.3, abs=1e-5)
+    assert first == Passage("near", near, str(file.pk), exact=False)
 
 
 def test_only_documents_that_are_finished_and_not_removed_are_searched(
@@ -316,3 +318,85 @@ def test_many_missing_files_are_counted_and_long_names_shortened():
     assert "n" * 80 + "..." in missing and "n" * 81 not in missing
     assert "line break.pdf, 0.pdf, 1.pdf, 2.pdf, 3 more." in missing
     assert Contents(in_work=1).still_reading.endswith(": 0 of 1 file is ready.")
+
+
+def _index(monkeypatch, kb, file_id, text, dataset=None):
+    """The real way into the store: cut, stored and cleaned as in a worker."""
+    from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+    from model_hub.utils.kb_indexer import KBIndexer
+
+    monkeypatch.setattr(EmbeddingManager, "text_embeddings_available", lambda _: True)
+    indexer = object.__new__(KBIndexer)
+    indexer.embedding_manager = EmbeddingManager()
+    indexer.chunks = []
+    indexer.process_content(
+        text,
+        str(file_id),
+        str(kb.pk),
+        str(kb.organization_id),
+        source_dataset_id=dataset,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Discount < 5%",
+        "Discount > 5%",
+        "Open 10:30-18:00, half price on 31/12/2026: $5 + €2 = 7!",
+        "if (a != b) { return \"x\" && 'y'; } // 50% *of* [all] ~ |c|",
+        "Größe ≥ 3 m², Rabatt „ja“ 😀",
+        "50",
+    ],
+)
+def test_every_sign_of_a_document_survives(store, organization, monkeypatch, text):
+    """``< 5%`` and ``> 5%`` are opposite rules."""
+    kb = _base(organization)
+    _index(monkeypatch, kb, _file(kb).pk, text)
+
+    [passage] = closest_passages(str(kb.pk), "question", 5).passages
+
+    assert (passage.text, passage.exact) == (text, True)
+
+
+def test_text_from_before_is_shown_and_marked(store, organization):
+    kb = _base(organization)
+    _store(store, kb, _file(kb).pk, "Discount 5")
+
+    [passage] = closest_passages(str(kb.pk), "question", 5).passages
+
+    assert (passage.text, passage.exact) == ("Discount 5", False)
+
+
+def test_a_file_that_is_read_again_loses_its_earlier_pieces(
+    store, organization, monkeypatch, mocker
+):
+    from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+    from model_hub.utils.kb_indexer import KBIndexer
+
+    kb = _base(organization)
+    file = _file(kb)
+    _store(store, kb, file.pk, "Discount 5")
+    monkeypatch.setattr(EmbeddingManager, "text_embeddings_available", lambda _: True)
+    indexer = object.__new__(KBIndexer)
+    indexer.embedding_manager = EmbeddingManager()
+    indexer.bucket_name, indexer.chunks = "b", []
+    mocker.patch.object(indexer, "download_s3_file", return_value="/nowhere/a.txt")
+    mocker.patch.object(indexer, "process_text", return_value="Discount < 5%")
+
+    asked = ("a.txt", str(file.pk), str(kb.pk), str(organization.pk))
+    assert "error" not in indexer.process_s3_file(*asked, again=True)
+
+    assert _texts(kb) == ["Discount < 5%"]
+
+
+def test_a_finished_file_knows_that_its_text_is_exact(organization):
+    kb = _base(organization, PROCESSING)
+    file = _file(kb, PROCESSING)
+    Files.objects.filter(pk=file.pk).update(metadata='{"size": 7, "read_again": true}')
+
+    update_kb_status_from_files(kb.pk, completed_file_ids=[str(file.pk)])
+
+    file.refresh_from_db()
+    assert file.status == COMPLETED
+    assert file_notes(file.metadata) == {"size": 7, "exact_text": True}

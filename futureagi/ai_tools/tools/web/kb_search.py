@@ -40,6 +40,11 @@ MAX_QUERY_CHARS = 200
 NOTHING_TO_READ = (
     "Nothing was read from this knowledge base: it holds no text that can be searched."
 )
+SIGNS_MISSING = (
+    "Signs such as < > % : / $ are missing in the passages marked with *: their files "
+    "were read in by an older version and can be read again on the page of the "
+    "knowledge base."
+)
 NOT_SEARCHED = (
     "This knowledge base could not be searched just now, so nothing was read from it."
 )
@@ -228,13 +233,17 @@ def _told(query: str, found: Found) -> tuple[str, int]:
     head = f"## Knowledge Base Results for: {' '.join(query.split())[:MAX_QUERY_CHARS]}"
     shown: list[str] = []
     # The last number is for the sentence about the passages themselves.
-    room = MAX_CONTENT_CHARS - len(head) - sum(len(note) + 1 for note in notes) - 120
+    told = sum(len(note) + 1 for note in (*notes, SIGNS_MISSING))
+    room = MAX_CONTENT_CHARS - len(head) - told - 120
     for number, passage in enumerate(found.passages, 1):
-        part = f"### Passage {number}\n{passage.text}\n"
+        mark = "" if passage.exact else " *"
+        part = f"### Passage {number}{mark}\n{passage.text}\n"
         room -= len(part) + 1
         if shown and room < 0:
             break
         shown.append(part)
+    if not all(passage.exact for passage in found.passages[: len(shown)]):
+        notes.append(SIGNS_MISSING)
     count = f"{len(shown)} passage(s), the closest in meaning first."
     if left_out := len(found.passages) - len(shown):
         count += f" {left_out} more did not fit here and were left out."

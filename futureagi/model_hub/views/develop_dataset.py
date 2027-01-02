@@ -336,6 +336,12 @@ from model_hub.services.knowledge_base_scope import (
     shown_knowledge_base_status,
     with_indexed_content,
 )
+from model_hub.services.knowledge_base_search import (
+    EXACT,
+    READ_AGAIN,
+    SIGNS_ARE_MISSING,
+    file_notes,
+)
 from model_hub.services.row_activity_writes import (
     row_activity_requests,
     row_activity_write,
@@ -19662,6 +19668,10 @@ class ExistingKnowledgeBaseView(APIView):
                         "updated_by": entry["updated_by"],
                     }
                 )
+                if entry["status"] == StatusType.COMPLETED.value and not (
+                    metadata.get(EXACT)
+                ):
+                    table_rows[-1]["read_again"] = SIGNS_ARE_MISSING
                 if error is not None:
                     table_rows[-1]["error"] = error
 
@@ -20140,13 +20150,21 @@ class KnowledgeBaseRetryIndexingView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        # Only failed files are re-ingested; re-running a completed or
-        # processing file would duplicate its chunks.
-        files_qs = kb.files.filter(status=StatusType.FAILED.value)
+        # Failed files. A completed file is read again when it is asked for by its ID
+        # and its text lacks signs.
+        again = Q(status=StatusType.FAILED.value)
+        if requested_file_ids:
+            again |= Q(status=StatusType.COMPLETED.value)
+        files_qs = kb.files.filter(again, deleted=False)
         if requested_file_ids:
             files_qs = files_qs.filter(id__in=requested_file_ids)
 
-        target_files = list(files_qs.order_by("id")[:100])
+        target_files = [
+            file
+            for file in files_qs.order_by("id")
+            if file.status != StatusType.COMPLETED.value
+            or not file_notes(file.metadata).get(EXACT)
+        ][:100]
         if not target_files:
             return self._gm.bad_request("No failed files found to retry.")
 
@@ -20159,17 +20177,9 @@ class KnowledgeBaseRetryIndexingView(APIView):
                     if "." in (file_obj.name or "")
                     else ""
                 )
-                meta_obj = {}
-                if isinstance(file_obj.metadata, dict):
-                    meta_obj = dict(file_obj.metadata)
-                elif isinstance(file_obj.metadata, str):
-                    try:
-                        parsed = json.loads(file_obj.metadata)
-                        if isinstance(parsed, dict):
-                            meta_obj = parsed
-                    except (ValueError, TypeError):
-                        meta_obj = {}
+                meta_obj = file_notes(file_obj.metadata)
                 meta_obj.pop("error", None)
+                meta_obj[READ_AGAIN] = True
                 file_obj.status = StatusType.PROCESSING.value
                 file_obj.metadata = json.dumps(meta_obj)
                 file_obj.save(update_fields=["status", "metadata", "updated_at"])

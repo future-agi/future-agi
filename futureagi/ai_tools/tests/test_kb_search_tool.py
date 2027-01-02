@@ -674,3 +674,19 @@ def test_files_that_could_not_be_read_are_named(indexed_kb, search, passages):
     missing = "Not searched, because it could not be read in: scan.pdf."
     assert missing in result.content and result.data["missing"] == missing
     assert result.data["still_reading"] == ""
+
+
+def test_passages_from_before_the_signs_were_kept_are_marked(indexed_kb, search):
+    search.return_value = Found(
+        [
+            Passage("Discount < 5%", 0.4, "a"),
+            Passage("Discount 5", 0.5, "b", exact=False),
+        ],
+        Contents(ready=("a", "b")),
+    )
+
+    result = _search(indexed_kb.kb, indexed_kb.member_b)
+
+    assert "### Passage 1\nDiscount < 5%" in result.content
+    assert "### Passage 2 *\nDiscount 5" in result.content
+    assert kb_search.SIGNS_MISSING in result.content

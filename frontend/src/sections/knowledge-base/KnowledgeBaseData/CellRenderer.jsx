@@ -34,6 +34,14 @@ export const ProcessingStatusCell = ({
   if (noFiles && value === "PartialCompleted") label = "Some rows failed";
   // Created without files (the SDK can), which are added later.
   if (noFiles && value === "NotStarted") label = "No files yet";
+  // A finished file can say why it should be read again, for example because its
+  // text was stored without signs such as < and >.
+  const failed = status === "Failed";
+  const note = failed
+    ? data?.error
+    : status === "Completed" && data?.read_again;
+  const noteLabel = failed ? "Indexing error" : "Read again";
+  const restartLabel = failed ? "Retry indexing" : "Read again";
 
   return (
     <Box
@@ -51,11 +59,11 @@ export const ProcessingStatusCell = ({
         role={STATUS_ROLE[status]}
         label={label}
       />
-      {status === "Failed" && data?.error && (
-        <CustomTooltip show={true} title={data.error} arrow>
+      {note && (
+        <CustomTooltip show={true} title={note} arrow>
           <IconButton
             size="small"
-            aria-label={`Indexing error: ${data.error}`}
+            aria-label={`${noteLabel}: ${note}`}
             onClick={(event) => event.stopPropagation()}
             sx={{ p: 0.25, color: "text.secondary" }}
           >
@@ -68,11 +76,11 @@ export const ProcessingStatusCell = ({
           </IconButton>
         </CustomTooltip>
       )}
-      {status === "Failed" && !noFiles && typeof onRetry === "function" && (
-        <CustomTooltip show={true} title="Retry indexing" arrow>
+      {(failed || note) && !noFiles && typeof onRetry === "function" && (
+        <CustomTooltip show={true} title={restartLabel} arrow>
           <IconButton
             size="small"
-            aria-label="Retry indexing"
+            aria-label={restartLabel}
             data-testid="kb-retry-button"
             disabled={retrying}
             onClick={(event) => {

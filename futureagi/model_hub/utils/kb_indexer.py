@@ -27,7 +27,11 @@ from model_hub.services.document_text import (
     extract_document_text,
     extract_pdf_reader_text,
 )
-from model_hub.services.knowledge_base_search import closest_passages
+from model_hub.services.knowledge_base_search import (
+    EXACT,
+    closest_passages,
+    stored_text,
+)
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.private_storage import fget_private_object, resolve_private_bucket
 from tfc.utils.storage_client import get_storage_client
@@ -250,6 +254,7 @@ class KBIndexer:
                         "file_id": chunk.file_id,
                         "chunk_id": chunk.chunk_id,
                         KB_INDEX_COL_NAME: chunk.text,
+                        EXACT: stored_text(chunk.text),
                         "organization_id": chunk.organization_id,
                     }
                     for chunk in new_chunks
@@ -470,7 +475,12 @@ class KBIndexer:
             raise ValueError(f"No content extracted from file with ID: {file_id}")
 
     def process_s3_file(
-        self, filepath: str, file_id: str, kb_id: str, organization_id: str
+        self,
+        filepath: str,
+        file_id: str,
+        kb_id: str,
+        organization_id: str,
+        again: bool = False,
     ) -> str | None:
         """Process a single file from an S3 folder using folder_name, folder_id, and file_name.
 
@@ -478,6 +488,9 @@ class KBIndexer:
             folder_name: The name of the folder (e.g., 'uploads')
             folder_id: The folder ID in S3
             file_name: The name of the file to process
+            again: The file was read before; its earlier pieces go first. When
+                that fails the file fails, or old and new text would stand side
+                by side.
 
         Returns:
             str: Document ID if successful, None otherwise
@@ -495,6 +508,10 @@ class KBIndexer:
                 urlsplit(filepath).path.split(".")[-1],
             )
 
+            if again:
+                self.embedding_manager.soft_delete_file_chunks(
+                    file_id, kb_id, KB_TABLE_NAME, organization_id
+                )
             # Process the file
             self.process_file(localpath, file_id, kb_id, organization_id)
             return {"file_id": file_id, "kb_id": kb_id}

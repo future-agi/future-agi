@@ -59,6 +59,10 @@ from model_hub.models.develop_dataset import (
     Row,
 )
 from model_hub.serializers.develop_dataset import ColumnSerializer
+from model_hub.services.knowledge_base_search import (  # noqa: E402
+    READ_AGAIN,
+    file_notes,
+)
 from model_hub.utils.kb_helpers import (  # noqa: E402
     is_kb_deleted_or_cancelled,
     update_kb_status_from_files,
@@ -1029,6 +1033,13 @@ def ingest_files_to_s3(files, kb_id, org):
             return None
         kb_file.status = StatusType.PROCESSING.value
         kb_file.save(update_fields=["status", "updated_at"])
+        again = {
+            str(pk)
+            for pk, metadata in Files.objects.filter(id__in=list(files)).values_list(
+                "pk", "metadata"
+            )
+            if file_notes(metadata).get(READ_AGAIN)
+        }
 
         with ThreadPoolExecutor(max_workers=5) as executor:
             for file_data, file_path in files.items():
@@ -1045,7 +1056,12 @@ def ingest_files_to_s3(files, kb_id, org):
                 wrapped_process_s3_file = wrap_for_thread(indexer.process_s3_file)
                 ingest_futures.append(
                     executor.submit(
-                        wrapped_process_s3_file, file_path, file_data, kb_id, org
+                        wrapped_process_s3_file,
+                        file_path,
+                        file_data,
+                        kb_id,
+                        org,
+                        str(file_data) in again,
                     )
                 )
 

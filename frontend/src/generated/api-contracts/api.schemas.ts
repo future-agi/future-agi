@@ -30619,6 +30619,7 @@ export interface LegacyKnowledgeBaseFileRowApi {
   updated: string;
   updated_by: string;
   error?: string;
+  read_again?: string;
 }
 
 export interface LegacyKnowledgeBaseFilesResultApi {

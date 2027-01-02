@@ -7,8 +7,11 @@ the pieces of an upload one by one, and a removal can overtake an upload.
 
 from __future__ import annotations
 
+import base64
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from django.utils import timezone
 
@@ -30,6 +33,17 @@ _IN_WORK = frozenset(
 # One run reads files in for an hour at most, after it has waited ten minutes for
 # their upload. What is in work for longer was given up, and nobody will finish it.
 _READING_IN_ENDS_AFTER = timedelta(hours=3)
+# The vector store drops signs such as < > % : / $ + from every value it is given, so
+# the text is kept a second time in letters that it leaves alone. The same word in the
+# metadata of a file says that all of its pieces have it.
+EXACT = "exact_text"
+SIGNS_ARE_MISSING = (
+    "Signs such as < > % : / $ are missing from the stored text of this file. Read it "
+    "again to store it unchanged."
+)
+# The note on a file whose earlier pieces have to go before it is read again.
+READ_AGAIN = "read_again"
+
 # How many files that could not be read are named, and how much of a long name.
 _MAX_NAMED = 5
 _MAX_NAME_CHARS = 80
@@ -39,11 +53,32 @@ _MAX_NAME_CHARS = 80
 _STATEMENT_BYTES = 262_144
 _FILE_ID_BYTES = 40
 
+
+def file_notes(metadata: Any) -> dict[str, Any]:
+    """A file's metadata, which is stored as an object or as its JSON text."""
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return {}
+    return dict(metadata) if isinstance(metadata, dict) else {}
+
+
+def stored_text(text: str) -> str:
+    """``text`` in letters that the vector store keeps as they are."""
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def _read_text(stored: str) -> str:
+    return base64.urlsafe_b64decode(stored + "=" * (-len(stored) % 4)).decode()
+
+
 # A document is a file of the knowledge base, or a row of a dataset it was filled
 # from. Rows have no file; their pieces name the dataset.
 _CLOSEST = """
 SELECT
-    ifNull(metadata.value[indexOf(metadata.key, 'chunk_text')], '') AS piece,
+    ifNull(metadata.value[indexOf(metadata.key, 'exact_text')], '') AS exact,
+    ifNull(metadata.value[indexOf(metadata.key, 'chunk_text')], '') AS plain,
     ifNull(metadata.value[indexOf(metadata.key, 'file_id')], '') AS document,
     cosineDistance(vector, %(vector)s) AS distance
 FROM syn
@@ -51,7 +86,7 @@ WHERE deleted = 0
   AND eval_id = %(kb_id)s
   AND metadata.value[indexOf(metadata.key, 'organization_id')] = %(organization_id)s
   AND metadata.value[indexOf(metadata.key, 'input_type')] = 'text'
-  AND notEmpty(piece)
+  AND (notEmpty(exact) OR notEmpty(plain))
   AND (
     has(%(files)s, document)
     OR (%(rows)s = 1 AND has(metadata.key, 'source_dataset_id'))
@@ -68,6 +103,8 @@ class Passage:
     text: str
     distance: float
     file_id: str
+    # False for text from before signs such as < > % were kept.
+    exact: bool = True
 
 
 @dataclass(frozen=True)
@@ -192,6 +229,11 @@ def closest_passages(kb_id: str, query: str, limit: int) -> Found:
     finally:
         store.close()
     return Found(
-        [Passage(text, distance, file_id) for text, file_id, distance in found],
+        [
+            Passage(
+                _read_text(exact) if exact else plain, distance, file_id, bool(exact)
+            )
+            for exact, plain, file_id, distance in found
+        ],
         contents,
     )

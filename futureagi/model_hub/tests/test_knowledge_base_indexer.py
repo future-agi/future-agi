@@ -284,6 +284,7 @@ class TestProcessContent:
             "file_id",
             "chunk_id",
             KB_INDEX_COL_NAME,
+            "exact_text",
             "organization_id",
         }
 

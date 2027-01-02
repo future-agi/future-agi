@@ -99,7 +99,7 @@ class TestKnowledgeBaseReadinessAndRetry:
         completed_file = Files.objects.create(
             name="done.txt",
             status=StatusType.COMPLETED.value,
-            metadata=json.dumps({"size": 128}),
+            metadata=json.dumps({"size": 128, "exact_text": True}),
             uploaded_url="https://example.invalid/done.txt",
         )
         kb.files.set([completed_file])
