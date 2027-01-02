@@ -290,10 +290,9 @@ export default function useRowNavigation({ datasetId, rowId, openRow }) {
       // after it.
       if (index < 0 || (Number.isFinite(count) && index >= count)) return null;
       const next = api.getDisplayedRowAtIndex?.(index);
-      if (gridOnly) return !next?.stub ? next?.data?.row_id ?? null : null;
-      return next?.data?.row_id ?? next?.id ?? null;
+      return !next?.stub ? next?.data?.row_id ?? null : null;
     },
-    [api, rowId, gridOnly],
+    [api, rowId],
   );
 
   const gridNeighbourIndex = useCallback(

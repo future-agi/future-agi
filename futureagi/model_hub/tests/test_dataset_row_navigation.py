@@ -94,7 +94,7 @@ def navigation_dataset(organization, workspace, monkeypatch):
     )
     matches.append((hidden_cell.id, True, [[0, 5]]))
     search_query = Mock(return_value=matches)
-    monkeypatch.setattr(views.SQLQueryHandler, "search_cells_by_text", search_query)
+    monkeypatch.setattr(views, "search_cells_by_text", search_query)
     return dataset, rows, group_column, rank_column, search_query
 
 

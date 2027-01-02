@@ -438,6 +438,12 @@ class FileProcessor:
             if not raw_text.strip():
                 raise FileProcessingError("The file contains no data")
 
+            def _finalize_json_frame(frame: pd.DataFrame) -> pd.DataFrame:
+                frame.columns = FileProcessor._deduplicate_columns(
+                    [str(c).lstrip("\ufeff") for c in frame.columns]
+                )
+                return frame
+
             if lines:
                 records: list[dict[str, Any]] = []
                 for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
@@ -463,7 +469,9 @@ class FileProcessor:
                     records.append(record)
                 if not records:
                     raise FileProcessingError("The file contains no data")
-                return _preserve_json_numeric_precision(pd.DataFrame(records), records)
+                return _finalize_json_frame(
+                    _preserve_json_numeric_precision(pd.DataFrame(records), records)
+                )
 
             data = json.loads(raw_text, parse_constant=_reject_non_finite_json)
             if _contains_nul(data):
@@ -480,11 +488,16 @@ class FileProcessor:
                     )
                 if all(isinstance(item, dict) for item in data):
                     records = data
-                    return _preserve_json_numeric_precision(
-                        pd.DataFrame(records), records
+                    return _finalize_json_frame(
+                        _preserve_json_numeric_precision(pd.DataFrame(records), records)
                     )
-                return pd.read_json(
-                    StringIO(raw_text), lines=False, dtype=False, convert_dates=False
+                return _finalize_json_frame(
+                    pd.read_json(
+                        StringIO(raw_text),
+                        lines=False,
+                        dtype=False,
+                        convert_dates=False,
+                    )
                 )
             if isinstance(data, dict):
                 if not data:
@@ -509,13 +522,15 @@ class FileProcessor:
                                 }
                                 for row_index in range(next(iter(lengths)))
                             ]
-                            return _preserve_json_numeric_precision(frame, records)
-                    return frame
+                            return _finalize_json_frame(
+                                _preserve_json_numeric_precision(frame, records)
+                            )
+                    return _finalize_json_frame(frame)
                 except ValueError as orient_err:
                     if "All arrays must be of the same length" in str(
                         orient_err
                     ) or "If using all scalar values" in str(orient_err):
-                        return pd.DataFrame([data])
+                        return _finalize_json_frame(pd.DataFrame([data]))
                     raise
             raise FileProcessingError(
                 f"Invalid {file_type} format: expected a JSON object or array."

@@ -22,6 +22,7 @@ import React, {
 import PropTypes from "prop-types";
 import { AgGridReact as AgGridReactBase } from "ag-grid-react";
 import { Box, Divider, IconButton, Menu, MenuItem } from "@mui/material";
+import Iconify from "src/components/iconify";
 import "src/utils/ag-grid-setup";
 import { isAgGridEnterpriseEnabled } from "src/utils/ag-grid-license";
 import {
@@ -314,12 +315,20 @@ function CommunityColumnMenu({ menu, onClose }) {
       <MenuItem
         key={key}
         disabled={Boolean(entry.disabled)}
+        selected={Boolean(entry.checked)}
         sx={depth ? { pl: 2 + depth * 2 } : undefined}
         onClick={() => {
           onClose();
           entry.action?.();
         }}
       >
+        {entry.checked ? (
+          <Iconify
+            icon="solar:check-read-linear"
+            width={15}
+            sx={{ mr: 1, flexShrink: 0, color: "primary.main" }}
+          />
+        ) : null}
         {entry.name}
       </MenuItem>,
     );

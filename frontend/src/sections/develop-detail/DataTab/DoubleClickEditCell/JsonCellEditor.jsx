@@ -11,6 +11,7 @@ import * as TexteaJsonViewer from "@textea/json-viewer";
 import { Box, Button, Stack, TextField, useTheme } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
+import { clampPopupToViewport } from "../DataGrid/postProcessDatasetPopup";
 import EditJson from "./EditJson";
 
 const optionalExport = (mod, key) =>
@@ -61,15 +62,32 @@ const JsonCellEditor = forwardRef((props, ref) => {
     }
   }, [props.value]);
 
+  const wasOriginallyEmpty =
+    props.value === undefined || props.value === null || props.value === "";
+
   const [value, setValue] = useState(initialValue);
   const [showAddField, setShowAddField] = useState(false);
   const [addPath, setAddPath] = useState([]);
   const [newKey, setNewKey] = useState("");
   const [newValue, setNewValue] = useState("");
   const [rawMode, setRawMode] = useState(false);
+  const rootRef = useRef(null);
   const rawEditorRef = useRef(null);
-  const originalValueRef = useRef(JSON.stringify(initialValue));
+  const dirtyRef = useRef(false);
+  const originalValueRef = useRef(
+    wasOriginallyEmpty ? "" : JSON.stringify(initialValue),
+  );
   const [keyExistsError, setKeyExistsError] = useState(false);
+
+  const addTarget = useMemo(() => {
+    let cur = value;
+    for (const seg of addPath) {
+      if (cur == null || typeof cur !== "object") return null;
+      cur = cur[seg];
+    }
+    return cur;
+  }, [value, addPath]);
+  const isAddingToArray = Array.isArray(addTarget);
 
   // Keep the empty-object editing affordance out of both commit paths.
   const hasDisplayRoot =
@@ -82,7 +100,12 @@ const JsonCellEditor = forwardRef((props, ref) => {
     hasDisplayRoot && path[0] === "root" ? path.slice(1) : path;
 
   const triggerValueChange = (nextValue = value) => {
-    const jsonString = JSON.stringify(nextValue);
+    const jsonString =
+      nextValue === "" && dirtyRef.current
+        ? ""
+        : !dirtyRef.current && wasOriginallyEmpty
+          ? ""
+          : JSON.stringify(nextValue);
 
     if (
       jsonString !== originalValueRef.current &&
@@ -151,8 +174,27 @@ const JsonCellEditor = forwardRef((props, ref) => {
     return () => node.removeEventListener("keydown", stopEnterPropagation);
   }, [rawMode]);
 
+  // Re-clamp the AG Grid popup wrapper inside the viewport on mount and when
+  // switching between tree mode and raw JSON mode so Save stays reachable.
+  useEffect(() => {
+    const popup = rootRef.current?.closest?.(".ag-popup-editor, .ag-popup-child");
+    if (!popup) return undefined;
+    clampPopupToViewport(popup);
+    if (typeof window === "undefined" || !window.requestAnimationFrame) {
+      return undefined;
+    }
+    const id = window.requestAnimationFrame(() => clampPopupToViewport(popup));
+    return () => window.cancelAnimationFrame?.(id);
+  }, [rawMode]);
+
   useImperativeHandle(ref, () => ({
     getValue: () => {
+      if (!dirtyRef.current && wasOriginallyEmpty) {
+        return props.value ?? "";
+      }
+      if (value === "" && dirtyRef.current) {
+        return "";
+      }
       return JSON.stringify(value);
     },
     isPopup: () => true,
@@ -161,6 +203,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
   }));
 
   const handleValueChange = (path, oldValue, newValue) => {
+    dirtyRef.current = true;
     const valuePath = toValuePath(path);
     if (valuePath.length === 0) {
       setValue(newValue);
@@ -168,7 +211,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
     }
 
     setValue((prev) => {
-      const newObj = Array.isArray(prev) ? [...prev] : { ...prev };
+      const newObj = JSON.parse(JSON.stringify(prev));
       let current = newObj;
 
       for (let i = 0; i < valuePath.length - 1; i++) {
@@ -182,21 +225,16 @@ const JsonCellEditor = forwardRef((props, ref) => {
 
   const handleInlineAdd = (path) => {
     setAddPath(toValuePath(path));
+    setKeyExistsError(false);
     setShowAddField(true);
   };
 
   const handleAddFieldSubmit = () => {
-    if (!newKey.trim()) return;
-
     const updated = JSON.parse(JSON.stringify(value));
     let target = updated;
 
     for (let i = 0; i < addPath.length; i++) {
       target = target[addPath[i]];
-    }
-    if (typeof target === "object" && target !== null && newKey in target) {
-      setKeyExistsError(true);
-      return;
     }
 
     if (Array.isArray(target)) {
@@ -208,7 +246,9 @@ const JsonCellEditor = forwardRef((props, ref) => {
       }
       target.push(parsedValue);
     } else if (typeof target === "object" && target !== null) {
+      if (!newKey.trim()) return;
       if (newKey in target) {
+        setKeyExistsError(true);
         return;
       }
 
@@ -220,8 +260,11 @@ const JsonCellEditor = forwardRef((props, ref) => {
       }
 
       target[newKey] = parsedValue;
+    } else {
+      return;
     }
 
+    dirtyRef.current = true;
     setValue(updated);
     setShowAddField(false);
     setNewKey("");
@@ -243,6 +286,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
     const valuePath = toValuePath(path);
     if (valuePath.length === 0) return;
 
+    dirtyRef.current = true;
     setValue((prev) => {
       const newObj = JSON.parse(JSON.stringify(prev));
       let current = newObj;
@@ -264,20 +308,25 @@ const JsonCellEditor = forwardRef((props, ref) => {
   };
 
   const handleRawJsonSave = ({ newValue: nextValue }) => {
+    dirtyRef.current = true;
     setValue(nextValue);
     triggerValueChange(nextValue);
   };
 
   return (
     <div
+      ref={rootRef}
       style={{
         width: "100%",
+        maxWidth: "min(540px, calc(100vw - 32px))",
         height: "100%",
         padding: "12px",
         overflow: "auto",
         minWidth: "250px",
-        backgroundColor: "var(--bg-paper)",
-        border: "3px solid var(--primary-main, #ac9cef)",
+        boxSizing: "border-box",
+        color: theme.palette.text.primary,
+        backgroundColor: theme.palette.background.paper,
+        border: `2px solid ${theme.palette.primary.main}`,
         display: "flex",
         flexDirection: "column",
       }}
@@ -286,9 +335,10 @@ const JsonCellEditor = forwardRef((props, ref) => {
         <div
           style={{
             position: "absolute",
-            backgroundColor: "var(--bg-paper)",
+            color: theme.palette.text.primary,
+            backgroundColor: theme.palette.background.paper,
             padding: "10px",
-            border: "1px solid var(--border-default)",
+            border: `1px solid ${theme.palette.divider}`,
             borderRadius: "4px",
             boxShadow: theme.customShadows?.dropdown,
             zIndex: 1000,
@@ -298,14 +348,17 @@ const JsonCellEditor = forwardRef((props, ref) => {
             <TextField
               label="Key"
               size="small"
+              placeholder={isAddingToArray ? "Optional for arrays" : undefined}
               value={newKey}
               onChange={(e) => {
                 setNewKey(e.target.value);
                 setKeyExistsError(false); // Clear error on typing
               }}
               onKeyDownCapture={handleAddFieldKeyDown}
-              error={keyExistsError}
-              helperText={keyExistsError ? "Key already exists" : ""}
+              error={!isAddingToArray && keyExistsError}
+              helperText={
+                !isAddingToArray && keyExistsError ? "Key already exists" : ""
+              }
             />
           </div>
           <div style={{ marginBottom: "8px" }}>
@@ -326,6 +379,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
                 setShowAddField(false);
                 setNewKey("");
                 setNewValue("");
+                setKeyExistsError(false);
               }}
             >
               Cancel
@@ -356,11 +410,17 @@ const JsonCellEditor = forwardRef((props, ref) => {
             overflow: "auto",
             minHeight: "180px",
             maxHeight: "500px",
-            width: "412px",
+            width: "min(412px, calc(100vw - 64px))",
+            maxWidth: "100%",
+            color: "text.primary",
             scrollbarWidth: "none",
             msOverflowStyle: "none",
             "&::-webkit-scrollbar": {
               display: "none",
+            },
+            "& input, & textarea": {
+              color: "text.primary",
+              bgcolor: "background.paper",
             },
           }}
         >
@@ -382,10 +442,14 @@ const JsonCellEditor = forwardRef((props, ref) => {
             valueTypes={EDITABLE_JSON_MEDIA_VALUE_TYPES}
             sx={{
               fontSize: "11px",
+              color: "text.primary",
               "& .jv-edit-input": {
-                border: "1px solid var(--border-default)",
+                border: "1px solid",
+                borderColor: "divider",
                 borderRadius: "4px",
                 padding: "2px 4px",
+                color: "text.primary",
+                backgroundColor: "background.paper",
               },
             }}
           />

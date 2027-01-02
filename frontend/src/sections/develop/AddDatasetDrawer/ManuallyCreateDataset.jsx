@@ -44,12 +44,25 @@ const ROLES = [
   { value: "expected", label: "Expected" },
   { value: "metadata", label: "Metadata" },
 ];
+const MANUAL_ENDPOINT_COLUMN_TYPES = new Set([
+  "text",
+  "integer",
+  "float",
+  "boolean",
+  "json",
+  "array",
+  "datetime",
+]);
+
+const COLUMN_NAME_MAX = 255;
 
 /** Why the columns block Create, or "" when all of them are usable. */
 const getColumnsError = (columns, cols) => {
   if (!cols.length) return "Add at least one column";
   if (cols.length !== columns.length)
     return "Give every column a unique, non-empty name";
+  if (cols.some((c) => c.name.length > COLUMN_NAME_MAX))
+    return `Keep column names under ${COLUMN_NAME_MAX} characters`;
   return "";
 };
 
@@ -63,7 +76,13 @@ const readRows = ({ value, validity }) =>
  * `expected_output` (rename inline, add, remove, role), rows default 0.
  * Enter or ⌘↵ creates; success opens the dataset with an Undo toast.
  */
-const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
+const ManuallyCreateDataset = ({
+  open,
+  onClose,
+  onDone,
+  refreshGrid,
+  initialName,
+}) => {
   const [name, setName] = useState(initialName ?? "");
   const [columns, setColumns] = useState(() => [...DEFAULT_NEW_COLUMNS]);
   const [rows, setRows] = useState(0);
@@ -97,10 +116,56 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
   const valid = check.ok && !columnsError && !rowsError;
 
   const { mutate: create, isPending } = useMutation({
-    mutationFn: (body) =>
-      axios.post(endpoints.develop.createDatasetManually, body, {
-        headers: { "Content-Type": "application/json" },
-      }),
+    mutationFn: async (body) => {
+      const hasMediaColumns = (body.columns ?? []).some(
+        (col) => !MANUAL_ENDPOINT_COLUMN_TYPES.has(col.type ?? "text"),
+      );
+      if (!hasMediaColumns) {
+        return axios.post(endpoints.develop.createDatasetManually, body, {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      // Media column types (document/image/audio) aren't in the frozen
+      // ManualDatasetColumn OpenAPI enum; create the empty dataset first, then
+      // attach each column in order via add_static_column and add blank rows.
+      const createdRes = await axios.post(
+        endpoints.develop.createEmptyDataset,
+        {
+          new_dataset_name: body.dataset_name,
+          model_type: body.model_type,
+          is_sdk: false,
+        },
+        { headers: { "Content-Type": "application/json" } },
+      );
+      const createdId = getCreatedDatasetId(createdRes);
+      if (!createdId) {
+        throw new Error("Dataset creation did not return a dataset id.");
+      }
+      try {
+        for (const col of body.columns ?? []) {
+          await axios.post(endpoints.develop.addColumn(createdId), {
+            new_column_name: col.name,
+            column_type: col.type ?? "text",
+            role: col.role,
+          });
+        }
+        if (body.number_of_rows > 0) {
+          await axios.post(endpoints.develop.addEmptyRow(createdId), {
+            num_rows: body.number_of_rows,
+          });
+        }
+      } catch (err) {
+        // Best-effort cleanup so a failed column/row step never strands a
+        // half-created empty dataset.
+        await axios
+          .delete(endpoints.develop.deleteDataset(), {
+            data: { dataset_ids: [createdId] },
+          })
+          .catch(() => {});
+        throw err;
+      }
+      return createdRes;
+    },
     onSuccess: (res, body) => {
       trackEvent(Events.dataAddSuccessfull, {
         [PropertyName.method]: "add using manually create dataset",
@@ -110,7 +175,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
         queryKey: ["develop", "dataset-name-list"],
       });
       refreshGrid?.();
-      onClose();
+      (onDone ?? onClose)();
       const id = getCreatedDatasetId(res);
       // After the dialog's close commits (the dataset page is lazy).
       if (id)
@@ -248,7 +313,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
                         type="button"
                         typography="s3"
                         onClick={() => {
-                          onClose();
+                          (onDone ?? onClose)();
                           navigate(
                             `/dashboard/develop/${check.clash.id}?tab=data`,
                           );
@@ -353,6 +418,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
 ManuallyCreateDataset.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  onDone: PropTypes.func,
   refreshGrid: PropTypes.func,
   initialName: PropTypes.string,
 };

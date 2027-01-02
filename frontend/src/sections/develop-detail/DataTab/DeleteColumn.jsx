@@ -17,7 +17,10 @@ import axios, { endpoints } from "src/utils/axios";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useParams } from "react-router";
-import { useDeleteColumnStore } from "../states";
+import {
+  useDeleteColumnStore,
+  useDevelopFilterStore,
+} from "../states";
 import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { notify } from "src/sections/common/ux/toast";
@@ -55,8 +58,18 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
       });
       // integration (DV-01): say what happened; a column added with the pending
       // changes is no longer offered to Discard.
-      if (deleteColumn?.id)
+      if (deleteColumn?.id) {
         useCreatedColumnsStore.getState().remove(dataset, deleteColumn.id);
+        const { filters, setFilters, resetFilters } =
+          useDevelopFilterStore.getState();
+        const remaining = filters.filter(
+          (f) => f.columnId !== deleteColumn.id,
+        );
+        if (remaining.length !== filters.length) {
+          if (remaining.length) setFilters(remaining);
+          else resetFilters();
+        }
+      }
       notify(`Column “${deleteColumn?.name ?? ""}” deleted`, {
         variant: "success",
         key: "column-deleted",

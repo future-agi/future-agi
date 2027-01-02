@@ -235,6 +235,79 @@ const JSON_TYPES = new Set([
 const NUMBER_TYPES = new Set(["float", "integer"]);
 const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
 
+const TRUE_BOOLS = new Set(["true", "1", "yes", "passed"]);
+const FALSE_BOOLS = new Set(["false", "0", "no", "failed"]);
+
+/**
+ * First column-type mismatch across mapped pasted rows (e.g. `"abc"` pasted
+ * into an `integer` column), or null when every non-empty value fits its
+ * destination column type. Empty cells are always allowed.
+ */
+export function columnTypeProblem(rows = [], columns = []) {
+  const byId = new Map(
+    (columns ?? []).map((c) => [
+      idOf(c),
+      {
+        name: nameOf(c),
+        dataType: String(c?.data_type ?? c?.dataType ?? "").toLowerCase(),
+      },
+    ]),
+  );
+  for (let i = 0; i < rows.length; i += 1) {
+    const cells = rows[i]?.cells ?? {};
+    for (const [colId, raw] of Object.entries(cells)) {
+      const col = byId.get(colId);
+      if (!col || !col.dataType) continue;
+      if (raw == null) continue;
+      const str = typeof raw === "string" ? raw.trim() : raw;
+      if (str === "") continue;
+      const rowNo = i + 1;
+      if (col.dataType === "integer") {
+        const valid =
+          typeof str === "number"
+            ? Number.isInteger(str)
+            : typeof str === "string" && /^[+-]?\d+$/.test(str);
+        if (!valid) {
+          return `Row ${rowNo}, column "${col.name}": expected a whole number (got "${String(raw).slice(0, 32)}").`;
+        }
+      } else if (col.dataType === "float") {
+        const num = typeof str === "number" ? str : Number(str);
+        if (typeof str === "boolean" || !Number.isFinite(num)) {
+          return `Row ${rowNo}, column "${col.name}": expected a number (got "${String(raw).slice(0, 32)}").`;
+        }
+      } else if (BOOLEAN_TYPES.has(col.dataType)) {
+        const lower = String(str).toLowerCase();
+        if (
+          typeof str !== "boolean" &&
+          !TRUE_BOOLS.has(lower) &&
+          !FALSE_BOOLS.has(lower)
+        ) {
+          return `Row ${rowNo}, column "${col.name}": expected true or false (got "${String(raw).slice(0, 32)}").`;
+        }
+      } else if (col.dataType === "array") {
+        if (!Array.isArray(raw)) {
+          try {
+            if (!Array.isArray(JSON.parse(String(str)))) {
+              return `Row ${rowNo}, column "${col.name}": expected a JSON array.`;
+            }
+          } catch {
+            return `Row ${rowNo}, column "${col.name}": expected a JSON array.`;
+          }
+        }
+      } else if (col.dataType === "json") {
+        if (typeof raw !== "object") {
+          try {
+            JSON.parse(String(str));
+          } catch {
+            return `Row ${rowNo}, column "${col.name}": expected valid JSON.`;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * W3-2 Reject on paste: indexes of mapped rows that break the dataset's
  * declared schema (the ONE validator), `{index, issues}`; [] unless the
