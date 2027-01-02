@@ -83,7 +83,7 @@ export default function ClientSetupGuide({ config }) {
         null,
         2,
       ),
-      claudeCode: `claude mcp add futureagi --transport http ${mcpUrl}`,
+      claudeCode: `claude mcp add futureagi --transport http "${mcpUrl}"`,
       // https://developers.openai.com/codex/mcp: one [mcp_servers.<name>] table
       // per server; a remote one needs only its url, and signs in with OAuth.
       codex: `[mcp_servers.futureagi]\nurl = "${mcpUrl}"`,
