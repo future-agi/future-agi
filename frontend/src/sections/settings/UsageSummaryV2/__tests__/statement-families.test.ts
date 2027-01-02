@@ -6,6 +6,7 @@ import {
   groupInvoiceLines,
   isListedByDefault,
   readsInFamilies,
+  sharedAllowanceFor,
   type InvoiceLine,
 } from "../statement-families";
 import { CATALOG_DIMENSIONS, catalogMeter } from "./price-catalog.fixture";
@@ -40,6 +41,18 @@ describe("statement families", () => {
       expect(familyForDimension(id), id).toBe(homes[0]);
     });
   });
+
+  it.each(["vcpu_hours", "ram_gib_hours"])(
+    "groups Performance %s with Standard and shares the deployment allowance",
+    (unit) => {
+      const performance = `sandbox_perf_${unit}`;
+      expect(familyForDimension(performance).key).toBe("compute");
+      const pool = sharedAllowanceFor(performance);
+      expect(pool).not.toBeNull();
+      expect(pool).toBe(sharedAllowanceFor(`sandbox_${unit}`));
+      expect(pool).toBe(sharedAllowanceFor(`deployment_${unit}`));
+    },
+  );
 
   it("settle as the catalog does", () => {
     CATALOG_DIMENSIONS.forEach(([id, , meter, settlement]) => {

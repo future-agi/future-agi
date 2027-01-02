@@ -67,16 +67,22 @@ beforeEach(() => {
 
 describe("Transparent sandbox pricing & competitor savings", () => {
   it("matches sealed omega-ee rates and calculates exact savings vs Modal & E2B/Daytona", () => {
-    expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.03);
-    expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.008);
-    expect(hourlyComputeUsd(2, 4096)).toBeCloseTo(0.092, 6);
+    expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.0014);
+    expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.0011);
+    expect(hourlyComputeUsd(2, 4096)).toBeCloseTo(0.0072, 6);
+
+    expect(hourlyComputeUsd(4, 8192)).toBeCloseTo(0.0144, 6);
+    expect(hourlyComputeUsd(4, 8192, "performance")).toBeCloseTo(0.034, 6);
+    const perf = compareSandboxRates(2, 4096, "performance");
+    expect(perf.omegaHourly).toBeCloseTo(0.017, 6);
+    expect(perf.savingsVsModalPct).toBe(92.9);
 
     const cmp = compareSandboxRates(2, 4096);
-    expect(cmp.omegaHourly).toBeCloseTo(0.092, 6);
+    expect(cmp.omegaHourly).toBeCloseTo(0.0072, 6);
     expect(cmp.modalHourly).toBeCloseTo(0.238, 6);
     expect(cmp.e2bDaytonaHourly).toBeCloseTo(0.1656, 6);
-    expect(cmp.savingsVsModalPct).toBeCloseTo(61.3, 1);
-    expect(cmp.savingsVsE2bDaytonaPct).toBeCloseTo(44.4, 1);
+    expect(cmp.savingsVsModalPct).toBeCloseTo(97, 1);
+    expect(cmp.savingsVsE2bDaytonaPct).toBeCloseTo(95.7, 1);
     expect(formatUsd(0)).toBe("$0.00");
     expect(formatUsd(0.0004)).toBe("$0.0004");
   });
@@ -99,7 +105,7 @@ describe("Transparent sandbox pricing & competitor savings", () => {
       Date.now(),
     );
     expect(active.accruing).toBe(true);
-    expect(active.accruedUsd).toBeGreaterThanOrEqual(0.0919);
+    expect(active.accruedUsd).toBeCloseTo(0.0072, 6);
   });
 });
 

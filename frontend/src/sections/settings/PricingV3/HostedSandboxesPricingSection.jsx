@@ -19,8 +19,12 @@ import Section from "src/components/section";
 
 import {
   CONCURRENCY_LADDER,
+  DEPLOYMENT_AND_STATE_RATES,
   GATEWAY_RATE_ROWS,
-  HOSTED_SANDBOX_DIMENSIONS,
+  formatComputeRate,
+  SANDBOX_DATA_DIMENSIONS,
+  SANDBOX_COMPUTE_TIERS,
+  sandboxComputeDimensions,
   HOSTED_SANDBOX_EXTRA_DIMENSIONS,
   HOSTED_SANDBOX_RATES,
   MCP_RATE_ROWS,
@@ -32,6 +36,7 @@ import {
   resolveCatalogPlans,
   SANDBOX_GPU_TIERS,
 } from "./hostedSandboxPricing";
+import { COMPUTE_DIMENSIONS } from "./sandboxCompute";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
@@ -102,11 +107,6 @@ function formatUsdRate(value, minDecimals = 3) {
   return `$${str.replace(/(\.\d{2,}?)0+$/, "$1")}`;
 }
 
-function formatPerSecondRate(perHour) {
-  const perSec = Number(perHour) / 3600;
-  return `$${perSec.toFixed(8)}`;
-}
-
 function resolveCatalogConcurrencyLadder(pricingV2) {
   if (!Array.isArray(pricingV2?.plans) || pricingV2.plans.length === 0) {
     return CONCURRENCY_LADDER;
@@ -128,39 +128,39 @@ function resolveCatalogConcurrencyLadder(pricingV2) {
 }
 
 function SandboxesAndGpusTab({ pricing, pricingV2 }) {
-  const cpuHour = firstPaidPrice(
+  const tiers = Object.values(SANDBOX_COMPUTE_TIERS).map((tier) => {
+    const [cpuKey, ramKey] = COMPUTE_DIMENSIONS[`sandbox_${tier.id}`];
+    const cpu = firstPaidPrice(pricing, cpuKey, tier.cpuUsdPerVcpuHour);
+    const ram = firstPaidPrice(pricing, ramKey, tier.ramUsdPerGibHour);
+    return {
+      ...tier,
+      cpuUsdPerVcpuHour: cpu,
+      ramUsdPerGibHour: ram,
+      cpuUsdPerVcpuSecond: cpu / 3600,
+      ramUsdPerGibSecond: ram / 3600,
+      referenceContainerHourUsd:
+        cpu * HOSTED_SANDBOX_RATES.referenceContainerVcpus +
+        ram * HOSTED_SANDBOX_RATES.referenceContainerRamGib,
+    };
+  });
+  const deploymentCpu = firstPaidPrice(
     pricing,
-    "sandbox_vcpu_hours",
-    HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour,
+    "deployment_vcpu_hours",
+    DEPLOYMENT_AND_STATE_RATES.deploymentCpuUsdPerVcpuHour,
   );
-  const ramHour = firstPaidPrice(
+  const deploymentRam = firstPaidPrice(
     pricing,
-    "sandbox_ram_gib_hours",
-    HOSTED_SANDBOX_RATES.ramUsdPerGibHour,
+    "deployment_ram_gib_hours",
+    DEPLOYMENT_AND_STATE_RATES.deploymentRamUsdPerGibHour,
   );
   const egressGb = firstPaidPrice(
     pricing,
     "sandbox_egress_gb",
     HOSTED_SANDBOX_RATES.egressUsdPerGb,
   );
-  const refContainerHour =
-    cpuHour * HOSTED_SANDBOX_RATES.referenceContainerVcpus +
-    ramHour * HOSTED_SANDBOX_RATES.referenceContainerRamGib;
-
   const allSandboxDimensions = [
-    ...HOSTED_SANDBOX_DIMENSIONS.map((dim) => {
-      if (dim.key === "compute_cpu") {
-        return {
-          ...dim,
-          rateDisplay: `${formatUsdRate(cpuHour, 3)} / vCPU-hour`,
-        };
-      }
-      if (dim.key === "compute_ram") {
-        return {
-          ...dim,
-          rateDisplay: `${formatUsdRate(ramHour, 3)} / GiB-hour`,
-        };
-      }
+    ...sandboxComputeDimensions(tiers),
+    ...SANDBOX_DATA_DIMENSIONS.map((dim) => {
       if (dim.key === "egress") {
         return {
           ...dim,
@@ -190,31 +190,29 @@ function SandboxesAndGpusTab({ pricing, pricingV2 }) {
         }}
       >
         <Box>
-          <Typography variant="subtitle2" fontWeight={600} sx={TABULAR}>
-            {formatUsdRate(cpuHour, 3)} / vCPU-hr + {formatUsdRate(ramHour, 3)}{" "}
-            / GiB-hr = {formatUsdRate(refContainerHour, 3)} / hr (
-            {HOSTED_SANDBOX_RATES.referenceContainerVcpus} vCPU ·{" "}
-            {HOSTED_SANDBOX_RATES.referenceContainerRamGib} GiB)
+          {tiers.map((tier) => (
+            <Typography
+              key={tier.id}
+              variant="subtitle2"
+              fontWeight={600}
+              sx={TABULAR}
+            >
+              {tier.label}: ${formatComputeRate(tier.cpuUsdPerVcpuHour)} / vCPU-hr +{" "}
+              ${formatComputeRate(tier.ramUsdPerGibHour)} / GiB-hr ={" "}
+              ${formatComputeRate(tier.referenceContainerHourUsd)} / hr (
+              {HOSTED_SANDBOX_RATES.referenceContainerVcpus} vCPU ·{" "}
+              {HOSTED_SANDBOX_RATES.referenceContainerRamGib} GiB)
+            </Typography>
+          ))}
+          <Typography variant="body2" sx={TABULAR}>
+            Deployments: {formatUsdRate(deploymentCpu, 4)}/vCPU-hr +{" "}
+            {formatUsdRate(deploymentRam, 4)}/GiB-hr
           </Typography>
           <Typography variant="caption" color="text.secondary">
             Billed strictly per active second. Paused, hibernated, and
             approval-wait time is $0.00.
           </Typography>
         </Box>
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          <Chip
-            size="small"
-            label={`${formatPerSecondRate(cpuHour)} / vCPU-s`}
-            variant="outlined"
-            sx={TABULAR}
-          />
-          <Chip
-            size="small"
-            label={`${formatPerSecondRate(ramHour)} / GiB-s`}
-            variant="outlined"
-            sx={TABULAR}
-          />
-        </Stack>
       </Stack>
 
       {/* Concurrency & Max-Session Ladder */}

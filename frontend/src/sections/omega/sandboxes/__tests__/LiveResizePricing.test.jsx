@@ -38,7 +38,7 @@ describe("Wave-2/Wave-4 LiveResizePanel authenticated API wiring & GPU pricing",
     );
 
     const a10gRate = SANDBOX_GPU_TIERS.find((t) => t.id === "a10g")?.usdPerGpuHour ?? 0.92;
-    const expectedHourly = (2 * 0.03 + 4 * 0.008 + a10gRate).toFixed(3);
+    const expectedHourly = (0.0072 + a10gRate).toFixed(4);
     expect(
       screen.getByText(new RegExp(`\\$${expectedHourly}/h \\(Unchanged\\)`)),
     ).toBeTruthy();

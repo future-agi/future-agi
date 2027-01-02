@@ -70,11 +70,11 @@ class TestAnswer:
             "not_started": 3,
             "by_action": [
                 {
-                    "quantity": 7.0,
-                    "rate_credits": 0.048,
+                    "quantity": 24.0,
+                    "rate_credits": 0.0014,
                     "memory_gib_hours": 48.0,
-                    "memory_rate_credits": 0.008,
-                    "credits": 1.1,
+                    "memory_rate_credits": 0.0011,
+                    "credits": 0.0864,
                 }
             ],
         }
@@ -88,11 +88,11 @@ class TestAnswer:
                     "not_started": 3,
                     "by_action": [
                         {
-                            "quantity": 7.0,
-                            "rate_credits": 4.8,
+                            "quantity": 24.0,
+                            "rate_credits": 0.14,
                             "memory_gib_hours": 48.0,
-                            "memory_rate_credits": 0.8,
-                            "credits": 110,
+                            "memory_rate_credits": 0.11,
+                            "credits": 8.64,
                         }
                     ],
                 }
