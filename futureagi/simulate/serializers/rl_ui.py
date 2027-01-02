@@ -40,7 +40,7 @@ class RlUiWorkspaceRunFiltersSerializer(serializers.Serializer):
     )
     status = serializers.ChoiceField(
         required=False,
-        choices=("running", "finished", "cancelled"),
+        choices=("running", "finished", "failed", "cancelled"),
         help_text="The run's state.",
     )
     trains = serializers.ChoiceField(required=False, choices=("model", "agent"))
@@ -246,6 +246,7 @@ class RlUiWorkspaceEnvironmentSerializer(serializers.Serializer):
 class RlUiWorkspaceRunStatusCountsSerializer(serializers.Serializer):
     running = serializers.IntegerField()
     finished = serializers.IntegerField()
+    failed = serializers.IntegerField()
     cancelled = serializers.IntegerField()
 
 

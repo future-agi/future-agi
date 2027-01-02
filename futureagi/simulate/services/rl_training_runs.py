@@ -156,7 +156,7 @@ def join_or_create_training_run(
                     status_code=409,
                 )
             update_fields: list[str] = []
-            if run.state == RlTrainingRun.State.FINISHED:
+            if run.state in (RlTrainingRun.State.FINISHED, RlTrainingRun.State.FAILED):
                 run.state = RlTrainingRun.State.RUNNING
                 run.finished_at = None
                 update_fields.extend(["state", "finished_at"])
@@ -306,11 +306,17 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
     )
 
     with transaction.atomic():
+        run = (
+            RlTrainingRun.no_workspace_objects.select_for_update()
+            .filter(pk=run.pk)
+            .first()
+            or run
+        )
         update_fields: list[str] = []
         if checkpoint and checkpoint != run.last_checkpoint:
             run.last_checkpoint = checkpoint
             update_fields.append("last_checkpoint")
-        if run.state != target_state:
+        if run.state != RlTrainingRun.State.FAILED and run.state != target_state:
             run.state = target_state
             if run.finished_at is None:
                 run.finished_at = timezone.now()
@@ -359,16 +365,71 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
 
 
 TRAINING_RUN_IDLE_SECONDS = 24 * 60 * 60
+TRAINING_RUN_FAILED_GRACE_SECONDS = 5 * 60
+
+
+def _linked_hosted_jobs_qs():
+    from django.db.models import OuterRef, TextField
+    from django.db.models.fields.json import KT
+    from django.db.models.functions import Cast
+
+    from simulate.models import HostedHarnessJob
+
+    return HostedHarnessJob.no_workspace_objects.annotate(
+        _training_run_id=KT("payload__metadata__training_run_id")
+    ).filter(
+        organization_id=OuterRef("organization_id"),
+        deleted=False,
+        _training_run_id=Cast(OuterRef("pk"), TextField()),
+    )
+
+
+def sweep_failed_training_runs(
+    *, grace_seconds: int = TRAINING_RUN_FAILED_GRACE_SECONDS
+) -> int:
+    """Close RUNNING training runs whose linked hosted jobs all failed and settled past
+    ``grace_seconds`` (with no sessions), marking them FAILED in a single atomic UPDATE."""
+    from datetime import timedelta
+
+    from django.db.models import Exists, OuterRef
+
+    from simulate.models import HostedHarnessJob, RlSession
+
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=grace_seconds)
+
+    any_session = Exists(
+        RlSession.no_workspace_objects.filter(
+            training_run_id=OuterRef("pk"),
+            deleted=False,
+        )
+    )
+    linked_jobs = _linked_hosted_jobs_qs()
+    failed_job = Exists(linked_jobs.filter(state=HostedHarnessJob.State.FAILED))
+    non_failed_job = Exists(linked_jobs.exclude(state=HostedHarnessJob.State.FAILED))
+    recent_job = Exists(linked_jobs.filter(updated_at__gt=cutoff))
+    return (
+        RlTrainingRun.no_workspace_objects.filter(
+            state=RlTrainingRun.State.RUNNING,
+            deleted=False,
+            updated_at__lte=cutoff,
+        )
+        .filter(failed_job, ~non_failed_job, ~recent_job, ~any_session)
+        .update(
+            state=RlTrainingRun.State.FAILED,
+            finished_at=now,
+            updated_at=now,
+        )
+    )
 
 
 def sweep_idle_training_runs() -> int:
     """Close RUNNING training runs idle past TRAINING_RUN_IDLE_SECONDS with no recent or
-    live RlSession and no active HostedHarnessJob, in a single atomic UPDATE."""
+    live RlSession and no active HostedHarnessJob (excluding runs whose linked jobs all
+    failed), in a single atomic UPDATE."""
     from datetime import timedelta
 
-    from django.db.models import Exists, OuterRef, TextField
-    from django.db.models.fields.json import KT
-    from django.db.models.functions import Cast
+    from django.db.models import Exists, OuterRef
 
     from simulate.models import HostedHarnessJob, RlSession
     from simulate.services.hosted_harness import TERMINAL_JOB_STATES
@@ -377,6 +438,12 @@ def sweep_idle_training_runs() -> int:
     now = timezone.now()
     cutoff = now - timedelta(seconds=TRAINING_RUN_IDLE_SECONDS)
 
+    any_session = Exists(
+        RlSession.no_workspace_objects.filter(
+            training_run_id=OuterRef("pk"),
+            deleted=False,
+        )
+    )
     recent_session = Exists(
         RlSession.no_workspace_objects.filter(
             training_run_id=OuterRef("pk"),
@@ -391,15 +458,16 @@ def sweep_idle_training_runs() -> int:
             state__in=LIVE_STATES,
         )
     )
+    linked_jobs = _linked_hosted_jobs_qs()
     active_job = Exists(
-        HostedHarnessJob.no_workspace_objects.annotate(
-            _training_run_id=KT("payload__metadata__training_run_id")
-        ).filter(
+        linked_jobs.filter(
             Q(updated_at__gt=cutoff) | ~Q(state__in=TERMINAL_JOB_STATES),
-            organization_id=OuterRef("organization_id"),
-            deleted=False,
-            _training_run_id=Cast(OuterRef("pk"), TextField()),
         )
+    )
+    all_failed_jobs = (
+        Q(Exists(linked_jobs.filter(state=HostedHarnessJob.State.FAILED)))
+        & ~Q(Exists(linked_jobs.exclude(state=HostedHarnessJob.State.FAILED)))
+        & ~Q(any_session)
     )
     return (
         RlTrainingRun.no_workspace_objects.filter(
@@ -408,6 +476,7 @@ def sweep_idle_training_runs() -> int:
             updated_at__lte=cutoff,
         )
         .filter(~recent_session, ~live_session, ~active_job)
+        .exclude(all_failed_jobs)
         .update(
             state=RlTrainingRun.State.FINISHED,
             finished_at=now,
@@ -417,9 +486,12 @@ def sweep_idle_training_runs() -> int:
 
 
 __all__ = [
+    "TRAINING_RUN_FAILED_GRACE_SECONDS",
+    "TRAINING_RUN_IDLE_SECONDS",
     "finish_training_run",
     "join_or_create_training_run",
     "parse_attempt_labels",
+    "sweep_failed_training_runs",
     "sweep_idle_training_runs",
     "training_run_of",
 ]

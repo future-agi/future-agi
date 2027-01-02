@@ -516,9 +516,11 @@ class Playable:
 
     @property
     def release_record(self) -> dict[str, dict[str, str]]:
-        """What it serves, by name and digest: its sealed releases, or for a built lock, which
-        has none, the environment's own name and its locked versions' tree digests. So is any
-        lock whose versions index no sealed release."""
+        """What it serves, by name and digest: its sealed release archive digests (which match
+        ``grading.provenance`` reported by the sandbox), or for a built lock, which has no
+        sealed releases, the environment's own name and its locked versions' tree digests
+        (which differ from ``grading.provenance`` because the sandbox hashes the staged built
+        bundle). Any lock whose versions index no sealed release uses the tree digests too."""
         lock = self.lock
         # A ready environment (no lock) always has both releases.
         if lock is not None and (
@@ -4679,20 +4681,30 @@ def _cached_built_refusal(lock: HarnessLockedVersion) -> tuple[str, str] | None:
     return found
 
 
+_NO_TRAIN_TASKS_RL_REFUSAL = "This environment's active lock has no training tasks."
+_TEST_ONLY_RL_REFUSAL = (
+    "This environment's active lock has test tasks only; use it for held-out "
+    "evaluation rather than RL training."
+)
+
+
 def rl_availability(
     environment: HostedHarnessJob,
     lock: HarnessLockedVersion | None,
     cua_refusal: Any,
+    *,
+    playable: Playable | None = None,
 ) -> tuple[bool, str | None, str | None]:
-    """Whether trainer sessions can run on ``environment``, and when not, a plain reason and
-    its code.
+    """Whether trainer sessions can train on ``environment``, and when not, a plain reason
+    and its code.
 
-    Checks voice modality, CUA refusal, active lock presence, and (for active
-    built locks, matching ``_built_locks`` / ``_built_playable``) cached
-    ``rl_built.refusal(lock)`` (not built or compose-unsupported). Transient
-    storage errors are skipped here; ``_built_playable`` stays the real gate at
-    session open. Does not predict runtime ``create_session`` refusals (not
-    servable, org usage cap, or admissions closed).
+    Checks voice modality, CUA refusal, active lock presence, (for active built
+    locks, matching ``_built_locks`` / ``_built_playable``) cached
+    ``rl_built.refusal(lock)`` (not built or compose-unsupported), and whether
+    the lock has at least one servable training task. Transient storage errors
+    are skipped here; ``_built_playable`` stays the real gate at session open.
+    Does not predict runtime ``create_session`` refusals (not servable, org
+    usage cap, or admissions closed).
     """
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
@@ -4705,6 +4717,14 @@ def rl_availability(
     if rl_built.is_built(lock):
         if (found := _cached_built_refusal(lock)) is not None:
             return False, found[1], found[0]
+    resolved = playable if playable is not None else Playable.of(lock)
+    if not resolved.train_tasks():
+        reason = (
+            _TEST_ONLY_RL_REFUSAL
+            if resolved.test_tasks()
+            else _NO_TRAIN_TASKS_RL_REFUSAL
+        )
+        return False, reason, "no_train_tasks"
     return True, None, None
 
 
@@ -5381,7 +5401,12 @@ def reward_version(session: RlSession) -> str | None:
 
 def session_view(session: RlSession) -> dict[str, Any]:
     """What the trainer and the user read back about one session. The grading block is the
-    one the trainer already received; no hidden check or test answer is ever stored."""
+    one the trainer already received; no hidden check or test answer is ever stored.
+
+    For sealed releases, ``release`` and ``grading.provenance`` report the same release
+    archive digests. For built locks (from a user's agent), ``release`` records the locked
+    version tree digests while ``grading.provenance`` records the staged sandbox bundle
+    digests, so the two differ by design."""
     grading = session.grading or {}
     return {
         "session_id": str(session.id),
@@ -5534,8 +5559,20 @@ def rl_access(
         .order_by("-locked_at")
         .first()
     )
+    from simulate.services import rl_evaluations
+
     cua_refusal = rl_built.cua_rl_refusal(environment)
-    available, reason, reason_code = rl_availability(environment, lock, cua_refusal)
+    playable = Playable.of(lock) if lock is not None else None
+    available, reason, reason_code = rl_availability(
+        environment, lock, cua_refusal, playable=playable
+    )
+    held_out_available, _, _ = rl_evaluations.authored_held_out_availability(
+        environment,
+        lock,
+        playable=playable,
+        cua_refusal=cua_refusal,
+        availability_code=reason_code,
+    )
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
@@ -5543,13 +5580,13 @@ def rl_access(
         "surface": env_surface,
         "trainer_key": trainer_key_of(environment),
         "rl_available": available,
+        "held_out_available": held_out_available,
         "reason": reason,
         "unavailable_reason": reason_code,
         "sessions": [],
     }
-    if lock is None:
+    if lock is None or playable is None:
         return body
-    playable = Playable.of(lock)
     splits = list(playable.roster.values())
     train_tasks = playable.train_tasks()
     served = playable.servable and len(train_tasks) > 0 and cua_refusal is None

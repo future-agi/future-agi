@@ -122675,6 +122675,7 @@
                         "enum": [
                             "running",
                             "finished",
+                            "failed",
                             "cancelled"
                         ]
                     },
@@ -347325,6 +347326,7 @@
                 },
                 "release": {
                     "title": "Release",
+                    "description": "Pinned environment and suite identifiers. For sealed releases, digests are the release archive digests (matching grading.provenance). For built locks from a user's agent, digests are the locked version tree hashes and differ from grading.provenance.",
                     "type": "object",
                     "x-nullable": true
                 },
@@ -347342,6 +347344,7 @@
                 },
                 "grading": {
                     "title": "Grading",
+                    "description": "Sandbox grading summary. Its provenance digests hash the bundle staged inside the sandbox: they match release digests for sealed releases and differ from release version-tree hashes on built locks.",
                     "type": "object",
                     "x-nullable": true
                 },
@@ -347448,7 +347451,12 @@
                 },
                 "rl_available": {
                     "title": "Rl available",
-                    "description": "Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this.",
+                    "description": "Whether trainer sessions can train on this environment (voice, CUA, unlocked, built-lock bundle, and empty train-split refusals). Hosted runs are not gated by this.",
+                    "type": "boolean"
+                },
+                "held_out_available": {
+                    "title": "Held out available",
+                    "description": "Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist.",
                     "type": "boolean"
                 },
                 "reason": {
@@ -347468,6 +347476,7 @@
                         "not_locked",
                         "not_built",
                         "compose_unsupported",
+                        "no_train_tasks",
                         "other"
                     ],
                     "x-nullable": true
@@ -349617,6 +349626,7 @@
             "required": [
                 "running",
                 "finished",
+                "failed",
                 "cancelled"
             ],
             "type": "object",
@@ -349627,6 +349637,10 @@
                 },
                 "finished": {
                     "title": "Finished",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
                     "type": "integer"
                 },
                 "cancelled": {
@@ -349756,6 +349770,7 @@
                     "enum": [
                         "running",
                         "finished",
+                        "failed",
                         "cancelled"
                     ]
                 },

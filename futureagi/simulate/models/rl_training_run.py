@@ -26,6 +26,7 @@ class RlTrainingRun(BaseModel):
     class State(models.TextChoices):
         RUNNING = "running", "Running"
         FINISHED = "finished", "Finished"
+        FAILED = "failed", "Failed"
         CANCELLED = "cancelled", "Cancelled"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

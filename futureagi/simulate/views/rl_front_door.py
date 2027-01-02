@@ -669,7 +669,12 @@ class TrainingRunFinishView(_EvaluationView):
 
 class SessionView(_TrainerView):
     """One session's record: task, split, release, reward version, status, reward, moves.
-    Readable after the session ended and its sandbox is gone."""
+    Readable after the session ended and its sandbox is gone.
+
+    For sealed releases, ``release`` and ``grading.provenance`` report the same release
+    archive digests. For built locks (from a user's agent), ``release`` reports the locked
+    version tree digests while ``grading.provenance`` reports the staged sandbox bundle
+    digests, so those two digest pairs differ by design."""
 
     swagger_schema = None
 

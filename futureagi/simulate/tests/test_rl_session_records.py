@@ -776,6 +776,7 @@ class TestRlAccessScreen:
             *rl_sessions._UNAVAILABLE_REASONS.values(),
             "voice",
             "not_locked",
+            "no_train_tasks",
             "other",
         } == listed
         raised = set(
@@ -1176,3 +1177,171 @@ class TestWeightedRewardRecords:
         )
         assert redacted["observations"] == {"sub_goals": {"g1": True}}
         assert redacted["weighted_reward"]["sub_goals"] == {"g1": {"met": True}}
+
+
+class TestRlAccessSplitAndDigestDocs:
+    def test_rl_access_separates_training_from_held_out_for_test_only_lock(
+        self, lock, user, settings
+    ):
+        from simulate.models import HarnessLockedVersionMember
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        client = _Client()
+        client.force_authenticate(user=user)
+        url = f"/simulate/api/rl-access/{lock.environment_id}/"
+        ws_header = str(lock.environment.workspace_id)
+
+        def read():
+            body = client.get(url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            return body.get("result", body)
+
+        # Default lock has both train and test tasks -> both training and held-out available.
+        mixed = read()
+        assert mixed["rl_available"] is True
+        assert mixed["unavailable_reason"] is None
+        assert mixed["held_out_available"] is True
+        assert RlAccessResponseSerializer(data=mixed).is_valid()
+
+        # Test-only lock (0 train, >0 test): cannot train, CAN run held-out evaluation.
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock
+        ).update(split="test")
+        test_only = read()
+        assert test_only["rl_available"] is False
+        assert test_only["unavailable_reason"] == "no_train_tasks"
+        assert "held-out" in (test_only["reason"] or "").lower()
+        assert test_only["held_out_available"] is True
+        assert test_only["lock"]["train_tasks"] == 0
+        assert test_only["lock"]["test_tasks"] > 0
+        assert test_only["lock"]["served_to_trainers"] is False
+        assert test_only["lock"]["env_name"] is None
+        serializer = RlAccessResponseSerializer(data=test_only)
+        assert serializer.is_valid(), serializer.errors
+
+        # Train-only lock (>0 train, 0 test): can train, cannot run held-out evaluation.
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock
+        ).update(split="train")
+        train_only = read()
+        assert train_only["rl_available"] is True
+        assert train_only["unavailable_reason"] is None
+        assert train_only["held_out_available"] is False
+        assert RlAccessResponseSerializer(data=train_only).is_valid()
+
+        # Empty lock (0 train, 0 test): neither training nor held-out available.
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock
+        ).delete()
+        empty = read()
+        assert empty["rl_available"] is False
+        assert empty["unavailable_reason"] == "no_train_tasks"
+        assert empty["held_out_available"] is False
+        assert RlAccessResponseSerializer(data=empty).is_valid()
+
+    def test_held_out_available_matches_rl_ui_support_across_settings_and_modes(
+        self, lock, user, settings, monkeypatch
+    ):
+        from simulate.models import HarnessLockedVersionMember
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+        from simulate.services import rl_runs
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        client = _Client()
+        client.force_authenticate(user=user)
+        access_url = f"/simulate/api/rl-access/{lock.environment_id}/"
+        support_url = f"/simulate/api/rl-ui/{lock.environment_id}/support/"
+        ws_header = str(lock.environment.workspace_id)
+
+        def read_both():
+            acc_raw = client.get(access_url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            acc = acc_raw.get("result", acc_raw)
+            sup_raw = client.get(support_url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            sup = sup_raw.get("result", sup_raw)
+            return acc, sup
+
+        # Default lock is servable (policy_only supported) and not source-eligible (hosted_agent unsupported).
+        monkeypatch.setattr(
+            rl_runs,
+            "_require_eligible",
+            lambda _env: (_ for _ in ()).throw(
+                HostedHarnessError(
+                    "policy_agent_not_source", "not source", status_code=422
+                )
+            ),
+        )
+
+        # 1. Both settings off -> False on both endpoints.
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "setting_off"
+
+        # 2. Policy-only setting alone -> True for policy-supported env, False when hosted-only setting is set.
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        acc, sup = read_both()
+        assert acc["held_out_available"] is True
+        assert sup["held_out"]["available"] is True
+        assert sup["held_out"]["reason_code"] is None
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "setting_off"
+
+        # 3. Hosted-only env (source-eligible, NOT servable for policy_only):
+        #    True ONLY when RL_TEST_EVALUATION_HOSTED_AGENT is on; False when only policy_only is on.
+        monkeypatch.setattr(rl_runs, "_require_eligible", lambda _env: None)
+        monkeypatch.setattr(
+            rl_sessions.Playable, "servable", property(lambda _self: False)
+        )
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "setting_off"
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+        acc, sup = read_both()
+        assert acc["held_out_available"] is True
+        assert sup["held_out"]["available"] is True
+        assert sup["held_out"]["reason_code"] is None
+
+        # 4. Train-only lock (0 test tasks) -> False on both endpoints even with both settings on.
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock
+        ).update(split="train")
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "no_test_tasks"
+
+        # Serializer help_text explains that deployment evaluation settings gate held_out_available.
+        help_text = (
+            RlAccessResponseSerializer().fields["held_out_available"].help_text or ""
+        ).lower()
+        assert "setting" in help_text
+
+    def test_session_api_documents_release_vs_grading_provenance_digests(self):
+        from simulate.serializers.rl_access import RlAccessSessionSerializer
+        from simulate.views.rl_front_door import SessionView
+
+        serializer = RlAccessSessionSerializer()
+        release_help = (serializer.fields["release"].help_text or "").lower()
+        grading_help = (serializer.fields["grading"].help_text or "").lower()
+        view_doc = (SessionView.__doc__ or "").lower()
+
+        assert "sealed" in release_help and "tree" in release_help
+        assert "provenance" in grading_help and "bundle" in grading_help
+        assert "provenance" in view_doc and "release" in view_doc

@@ -64737,8 +64737,10 @@ export interface RlAccessResponseApi {
   lock: RlAccessLockApi | null;
   surface?: RlAccessResponseApiSurface;
   trainer_key: RlAccessTrainerKeyApi | null;
-  /** Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this. */
+  /** Whether trainer sessions can train on this environment (voice, CUA, unlocked, built-lock bundle, and empty train-split refusals). Hosted runs are not gated by this. */
   rl_available: boolean;
+  /** Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist. */
+  held_out_available?: boolean;
   reason: string | null;
   unavailable_reason:
     | "voice"
@@ -64747,6 +64749,7 @@ export interface RlAccessResponseApi {
     | "not_locked"
     | "not_built"
     | "compose_unsupported"
+    | "no_train_tasks"
     | "other"
     | null;
   sessions: RlAccessSessionApi[];
@@ -65364,6 +65367,7 @@ export interface RlUiWorkspaceEnvironmentApi {
 export interface RlUiWorkspaceRunStatusCountsApi {
   running: number;
   finished: number;
+  failed: number;
   cancelled: number;
 }
 
@@ -65401,6 +65405,7 @@ export type RlUiWorkspaceRunsDeleteRequestApiStatus =
 export const RlUiWorkspaceRunsDeleteRequestApiStatus = {
   running: "running",
   finished: "finished",
+  failed: "failed",
   cancelled: "cancelled",
 } as const;
 
@@ -108796,6 +108801,7 @@ export type SimulateApiRlUiWorkspaceRunsListStatus =
 export const SimulateApiRlUiWorkspaceRunsListStatus = {
   running: "running",
   finished: "finished",
+  failed: "failed",
   cancelled: "cancelled",
 } as const;
 

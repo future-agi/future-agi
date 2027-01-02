@@ -41,10 +41,18 @@ class RlAccessSessionSerializer(serializers.Serializer):
     session_id = serializers.CharField(allow_null=True)
     task = serializers.CharField(required=False, allow_null=True)
     split = serializers.CharField(required=False)
-    release = serializers.JSONField(required=False, allow_null=True)
+    release = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text="Pinned environment and suite identifiers. For sealed releases, digests are the release archive digests (matching grading.provenance). For built locks from a user's agent, digests are the locked version tree hashes and differ from grading.provenance.",
+    )
     reward_version = serializers.CharField(required=False, allow_null=True)
     weighted_reward_definition = serializers.CharField(required=False, allow_null=True)
-    grading = serializers.JSONField(required=False, allow_null=True)
+    grading = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text="Sandbox grading summary. Its provenance digests hash the bundle staged inside the sandbox: they match release digests for sealed releases and differ from release version-tree hashes on built locks.",
+    )
     status = serializers.CharField(required=False, allow_null=True)
     ended = serializers.CharField(required=False, allow_null=True)
     reward = serializers.FloatField(required=False, allow_null=True)
@@ -65,7 +73,11 @@ class RlAccessResponseSerializer(serializers.Serializer):
     surface = serializers.DictField(required=False, allow_null=True)
     trainer_key = RlAccessTrainerKeySerializer(allow_null=True)
     rl_available = serializers.BooleanField(
-        help_text="Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this."
+        help_text="Whether trainer sessions can train on this environment (voice, CUA, unlocked, built-lock bundle, and empty train-split refusals). Hosted runs are not gated by this."
+    )
+    held_out_available = serializers.BooleanField(
+        required=False,
+        help_text="Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist.",
     )
     reason = serializers.CharField(allow_null=True)
     unavailable_reason = serializers.ChoiceField(
@@ -76,6 +88,7 @@ class RlAccessResponseSerializer(serializers.Serializer):
             "not_locked",
             "not_built",
             "compose_unsupported",
+            "no_train_tasks",
             "other",
         ),
         allow_null=True,
