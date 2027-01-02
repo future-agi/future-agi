@@ -55158,6 +55158,7 @@ export const ModelHubKnowledgeBaseFilesCreateResponse = zod.object({
         updated: zod.iso.datetime({ offset: true }),
         updated_by: zod.string(),
         error: zod.string().optional(),
+        read_again: zod.string().optional(),
       }),
     ),
     last_updated: zod.iso.datetime({ offset: true }),
