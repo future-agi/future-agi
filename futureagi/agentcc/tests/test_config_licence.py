@@ -1,5 +1,5 @@
 """Cloud checks all routes that turn on data masking, Protect or audit export.
-Self-hosted installs check the full save and also audit export on console saves.
+Self-hosted installs check the full save, and audit export on all routes.
 """
 
 from collections.abc import Callable
@@ -605,7 +605,9 @@ def test_self_hosted_guardrail_routes_turn_protect_on_without_a_licence(
     assert checks["futureagi-eval"]["enabled"] is True
 
 
-@each_feature
+@pytest.mark.parametrize(
+    "section,feature,name,on,changed,off", SELF_HOSTED_CONSOLE_FREE
+)
 def test_a_self_hosted_rollback_turns_on_without_a_licence(
     auth_client, organization, self_hosted, section, feature, name, on, changed, off
 ):
@@ -616,6 +618,102 @@ def test_a_self_hosted_rollback_turns_on_without_a_licence(
 
     assert response.status_code == 200, response.content
     assert _active(organization).version == 1
+
+
+AUDIT_OFF = {**AUDIT, "enabled": False}
+
+
+@pytest.mark.parametrize("current", [None, {}, AUDIT_OFF], ids=["none", "empty", "off"])
+def test_a_self_hosted_rollback_needs_the_licence_to_turn_on_audit_export(
+    auth_client: APIClient,
+    organization: Organization,
+    licence: Callable[..., None],
+    current: dict[str, object] | None,
+) -> None:
+    old = _store(organization, version=1, is_active=False, audit=AUDIT)
+    if current is not None:
+        _store(organization, version=2, audit=current)
+    url = f"{FULL_SAVE}{old.id}/activate/"
+
+    response = _post(auth_client, url, {})
+
+    _assert_refused(response, "audit_logs", code="LICENSE_FEATURE_MISSING")
+    active = _active(organization)
+    if current is None:
+        assert active is None
+    else:
+        assert active.version == 2
+        assert active.audit == current
+
+    licence("audit_logs")
+    response = _post(auth_client, url, {})
+    assert response.status_code == 200, response.content
+    assert _active(organization).version == 1
+    assert _active(organization).audit == AUDIT
+
+
+@pytest.mark.parametrize("route", ["full save", "console save", "rollback"])
+def test_every_route_refuses_audit_export_when_no_licence_is_installed(
+    auth_client: APIClient,
+    organization: Organization,
+    real_check: None,
+    route: str,
+) -> None:
+    service.configure(
+        flavor=DeploymentFlavor.SELF_HOSTED_EE,
+        location=DeploymentLocation.SELF_HOSTED,
+        license_resolver=SimpleNamespace(
+            get_snapshot=lambda: LicenseSnapshot(state=LicenseState.MISSING)
+        ),
+    )
+    old = _store(organization, version=1, is_active=False, audit=AUDIT)
+    _store(organization, version=2, audit=AUDIT_OFF)
+    url, body = {
+        "full save": (FULL_SAVE, {"audit": AUDIT}),
+        "console save": (CONSOLE_SAVE, {"audit": AUDIT}),
+        "rollback": (f"{FULL_SAVE}{old.id}/activate/", {}),
+    }[route]
+
+    response = _post(auth_client, url, body)
+
+    _assert_refused(response, "audit_logs", code="LICENSE_MISSING")
+    assert _active(organization).version == 2
+
+
+@pytest.mark.parametrize(
+    "current,restored",
+    [
+        pytest.param(AUDIT, {**AUDIT, "min_severity": "error"}, id="stays on"),
+        pytest.param(AUDIT, AUDIT_OFF, id="turned off"),
+        pytest.param(AUDIT_OFF, {}, id="stays off"),
+    ],
+)
+def test_a_self_hosted_rollback_keeps_or_turns_off_audit_export_without_a_licence(
+    auth_client: APIClient,
+    organization: Organization,
+    self_hosted: None,
+    current: dict[str, object],
+    restored: dict[str, object],
+) -> None:
+    old = _store(organization, version=1, is_active=False, audit=restored)
+    _store(organization, version=2, audit=current)
+
+    response = _post(auth_client, f"{FULL_SAVE}{old.id}/activate/", {})
+
+    assert response.status_code == 200, response.content
+    assert _active(organization).version == 1
+    assert _active(organization).audit == restored
+
+
+@both_routes
+def test_audit_export_on_in_another_spelling_needs_the_self_hosted_licence(
+    auth_client: APIClient, organization: Organization, self_hosted: None, url: str
+) -> None:
+    response = _post(auth_client, url, {"audit": {"enabled": "true"}})
+
+    assert response.status_code == 402, response.content
+    assert response.json()["error"]["detail"]["feature"] == "audit_logs"
+    assert _active(organization) is None
 
 
 @pytest.mark.parametrize(

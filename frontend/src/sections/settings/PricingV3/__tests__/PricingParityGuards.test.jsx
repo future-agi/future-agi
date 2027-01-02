@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 
 import {
   OMEGA_SANDBOX_RATES,
+  SANDBOX_COMPUTE_TIERS as SURFACE_TIERS,
   HOSTED_SANDBOX_RATES as SANDBOX_SURFACE_RATES,
   SANDBOX_GPU_TIERS as SANDBOX_SURFACE_GPU_TIERS,
 } from "src/sections/omega/sandboxes/lib/pricing";
@@ -11,6 +12,7 @@ import {
   DEPLOYMENT_AND_STATE_RATES,
   HOSTED_SANDBOX_RATES,
   SANDBOX_GPU_TIERS,
+  SANDBOX_COMPUTE_TIERS,
   UNIFIED_PLANS,
   UNIFIED_PLAN_LIST,
 } from "../hostedSandboxPricing";
@@ -50,6 +52,26 @@ describe("Pricing V2 plan-ladder, Enterprise GPU sentinel, and sandbox rate pari
     expect(gpuRow.format(8)).toBe("8");
     expect(gpuRow.format(32)).toBe("32");
     expect(gpuRow.format(-1)).toBe("Custom");
+  });
+
+  it("shares both compute tiers and keeps deployments separately priced", () => {
+    expect(SURFACE_TIERS).toEqual(SANDBOX_COMPUTE_TIERS);
+    expect(Object.isFrozen(SURFACE_TIERS)).toBe(true);
+    for (const tier of Object.values(SURFACE_TIERS)) {
+      expect(Object.isFrozen(tier)).toBe(true);
+    }
+    expect(SURFACE_TIERS.performance).toMatchObject({
+      cpuUsdPerVcpuHour: 0.0045,
+      ramUsdPerGibHour: 0.002,
+      cpuUsdPerVcpuSecond: 0.00000125,
+      ramUsdPerGibSecond: 0.00000056,
+      referenceContainerHourUsd: 0.017,
+      reference4v8gHourUsd: 0.034,
+    });
+    expect(SANDBOX_SURFACE_RATES).toMatchObject(SURFACE_TIERS.standard);
+    expect(HOSTED_SANDBOX_RATES).toMatchObject(SURFACE_TIERS.standard);
+    expect(DEPLOYMENT_AND_STATE_RATES.deploymentCpuUsdPerVcpuHour).toBe(0.03);
+    expect(DEPLOYMENT_AND_STATE_RATES.deploymentRamUsdPerGibHour).toBe(0.008);
   });
 
   it("keeps AI Gateway model markup at 0% and aligns omega sandbox rates with Pricing V2", () => {

@@ -360,12 +360,12 @@ describe("prices by the hour", () => {
     deployment.display_mode = "cloud";
     show();
     expect(screen.getByTestId("sandbox-live-resize").textContent).toMatch(
-      /Estimated rate: \$/,
+      /Estimated rate: Standard \$/,
     );
     await pick(cpu(), "1 vCPU");
     apply();
     expect(await screen.findByTestId("resize-receipt")).toHaveTextContent(
-      "($0.500/h)",
+      "($0.5000/h)",
     );
   });
 });

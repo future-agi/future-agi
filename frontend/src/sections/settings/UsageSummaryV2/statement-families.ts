@@ -185,8 +185,10 @@ export const UNRECOGNIZED_FAMILY: StatementFamily = Object.freeze({
   dimensions: [],
 });
 
-// Meter names from before the current catalog that can still hold usage.
-const OLDER_METER_FAMILY: Readonly<Record<string, string>> = Object.freeze({
+// Additional meter names outside the original catalog, including older plans.
+const EXTRA_METER_FAMILY: Readonly<Record<string, string>> = Object.freeze({
+  sandbox_perf_vcpu_hours: "compute",
+  sandbox_perf_ram_gib_hours: "compute",
   sandbox_compute: "compute",
   storage: "storage_retention",
   living_memory: "storage_retention",
@@ -214,7 +216,7 @@ export function familyForDimension(dimension: unknown): StatementFamily {
   return (
     FAMILY_BY_DIMENSION.get(key) ??
     FAMILY_BY_KEY.get(
-      Object.hasOwn(OLDER_METER_FAMILY, key) ? OLDER_METER_FAMILY[key] : "",
+      Object.hasOwn(EXTRA_METER_FAMILY, key) ? EXTRA_METER_FAMILY[key] : "",
     ) ??
     UNRECOGNIZED_FAMILY
   );
@@ -240,12 +242,16 @@ export const SHARED_ALLOWANCES: readonly SharedAllowance[] = Object.freeze([
   {
     id: "B",
     label: "sandbox and deployment compute",
-    dimensions: ["sandbox_vcpu_hours", "deployment_vcpu_hours"],
+    dimensions: ["sandbox_vcpu_hours", "sandbox_perf_vcpu_hours", "deployment_vcpu_hours"],
   },
   {
     id: "C",
     label: "sandbox and deployment memory",
-    dimensions: ["sandbox_ram_gib_hours", "deployment_ram_gib_hours"],
+    dimensions: [
+      "sandbox_ram_gib_hours",
+      "sandbox_perf_ram_gib_hours",
+      "deployment_ram_gib_hours",
+    ],
   },
 ]);
 

@@ -121,8 +121,44 @@ def test_a_column_of_another_dataset_is_not_called_valid_here():
 
 def test_a_name_close_to_nothing_lists_the_columns():
     text = unknown("duration", "SELECT duration FROM spans")
-    assert "Columns of spans: attrs_number, attrs_string, cost, end_time" in text
+    assert (
+        "Columns of spans: attrs_bool, attrs_number, attrs_string, cost, end_time"
+        in text
+    )
+    assert "status_message" in text and "tags" in text
     assert len(text) <= SQLExecution._meta.get_field("error").max_length
+
+
+def test_unknown_column_shortens_prefix_and_omits_list_when_needed():
+    name = "totally_unknown_field_name"
+    shortened = unknown(name, f"SELECT {name} FROM spans")
+    prefix = f"Unknown column or alias `{name}`. Columns of spans: "
+    assert shortened.startswith(prefix)
+    assert "Check its spelling" not in shortened
+    assert len(shortened) <= SQLExecution._meta.get_field("error").max_length
+
+    joined = unknown(
+        name,
+        f"SELECT {name} FROM spans JOIN traces ON spans.trace_id = traces.id "
+        "JOIN eval_results ON spans.id = eval_results.span_id",
+    )
+    assert "Columns of " not in joined
+    assert len(joined) <= SQLExecution._meta.get_field("error").max_length
+
+
+def test_spans_catalog_exposes_status_message_tags_and_attrs_bool():
+    from tracer.sql_workbench.catalog import DESCRIPTIONS
+
+    assert COLUMNS["spans"]["status_message"] == "String"
+    assert COLUMNS["spans"]["tags"] == "String"
+    assert COLUMNS["spans"]["attrs_bool"] == "Map(String, UInt8)"
+    assert "attrs_bool" in DESCRIPTIONS["spans"]
+    assert "status_message" in DESCRIPTIONS["spans"]
+    assert "tags" in DESCRIPTIONS["spans"]
+    assert validate(
+        "SELECT status_message, tags, attrs_bool['booked'] "
+        "FROM spans WHERE mapContains(attrs_bool, 'booked') AND status_message != ''"
+    )
 
 
 def test_a_known_column_lost_on_the_way_is_not_called_unknown():

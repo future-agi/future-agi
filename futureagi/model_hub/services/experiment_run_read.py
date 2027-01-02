@@ -143,8 +143,9 @@ def result_summaries(run_ids: Collection[UUID]) -> dict[UUID, dict[str, Any]]:
     Pending, running and skipped tries are not counted. A try is completed when
     it finished without an execution error; it passes when it completed and all
     assessed pass/fail score references on the item passed (or, when no quality
-    verdicts were recorded, when it completed). The median time is over counted
-    tries that reported a latency.
+    verdicts were recorded, when it completed). When any quality verdict exists,
+    unscored completions never count as passed so mixed runs cannot inflate pass
+    rates. The median time is over counted tries that reported a latency.
     """
     run_id_list = list(run_ids)
     if not run_id_list:
@@ -177,11 +178,14 @@ def result_summaries(run_ids: Collection[UUID]) -> dict[UUID, dict[str, Any]]:
             bindings_by_run.get(run_id, {}),
         )
         tries[run_id].append((done, ok, scored, latency_ms))
-    summaries = {}
+    summaries: dict[UUID, dict[str, Any]] = {}
     for run_id, counted in tries.items():
         completed = sum(1 for done, _, _, _ in counted if done)
-        passed = sum(1 for _, ok, _, _ in counted if ok)
         scored_any = any(has_q for _, _, has_q, _ in counted)
+        if scored_any:
+            passed = sum(1 for _, ok, has_q, _ in counted if ok and has_q)
+        else:
+            passed = sum(1 for _, ok, _, _ in counted if ok)
         latencies = sorted(
             float(ms)
             for _, _, _, ms in counted

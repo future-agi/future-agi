@@ -917,16 +917,23 @@ def project_run(
     counts["not_started"] = max(planned - recorded, 0) if planned is not None else None
     if run.task_kind == "external" and summary is None:
         summary = result_summaries([run.id])[run.id]
-    # A "Your code" run has no evaluator to pass or fail: its own uploaded
-    # results give the run its pass rate and median time.
+    # A "Your code" run without evaluators uses its uploaded completion counts
+    # as its pass rate. When a run has pinned evaluators (HTTP, A2A, MCP, or a
+    # scored external run) and none yielded pass/fail verdicts, never report
+    # execution completion as 100% success_rate.
+    has_evaluators = bool(run.evaluator_versions)
     counted = summary is not None and summary["total"] > 0
+    scored = bool(summary and summary.get("scored"))
+    has_success_rate = counted and (not has_evaluators or scored)
     result = {
         "success_rate": (
             {"passed": summary["passed"], "total": summary["total"]}
-            if counted
+            if summary is not None and has_success_rate
             else None
         ),
-        "latency_p50_ms": summary["median_latency_ms"] if counted else None,
+        "latency_p50_ms": summary["median_latency_ms"]
+        if summary is not None and counted
+        else None,
         "run_id": str(run.id),
         "dataset_id": str(run.dataset_version.dataset_id),
         "experiment_id": str(run.experiment_id) if run.experiment_id else None,
@@ -1253,6 +1260,7 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
             counts=counts.get(chosen.id),
             metrics=chosen_metrics,
             progress=progress.get(baseline_id),
+            summary=summaries.get(chosen.id),
             prompt_versions=prompt_versions,
             graph_versions=graph_versions,
         )

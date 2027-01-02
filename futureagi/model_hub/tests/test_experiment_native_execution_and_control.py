@@ -232,6 +232,93 @@ class TestExperimentSerializersSplit:
         ):
             assert cls is not None
 
+        from model_hub.serializers.experiment_http_configs import (
+            _a2a_jsonrpc_target,
+            _a2a_jsonrpc_url,
+        )
+        from model_hub.services.http_experiment_source import (
+            A2A_V1_BODY_TEMPLATE,
+            a2a_reply_text,
+        )
+
+        v1_card = {
+            "name": "Hello A2A 1.0",
+            "supportedInterfaces": [
+                {
+                    "url": "https://hello.a2aregistry.org/a2a",
+                    "protocolBinding": "JSONRPC",
+                }
+            ],
+        }
+        assert _a2a_jsonrpc_url(v1_card) == "https://hello.a2aregistry.org/a2a"
+        assert _a2a_jsonrpc_target(v1_card) == (
+            "https://hello.a2aregistry.org/a2a",
+            "1.0",
+        )
+        assert (
+            _a2a_jsonrpc_url(
+                {
+                    "name": "Hello A2A 1.0 dashed",
+                    "supportedInterfaces": [
+                        {
+                            "url": "https://hello.a2aregistry.org/rpc",
+                            "protocolBinding": "JSON-RPC",
+                        }
+                    ],
+                }
+            )
+            == "https://hello.a2aregistry.org/rpc"
+        )
+        with pytest.raises(ValidationError):
+            _a2a_jsonrpc_url({"name": "Bad", "supportedInterfaces": 123})
+
+        s_v1 = A2aExperimentSettingsSerializer(
+            data={"card": v1_card, "text_column": col_uuid}
+        )
+        assert s_v1.is_valid(), s_v1.errors
+        headers_v1 = s_v1.validated_data["headers"]
+        assert {"name": "A2A-Version", "value": "1.0"} in headers_v1
+        s_v03 = A2aExperimentSettingsSerializer(
+            data={
+                "card": {"name": "Old A2A", "url": "https://old.example/a2a"},
+                "text_column": col_uuid,
+            }
+        )
+        assert s_v03.is_valid(), s_v03.errors
+        assert s_v03.validated_data["headers"] == []
+
+        entry = A2aExperimentEntrySerializer.http_entry(
+            {
+                "a2a": {
+                    "agent_url": "https://hello.a2aregistry.org/a2a",
+                    "is_v1": True,
+                    "headers": [],
+                    "text_column": col_uuid,
+                }
+            }
+        )
+        assert entry["http"]["body_template"] == A2A_V1_BODY_TEMPLATE
+        assert {"name": "A2A-Version", "value": "1.0"} in entry["http"]["headers"]
+        assert a2a_reply_text(
+            {"result": {"message": {"parts": [{"text": "Hello v1"}]}}}
+        ) == ("Hello v1", None)
+        assert a2a_reply_text(
+            {
+                "result": {
+                    "task": {
+                        "id": "t1",
+                        "status": {"state": "TASK_STATE_COMPLETED"},
+                        "artifacts": [{"parts": [{"text": "Task v1"}]}],
+                    }
+                }
+            }
+        ) == ("Task v1", None)
+        text, err = a2a_reply_text(
+            {"result": {"task": {"id": "t2", "status": {"state": "TASK_STATE_FAILED"}}}}
+        )
+        assert text is None
+        assert err and "failed" in err["message"]
+
     def test_each_mcp_argument_keeps_its_own_key_path(self):
         from model_hub.serializers.experiments import _normalize_mcp_arguments
 

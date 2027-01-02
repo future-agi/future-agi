@@ -9,7 +9,13 @@ import Typography from "@mui/material/Typography";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import Section from "../components/Section";
-import { HOSTED_SANDBOX_RATES, SANDBOX_GPU_TIERS } from "../lib/pricing";
+import {
+  SANDBOX_COMPUTE_TIERS,
+  SANDBOX_GPU_TIERS,
+  hourlyComputeUsd,
+  sandboxComputeTier,
+  sandboxRateText,
+} from "../lib/pricing";
 
 const CPU_OPTIONS = [0.5, 1, 2, 4, 8, 16];
 const RAM_GIB_OPTIONS = [1, 2, 4, 8, 16, 32];
@@ -53,9 +59,6 @@ const GPU_TIERS = [
     hourlyUsd: tier.usdPerGpuHour,
   })),
 ];
-
-const RATE_VCPU = HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour;
-const RATE_GIB = HOSTED_SANDBOX_RATES.ramUsdPerGibHour;
 
 function resolveOfferedGpuTiers(caps, currentGpu) {
   const noneOption = GPU_TIERS[0];
@@ -253,9 +256,10 @@ export default function LiveResizePanel({
     () => GPU_TIERS.find((g) => g.id === gpu)?.hourlyUsd ?? 0,
     [gpu],
   );
-  const nextHourly = cpu * RATE_VCPU + ramGib * RATE_GIB + gpuRate;
+  const computeTier = sandboxComputeTier(sandbox?.computeTier);
+  const nextHourly = hourlyComputeUsd(cpu, ramGib * 1024, computeTier) + gpuRate;
   const currentHourly =
-    initialCpu * RATE_VCPU + initialGib * RATE_GIB + initialGpuRate;
+    hourlyComputeUsd(initialCpu, initialGib * 1024, computeTier) + initialGpuRate;
   const delta = nextHourly - currentHourly;
   const direction =
     delta > 0.0001 ? "Upscale" : delta < -0.0001 ? "Downscale" : "Unchanged";
@@ -471,7 +475,18 @@ export default function LiveResizePanel({
                 fontWeight={600}
                 sx={{ fontVariantNumeric: "tabular-nums" }}
               >
-                Estimated rate: ${nextHourly.toFixed(3)}/h ({direction})
+                Estimated rate: {computeTier.label} ${nextHourly.toFixed(4)}/h ({direction})
+                {Object.values(SANDBOX_COMPUTE_TIERS).map((tier) => (
+                  <Typography
+                    key={tier.id}
+                    component="span"
+                    display="block"
+                    typography="s3"
+                    color="text.secondary"
+                  >
+                    {tier.label}: {sandboxRateText(tier)}
+                  </Typography>
+                ))}
               </Typography>
             )}
             {changed && (
@@ -559,7 +574,7 @@ export default function LiveResizePanel({
                     : " / CPU-only"
                   : ""}
                 {showRate && receipt.serverHourlyUsd !== null
-                  ? ` ($${receipt.serverHourlyUsd.toFixed(3)}/h)`
+                  ? ` ($${receipt.serverHourlyUsd.toFixed(4)}/h)`
                   : ""}
                 .
               </>

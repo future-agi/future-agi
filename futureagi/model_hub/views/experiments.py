@@ -7325,6 +7325,7 @@ def _check_config_entries_before_write(
         for eac in stored_eac_rows
     }
     id_counts = Counter(str(e["id"]) for e in config_entries if e.get("id"))
+    validated_agent_versions: list[Any] = []
 
     for entry in config_entries:
         if entry.get("target_type") in ("http", "harness"):
@@ -7338,12 +7339,13 @@ def _check_config_entries_before_write(
                 and incoming_agent_refs == stored_agent_refs.get(entry_id)
             ):
                 continue
-            resolve_agent_version(
+            gv = resolve_agent_version(
                 experiment.dataset_id,
                 entry["agent_id"],
                 entry["agent_version"],
                 workspace=workspace,
             )
+            validated_agent_versions.append(gv)
             continue
 
         if not entry.get("prompt_id"):
@@ -7398,6 +7400,16 @@ def _check_config_entries_before_write(
                 f"Prompt '{template_name} {prompt_version.template_version}' is in "
                 "draft state and cannot be used in experiments."
             )
+
+    if validated_agent_versions and request is not None:
+        try:
+            native_graph = _importlib.import_module(
+                "model_hub.services.experiment_native_graph"
+            )
+        except ModuleNotFoundError:
+            native_graph = None
+        if native_graph is not None:
+            native_graph.validate_nodes(request, validated_agent_versions)
 
 
 def _create_eval_metrics_inline(

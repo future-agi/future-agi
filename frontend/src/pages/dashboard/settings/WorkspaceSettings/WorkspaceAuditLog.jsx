@@ -4,14 +4,9 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
-import {
-  Link as RouterLink,
-  useParams,
-  useSearchParams,
-} from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   Alert,
-  AlertTitle,
   Box,
   Button,
   Chip,
@@ -25,13 +20,13 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import {
-  CONTACT_URL,
-  REASONS as UPGRADE_REASONS,
-} from "src/components/oss-upgrade-gate/constants";
 import { useAuthContext } from "src/auth/hooks";
+import AuditAccessNotice from "src/sections/common/Audit/AuditAccessNotice";
 import { AuditLogPanel } from "src/sections/common/Audit/AuditDrawer";
-import { workspaceAuditScope } from "src/sections/common/Audit/auditModel";
+import {
+  auditAccessDenial,
+  workspaceAuditScope,
+} from "src/sections/common/Audit/auditModel";
 import { useWorkspaceFromList } from "src/api/workspaces/list";
 import { isAuditLogConfigured } from "src/api/develop/dataset-access";
 import {
@@ -42,7 +37,6 @@ import {
   ORG_AUDIT_CATEGORIES,
   useOrganizationAuditLogPages,
 } from "src/api/accounts/organizationAuditLogs";
-import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 
 const isOrgAdminRole = (orgRole) => orgRole === "Owner" || orgRole === "Admin";
@@ -220,27 +214,11 @@ export function OrganizationAuditLogPanel({
     [loadedResults, category],
   );
 
-  // A failed entitlement lookup can also return 402. Keep Retry for those.
-  const denial = isError && error?.statusCode === 402 ? error.code : null;
-  const reason = UPGRADE_REASONS[denial];
-  if (denial === "EE_CODE_UNAVAILABLE" || reason?.toLicense) {
-    const link = reason.toLicense
-      ? { component: RouterLink, to: paths.dashboard.settings.eeLicenses }
-      : { href: CONTACT_URL, target: "_blank", rel: "noopener noreferrer" };
+  const denial = isError ? auditAccessDenial(error) : null;
+  if (denial && denial !== "PLAN_FEATURE_MISSING") {
     return (
       <Box data-testid="organization-audit-log-panel">
-        <Alert
-          severity="info"
-          data-testid="org-audit-license-required"
-          action={
-            <Button size="small" color="inherit" {...link}>
-              {reason.label}
-            </Button>
-          }
-        >
-          <AlertTitle>A license is required to view the audit log</AlertTitle>
-          Your organization still records audit events. {reason.needs}
-        </Alert>
+        <AuditAccessNotice code={denial} testIdPrefix="org-audit" />
       </Box>
     );
   }
@@ -322,24 +300,8 @@ export function OrganizationAuditLogPanel({
         <Typography variant="body2" color="text.secondary" sx={{ py: 3 }}>
           Loading organization audit log…
         </Typography>
-      ) : denial === "PLAN_FEATURE_MISSING" ? (
-        <Alert
-          severity="info"
-          sx={{ my: 2 }}
-          data-testid="org-audit-plan-required"
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              component={RouterLink}
-              to={paths.dashboard.settings.pricing}
-            >
-              Plans &amp; Pricing
-            </Button>
-          }
-        >
-          Audit logs are part of the Security Pack or Enterprise.
-        </Alert>
+      ) : denial ? (
+        <AuditAccessNotice code={denial} testIdPrefix="org-audit" />
       ) : isError && !isFetchNextPageError ? (
         <Alert
           severity="error"

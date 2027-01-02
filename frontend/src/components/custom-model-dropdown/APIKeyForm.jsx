@@ -44,17 +44,22 @@ const APIKeyForm = ({
     ? {
         ...callerInputProps,
         endAdornment: (
-          <InputAdornment position="end">
+          <InputAdornment
+            position="end"
+            sx={{ ml: 0.5, my: 0, height: "auto" }}
+          >
             <IconButton
               type="button"
-              edge="end"
               size="small"
               onClick={() => setShown((value) => !value)}
               onMouseDown={(event) => event.preventDefault()}
               aria-label={shown ? "Hide value" : "Show value"}
+              sx={{ p: 0.5, color: "text.secondary" }}
             >
               <Iconify
-                icon={shown ? "solar:eye-bold" : "solar:eye-closed-bold"}
+                icon={shown ? "solar:eye-linear" : "solar:eye-closed-linear"}
+                width={16}
+                sx={{ display: "block" }}
               />
             </IconButton>
           </InputAdornment>

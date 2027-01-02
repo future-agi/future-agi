@@ -103,7 +103,7 @@ get_gateway_analytics:
     latency, error rate, cache hit rate and active models, each with its change from the period
     before. Without start and end it covers the last 24 hours. It has no split by model, user or key;
     for single requests use list_gateway_request_logs. For the Future AGI bill use
-    get_usage_overview.
+    get_usage_overview if it is available on this server.
   keywords:
     [llm spend, cost, p95, error rate, traffic, cache hit, provider, rate limit, expensive, "429"]
   drop: [granularity]

@@ -48,6 +48,7 @@ _SYNONYMS: Mapping[str, tuple[str, ...]] = {
     "scorer": ("eval", "template"),
     "score": ("eval", "evaluation"),
     "test": ("scenario", "run"),
+    "env": ("environment",),
     "simulate": ("simulation", "run", "environment"),
     "persona": ("actor",),
     "label": ("annotation",),
