@@ -39,6 +39,7 @@ def test_every_entry_is_a_tool_whose_inputs_changed(name):
         and schema["enum"] != before["properties"].get(field, {}).get("enum")
     }
     assert gone or required or narrowed
+    assert set(earlier) <= {"inputSchema", "parameters", "response"}
     sent = {field for fields in earlier["parameters"].values() for field in fields}
     assert sent <= set(before["properties"])
     # The path is the one of today, so both must fill the same parts of it.
@@ -103,8 +104,19 @@ def test_the_notice_keeps_the_answer_and_its_other_notes():
         "_mcp": {"truncated": True, "notice": "Change it."},
     }
     assert answer == {"items": [1], "_mcp": {"truncated": True}}
-    assert with_notice("Saved.", "Change it.") == "Saved. Change it."
-    assert with_notice([1, 2], "Change it.") == [1, 2]
+    for plain in ("Saved.", [1, 2], None):
+        assert with_notice(plain, "Change it.") == {
+            "result": plain,
+            "_mcp": {"notice": "Change it."},
+        }
+
+
+def test_an_earlier_page_of_a_dataset_still_gives_the_next_cursor():
+    tool = registry.get("get_dataset")
+    before = with_earlier_inputs(tool, {"dataset_id": UUID, "exact_snapshot": True})
+    assert "metadata.next_cursor" in tool.response["omit"]
+    assert "metadata.next_cursor" not in before.response["omit"]
+    assert before.response["unwrap"] == tool.response["unwrap"]
 
 
 def test_the_in_app_agent_must_use_the_present_inputs():

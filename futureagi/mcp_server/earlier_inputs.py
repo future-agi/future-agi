@@ -43,6 +43,8 @@ def with_earlier_inputs(
         tool,
         input_schema=earlier["inputSchema"],
         request={**tool.request, "parameters": earlier["parameters"]},
+        # The pages of get_dataset need the cursor that its answer leaves out now.
+        response={**tool.response, **earlier.get("response", {})},
     )
     return before if before.validator.is_valid(arguments) else None
 
@@ -83,10 +85,7 @@ def earlier_inputs_notice(tool: GeneratedTool, arguments: dict[str, Any]) -> str
     return notice
 
 
-def with_notice(result: Any, notice: str) -> Any:
-    """Add the notice to the answer. Only a list has no place for it."""
-    if isinstance(result, str):
-        return f"{result} {notice}"
-    if not isinstance(result, dict):
-        return result
-    return {**result, "_mcp": {**(result.get("_mcp") or {}), "notice": notice}}
+def with_notice(result: Any, notice: str) -> dict[str, Any]:
+    """Add the notice beside the answer. A text or a list is sent as ``result``."""
+    answer = result if isinstance(result, dict) else {"result": result}
+    return {**answer, "_mcp": {**(answer.get("_mcp") or {}), "notice": notice}}
