@@ -158,6 +158,20 @@ class LLMHandler(BaseModelHandler):
     # Org-Bound AI Gateway Routing (BYOK: Settings > AI Providers & Gateway BYOK)
     # -------------------------------------------------------------------------
 
+    def _build_managed_request(
+        self, payload: dict[str, Any], *, stream: bool = False
+    ) -> dict[str, Any]:
+        """Build request kwargs for ``managed_chat_completion(_async)``.
+
+        Omits ``thinking`` (rejected by the gateway's managed allowlist with
+        HTTP 400); ``reasoning_effort`` stays supported.
+        """
+        request = {k: v for k, v in payload.items() if k != "thinking"}
+        if stream:
+            request["stream"] = True
+            request["stream_options"] = {"include_usage": True}
+        return request
+
     def _should_route_through_org_gateway(self, payload: dict[str, Any]) -> bool:
         if self.context.managed_route_binding is not None:
             return False
@@ -352,7 +366,8 @@ class LLMHandler(BaseModelHandler):
             from model_hub.services.model_route import managed_chat_completion
 
             response = managed_chat_completion(
-                self.context.managed_route_binding, payload
+                self.context.managed_route_binding,
+                self._build_managed_request(payload, stream=False),
             )
         else:
             response = self._try_gateway_completion(payload, stream=False)
@@ -425,7 +440,8 @@ class LLMHandler(BaseModelHandler):
             from model_hub.services.model_route import managed_chat_completion_async
 
             response = await managed_chat_completion_async(
-                self.context.managed_route_binding, payload
+                self.context.managed_route_binding,
+                self._build_managed_request(payload, stream=False),
             )
         else:
             response = await self._try_gateway_completion_async(payload, stream=False)
@@ -523,11 +539,7 @@ class LLMHandler(BaseModelHandler):
 
                 response = managed_chat_completion(
                     self.context.managed_route_binding,
-                    {
-                        **payload,
-                        "stream": True,
-                        "stream_options": {"include_usage": True},
-                    },
+                    self._build_managed_request(payload, stream=True),
                 )
             else:
                 response = self._try_gateway_completion(payload, stream=True)
@@ -702,11 +714,7 @@ class LLMHandler(BaseModelHandler):
 
                 response = await managed_chat_completion_async(
                     self.context.managed_route_binding,
-                    {
-                        **payload,
-                        "stream": True,
-                        "stream_options": {"include_usage": True},
-                    },
+                    self._build_managed_request(payload, stream=True),
                 )
             else:
                 response = await self._try_gateway_completion_async(
@@ -1006,10 +1014,19 @@ class LLMHandler(BaseModelHandler):
                     f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
-        from model_hub.services.model_route import ModelRouteError
+        from model_hub.services.model_route import (
+            ModelRouteError,
+            managed_route_failure,
+        )
 
+        managed_error: ModelRouteError | None = None
         if isinstance(error, ModelRouteError):
-            concise_error = str(error)
+            managed_error = error
+        elif self.context.managed_route_binding is not None:
+            managed_error = managed_route_failure(error)
+
+        if managed_error is not None:
+            concise_error = str(managed_error)
         else:
             context = self._error_context()
             concise_error = self._streamed_error_message(
@@ -1032,8 +1049,8 @@ class LLMHandler(BaseModelHandler):
                 f"Failed to cache error response: {cache_error}", error
             )
 
-        if isinstance(error, ModelRouteError):
-            raise error
+        if managed_error is not None:
+            raise managed_error from None
 
         raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
 
@@ -1064,10 +1081,19 @@ class LLMHandler(BaseModelHandler):
                     f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
-        from model_hub.services.model_route import ModelRouteError
+        from model_hub.services.model_route import (
+            ModelRouteError,
+            managed_route_failure,
+        )
 
+        managed_error: ModelRouteError | None = None
         if isinstance(error, ModelRouteError):
-            concise_error = str(error)
+            managed_error = error
+        elif self.context.managed_route_binding is not None:
+            managed_error = managed_route_failure(error)
+
+        if managed_error is not None:
+            concise_error = str(managed_error)
         else:
             context = self._error_context()
             concise_error = self._streamed_error_message(
@@ -1090,8 +1116,8 @@ class LLMHandler(BaseModelHandler):
                 f"Failed to cache error response: {cache_error}", error
             )
 
-        if isinstance(error, ModelRouteError):
-            raise error
+        if managed_error is not None:
+            raise managed_error from None
 
         raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
 

@@ -24,11 +24,16 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
 from model_hub.services.custom_endpoint import post_custom_endpoint
+from model_hub.services.gateway_provider_keys import (
+    get_configured_gateway_provider_names,
+)
 from model_hub.services.model_route import (
     OP_RUN_PROMPT,
+    ManagedRouteDenied,
     ModelRouteError,
     ModelRouteUnavailable,
     bind_managed_route,
+    managed_route_failure,
 )
 from model_hub.services.provider_key_auth import (
     ProviderKeyRejectedError,
@@ -3379,6 +3384,7 @@ class RunPrompt:
         """
         provider = None
         key_entry = None
+        managed_route_binding = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3392,7 +3398,6 @@ class RunPrompt:
             provider = model_manager.get_provider(
                 model_name=self.model, organization_id=self.organization_id
             )
-            managed_route_binding = None
             api_key = None
             try:
                 api_key = model_manager.get_api_key(
@@ -3406,6 +3411,16 @@ class RunPrompt:
             except MissingProviderKeyError as missing_key_err:
                 if not self.organization_id or self.output_format == "audio":
                     raise
+                effective_ws_id = LiteLLMModelManager.resolve_effective_workspace_id(
+                    self.organization_id, self.workspace_id
+                )
+                configured_gw = get_configured_gateway_provider_names(
+                    self.organization_id, workspace_id=effective_ws_id
+                )
+                if provider in configured_gw:
+                    # Active gateway BYOK credential exists in scope (even if unusable);
+                    # never silently bill managed credits.
+                    raise
                 model_mode = model_manager.model_mode()
                 if model_mode is None and getattr(
                     model_manager, "resolved_model_name", None
@@ -3416,7 +3431,7 @@ class RunPrompt:
                 try:
                     managed_route_binding = bind_managed_route(
                         organization_id=self.organization_id,
-                        workspace_id=self.workspace_id,
+                        workspace_id=effective_ws_id,
                         model_name=self.model,
                         provider=provider,
                         operation=OP_RUN_PROMPT,
@@ -3424,8 +3439,23 @@ class RunPrompt:
                     )
                 except ModelRouteUnavailable:
                     raise missing_key_err from None
+                except ManagedRouteDenied as denied_err:
+                    if denied_err.code in (
+                        "MANAGED_ROUTE_UNAVAILABLE",
+                        "MANAGED_ROUTE_SCOPE_INVALID",
+                    ):
+                        raise missing_key_err from None
+                    raise
 
+            effective_model = self.model
             if managed_route_binding is None:
+                cred_provider = getattr(model_manager, "credential_provider", None)
+                if isinstance(cred_provider, str) and cred_provider:
+                    provider = cred_provider
+                resolved_name = getattr(model_manager, "resolved_model_name", None)
+                if isinstance(resolved_name, str) and resolved_name:
+                    effective_model = resolved_name
+
                 loaded_entry = getattr(model_manager, "api_key_entry", None)
                 key_entry = tracked_key_entry(loaded_entry)
                 if is_short_circuited(key_entry):
@@ -3449,6 +3479,8 @@ class RunPrompt:
                 api_key=api_key,
                 managed_route_binding=managed_route_binding,
             )
+            if effective_model != self.model:
+                context.model = effective_model
             context.uses_saved_provider_key = (
                 managed_route_binding is None and key_entry is not None
             )
@@ -3495,6 +3527,10 @@ class RunPrompt:
             # user-safe message for the run boundary.
             raise
         except Exception as e:
+            if managed_route_binding is not None:
+                typed = managed_route_failure(e)
+                if typed is not None:
+                    raise typed from None
             context = ErrorContext(
                 model=self.model,
                 temperature=self.temperature,
@@ -3535,6 +3571,7 @@ class RunPrompt:
         """
         provider = None
         key_entry = None
+        managed_route_binding = None
         try:
             # Resolve voice_id if present in config (keep voice as display name)
             if self.run_prompt_config and "voice_id" in self.run_prompt_config:
@@ -3550,7 +3587,6 @@ class RunPrompt:
             provider = await sync_to_async(model_manager.get_provider)(
                 model_name=self.model, organization_id=self.organization_id
             )
-            managed_route_binding = None
             api_key = None
             try:
                 api_key = await sync_to_async(model_manager.get_api_key)(
@@ -3564,6 +3600,18 @@ class RunPrompt:
             except MissingProviderKeyError as missing_key_err:
                 if not self.organization_id or self.output_format == "audio":
                     raise
+                effective_ws_id = await sync_to_async(
+                    LiteLLMModelManager.resolve_effective_workspace_id,
+                    thread_sensitive=True,
+                )(self.organization_id, self.workspace_id)
+                configured_gw = await sync_to_async(
+                    get_configured_gateway_provider_names,
+                    thread_sensitive=True,
+                )(self.organization_id, workspace_id=effective_ws_id)
+                if provider in configured_gw:
+                    # Active gateway BYOK credential exists in scope (even if unusable);
+                    # never silently bill managed credits.
+                    raise
                 model_mode = model_manager.model_mode()
                 if model_mode is None and getattr(
                     model_manager, "resolved_model_name", None
@@ -3576,7 +3624,7 @@ class RunPrompt:
                         bind_managed_route, thread_sensitive=True
                     )(
                         organization_id=self.organization_id,
-                        workspace_id=self.workspace_id,
+                        workspace_id=effective_ws_id,
                         model_name=self.model,
                         provider=provider,
                         operation=OP_RUN_PROMPT,
@@ -3584,8 +3632,23 @@ class RunPrompt:
                     )
                 except ModelRouteUnavailable:
                     raise missing_key_err from None
+                except ManagedRouteDenied as denied_err:
+                    if denied_err.code in (
+                        "MANAGED_ROUTE_UNAVAILABLE",
+                        "MANAGED_ROUTE_SCOPE_INVALID",
+                    ):
+                        raise missing_key_err from None
+                    raise
 
+            effective_model = self.model
             if managed_route_binding is None:
+                cred_provider = getattr(model_manager, "credential_provider", None)
+                if isinstance(cred_provider, str) and cred_provider:
+                    provider = cred_provider
+                resolved_name = getattr(model_manager, "resolved_model_name", None)
+                if isinstance(resolved_name, str) and resolved_name:
+                    effective_model = resolved_name
+
                 loaded_entry = getattr(model_manager, "api_key_entry", None)
                 key_entry = tracked_key_entry(loaded_entry)
                 if is_short_circuited(key_entry):
@@ -3610,6 +3673,8 @@ class RunPrompt:
                 api_key=api_key,
                 managed_route_binding=managed_route_binding,
             )
+            if effective_model != self.model:
+                context.model = effective_model
             context.uses_saved_provider_key = (
                 managed_route_binding is None and key_entry is not None
             )
@@ -3656,6 +3721,10 @@ class RunPrompt:
             # user-safe message for the run boundary.
             raise
         except Exception as e:
+            if managed_route_binding is not None:
+                typed = managed_route_failure(e)
+                if typed is not None:
+                    raise typed from None
             context = ErrorContext(
                 model=self.model,
                 temperature=self.temperature,

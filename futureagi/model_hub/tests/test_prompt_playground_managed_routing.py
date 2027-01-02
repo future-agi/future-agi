@@ -985,3 +985,468 @@ def test_preview_run_prompt_column_allows_managed_model_without_byok(tenant_scop
 
     assert response.status_code == 200
     assert response.data["result"]["responses"] == ["managed preview reply"]
+
+
+@pytest.mark.django_db
+def test_run_prompt_sync_with_none_workspace_resolves_default_workspace_for_managed_route(
+    tenant_scope,
+):
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    rp = RunPrompt(
+        model=OPENAI_CHAT_MODEL,
+        organization_id=tenant_scope.org.id,
+        workspace_id=None,
+        messages=[{"role": "user", "content": "Hello"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    captured: dict = {}
+
+    def _fake_managed(binding, request):
+        captured["binding"] = binding
+        return _fake_completion("default ws reply")
+
+    with (
+        managed_routing_port(port),
+        patch(
+            "model_hub.services.model_route.managed_chat_completion",
+            side_effect=_fake_managed,
+        ),
+        patch("litellm.completion") as mock_litellm,
+    ):
+        content, _ = rp.litellm_response(streaming=False)
+
+    assert content == "default ws reply"
+    mock_litellm.assert_not_called()
+    assert captured["binding"].workspace_id == str(tenant_scope.ws.id)
+    assert port.eligibility_calls[-1]["workspace_id"] == str(tenant_scope.ws.id)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_run_prompt_async_with_none_workspace_resolves_default_workspace_for_managed_route(
+    tenant_scope,
+):
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    rp = RunPrompt(
+        model=OPENAI_CHAT_MODEL,
+        organization_id=tenant_scope.org.id,
+        workspace_id=None,
+        messages=[{"role": "user", "content": "Hello"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    captured: dict = {}
+
+    async def _fake_managed_async(binding, request):
+        captured["binding"] = binding
+        return _fake_completion("default ws async reply")
+
+    with (
+        managed_routing_port(port),
+        patch(
+            "model_hub.services.model_route.managed_chat_completion_async",
+            side_effect=_fake_managed_async,
+        ),
+        patch("litellm.acompletion") as mock_litellm,
+    ):
+        content, _ = await rp.litellm_response_async(streaming=False)
+
+    assert content == "default ws async reply"
+    mock_litellm.assert_not_called()
+    assert captured["binding"].workspace_id == str(tenant_scope.ws.id)
+    assert port.eligibility_calls[-1]["workspace_id"] == str(tenant_scope.ws.id)
+
+
+@pytest.mark.django_db
+def test_resolve_effective_workspace_id_respects_no_workspace_access_bound(
+    tenant_scope,
+):
+    assert (
+        LiteLLMModelManager.resolve_effective_workspace_id(tenant_scope.org.id, None)
+        == tenant_scope.ws.id
+    )
+    with patch(
+        "agentic_eval.core_evals.run_prompt.litellm_models.no_workspace_access_bound",
+        return_value=True,
+    ):
+        assert (
+            LiteLLMModelManager.resolve_effective_workspace_id(
+                tenant_scope.org.id, None
+            )
+            is None
+        )
+
+
+@pytest.mark.django_db
+def test_auth_rejected_threshold_keeps_single_transient_failure_available(tenant_scope):
+    from model_hub.services.provider_key_auth import SHORT_CIRCUIT_THRESHOLD
+
+    key = _create_api_key(
+        tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider="openai",
+        key="sk-transient-0001",
+        auth_error_class="AuthenticationError",
+        auth_failure_count=1,
+        auth_failed_at=timezone.now(),
+    )
+    assert (
+        LiteLLMModelManager.get_auth_rejected_providers(
+            tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+        )
+        == set()
+    )
+    resp = tenant_scope.client.get(MODELS_LIST_URL, {"name": OPENAI_CHAT_MODEL})
+    assert resp.status_code == 200
+    row = resp.json()["results"][0]
+    assert row["is_available"] is True
+    assert row["credential_mode"] == MODE_BYOK
+
+    ApiKey.no_workspace_objects.filter(pk=key.pk).update(
+        auth_failure_count=SHORT_CIRCUIT_THRESHOLD
+    )
+    assert LiteLLMModelManager.get_auth_rejected_providers(
+        tenant_scope.org.id, workspace_id=tenant_scope.ws.id
+    ) == {"openai"}
+    resp_after = tenant_scope.client.get(MODELS_LIST_URL, {"name": OPENAI_CHAT_MODEL})
+    assert resp_after.status_code == 200
+    row_after = resp_after.json()["results"][0]
+    assert row_after["is_available"] is False
+    assert row_after["credential_mode"] == MODE_BYOK
+    assert row_after["payer"] == PAYER_OWN_PROVIDER_KEY
+
+
+@pytest.mark.django_db
+def test_custom_openai_model_without_openai_key_leaves_builtin_models_managed(
+    tenant_scope,
+):
+    CustomAIModel.no_workspace_objects.create(
+        user_model_id="my-custom-only-openai",
+        provider="openai",
+        input_token_cost=0.001,
+        output_token_cost=0.002,
+        organization=tenant_scope.org,
+        workspace=tenant_scope.ws,
+        user=tenant_scope.user,
+        key_config={"key": "sk-custom-only-0001"},
+    )
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    with managed_routing_port(port):
+        custom_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": "my-custom-only-openai"}
+        )
+        builtin_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": OPENAI_CHAT_MODEL}
+        )
+
+    assert custom_resp.status_code == 200
+    custom_row = custom_resp.json()["results"][0]
+    assert custom_row["is_available"] is True
+    assert custom_row["credential_mode"] == MODE_BYOK
+    assert custom_row["payer"] == PAYER_OWN_PROVIDER_KEY
+
+    assert builtin_resp.status_code == 200
+    builtin_row = builtin_resp.json()["results"][0]
+    assert builtin_row["is_available"] is True
+    assert builtin_row["credential_mode"] == MODE_MANAGED
+    assert builtin_row["payer"] == PAYER_FUTURE_AGI_CREDITS
+
+
+@pytest.mark.django_db
+def test_openrouter_slash_fallback_list_and_run_prompt_parity(tenant_scope):
+    from model_hub.services.provider_key_auth import SHORT_CIRCUIT_THRESHOLD
+
+    mistral_slash_model = next(
+        str(m["model_name"])
+        for m in AVAILABLE_MODELS
+        if isinstance(m, dict)
+        and m.get("providers") == "mistral"
+        and m.get("mode") == "chat"
+        and "/" in str(m.get("model_name") or "")
+    )
+    or_key = _create_api_key(
+        tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider="openrouter",
+        key="sk-or-healthy-0001",
+    )
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {mistral_slash_model}}
+    )
+    with managed_routing_port(port):
+        # Healthy OpenRouter key -> mistral/... listed as BYOK (not managed) with
+        # zero gateway eligibility calls!
+        list_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": mistral_slash_model}
+        )
+        assert list_resp.status_code == 200
+        row = list_resp.json()["results"][0]
+        assert row["is_available"] is True
+        assert row["credential_mode"] == MODE_BYOK
+        assert row["payer"] == PAYER_OWN_PROVIDER_KEY
+        assert port.eligibility_calls == []
+
+        # RunPrompt executes via OpenRouter with resolved model name and provider.
+        rp = RunPrompt(
+            model=mistral_slash_model,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+            messages=[{"role": "user", "content": "Hello"}],
+            output_format="string",
+            temperature=0.7,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            max_tokens=256,
+            top_p=1.0,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        with (
+            patch(
+                "agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.llm_handler.LLMHandler._try_gateway_completion",
+                return_value=None,
+            ),
+            patch(
+                "litellm.completion",
+                return_value=_fake_completion(
+                    "or reply", model=f"openrouter/{mistral_slash_model}"
+                ),
+            ) as mock_litellm,
+        ):
+            content, _ = rp.litellm_response(streaming=False)
+
+        assert content == "or reply"
+        mock_litellm.assert_called_once()
+        sent_kwargs = mock_litellm.call_args.kwargs
+        assert sent_kwargs["custom_llm_provider"] == "openrouter"
+        assert sent_kwargs["model"] == f"openrouter/{mistral_slash_model}"
+
+        # Rejected OpenRouter key -> mistral/... stays unavailable BYOK (never managed).
+        ApiKey.no_workspace_objects.filter(pk=or_key.pk).update(
+            auth_error_class="AuthenticationError",
+            auth_failure_count=SHORT_CIRCUIT_THRESHOLD,
+            auth_failed_at=timezone.now(),
+        )
+        rej_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": mistral_slash_model}
+        )
+        assert rej_resp.status_code == 200
+        rej_row = rej_resp.json()["results"][0]
+        assert rej_row["is_available"] is False
+        assert rej_row["credential_mode"] == MODE_BYOK
+        assert rej_row["payer"] == PAYER_OWN_PROVIDER_KEY
+
+
+@pytest.mark.django_db
+def test_byok_covered_model_list_skips_gateway_eligibility_http_calls(tenant_scope):
+    _create_api_key(
+        tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider="openai",
+        key="sk-byok-skip-http-0001",
+    )
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    with managed_routing_port(port):
+        resp = tenant_scope.client.get(MODELS_LIST_URL, {"name": OPENAI_CHAT_MODEL})
+
+    assert resp.status_code == 200
+    assert resp.json()["results"][0]["credential_mode"] == MODE_BYOK
+    assert port.eligibility_calls == []
+
+
+@pytest.mark.django_db
+def test_managed_route_transient_unavailable_reraises_missing_provider_key_error(
+    tenant_scope,
+):
+    from model_hub.services.model_route import ManagedRouteDenied
+
+    rp = RunPrompt(
+        model=OPENAI_CHAT_MODEL,
+        organization_id=tenant_scope.org.id,
+        workspace_id=tenant_scope.ws.id,
+        messages=[{"role": "user", "content": "Hello"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    for code in ("MANAGED_ROUTE_UNAVAILABLE", "MANAGED_ROUTE_SCOPE_INVALID"):
+        with patch(
+            "agentic_eval.core_evals.run_prompt.litellm_response.bind_managed_route",
+            side_effect=ManagedRouteDenied(code, retryable=True),
+        ):
+            with pytest.raises(MissingProviderKeyError) as exc_info:
+                rp.litellm_response(streaming=False)
+            assert exc_info.value.provider == "openai"
+
+
+@pytest.mark.django_db
+def test_managed_request_omits_thinking_but_keeps_reasoning_effort(tenant_scope):
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    rp = RunPrompt(
+        model=OPENAI_CHAT_MODEL,
+        organization_id=tenant_scope.org.id,
+        workspace_id=tenant_scope.ws.id,
+        messages=[{"role": "user", "content": "Think carefully"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+        run_prompt_config={
+            "reasoning": {
+                "dropdowns": {"reasoning_effort": "high"},
+                "sliders": {"thinking_budget": 2048},
+            }
+        },
+    )
+    captured: dict = {}
+
+    def _fake_managed(binding, request):
+        captured["request"] = dict(request)
+        return _fake_completion("reasoned reply")
+
+    with (
+        managed_routing_port(port),
+        patch(
+            "model_hub.services.model_route.managed_chat_completion",
+            side_effect=_fake_managed,
+        ),
+    ):
+        content, _ = rp.litellm_response(streaming=False)
+
+    assert content == "reasoned reply"
+    assert "thinking" not in captured["request"]
+    assert captured["request"].get("reasoning_effort") == "high"
+
+
+@pytest.mark.django_db
+def test_managed_route_failure_normalizes_deferred_credit_refusal(tenant_scope):
+    from model_hub.services.credit_ledger_port import ManagedCreditRefusal
+    from model_hub.services.model_route import ModelRouteError
+
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    rp = RunPrompt(
+        model=OPENAI_CHAT_MODEL,
+        organization_id=tenant_scope.org.id,
+        workspace_id=tenant_scope.ws.id,
+        messages=[{"role": "user", "content": "Hello"}],
+        output_format="string",
+        temperature=0.7,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+        max_tokens=256,
+        top_p=1.0,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    with (
+        managed_routing_port(port),
+        patch(
+            "model_hub.services.model_route.managed_chat_completion",
+            side_effect=ManagedCreditRefusal("credit_hold_failed"),
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_response.handle_api_error"
+        ) as mock_handle_err,
+    ):
+        with pytest.raises(ModelRouteError):
+            rp.litellm_response(streaming=False)
+
+    mock_handle_err.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_active_but_unusable_gateway_credential_never_falls_back_to_managed(
+    tenant_scope,
+):
+    from agentcc.models.provider_credential import AgentccProviderCredential
+
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=tenant_scope.org,
+        workspace=tenant_scope.ws,
+        provider_name="openai",
+        encrypted_credentials=b"not-valid-ciphertext",
+        is_active=True,
+        deleted=False,
+    )
+    port = MockGatewayManagedRouting(
+        eligible={str(tenant_scope.org.id): {OPENAI_CHAT_MODEL}}
+    )
+    with managed_routing_port(port):
+        list_resp = tenant_scope.client.get(
+            MODELS_LIST_URL, {"name": OPENAI_CHAT_MODEL}
+        )
+        assert list_resp.status_code == 200
+        row = list_resp.json()["results"][0]
+        assert row["is_available"] is False
+        assert row["credential_mode"] == MODE_BYOK
+        assert row["payer"] == PAYER_OWN_PROVIDER_KEY
+        assert port.eligibility_calls == []
+
+        rp = RunPrompt(
+            model=OPENAI_CHAT_MODEL,
+            organization_id=tenant_scope.org.id,
+            workspace_id=tenant_scope.ws.id,
+            messages=[{"role": "user", "content": "Hello"}],
+            output_format="string",
+            temperature=0.7,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            max_tokens=256,
+            top_p=1.0,
+            response_format=None,
+            tool_choice=None,
+            tools=None,
+        )
+        with (
+            patch(
+                "agentic_eval.core_evals.run_prompt.litellm_response.bind_managed_route"
+            ) as mock_bind,
+            patch(
+                "model_hub.services.model_route.managed_chat_completion"
+            ) as mock_managed,
+        ):
+            with pytest.raises(MissingProviderKeyError):
+                rp.litellm_response(streaming=False)
+
+        mock_bind.assert_not_called()
+        mock_managed.assert_not_called()

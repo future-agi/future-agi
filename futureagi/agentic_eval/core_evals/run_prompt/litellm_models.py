@@ -3,6 +3,7 @@ import re
 from typing import Any
 
 import structlog
+from django.core.exceptions import ValidationError
 from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
@@ -13,6 +14,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 )
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
+from model_hub.services.provider_key_auth import SHORT_CIRCUIT_THRESHOLD
 from tfc.middleware.workspace_context import (
     get_current_workspace,
     no_workspace_access_bound,
@@ -23,7 +25,10 @@ logger = structlog.get_logger(__name__)
 _CONFIGURED_API_KEY_Q = Q(key__regex=r"^(?!\s*$).+") | Q(
     config_json__regex=r"^(?!(\s*|{}|null)$).+"
 )
-_AUTH_REJECTED_API_KEY_Q = Q(auth_error_class__regex=r"^(?!\s*$).+")
+_AUTH_REJECTED_API_KEY_Q = Q(
+    auth_error_class__regex=r"^(?!\s*$).+",
+    auth_failure_count__gte=SHORT_CIRCUIT_THRESHOLD,
+)
 
 
 class UnavailableModelError(ValueError):
@@ -797,7 +802,7 @@ class LiteLLMModelManager:
     def _resolve_default_workspace_id(organization_id):
         try:
             org = Organization.objects.get(id=organization_id)
-        except Organization.DoesNotExist:
+        except (Organization.DoesNotExist, ValueError, ValidationError):
             return None
         if not org.ws_enabled:
             return None
@@ -805,6 +810,22 @@ class LiteLLMModelManager:
             return Workspace.objects.get(organization=org, is_default=True).id
         except Workspace.DoesNotExist:
             return None
+
+    @classmethod
+    def resolve_effective_workspace_id(cls, organization_id, workspace_id=None):
+        """Return ``workspace_id`` if given, else the organization's default
+        workspace ID when workspace access is not explicitly unbound.
+
+        Matches ``get_provider_api_key`` / ``get_available_providers`` so
+        managed-route calls with ``workspace_id=None`` pass a concrete
+        workspace ID to ``CloudGatewayRouting`` while keeping unbound-member
+        isolation intact.
+        """
+        if workspace_id:
+            return workspace_id
+        if not organization_id or no_workspace_access_bound():
+            return None
+        return cls._resolve_default_workspace_id(organization_id)
 
     @classmethod
     def _resolve_api_key_provider_states(

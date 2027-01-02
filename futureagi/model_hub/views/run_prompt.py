@@ -138,8 +138,13 @@ from model_hub.services.column_service import (
 )
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
+from model_hub.services.gateway_provider_keys import (
+    get_configured_gateway_provider_names,
+)
 from model_hub.services.model_route import (
+    MANAGED_MODEL_MODES,
     OP_RUN_PROMPT,
+    ManagedRouteDenied,
     ModelRouteError,
     ModelRouteUnavailable,
     availability_fields,
@@ -3778,10 +3783,18 @@ class PreviewRunPromptColumnView(APIView):
                     model_mode = model_manager.model_mode(
                         model_manager.resolved_model_name
                     )
+                effective_ws_id = LiteLLMModelManager.resolve_effective_workspace_id(
+                    organization_id, workspace_id
+                )
+                configured_gw = get_configured_gateway_provider_names(
+                    organization_id, workspace_id=effective_ws_id
+                )
+                if provider in configured_gw:
+                    raise
                 try:
                     bind_managed_route(
                         organization_id=organization_id,
-                        workspace_id=workspace_id,
+                        workspace_id=effective_ws_id,
                         model_name=config.get("model", ""),
                         provider=provider,
                         operation=OP_RUN_PROMPT,
@@ -3789,6 +3802,13 @@ class PreviewRunPromptColumnView(APIView):
                     )
                 except ModelRouteUnavailable:
                     raise missing_key_err from None
+                except ManagedRouteDenied as denied_err:
+                    if denied_err.code in (
+                        "MANAGED_ROUTE_UNAVAILABLE",
+                        "MANAGED_ROUTE_SCOPE_INVALID",
+                    ):
+                        raise missing_key_err from None
+                    raise
 
             responses: list[Any] = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
@@ -4282,6 +4302,55 @@ class RetrieveRunPromptColumnConfigView(APIView):
             return self._gm.internal_server_error_response(error_message)
 
 
+def _classify_byok_model_access(
+    model_name: Any,
+    provider: str,
+    *,
+    custom_model_names: set[str],
+    healthy_saved_providers: set[str],
+    rejected_providers: set[str],
+    usable_gateway_providers: set[str],
+    unusable_gateway_providers: set[str],
+    excluded_providers: set[str],
+    allowed_providers: set[str] | None = None,
+) -> tuple[bool, bool]:
+    """Return ``(byok_credential, listed_available)`` matching runtime BYOK
+    resolution in ``LiteLLMModelManager.get_api_key`` (including custom models,
+    auth-rejected saved keys, active-but-unusable gateway credentials, and
+    OpenRouter ``vendor/model`` fallback).
+    """
+    if isinstance(model_name, str) and model_name in custom_model_names:
+        return True, True
+
+    if allowed_providers is None or provider in allowed_providers:
+        if provider in rejected_providers:
+            return True, False
+        if provider in healthy_saved_providers or provider in usable_gateway_providers:
+            return True, True
+        if provider in unusable_gateway_providers:
+            return True, False
+
+    if (
+        provider != "openrouter"
+        and "openrouter" not in excluded_providers
+        and isinstance(model_name, str)
+        and "/" in model_name
+        and not model_name.startswith("openrouter/")
+        and (allowed_providers is None or "openrouter" in allowed_providers)
+    ):
+        if "openrouter" in rejected_providers:
+            return True, False
+        if (
+            "openrouter" in healthy_saved_providers
+            or "openrouter" in usable_gateway_providers
+        ):
+            return True, True
+        if "openrouter" in unusable_gateway_providers:
+            return True, False
+
+    return False, False
+
+
 class RetrieveRunPromptOptionsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -4336,6 +4405,12 @@ class RetrieveRunPromptOptionsView(APIView):
             gateway_keys = set(
                 get_gateway_provider_names(organization_id, workspace_id=workspace_id)
             )
+            configured_gateway_keys = set(
+                get_configured_gateway_provider_names(
+                    organization_id, workspace_id=workspace_id
+                )
+            )
+            unusable_gateway_keys = configured_gateway_keys - gateway_keys
             custom_models_qs = (
                 CustomAIModel.no_workspace_objects.filter(
                     Q(workspace_id=workspace_id) | Q(workspace__isnull=True),
@@ -4351,29 +4426,53 @@ class RetrieveRunPromptOptionsView(APIView):
             custom_model_names = set(
                 custom_models_qs.values_list("user_model_id", flat=True)
             )
-            managed_models = managed_model_names(
-                organization=organization,
-                workspace=workspace,
-                models=available_models,
+            classified_models = [
+                (
+                    model,
+                    _classify_byok_model_access(
+                        model.get("model_name"),
+                        str(model.get("providers") or ""),
+                        custom_model_names=custom_model_names,
+                        healthy_saved_providers=healthy_saved_keys,
+                        rejected_providers=rejected_keys,
+                        usable_gateway_providers=gateway_keys,
+                        unusable_gateway_providers=unusable_gateway_keys,
+                        excluded_providers=set(),
+                        allowed_providers=known_providers,
+                    ),
+                )
+                for model in available_models
+            ]
+            managed_candidates = [
+                model
+                for model, (byok_credential, _) in classified_models
+                if not byok_credential and model.get("mode") in MANAGED_MODEL_MODES
+            ]
+            managed_workspace = (
+                workspace
+                if workspace is not None
+                else LiteLLMModelManager.resolve_effective_workspace_id(
+                    organization_id, None
+                )
+            )
+            managed_models = (
+                managed_model_names(
+                    organization=organization,
+                    workspace=managed_workspace,
+                    models=managed_candidates,
+                )
+                if managed_candidates
+                else frozenset()
             )
 
             # Add is_available, credential_mode and payer based on BYOK-first
-            # status (keeping rejected BYOK keys as unavailable BYOK) and
-            # Future AGI managed-credit eligibility.
-            for model in available_models:
-                provider = model.get("providers")
+            # status (keeping rejected/unusable BYOK keys as unavailable BYOK)
+            # and Future AGI managed-credit eligibility.
+            for model, (byok_credential, listed_available) in classified_models:
                 model_name_val = model.get("model_name")
-                is_custom_model = model_name_val in custom_model_names
-                has_rejected_saved_key = provider in rejected_keys
-                has_healthy_byok = is_custom_model or (
-                    not has_rejected_saved_key
-                    and provider in known_providers
-                    and (provider in healthy_saved_keys or provider in gateway_keys)
-                )
-                byok_credential = has_healthy_byok or has_rejected_saved_key
                 model.update(
                     availability_fields(
-                        listed_available=has_healthy_byok,
+                        listed_available=listed_available,
                         byok_credential=byok_credential,
                         managed_available=model_name_val in managed_models,
                     )
@@ -4593,13 +4692,13 @@ class LiteLLMModelListView(APIView):
             if workspace is not None
             else CustomAIModel.objects.filter(deleted=False)
         )
-        custom_model_rows = list(
-            custom_models.filter(organization=organization).values_list(
-                "user_model_id", "provider"
+        custom_model_names = {
+            name
+            for name in custom_models.filter(organization=organization).values_list(
+                "user_model_id", flat=True
             )
-        )
-        custom_model_names = {name for name, _ in custom_model_rows if name}
-        custom_model_providers = {prov for _, prov in custom_model_rows if prov}
+            if name
+        }
 
         from model_hub.services.gateway_provider_keys import (
             get_gateway_provider_names,
@@ -4608,6 +4707,12 @@ class LiteLLMModelListView(APIView):
         gateway_providers = set(
             get_gateway_provider_names(organization.id, workspace_id=workspace_id)
         )
+        configured_gateway_providers = set(
+            get_configured_gateway_provider_names(
+                organization.id, workspace_id=workspace_id
+            )
+        )
+        unusable_gateway_providers = configured_gateway_providers - gateway_providers
 
         # Single Model Details - if requesting a specific model, skip fetching all models
         model_name = query.get("name")
@@ -4705,7 +4810,7 @@ class LiteLLMModelListView(APIView):
         # Use list comprehension with direct attribute access for better performance
         # Cache provider logo URLs to avoid repeated lookups
         logo_cache = {}
-        response_data = []
+        response_data: list[dict[str, Any]] = []
 
         # Pre-compute provider checks
         json_provider_set = set(PROVIDERS_WITH_JSON)
@@ -4714,6 +4819,9 @@ class LiteLLMModelListView(APIView):
             get_model_reasoning_capabilities,
         )
 
+        excluded_provider_set = {
+            str(p).strip().lower() for p in (exclude_providers or ()) if p
+        }
         listed_models = [
             model
             for model in available_models
@@ -4722,13 +4830,45 @@ class LiteLLMModelListView(APIView):
                 exclude_providers and model.get("providers", "") in exclude_providers
             )
         ]
-        managed_models = managed_model_names(
-            organization=organization,
-            workspace=workspace,
-            models=listed_models,
+        classified_listed = [
+            (
+                model,
+                _classify_byok_model_access(
+                    model["model_name"],
+                    str(model.get("providers", "") or ""),
+                    custom_model_names=custom_model_names,
+                    healthy_saved_providers=healthy_saved_providers,
+                    rejected_providers=rejected_providers,
+                    usable_gateway_providers=gateway_providers,
+                    unusable_gateway_providers=unusable_gateway_providers,
+                    excluded_providers=excluded_provider_set,
+                ),
+            )
+            for model in listed_models
+        ]
+        managed_candidates = [
+            model
+            for model, (byok_credential, _) in classified_listed
+            if not byok_credential and model.get("mode") in MANAGED_MODEL_MODES
+        ]
+        managed_workspace = (
+            workspace
+            if workspace is not None
+            else LiteLLMModelManager.resolve_effective_workspace_id(
+                organization.id, None
+            )
+        )
+        managed_models = (
+            managed_model_names(
+                organization=organization,
+                workspace=managed_workspace,
+                models=managed_candidates,
+            )
+            if managed_candidates
+            else frozenset()
         )
 
-        for model in listed_models:
+        for model, (byok_credential, listed_available) in classified_listed:
             provider = model.get("providers", "")
             model_name_val = model["model_name"]
 
@@ -4744,26 +4884,17 @@ class LiteLLMModelListView(APIView):
                 provider=provider,
                 mode=model.get("mode"),
             )
-            is_custom_model = model_name_val in custom_model_names
-            has_rejected_saved_key = provider in rejected_providers
-            has_healthy_byok = is_custom_model or (
-                not has_rejected_saved_key
-                and (
-                    provider in healthy_saved_providers
-                    or provider in gateway_providers
-                    or provider in custom_model_providers
-                )
-            )
-            byok_credential = has_healthy_byok or has_rejected_saved_key
             access = availability_fields(
-                listed_available=has_healthy_byok,
+                listed_available=listed_available,
                 byok_credential=byok_credential,
                 managed_available=model_name_val in managed_models,
             )
-            model_data = {
+            model_data: dict[str, Any] = {
                 "model_name": model_name_val,
                 "providers": provider,
-                **access,
+                "is_available": access["is_available"],
+                "credential_mode": access["credential_mode"],
+                "payer": access["payer"],
                 "logo_url": logo_cache[provider],
                 "best_for": model.get("best_for"),
                 "use_case": model.get("use_case"),
