@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from accounts.models import Organization, User, Workspace
+from accounts.tests.test_rbac_regressions import _make_workspace_user
 from agentcc.contracts.gateway_admin import OrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.config_push import (
@@ -20,7 +21,9 @@ from agentcc.services.managed_tool_usage import (
     apply_settings_change,
     settings_for,
 )
-from agentcc.views.managed_tool_usage import ManagedToolSettingsView
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 
 class ManagedToolsSwitchConfigPushTests(TestCase):
@@ -134,31 +137,26 @@ class ManagedToolsSwitchConfigPushTests(TestCase):
                 )
 
     def test_settings_view_returns_503_when_gateway_push_fails(self) -> None:
-        from rest_framework.test import APIRequestFactory, force_authenticate
-
-        request = APIRequestFactory().put(
-            f"/agentcc/managed-tools/settings/?workspace={self.workspace.pk}",
-            {"enabled": False},
-            format="json",
+        admin = _make_workspace_user(
+            self.org,
+            self.workspace,
+            org_role=OrganizationRoles.ADMIN,
+            org_level=Level.ADMIN,
+            ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+            ws_level=Level.WORKSPACE_ADMIN,
+            prefix="switch-admin",
         )
-        force_authenticate(request, user=self.user)
-        with (
-            patch(
-                "agentcc.views.managed_tool_usage._resolve_scope",
-                return_value=(self.org, self.workspace),
-            ),
-            patch(
-                "agentcc.views.managed_tool_usage.usage.apply_settings_change",
-                side_effect=GatewayPushError("gateway push failed"),
-            ),
-            patch(
-                "agentcc.views.managed_tool_usage.IsOrganizationAdminOrAbove"
-                ".has_permission",
-                return_value=True,
-            ),
+        client = sign_in(admin, workspace=self.workspace)
+        with patch(
+            "agentcc.views.managed_tool_usage.usage.apply_settings_change",
+            side_effect=GatewayPushError("gateway push failed"),
         ):
-            response = ManagedToolSettingsView.as_view()(request)
+            response = client.put(
+                f"/agentcc/managed-tools/settings/?workspace={self.workspace.pk}",
+                {"enabled": False},
+                format="json",
+            )
 
         assert response.status_code == 503
-        assert response.data.get("code") == "gateway_unavailable"
-        assert "gateway" in str(response.data.get("message", "")).lower()
+        assert response.json()["code"] == "gateway_unavailable"
+        assert "gateway" in response.json()["message"].lower()

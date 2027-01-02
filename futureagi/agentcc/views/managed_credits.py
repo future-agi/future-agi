@@ -6,11 +6,11 @@ and the gateway's hot-path account: the balance, the entries with a CSV
 export, the monthly statement, checkout, the low-balance and auto-reload
 settings, and the staff grant, adjust and refund.
 
-Who may call what: balances, entries, statements, checkout and settings are an
-org Owner's or Admin's (billing-ledger-read-v1 section 2; ``IsOrgGatewayAdmin``
-is ``IsOrganizationAdmin`` for the org the request acts in). Grant, adjust and
-refund require a staff user's JWT or the gateway admin token as a bearer,
-never an org API key or a session cookie.
+Balances, entries, statements, checkout and settings use
+``CREDIT_ADMIN_PERMISSIONS``. The caller must be an organization Owner or
+Admin using a signed-in session or an organization-wide non-MCP key.
+Grant, adjust and refund require a staff user's JWT or the gateway admin
+token as a bearer, never an org API key or a session cookie.
 
 Each enterprise capability is imported at one boundary: ``_ledger`` (the
 ledger service, ``ee.usage``), ``_checkout`` (cloud billing) and
@@ -65,14 +65,13 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import APIException
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import BasePermission
 from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView, set_rollback
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
-from accounts.permissions import RefusesMcpKey
 from agentcc.auto_reload_terms import (
     AUTO_RELOAD_CONSENT_TERMS,
     AUTO_RELOAD_CONSENT_VERSION,
@@ -83,8 +82,8 @@ from agentcc.contracts.gateway_admin import contract_default
 from agentcc.managed_credit_schema import NullableGatewayCreditInspector
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.permissions import (
+    CREDIT_ADMIN_PERMISSIONS,
     IsAdminToken,
-    IsOrgGatewayAdmin,
     RefusesSupportWritesMixin,
 )
 from agentcc.serializers.managed_credits import (
@@ -1160,7 +1159,7 @@ def _dependency_errors(operation):
 
 class _ManagedCreditsView(RefusesSupportWritesMixin, APIView):
     # Balances and entries are an org Owner's or Admin's (billing-ledger-read-v1).
-    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
+    permission_classes = CREDIT_ADMIN_PERMISSIONS
     _gm = GeneralMethods()
 
     def handle_exception(self, exc):
@@ -1200,7 +1199,6 @@ class _ManagedCreditsView(RefusesSupportWritesMixin, APIView):
 
 
 class _CsvExportView(_ManagedCreditsView):
-    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin, RefusesMcpKey]
     renderer_classes = [JSONRenderer, CsvRenderer]
 
     def finalize_response(self, request, response, *args, **kwargs):

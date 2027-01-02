@@ -21,6 +21,7 @@ from accounts.services.token_service import issue_tokens
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import add_user, make_key, make_organization
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccToolCall
+from agentcc.tests.test_managed_credits_key_scope import SIGN_IN
 from tfc.constants.levels import Level
 from tfc.permissions.rbac import BOUND_KEY_OTHER_WORKSPACE
 
@@ -165,10 +166,12 @@ def _managed_switch(organization: Organization) -> dict:
     return managed
 
 
-def _assert_refused(response, other: Workspace) -> None:
+def _assert_refused(
+    response, other: Workspace, detail: str = BOUND_KEY_OTHER_WORKSPACE
+) -> None:
     assert response.status_code == 403, response.content
     assert response.json()["code"] == "permission_denied"
-    assert response.json()["detail"] == BOUND_KEY_OTHER_WORKSPACE
+    assert response.json()["detail"] == detail
     body = response.content.decode().lower()
     for leaked in (str(other.pk), other.pk.hex, other.name.lower()):
         assert leaked not in body
@@ -235,9 +238,9 @@ def test_workspace_the_keys_user_cannot_access_stays_not_found(tenant, url):
     ],
     ids=["override", "both", "enabled"],
 )
-def test_bound_admin_key_cannot_change_another_workspace(tenant, change, spell):
+def test_bound_admin_key_cannot_change_any_workspace(tenant, change, spell):
     client = _key_client(tenant.admin_key)
-    saved = client.put(
+    saved = _session_client(tenant.admin).put(
         f"{SETTINGS_URL}?workspace={tenant.own.pk}",
         {"workspace_override": True},
         format="json",
@@ -246,16 +249,16 @@ def test_bound_admin_key_cannot_change_another_workspace(tenant, change, spell):
     before = _config_versions(tenant.organization)
     assert len(before) == 1
 
-    response = client.put(
-        f"{SETTINGS_URL}?workspace={spell(tenant.other.pk)}", change, format="json"
-    )
+    for target in (tenant.own, tenant.other):
+        response = client.put(
+            f"{SETTINGS_URL}?workspace={spell(target.pk)}", change, format="json"
+        )
+        _assert_refused(response, target, SIGN_IN)
+        assert _config_versions(tenant.organization) == before
 
-    _assert_refused(response, tenant.other)
-    assert _config_versions(tenant.organization) == before
 
-
-def test_bound_admin_key_changes_its_own_workspace_and_the_organization(tenant):
-    response = _key_client(tenant.admin_key).put(
+def test_signed_in_admin_changes_workspace_and_organization(tenant):
+    response = _session_client(tenant.admin).put(
         f"{SETTINGS_URL}?workspace={tenant.own.pk}",
         {"enabled": False, "workspace_override": True},
         format="json",

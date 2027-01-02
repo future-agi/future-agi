@@ -31,8 +31,8 @@ from agentcc import permissions as agentcc_permissions
 from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.mcp_service_provisioning import AgentccEEServiceCredential
 from agentcc.permissions import (
+    CREDIT_ADMIN_PERMISSIONS,
     IsAdminToken,
-    IsOrgGatewayAdmin,
     is_gateway_admin,
 )
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
@@ -289,7 +289,7 @@ class WorkspaceAgentKeyPolicyView(ProvisioningAvailabilityMixin, APIView):
     each EE agent key of the workspace may spend per period. A change
     reaches every live key at the gateway's next key sync."""
 
-    permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
+    permission_classes = CREDIT_ADMIN_PERMISSIONS
 
     def get_permissions(self):
         permissions = list(super().get_permissions())

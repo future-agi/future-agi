@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from accounts.permissions import RefusesSupportSession
 from agentcc.mcp_personal_auth import IsIndividualPrincipal, is_individual_member
 from agentcc.models.mcp_credential import AgentccMCPCredential
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import CREDIT_ADMIN_PERMISSIONS, IsOrgGatewayAdmin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -198,6 +198,12 @@ class MCPCredentialUseManagedView(_VaultView):
     """Move a ``fagi.*`` server to managed billing: the one explicit action
     that removes the record that the org had its own credential (decision 27).
     Written as a config version by the acting admin, and logged."""
+
+    def get_permissions(self):
+        if self.request.method != "POST":
+            return super().get_permissions()
+        permissions = [permission() for permission in CREDIT_ADMIN_PERMISSIONS]
+        return [*permissions, RefusesSupportSession()]
 
     @validated_request(
         request_serializer=AgentccEmptyRequestSerializer,
