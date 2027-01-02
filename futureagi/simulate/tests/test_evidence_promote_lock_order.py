@@ -462,4 +462,42 @@ def test_session_traces_rechecks_when_session_added_after_preload(
             )
 
         assert traces._of(project.id) == {(trace_id, session_id)}
-        lookup.assert_called_once_with(str(project.id), [trace_id], [session_id])
+        lookup.assert_called_once_with(
+            str(project.id), [trace_id], {session_id: session_id}
+        )
+
+
+def test_concurrent_new_source_refuses_create_before_writes(user, environment, project):
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    current, other = str(uuid.uuid4()), str(uuid.uuid4())
+    traces = SessionTraces(environment.id)
+    traces.preload(project_id=project.id, sessions=[current])
+    create_evidence_import(
+        environment=environment,
+        project=project,
+        source_kind="session",
+        source_ids=[other],
+        user=user,
+        evidence={other: _exchanges(other, "Concurrent")},
+    )
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as reader,
+        CaptureQueriesContext(connection) as queries,
+        pytest.raises(HostedHarnessError) as refused,
+    ):
+        create_evidence_import(
+            environment=environment,
+            project=project,
+            source_kind="session",
+            source_ids=[current],
+            user=user,
+            evidence={current: _exchanges(current, "New")},
+            traces=traces,
+        )
+    assert refused.value.status_code == 503
+    assert _env_locked(queries)
+    reader.assert_not_called()
+    assert not [
+        q for q in queries if q["sql"].startswith(("INSERT", "UPDATE", "DELETE"))
+    ]

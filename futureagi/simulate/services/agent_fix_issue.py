@@ -252,6 +252,13 @@ def create_issue_job(
                 )
 
         refuse_reviewed(environment)
+        if traces is not None:
+            session_unit = EvidenceImport.SourceKind.SESSION.value
+            traces.preload(
+                project_id=issue.project_id,
+                sessions=sources if unit == session_unit else (),
+                traces=sources if unit != session_unit else (),
+            )
         evidence = import_evidence(issue.project, unit, sources)
         # What the picks' repeats hold is read now too: the import tells a repeat
         # from a changed source with it, and must read nothing under the row lock.
@@ -260,13 +267,6 @@ def create_issue_job(
             keys=[(unit, issue.project_id, one) for one in sources],
             evidence=evidence,
         )
-        if traces is not None:
-            session_unit = EvidenceImport.SourceKind.SESSION.value
-            traces.preload(
-                project_id=issue.project_id,
-                sessions=sources if unit == session_unit else (),
-                traces=sources if unit != session_unit else (),
-            )
         # Other imports need not take the pick reservation. Recheck on the fresh,
         # locked environment before an import can retire another's waiting case.
         # A refusal here, or below for a pick that repeats another import's
@@ -284,6 +284,7 @@ def create_issue_job(
             source_ids=sources,
             user=user,
             source_issue=issue,
+            traces=traces,
             evidence=evidence,
             repeat_reads=repeat_reads,
         )

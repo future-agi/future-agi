@@ -560,3 +560,34 @@ def test_session_trace_ids_uses_latest_remap_membership():
             "SETTINGS mutations_sync=2",
             parameters={"ids": (old_a, old_b)},
         )
+
+
+@pytest.mark.integration
+def test_evidence_pairing_uses_one_root_across_sessions_and_projects(world):
+    from tracer.selectors.observe_evidence import session_survivors, traces_in_sessions
+    from tracer.services.clickhouse.v2 import get_reader
+
+    project, other = world["project"], world["other"]
+    trace = world["t"]["plain2"]
+    sessions = [world["plain"], world["moved_to"]]
+    # Same start time, two different session ids. ClickHouse breaks ties by id.
+    with get_reader() as reader:
+        first = reader.trace_units([trace], project_id=project)[trace].session_id
+        assert first in sessions
+        for session in sessions:
+            roots = reader.roots_by_session_ids(
+                [session], project_id=project, first_per_trace=True
+            )
+            assert sum(str(root.trace_id) == trace for root in roots) == int(
+                session == first
+            )
+    assert traces_in_sessions(project, [trace], sessions) == {(trace, first)}
+    assert not traces_in_sessions(other, [trace], sessions)
+    assert not traces_in_sessions(project, [world["t"]["gone"]], sessions)
+    aliases = list(world["group"])
+    owners, group = session_survivors([aliases[0], aliases[2], world["plain"]])
+    assert owners[world["plain"]] == world["plain"]
+    assert owners[aliases[0]] == owners[aliases[2]] == group[aliases[1]]
+    assert traces_in_sessions(project, [world["t"]["a"]], aliases) == {
+        (world["t"]["a"], alias) for alias in aliases
+    }
