@@ -37,6 +37,7 @@ import {
   parserLines,
   parserOf,
 } from "./harnessParsers";
+import { stripInvalidMiniConfigFlag } from "./harnessAgent";
 import { MODEL_PRICES } from "../declaredUses";
 import {
   PERMISSION_ORDER,
@@ -320,7 +321,10 @@ function cliArgvByLevel(recipe) {
   const out = {};
   PERMISSION_ORDER.forEach((level) => {
     const r = { ...recipe, permissions: level };
-    out[level] = commandPreview(r, { task: "{task}" }).argv;
+    out[level] = stripInvalidMiniConfigFlag(
+      commandPreview(r, { task: "{task}" }).argv,
+      r.harness,
+    );
   });
   return out;
 }

@@ -26,7 +26,7 @@ import {
   harnessShortSpec,
   shortHarnessAgentFile,
 } from "../snippets/harnessAgent";
-import { shortWayFor } from "../snippets/sdkShort";
+import { shortWayFor, shortWayGapsLine } from "../snippets/sdkShort";
 import {
   HARNESS_FILE,
   harnessScript,
@@ -184,12 +184,20 @@ StepBlock.propTypes = {
 
 export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
   const [wrap] = useCodeWrap();
+  const panelIds = useMemo(() => {
+    const tries = ids?.run?.trials ?? ids?.tries;
+    const rowIds = ids?.rowIds?.length ? ids.rowIds : undefined;
+    const runId = ids?.runId ?? ids?.run?.runId;
+    return { ...ids, tries, rowIds, runId };
+  }, [ids]);
+  const planRows = panelIds.rowIds?.length ? panelIds.rowIds : ids?.run?.rows;
   const defaultWay =
-    shortWayFor({ lang: "python", tries: ids?.tries, rowIds: ids?.rowIds }) ===
+    shortWayFor({ lang: "python", tries: panelIds.tries, rowIds: planRows }) ===
     "cli"
       ? "cli"
       : "sdk";
-  const [way, setWay] = useState(defaultWay);
+  const [pickedWay, setPickedWay] = useState(null);
+  const way = pickedWay ?? defaultWay;
   const live = false;
   const key = recordKeyOf(entry, { mode: "local", form });
   const harnessSpec = useMemo(
@@ -201,14 +209,26 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
       shortHarnessAgentFile({
         entry,
         recipe,
-        inputColumn: ids?.inputColumn,
+        inputColumn: panelIds?.inputColumn,
       }),
-    [entry, recipe, ids?.inputColumn],
+    [entry, recipe, panelIds?.inputColumn],
   );
-  const gaps = useMemo(
-    () => harnessShortGapsLine({ entry, recipe }),
-    [entry, recipe],
-  );
+  const gaps = useMemo(() => {
+    const parts = [
+      harnessShortGapsLine({ entry, recipe }),
+      shortWayGapsLine({
+        way,
+        tries: panelIds.tries,
+        limits: ids?.run?.limits,
+        params: ids?.run?.params,
+        sandbox: Boolean(ids?.run?.noSandbox),
+      }),
+      ids?.run?.rows?.length && !panelIds.rowIds?.length
+        ? "Picked rows apply only with the standalone script below."
+        : null,
+    ].filter(Boolean);
+    return parts.length ? parts.join(" ") : null;
+  }, [entry, recipe, way, panelIds.tries, panelIds.rowIds, ids?.run]);
   const list = harnessSteps({
     entry,
     form: "upload",
@@ -240,7 +260,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
             gap={1}
             flexWrap="wrap"
           >
-            <WayToggle way={way} onWay={setWay} testId="harness-paths" />
+            <WayToggle way={way} onWay={setPickedWay} testId="harness-paths" />
             <Typography typography="s2" color="text.secondary" noWrap>
               {"Standalone runner records "}
               <CustomTooltip
@@ -255,7 +275,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
           </Stack>
           <CliSdkPanel
             way={way}
-            ids={ids}
+            ids={panelIds}
             lang="python"
             langs={["python"]}
             install={sdkShortInstall(sdkInstallInfo())}

@@ -31,6 +31,7 @@ export default function useDoorIds(context, publishedCollector) {
     runLabel: c.runLabel ?? "",
     inputColumn: inputColumnOf(c, sample.columns),
     tries: c.tries,
+    rowIds: c.rowIds?.length ? c.rowIds : undefined,
     evals: c.evals ?? [],
     // The wizard's when it holds one, else the one this install publishes.
     collectorUrl: c.collectorUrl || publishedCollector,

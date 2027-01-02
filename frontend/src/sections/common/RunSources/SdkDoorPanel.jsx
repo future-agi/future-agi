@@ -236,7 +236,8 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
       : "cli";
   // A staging build with a release-candidate wheel, or a multi-try/subset plan,
   // opens on the SDK tab directly.
-  const [way, setWay] = useState(defaultWay);
+  const [pickedWay, setPickedWay] = useState(null);
+  const way = pickedWay ?? defaultWay;
   const [lang, setLang] = useState("python");
   const isUpload = door === "upload";
   const harnessSpec = useMemo(
@@ -278,7 +279,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
               ? `${harness.name} (CLI / SDK)`
               : "Your code (SDK / CLI)"}
         </Typography>
-        <WayToggle way={way} onWay={setWay} testId="sdk-door" />
+        <WayToggle way={way} onWay={setPickedWay} testId="sdk-door" />
       </Stack>
       {harness ? (
         <Typography

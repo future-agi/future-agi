@@ -17,7 +17,7 @@ import {
 } from "../recipe/recipeModel";
 import { RECORD_FILES, parserLines, parserOf } from "./harnessParsers";
 import { lit } from "./lines";
-import { codeLit } from "./sdkShort";
+import { codeLit, pyHarnessRunAgent } from "./sdkShort";
 
 export const HARNESS_AGENT_FILE = "agent.py";
 
@@ -96,7 +96,7 @@ export function tokenizeCommand(raw) {
 }
 
 /** Strip invalid mini-SWE-agent `-c key=value` flag (`-c` takes a YAML file in v1.17.x). */
-function stripInvalidMiniConfigFlag(argv, harnessId) {
+export function stripInvalidMiniConfigFlag(argv, harnessId) {
   if (harnessId !== "mini_swe_agent") return argv;
   const out = [];
   for (let i = 0; i < argv.length; i += 1) {
@@ -195,12 +195,23 @@ export function harnessShortSpec({ entry, recipe } = {}) {
   const { argv: previewArgv, env } = commandPreview(r, { task: "{task}" });
   let rawArgv = previewArgv;
   let invalidCommand = false;
+  let invalidReason = null;
   if (id === "custom_command") {
-    try {
-      rawArgv = tokenizeCommand(r?.command || "your-agent --task {task}");
-    } catch {
-      invalidCommand = true;
+    const rawCmd = r?.command;
+    if (rawCmd == null) {
       rawArgv = ["your-agent", "--task", "{task}"];
+    } else if (!String(rawCmd).trim()) {
+      invalidCommand = true;
+      invalidReason = "Enter a command before copying or downloading.";
+      rawArgv = ["your-agent", "--task", "{task}"];
+    } else {
+      try {
+        rawArgv = tokenizeCommand(rawCmd);
+      } catch (err) {
+        invalidCommand = true;
+        invalidReason = err?.message || "Invalid command quoting.";
+        rawArgv = ["your-agent", "--task", "{task}"];
+      }
     }
   }
   const argv = plainTextArgv(rawArgv, id);
@@ -214,12 +225,14 @@ export function harnessShortSpec({ entry, recipe } = {}) {
   let outputMode = "stdout";
   if (id === "mini_swe_agent") {
     outputMode = "mini_traj";
-  } else if (id === "openhands" && !isOpenHandsV1(r)) {
-    // OpenHands 0.x defaults to Docker without .fi/openhands.toml and does not
-    // print a final-answer-only stdout: bind local runtime + trajectory in tmp.
-    outputMode = "openhands_traj";
-    cliEnv.RUNTIME = "local";
+  } else if (id === "openhands") {
     cliEnv.MAX_ITERATIONS = String(turnsOf(r));
+    if (!isOpenHandsV1(r)) {
+      // OpenHands 0.x defaults to Docker without .fi/openhands.toml and does not
+      // print a final-answer-only stdout: bind local runtime + trajectory in tmp.
+      outputMode = "openhands_traj";
+      cliEnv.RUNTIME = "local";
+    }
   }
   return {
     id,
@@ -230,6 +243,7 @@ export function harnessShortSpec({ entry, recipe } = {}) {
     env: cliEnv,
     outputMode,
     invalidCommand,
+    invalidReason,
     timeoutS: Number(r?.budget?.timeout_s) || 600,
   };
 }
@@ -259,13 +273,6 @@ export function harnessShortGapsLine({ entry, recipe } = {}) {
   const p = profileOf(id);
   const perm = permissionOf(id, r.permissions);
   const gaps = [];
-  if (id === "custom_command" && hasRecipe && r.command) {
-    try {
-      tokenizeCommand(r.command);
-    } catch {
-      gaps.push("valid command quoting (check unterminated quotes)");
-    }
-  }
   if (p.mcp && (r.mcp_servers ?? []).length > 0) gaps.push("MCP servers");
   if (perm.wrapper && r.permissions === "read_only")
     gaps.push("read-only isolation");
@@ -312,43 +319,6 @@ export function shortHarnessAgentFile({ entry, recipe, inputColumn } = {}) {
     : [];
   const label = spec.custom ? "your command" : spec.name;
   const needsJson = spec.outputMode !== "stdout";
-  const runBody =
-    spec.outputMode === "mini_traj"
-      ? [
-          '        traj = os.path.join(tmp, ".fi_traj.json")',
-          '        cmd = [p.replace("{task}", task).replace("{traj}", traj) for p in COMMAND]',
-          "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
-          "        if proc.returncode != 0:",
-          '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
-          '        with open(traj, encoding="utf-8") as f:',
-          '            info = (json.load(f) or {}).get("info") or {}',
-          '        if info.get("exit_status") not in (None, "Submitted"):',
-          '            raise RuntimeError(f"mini exit_status {info.get(\'exit_status\')}")',
-          '        answer = str(info.get("submission") or "").strip()',
-        ]
-      : spec.outputMode === "openhands_traj"
-        ? [
-            '        traj = os.path.join(tmp, ".fi_traj.json")',
-            '        env.update({"WORKSPACE_BASE": tmp, "SAVE_TRAJECTORY_PATH": traj})',
-            '        cmd = [p.replace("{task}", task) for p in COMMAND]',
-            "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
-            "        if proc.returncode != 0:",
-            '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
-            '        with open(traj, encoding="utf-8") as f:',
-            "            events = json.load(f)",
-            '        answer = ""',
-            "        for ev in events if isinstance(events, list) else []:",
-            '            if ev.get("source") == "agent" and ev.get("action") in ("finish", "message"):',
-            '                args = ev.get("args") or {}',
-            '                answer = str(args.get("final_thought") or args.get("content") or answer).strip()',
-          ]
-        : [
-            '        cmd = [p.replace("{task}", task) for p in COMMAND]',
-            "        proc = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)",
-            "        if proc.returncode != 0:",
-            '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
-            "        answer = proc.stdout.strip()",
-          ];
   return [
     `# Runs ${label} on one dataset row for \`fagi eval run\` or \`python -m fi.experiments run\`.`,
     "# Edit COMMAND to change the model, permissions or flags; set AGENT_WORKDIR for a repo.",
@@ -365,35 +335,7 @@ export function shortHarnessAgentFile({ entry, recipe, inputColumn } = {}) {
     `TIMEOUT_S = ${spec.timeoutS}`,
     "",
     "",
-    "def _copy_workdir(src, dst):",
-    "    root = os.path.realpath(src)",
-    "    def _ignore(folder, names):",
-    "        skip = []",
-    "        for n in names:",
-    "            p = os.path.join(folder, n)",
-    '            if n == ".git" or n == ".env" or n.startswith(".env."):',
-    "                skip.append(n)",
-    "            elif os.path.islink(p):",
-    "                t = os.path.realpath(p)",
-    "                if not os.path.exists(p) or os.path.isdir(p) or (t != root and not t.startswith(root + os.sep)):",
-    "                    skip.append(n)",
-    "        return skip",
-    "    shutil.copytree(root, dst, dirs_exist_ok=True, symlinks=False, ignore=_ignore)",
-    "",
-    "",
-    "def target(row):",
-    '    task = str(row.get(INPUT_COLUMN) or "").strip()',
-    "    if not task:",
-    '        raise ValueError(f"missing {INPUT_COLUMN}")',
-    '    env = {k: v for k, v in os.environ.items() if not k.startswith("FI_")}',
-    ...(envEntries.length ? ["    env.update(ENV)"] : []),
-    '    with tempfile.TemporaryDirectory(prefix="harness-") as tmp:',
-    "        if WORKDIR:",
-    "            _copy_workdir(WORKDIR, tmp)",
-    ...runBody,
-    "    if not answer:",
-    '        raise RuntimeError("finished without an answer")',
-    "    return answer",
+    ...pyHarnessRunAgent(spec, "target"),
     "",
   ].join("\n");
 }

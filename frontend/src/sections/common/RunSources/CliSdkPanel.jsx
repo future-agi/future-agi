@@ -193,6 +193,7 @@ export function CliSteps({
             <Button
               size="small"
               variant="outlined"
+              disabled={Boolean(harness?.invalidCommand)}
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={14} />
               }
@@ -205,11 +206,13 @@ export function CliSteps({
             >
               Download agent.py
             </Button>
-            <CopyButton
-              value={harnessAgent}
-              tooltip="Copy short agent.py"
-              onCopied={onCopied}
-            />
+            {harness?.invalidCommand ? null : (
+              <CopyButton
+                value={harnessAgent}
+                tooltip="Copy short agent.py"
+                onCopied={onCopied}
+              />
+            )}
             <Hint>
               {`Short ${agentLines}-line wrapper that runs ${harnessLabel} on each row (set AGENT_WORKDIR for a repo).`}
             </Hint>
@@ -292,6 +295,7 @@ export function ShortRunDownloads({
       <Button
         size="small"
         variant="outlined"
+        disabled={Boolean(harness?.invalidCommand)}
         startIcon={icon}
         onClick={() => {
           downloadText(script.fileName, script.code);
@@ -306,6 +310,7 @@ export function ShortRunDownloads({
       <Button
         size="small"
         variant="outlined"
+        disabled={Boolean(harness?.invalidCommand)}
         startIcon={icon}
         onClick={() => {
           const name = notebookFileName(ids?.datasetName, harness);
@@ -456,25 +461,29 @@ export function SdkSteps({
           ? credentials
           : `${credentials} ${script.needs}${hasStandalone ? OLDER_RELEASE_FALLBACK : ""}`}
       </Hint>
-      <ScriptBlock
-        text={script.code}
-        language={script.lang}
-        copyTooltip="Copy the code"
-        testId={`${testId}-script`}
-        onCopied={onCopied}
-        full
-      />
-      <Hint>
-        {harness
-          ? `Edit COMMAND to change the model, permissions or flags, and set AGENT_WORKDIR to run in a specific repository. Saved as ${script.fileName}, it runs with:`
-          : `Replace the body of ${script.lang === "typescript" ? "runAgent" : "run_agent"} with a call to your agent. Saved as ${script.fileName}, it runs with:`}
-      </Hint>
-      <CodeLine
-        text={script.runCommand}
-        testId={`${testId}-command`}
-        copy="Copy run command"
-        onCopied={onCopied}
-      />
+      {harness?.invalidCommand ? null : (
+        <>
+          <ScriptBlock
+            text={script.code}
+            language={script.lang}
+            copyTooltip="Copy the code"
+            testId={`${testId}-script`}
+            onCopied={onCopied}
+            full
+          />
+          <Hint>
+            {harness
+              ? `Edit COMMAND to change the model, permissions or flags, and set AGENT_WORKDIR to run in a specific repository. Saved as ${script.fileName}, it runs with:`
+              : `Replace the body of ${script.lang === "typescript" ? "runAgent" : "run_agent"} with a call to your agent. Saved as ${script.fileName}, it runs with:`}
+          </Hint>
+          <CodeLine
+            text={script.runCommand}
+            testId={`${testId}-command`}
+            copy="Copy run command"
+            onCopied={onCopied}
+          />
+        </>
+      )}
     </Stack>
   );
 }
@@ -518,11 +527,20 @@ export default function CliSdkPanel({
     way === "cli" &&
     shortWayFor({
       lang: "python",
-      tries: ids?.tries,
-      rowIds: ids?.rowIds,
+      tries: ids?.run?.trials ?? ids?.tries,
+      rowIds: ids?.rowIds?.length ? ids.rowIds : ids?.run?.rows,
     }) !== "cli";
   return (
     <Stack spacing={1.25}>
+      {harness?.invalidCommand ? (
+        <Typography
+          typography="s2"
+          color="error.main"
+          data-testid={`${testId}-invalid-command`}
+        >
+          {`Fix the custom command (${harness.invalidReason || "invalid quoting"}) before copying or downloading.`}
+        </Typography>
+      ) : null}
       {cliLacksPlan ? (
         <Hint testId={`${testId}-plan-note`}>
           This run has picked rows or multiple tries — switch to SDK or the

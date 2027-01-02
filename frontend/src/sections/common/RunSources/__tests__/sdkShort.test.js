@@ -30,6 +30,7 @@ import {
   shortHarnessAgentFile,
   tokenizeCommand,
 } from "../snippets/harnessAgent";
+import { harnessScript } from "../snippets/harness";
 
 const IDS = {
   datasetId: "d5a1e7c2-0b3f-4a8d-9e61-1c2b3a4d5e06",
@@ -515,6 +516,12 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     expect(mini.argv).toContain("-o");
     expect(mini.argv).toContain("{traj}");
     expect(mini.outputMode).toBe("mini_traj");
+    expect(
+      harnessScript({
+        entry: HARNESSES.find((e) => e.id === "mini_swe_agent"),
+        ids: IDS,
+      }),
+    ).not.toContain("agent.step_limit=");
 
     const openhands = harnessShortSpec({
       entry: HARNESSES.find((e) => e.id === "openhands"),
@@ -522,6 +529,18 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     expect(openhands.env.RUNTIME).toBe("local");
     expect(openhands.env.MAX_ITERATIONS).toBeTruthy();
     expect(openhands.outputMode).toBe("openhands_traj");
+
+    const openhandsV1 = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "openhands"),
+      recipe: {
+        harness: "openhands",
+        version: "1.0.0",
+        budget: { max_turns: 12 },
+      },
+    });
+    expect(openhandsV1.outputMode).toBe("stdout");
+    expect(openhandsV1.env.MAX_ITERATIONS).toBe("12");
+    expect(openhandsV1.env.RUNTIME).toBeUndefined();
 
     // POSIX double-quoting preserves literal backslashes like \d+ and rejects unterminated quotes.
     expect(
@@ -559,6 +578,30 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       String.raw`\d+`,
       "{task}",
     ]);
+    expect(custom.invalidCommand).toBe(false);
+
+    // Blank / whitespace-only or invalid-quoted custom commands mark invalidCommand and never fall back to Echo.
+    const blankCustom = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "custom_command"),
+      recipe: { harness: "custom_command", command: "   " },
+    });
+    expect(blankCustom.invalidCommand).toBe(true);
+    expect(blankCustom.argv.length).toBeGreaterThan(0);
+    expect(shortScript({ ...IDS, harness: blankCustom }).code).not.toContain(
+      "Echo:",
+    );
+
+    const badQuoteCustom = harnessShortSpec({
+      entry: HARNESSES.find((e) => e.id === "custom_command"),
+      recipe: { harness: "custom_command", command: 'my-agent "unterminated' },
+    });
+    expect(badQuoteCustom.invalidCommand).toBe(true);
+    expect(badQuoteCustom.invalidReason).toMatch(/Unterminated/i);
+
+    // Picked rowIds stay enforced even before a runId is reserved.
+    expect(
+      shortScript({ ...IDS, rowIds: ["r1", "r2"], harness: custom }).code,
+    ).toContain('ROW_IDS = ["r1", "r2"]');
 
     // Recipe gap checks use normalized asRecipe + builtin_tools + max turns.
     const geminiGap = harnessShortGapsLine({
@@ -589,13 +632,20 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       writeFileSync(join(repoDir, "marker.txt"), "original");
       writeFileSync(join(repoDir, ".env"), "FI_API_KEY=leaked_from_dotenv\n");
       writeFileSync(join(repoDir, "sub", ".env.local"), "SECRET=1\n");
-      writeFileSync(
-        join(repoDir, ".git"),
-        "gitdir: /tmp/fake-parent/.git/worktrees/wt\n",
-      );
+      mkdirSync(join(repoDir, ".git"), { recursive: true });
+      writeFileSync(join(repoDir, ".git", "config"), "[core]\n");
       symlinkSync(outsideFile, join(repoDir, "escape_link.txt"));
       symlinkSync(join(repoDir, "marker.txt"), join(repoDir, "inrepo_link.txt"));
       symlinkSync(join(repoDir, "does_not_exist"), join(repoDir, "broken_link"));
+      symlinkSync(join(repoDir, ".env"), join(repoDir, "env_alias.txt"));
+      symlinkSync(
+        join(repoDir, "sub", ".env.local"),
+        join(repoDir, "sub_env_alias.txt"),
+      );
+      symlinkSync(
+        join(repoDir, ".git", "config"),
+        join(repoDir, "git_cfg_alias.txt"),
+      );
 
       const harness = {
         id: "custom_command",
@@ -609,7 +659,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
             "import os, pathlib, sys",
             "pathlib.Path('marker.txt').write_text('mutated')",
             "pathlib.Path('inrepo_link.txt').write_text('mutated_via_link')",
-            "bad = [p for p in ('.env', 'sub/.env.local', '.git', 'escape_link.txt', 'broken_link') if os.path.lexists(p)]",
+            "bad = [p for p in ('.env', 'sub/.env.local', '.git', 'escape_link.txt', 'broken_link', 'env_alias.txt', 'sub_env_alias.txt', 'git_cfg_alias.txt') if os.path.lexists(p)]",
             "leaked = [k for k in os.environ if k.startswith('FI_')]",
             "print(f'HARNESS:{sys.argv[1]}:bad={len(bad)}:leaked={len(leaked)}')",
           ].join("; "),
@@ -649,7 +699,7 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
     }
   });
 
-  it("validates mini-SWE-agent exit_status and submission from its trajectory file", () => {
+  it("validates mini-SWE-agent exit_status, marker-only empty submission, and failures from its trajectory", () => {
     const okHarness = {
       id: "mini_swe_agent",
       name: "mini-SWE-agent",
@@ -660,9 +710,13 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
         "-c",
         [
           "import json, sys",
-          "status = 'Submitted' if sys.argv[2] == 'r1' else 'LimitsExceeded'",
-          "sub = 'PATCH_OK' if status == 'Submitted' else ''",
-          "open(sys.argv[1], 'w').write(json.dumps({'info': {'exit_status': status, 'submission': sub}}))",
+          "t = sys.argv[2]",
+          "if t == 'r1': payload = {'info': {'exit_status': 'Submitted', 'submission': 'PATCH_OK'}}",
+          "elif t == 'r3': payload = {'info': {'exit_status': 'Submitted', 'submission': ''}, 'messages': [{'role': 'assistant', 'content': 'Fixed via marker-only submit'}]}",
+          "elif t == 'r4': payload = {'info': {'exit_status': 'Submitted', 'submission': ''}, 'messages': []}",
+          "elif t == 'r5': payload = {'info': {'exit_status': 'LimitsExceeded', 'submission': ''}}",
+          "else: payload = {'info': {'exit_status': None, 'submission': ''}}",
+          "open(sys.argv[1], 'w').write(json.dumps(payload))",
           "print('noisy transcript stdout')",
         ].join("; "),
         "{traj}",
@@ -673,15 +727,23 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       timeoutS: 30,
     };
     const out = runScript(
-      shortScript({ ...IDS, runId: RUN, rowIds: ["r1", "r3"], harness: okHarness }),
+      shortScript({
+        ...IDS,
+        runId: RUN,
+        rowIds: ["r1", "r3", "r4", "r5", "r6"],
+        harness: okHarness,
+      }),
     );
     expect(out.items).toEqual([
       { row_id: "r1", output: "PATCH_OK" },
-      { row_id: "r3", error: "RuntimeError('mini exit_status LimitsExceeded')" },
+      { row_id: "r3", output: "Fixed via marker-only submit" },
+      { row_id: "r4", output: "Submitted" },
+      { row_id: "r5", error: "RuntimeError('mini exit_status LimitsExceeded')" },
+      { row_id: "r6", error: "RuntimeError('finished without an answer')" },
     ]);
   });
 
-  it("binds OpenHands 0.x WORKSPACE_BASE to tmp and extracts the final answer from its trajectory", () => {
+  it("binds OpenHands 0.x WORKSPACE_BASE and rejects error/paused/unfinished trajectories with intermediate messages", () => {
     const ohHarness = {
       id: "openhands",
       name: "OpenHands",
@@ -694,7 +756,12 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
           "import json, os, sys",
           "assert os.environ['RUNTIME'] == 'local'",
           "assert os.path.realpath(os.environ['WORKSPACE_BASE']) == os.path.realpath(os.getcwd())",
-          "events = [{'source': 'agent', 'action': 'finish', 'args': {'final_thought': 'OH:' + sys.argv[1]}}]",
+          "t = sys.argv[1]",
+          "if t == 'r1': events = [{'source': 'agent', 'action': 'finish', 'args': {'final_thought': 'OH:' + t}}]",
+          "elif t == 'r3': events = [{'source': 'agent', 'action': 'message', 'args': {'content': 'Final via message'}}, {'observation': 'agent_state_changed', 'extras': {'agent_state': 'finished'}}]",
+          "elif t == 'r4': events = [{'source': 'agent', 'action': 'message', 'args': {'content': 'Intermediate step'}}, {'observation': 'agent_state_changed', 'extras': {'agent_state': 'error'}}]",
+          "elif t == 'r5': events = [{'source': 'agent', 'action': 'message', 'args': {'content': 'Paused step'}}, {'observation': 'agent_state_changed', 'extras': {'agent_state': 'paused'}}]",
+          "else: events = [{'source': 'agent', 'action': 'message', 'args': {'content': 'Never finished'}}]",
           "open(os.environ['SAVE_TRAJECTORY_PATH'], 'w').write(json.dumps(events))",
           "print('noisy openhands runtime logs')",
         ].join("; "),
@@ -705,9 +772,23 @@ describe("short CLI/SDK/agent scripts for all 8 agent harnesses", () => {
       timeoutS: 30,
     };
     const out = runScript(
-      shortScript({ ...IDS, runId: RUN, rowIds: ["r1"], harness: ohHarness }),
+      shortScript({
+        ...IDS,
+        runId: RUN,
+        rowIds: ["r1", "r3", "r4", "r5", "r6"],
+        harness: ohHarness,
+      }),
     );
-    expect(out.items).toEqual([{ row_id: "r1", output: "OH:r1" }]);
+    expect(out.items).toEqual([
+      { row_id: "r1", output: "OH:r1" },
+      { row_id: "r3", output: "Final via message" },
+      { row_id: "r4", error: "RuntimeError('OpenHands ended in state error')" },
+      { row_id: "r5", error: "RuntimeError('OpenHands ended in state paused')" },
+      {
+        row_id: "r6",
+        error: "RuntimeError('OpenHands did not finish (state=unknown)')",
+      },
+    ]);
   });
 
   it("records an error when a harness subprocess finishes with empty stdout", () => {

@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { availabilityOfReport } from "../runSourceAvailability";
 import SourcePicker from "../SourcePicker";
+import HarnessPaths from "../recipe/HarnessPaths";
+import { catalogEntry } from "../catalog";
 
 const h = vi.hoisted(() => ({ availability: null }));
 vi.mock("../useRunSourceAvailability", () => ({
@@ -164,5 +166,48 @@ describe("Agent harness", () => {
     );
     fireEvent.click(screen.getByTestId("sdk-door-way-cli"));
     expect(screen.getByTestId("sdk-door-plan-note")).toBeInTheDocument();
+  });
+
+  it("reads per-card tries and picked rows from ids.run in HarnessPaths and blocks downloads on invalid custom commands", () => {
+    render(
+      <HarnessPaths
+        entry={catalogEntry("claude_code")}
+        form="upload"
+        onForm={() => {}}
+        ids={{
+          datasetId: "ds-1",
+          datasetName: "Tickets",
+          rowIds: ["r1", "r2"],
+          run: { trials: 3, rows: ["T1", "T2"] },
+        }}
+      />,
+    );
+    expect(
+      screen.getByTestId("harness-paths-way-sdk").getAttribute("aria-pressed"),
+    ).toBe("true");
+    const code = screen.getByTestId("harness-paths-script").textContent;
+    expect(code).toContain('ROW_IDS = ["r1", "r2"]');
+    expect(code).toContain("range(1, 4)");
+    fireEvent.click(screen.getByTestId("harness-paths-way-cli"));
+    expect(screen.getByTestId("harness-paths-plan-note")).toBeInTheDocument();
+    cleanup();
+
+    render(
+      <HarnessPaths
+        entry={catalogEntry("custom_command")}
+        form="upload"
+        onForm={() => {}}
+        ids={{ datasetId: "ds-1", datasetName: "Tickets" }}
+        recipe={{ harness: "custom_command", command: "   " }}
+      />,
+    );
+    expect(
+      screen.getByTestId("harness-paths-invalid-command"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("harness-paths-download-agent")).toBeDisabled();
+    expect(screen.getByTestId("harness-paths-download-script")).toBeDisabled();
+    expect(
+      screen.getByTestId("harness-paths-download-notebook"),
+    ).toBeDisabled();
   });
 });

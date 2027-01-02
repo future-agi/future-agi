@@ -89,8 +89,7 @@ export function shortIds(p = {}) {
     runLabel: clean(p.runLabel),
     inputColumn: clean(p.inputColumn) || "input",
     evals: names(p.evals),
-    // picked rows are part of an existing run's plan
-    rowIds: clean(p.runId || p.runIdEnv) ? names(p.rowIds) : [],
+    rowIds: names(p.rowIds),
     tries: Math.max(1, Math.trunc(Number(p.tries)) || 1),
     runIdEnv: clean(p.runIdEnv),
     // "" when the SDK and the CLI already call this address
@@ -264,7 +263,7 @@ export function pyHarnessConstants(harness) {
   ];
 }
 
-export function pyHarnessRunAgent(harness) {
+export function pyHarnessRunAgent(harness, fnName = "run_agent") {
   const hasEnv = Object.keys(harness?.env ?? {}).length > 0;
   const mode = harness?.outputMode || "stdout";
   const runBody =
@@ -276,10 +275,15 @@ export function pyHarnessRunAgent(harness) {
           "        if proc.returncode != 0:",
           '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
           '        with open(traj, encoding="utf-8") as f:',
-          '            info = (json.load(f) or {}).get("info") or {}',
-          '        if info.get("exit_status") not in (None, "Submitted"):',
-          '            raise RuntimeError(f"mini exit_status {info.get(\'exit_status\')}")',
+          "            data = json.load(f) or {}",
+          '        info = data.get("info") or {}',
+          '        status = info.get("exit_status")',
+          '        if status not in (None, "Submitted"):',
+          '            raise RuntimeError(f"mini exit_status {status}")',
           '        answer = str(info.get("submission") or "").strip()',
+          '        if not answer and status == "Submitted":',
+          '            msgs = [str(m.get("content") or "").strip() for m in data.get("messages") or [] if m.get("role") == "assistant"]',
+          '            answer = next((m for m in reversed(msgs) if m), "Submitted")',
         ]
       : mode === "openhands_traj"
         ? [
@@ -291,11 +295,28 @@ export function pyHarnessRunAgent(harness) {
             '            raise RuntimeError(proc.stderr.strip()[-300:] or f"exit code {proc.returncode}")',
             '        with open(traj, encoding="utf-8") as f:',
             "            events = json.load(f)",
-            '        answer = ""',
-            "        for ev in events if isinstance(events, list) else []:",
-            '            if ev.get("source") == "agent" and ev.get("action") in ("finish", "message"):',
+            "        if not isinstance(events, list):",
+            '            raise RuntimeError("no OpenHands trajectory written")',
+            '        state, finished, final_ans, msg_ans = None, False, "", ""',
+            "        for ev in events:",
+            "            if not isinstance(ev, dict):",
+            "                continue",
+            '            if ev.get("observation") == "agent_state_changed":',
+            '                state = (ev.get("extras") or {}).get("agent_state") or state',
+            '            elif ev.get("action") == "change_agent_state":',
+            '                state = (ev.get("args") or {}).get("agent_state") or state',
+            '            if ev.get("source") == "agent":',
             '                args = ev.get("args") or {}',
-            '                answer = str(args.get("final_thought") or args.get("content") or answer).strip()',
+            '                if ev.get("action") == "finish":',
+            "                    finished = True",
+            '                    final_ans = str(args.get("final_thought") or args.get("message") or args.get("thought") or final_ans).strip()',
+            '                elif ev.get("action") == "message":',
+            '                    msg_ans = str(args.get("content") or msg_ans).strip()',
+            '        if state in ("error", "rejected", "paused", "stopped", "rate_limited", "awaiting_user_input", "awaiting_user_confirmation"):',
+            '            raise RuntimeError(f"OpenHands ended in state {state}")',
+            '        if not finished and state != "finished":',
+            '            raise RuntimeError(f"OpenHands did not finish (state={state or \'unknown\'})")',
+            "        answer = final_ans or msg_ans",
           ]
         : [
             '        cmd = [p.replace("{task}", task) for p in COMMAND]',
@@ -307,6 +328,11 @@ export function pyHarnessRunAgent(harness) {
   return [
     "def _copy_workdir(src, dst):",
     "    root = os.path.realpath(src)",
+    "    def _excluded(path):",
+    "        if path != root and not path.startswith(root + os.sep):",
+    "            return True",
+    "        rel = os.path.relpath(path, root)",
+    '        return any(p == ".git" or p == ".env" or p.startswith(".env.") for p in rel.split(os.sep) if p not in ("", "."))',
     "    def _ignore(folder, names):",
     "        skip = []",
     "        for n in names:",
@@ -314,13 +340,12 @@ export function pyHarnessRunAgent(harness) {
     '            if n == ".git" or n == ".env" or n.startswith(".env."):',
     "                skip.append(n)",
     "            elif os.path.islink(p):",
-    "                t = os.path.realpath(p)",
-    "                if not os.path.exists(p) or os.path.isdir(p) or (t != root and not t.startswith(root + os.sep)):",
+    "                if not os.path.exists(p) or os.path.isdir(p) or _excluded(os.path.realpath(p)):",
     "                    skip.append(n)",
     "        return skip",
     "    shutil.copytree(root, dst, dirs_exist_ok=True, symlinks=False, ignore=_ignore)",
     "",
-    "def run_agent(row):",
+    `def ${fnName}(row):`,
     '    task = str(row.get(INPUT_COLUMN) or "").strip()',
     "    if not task:",
     '        raise ValueError(f"missing {INPUT_COLUMN}")',
