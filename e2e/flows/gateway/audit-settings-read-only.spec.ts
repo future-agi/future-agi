@@ -1,4 +1,5 @@
-import { test, expect } from '../../lib/fixtures';
+// Turning audit export on needs Audit Logs: the licensed customer's org has it (lib/licensed-customer.ts).
+import { test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // GatewaySettingsSection.jsx TABS; the editor opens from OrgConfigSection.jsx.

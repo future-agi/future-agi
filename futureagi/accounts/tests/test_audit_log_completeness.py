@@ -734,7 +734,7 @@ def test_organization_audit_log_reader_enforces_admin_and_returns_new_actions():
     force_authenticate(req_ok, user=admin)
     req_ok.organization = admin.organization
     with (
-        patch("accounts.views.audit_log_views.check_ee_feature"),
+        patch("accounts.views.audit_log_views.check_audit_log_entitlement"),
         patch("accounts.views.audit_log_views._target_emails", return_value={}),
         patch(
             "accounts.views.audit_log_views.AuditLog.no_workspace_objects.filter",

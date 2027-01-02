@@ -1,8 +1,9 @@
 from datetime import timedelta
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
@@ -28,8 +29,9 @@ from tfc.licensing.types import (
     LicenseSnapshot,
     LicenseState,
 )
+from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 from tfc.tests.sign_in import SignedInClient
-from tfc.utils.audit import mute_audit_signals
+from tfc.utils.audit import log_audit, mute_audit_signals
 
 pytestmark = pytest.mark.django_db
 preserve_capability_service = capability_testing.preserve_capability_service
@@ -37,14 +39,17 @@ URL = "/api/audit-logs/"
 ORGANIZATION_READER_URL = "/accounts/organization/audit-logs/"
 
 
-class _AuditLogsLicense:
-    """A self-hosted EE license whose features include audit logs."""
+class _License:
+    def __init__(self, features: frozenset[str] | None) -> None:
+        self.features = features
 
     def get_snapshot(self) -> LicenseSnapshot:
+        if self.features is None:
+            return LicenseSnapshot(state=LicenseState.MISSING)
         now = timezone.now()
         return LicenseSnapshot(
             state=LicenseState.ACTIVE,
-            features=frozenset({"audit_logs"}),
+            features=self.features,
             issued_at=now - timedelta(days=1),
             expires_at=now + timedelta(days=30),
             grace_ends_at=now + timedelta(days=60),
@@ -52,13 +57,17 @@ class _AuditLogsLicense:
         )
 
 
-@pytest.fixture(autouse=True)
-def _self_hosted(preserve_capability_service: None) -> None:
+def _license_audit_logs() -> None:
     service.configure(
         flavor=DeploymentFlavor.SELF_HOSTED_EE,
         location=DeploymentLocation.SELF_HOSTED,
-        license_resolver=_AuditLogsLicense(),
+        license_resolver=_License(frozenset({"audit_logs"})),
     )
+
+
+@pytest.fixture(autouse=True)
+def _self_hosted(preserve_capability_service: None) -> None:
+    _license_audit_logs()
 
 
 def _session(user: User) -> APIClient:
@@ -288,7 +297,30 @@ def _configure_cloud_plan(entitled: set[str]) -> None:
     )
 
 
-def test_organization_reader_refuses_an_org_without_the_audit_logs_plan():
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("url", [URL, ORGANIZATION_READER_URL])
+@override_settings(MIDDLEWARE=DEPLOYED_MIDDLEWARE, STARTUP_SCHEMA_GUARD_ENABLED=False)
+def test_cloud_audit_log_access_through_deployed_middleware(url: str) -> None:
+    assert "tfc.middleware.ee_features.ee_feature_middleware" in DEPLOYED_MIDDLEWARE
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    member = add_user(organization, level=Level.MEMBER)
+
+    with patch("ee.usage.middleware.ee.DeploymentMode.is_cloud", return_value=True):
+        _configure_cloud_plan(entitled=set())
+        assert _session(member).get(url).status_code == 403
+
+        client = _session(admin)
+        refused = client.get(url)
+        assert refused.status_code == 402
+        assert refused.json()["code"] == "PLAN_FEATURE_MISSING"
+        assert refused.json()["error"]["detail"]["feature"] == "audit_logs"
+
+        _configure_cloud_plan(entitled={str(organization.pk)})
+        assert client.get(url).status_code == 200
+
+
+def test_both_readers_refuse_a_cloud_plan_without_audit_logs() -> None:
     organization = make_organization()
     admin = add_user(organization, level=Level.ADMIN)
     AuditLog.objects.create(
@@ -305,6 +337,7 @@ def test_organization_reader_refuses_an_org_without_the_audit_logs_plan():
 
     assert reader.status_code == gated.status_code == 402
     assert reader.json() == gated.json()
+    assert reader.json()["code"] == "PLAN_FEATURE_MISSING"
     assert reader.json()["error"]["detail"]["feature"] == "audit_logs"
 
 
@@ -335,35 +368,76 @@ def test_organization_reader_lists_only_the_entitled_orgs_events():
     assert [row["id"] for row in payload["results"]] == [str(own_event.pk)]
 
 
-def test_organization_reader_needs_no_licence_on_a_self_hosted_install():
+@pytest.mark.parametrize("level", [Level.ADMIN, Level.OWNER])
+@pytest.mark.parametrize(
+    "resolver,reason",
+    [
+        (None, "EE_CODE_UNAVAILABLE"),
+        (_License(None), "LICENSE_MISSING"),
+        (_License(frozenset({"scim"})), "LICENSE_FEATURE_MISSING"),
+    ],
+)
+@override_settings(MIDDLEWARE=DEPLOYED_MIDDLEWARE, STARTUP_SCHEMA_GUARD_ENABLED=False)
+def test_self_hosted_records_events_before_read_access_is_licensed(
+    level: int, resolver: _License | None, reason: str
+) -> None:
+    # Test settings omit the feature middleware that runs before authentication.
+    service.configure(
+        flavor=(
+            DeploymentFlavor.OSS
+            if resolver is None
+            else DeploymentFlavor.SELF_HOSTED_EE
+        ),
+        location=DeploymentLocation.SELF_HOSTED,
+        license_resolver=resolver,
+    )
     organization = make_organization()
-    admin = add_user(organization, level=Level.ADMIN)
+    admin = add_user(organization, level=level)
+    member = add_user(organization, level=Level.MEMBER)
     _unrecorded_default_workspace(organization, admin)
-    event = AuditLog.objects.create(
+    event = log_audit(
         organization=organization,
+        actor=admin,
         action=AuditAction.INVITE_RESENT,
         scope=AuditScope.ORGANIZATION,
         target_id=uuid4(),
     )
-    service.configure(
-        flavor=DeploymentFlavor.OSS, location=DeploymentLocation.SELF_HOSTED
-    )
+    assert event is not None
 
-    response = _session(admin).get(ORGANIZATION_READER_URL)
+    member_client = _session(member)
+    for url in (ORGANIZATION_READER_URL, URL):
+        assert member_client.get(url).status_code == 403
 
-    assert response.status_code == 200
-    payload = response.json()["result"]
-    assert [row["id"] for row in payload["results"]] == [str(event.pk)]
+    client = _session(admin)
+    reader = client.get(ORGANIZATION_READER_URL)
+    summary = client.get(URL)
+    assert reader.status_code == summary.status_code == 402
+    body = reader.json()
+    assert body == summary.json()
+    assert body["code"] == reason
+    assert body["error"]["detail"]["feature"] == "audit_logs"
+    assert body["upgrade_required"] is True
+    assert "results" not in body
+    assert str(event.pk) not in reader.content.decode()
+    saved = AuditLog.no_workspace_objects.get(pk=event.pk)
+    assert saved.organization_id == organization.pk
+    assert saved.actor_id == admin.pk
+    assert saved.action == AuditAction.INVITE_RESENT
+    assert saved.target_id == event.target_id
+
+    _license_audit_logs()
+    assert str(event.pk) in _reader_ids(client.get(ORGANIZATION_READER_URL))
+    assert str(event.pk) in _listed_ids(client.get(URL))
 
 
-def test_organization_reader_checks_the_admin_level_before_the_plan():
+def test_both_readers_check_the_admin_level_before_the_cloud_plan() -> None:
     organization = make_organization()
     member = add_user(organization, level=Level.MEMBER)
     _configure_cloud_plan(entitled=set())
 
-    response = _session(member).get(ORGANIZATION_READER_URL)
-
-    assert response.status_code == 403
+    client = _session(member)
+    for url in (ORGANIZATION_READER_URL, URL):
+        assert client.get(url).status_code == 403
 
 
 def test_audit_log_list_is_read_only(organization):

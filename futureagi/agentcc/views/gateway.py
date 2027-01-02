@@ -325,6 +325,7 @@ from model_hub.services.gateway_provider_keys import (
     clear_discovery_result,
 )
 from tfc.constants.roles import OrganizationRoles
+from tfc.ee_gating import EEFeature
 from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
@@ -4482,7 +4483,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             reject_changed_bad_values(new_config, active_config)
             stored = SimpleNamespace(routing=stored_routing) if active_config else None
             check_routing_keys(stored, new_config)
-            require_licence_to_turn_on(active_config, new_config)
+            require_licence_to_turn_on(
+                active_config, new_config, self_hosted=(EEFeature.AUDIT_LOGS,)
+            )
             enforce_mcp_server_limit(active_config, new_config, org=org)
             refuse_mode_not_offered(active_config, new_config)
             require_cap_ledger_for_activation(active_config, new_config)

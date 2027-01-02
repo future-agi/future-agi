@@ -1,8 +1,9 @@
 """Org config settings that need a paid plan or a licence to turn on.
 
-Every route that makes a config version active asks here. A self-hosted install
-is refused only what the full config save names. The routes of the guardrail
-policies have a check of their own.
+Every route that activates a config version calls this check. On self-hosted
+installations, the full save checks data masking, Protect and audit export.
+The console save also checks for Audit Logs when it turns on audit export.
+Guardrail policy routes have a separate check.
 """
 
 from collections.abc import Collection

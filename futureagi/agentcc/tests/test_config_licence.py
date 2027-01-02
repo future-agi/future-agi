@@ -1,13 +1,16 @@
-"""Data masking, Protect and audit export need a plan or a licence to turn on,
-and only to turn on: on the cloud on every route that makes a config version
-active, on a self-hosted install only on the full save."""
+"""Cloud checks all routes that turn on data masking, Protect or audit export.
+Self-hosted installs check the full save and also audit export on console saves.
+"""
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from rest_framework.test import APIClient
 
+from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from tfc import ee_gating
@@ -54,7 +57,7 @@ def _protect(**changes):
 
 
 # section, feature, name, on, on with another setting, off with settings kept
-FEATURES = [
+SELF_HOSTED_CONSOLE_FREE = [
     pytest.param(
         "privacy",
         "data_masking",
@@ -73,6 +76,9 @@ FEATURES = [
         _protect(enabled=False),
         id="protect",
     ),
+]
+FEATURES = [
+    *SELF_HOSTED_CONSOLE_FREE,
     pytest.param(
         "audit",
         "audit_logs",
@@ -519,11 +525,43 @@ def test_a_self_hosted_full_save_still_needs_the_licence_to_turn_on(
     assert response.status_code == 200, response.content
 
 
-# What a self-hosted install without a licence could do before the other routes
-# checked the plan. It keeps all of it.
+@pytest.mark.parametrize("stored", [False, True])
+def test_self_hosted_console_requires_audit_logs_to_enable_export(
+    auth_client: APIClient,
+    organization: Organization,
+    licence: Callable[..., None],
+    stored: bool,
+) -> None:
+    if stored:
+        _store(organization, audit={**AUDIT, "enabled": False})
+
+    response = _post(auth_client, CONSOLE_SAVE, {"audit": AUDIT})
+
+    _assert_refused(response, "audit_logs", code="LICENSE_FEATURE_MISSING")
+    if stored:
+        assert _active(organization).version == 1
+        assert _active(organization).audit["enabled"] is False
+    else:
+        assert _active(organization) is None
+
+    licence("audit_logs")
+    response = _post(auth_client, CONSOLE_SAVE, {"audit": AUDIT})
+    assert response.status_code == 200, response.content
+    assert _active(organization).audit["enabled"] is True
 
 
-@each_feature
+def test_oss_console_refuses_audit_export(
+    auth_client: APIClient, organization: Organization, open_source: None
+) -> None:
+    response = _post(auth_client, CONSOLE_SAVE, {"audit": AUDIT})
+
+    _assert_refused(response, "audit_logs", code="EE_CODE_UNAVAILABLE")
+    assert _active(organization) is None
+
+
+@pytest.mark.parametrize(
+    "section,feature,name,on,changed,off", SELF_HOSTED_CONSOLE_FREE
+)
 @pytest.mark.parametrize("stored", ["nothing", "off"])
 def test_a_self_hosted_console_save_turns_on_without_a_licence(
     auth_client,

@@ -2818,8 +2818,10 @@ gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
   change one guardrail and the activation of an older config version now check
   the plan too. Without the plan they answer 402 and save nothing. A setting
   that was turned off cannot be turned on again without the plan.
-- A self-hosted install without a licence loses nothing: every save that
-  worked still works.
+- On self-hosted installations, turning on audit export through the console
+  (`update-config`) now requires a licence that includes Audit Logs, just as
+  a full config save does. Without it, the request returns 402 and saves
+  nothing. You can still turn export off.
 - Data masking and audit export count as on when `enabled` is true. Saved
   patterns or sinks in a section that is off do not count.
 - On the cloud, Protect counts as on when the gateway would run a Future AGI
@@ -2830,9 +2832,10 @@ gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
 Proof: `agentcc/tests/test_config_licence.py`,
 `frontend/src/sections/gateway/upgradeRequired.test.jsx`.
 
-**Who notices:** an organization on the cloud whose plan lacks one of these
-settings and that turns it on, in the console or through the API. **What to
-do:** get a plan that includes the feature, or leave the setting off.
+**Who notices:** cloud organizations turning on a setting outside their plan
+and self-hosted admins turning on audit export in the console.
+**What to do:** get a plan or licence that includes the feature, or leave
+the setting off.
 
 ### The Logs export holds every column the table can show
 

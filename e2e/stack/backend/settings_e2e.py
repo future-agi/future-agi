@@ -64,8 +64,7 @@ from tfc.capabilities import service as _capability_service
 # Insights includes turing_models too. EVAL-E2E-011 runs on an ordinary org
 # and still sees Turing models denied.
 # Audit Logs is licensed here so SET-E2E-013 can list an organization's audit
-# events; ordinary organizations keep it locked for SET-E2E-009 (see also
-# E2EAuditLogsPathMiddleware below).
+# events. Ordinary organizations keep it locked for SET-E2E-009.
 # Data masking is licensed here so GW-E2E-071 can turn redaction on.
 E2E_LICENSED_FEATURES = frozenset(
     {
@@ -487,30 +486,7 @@ class E2ECloudBillingMiddleware:
             _e2e_cloud_billing_active.reset(token)
 
 
-class E2EAuditLogsPathMiddleware:
-    """Leave /api/audit-logs/ to the view's per-organization licence check.
-
-    EEFeatureMiddleware gates that prefix before authentication, so it checks
-    the licence with no organization, which the per-organization licence above
-    cannot answer. AuditLogListView checks audit_logs again for the selected
-    organization, so an ordinary organization still gets 402 there.
-    """
-
-    def __init__(self, get_response):
-        try:
-            from ee.usage.middleware import ee as _ee_middleware
-        except ImportError:
-            pass
-        else:
-            _ee_middleware.EE_FEATURE_PATHS.pop("/api/audit-logs/", None)
-        self.get_response = get_response
-
-    def __call__(self, request):
-        return self.get_response(request)
-
-
 MIDDLEWARE = [
     "tfc.settings.e2e.E2ECloudBillingMiddleware",
-    "tfc.settings.e2e.E2EAuditLogsPathMiddleware",
     *production_settings.MIDDLEWARE,
 ]

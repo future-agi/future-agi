@@ -12,8 +12,8 @@ from rest_framework.request import Request
 from accounts.middleware.require_2fa import Require2FAMiddleware
 from accounts.models.audit_log import AuditLog
 from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
+from accounts.services.audit_log import check_audit_log_entitlement
 from tfc.constants.levels import Level
-from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.permissions.utils import get_org_membership
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -77,7 +77,7 @@ class AuditLogListView(ListAPIView):
         if membership is None or membership.level_or_legacy < Level.ADMIN:
             raise PermissionDenied("Organization admin access required.")
 
-        check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(organization.pk))
+        check_audit_log_entitlement(organization)
         return (
             AuditLog.objects.filter(organization=organization)
             .only(*AuditLogSerializer.Meta.fields)
