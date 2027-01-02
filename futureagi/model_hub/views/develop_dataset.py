@@ -6672,20 +6672,6 @@ class AddDataRowsView(APIView):
     def _prepare_row_cells(
         dataset, dataset_id: str, columns, row_data, *, as_json=False
     ):
-        from model_hub.services.dataset_validators import (
-            validate_and_convert_cell_value,
-        )
-        from model_hub.utils.json_path_resolver import parse_json_safely
-
-        typed_normalize_types = {
-            DataTypeChoices.INTEGER.value,
-            DataTypeChoices.FLOAT.value,
-            DataTypeChoices.BOOLEAN.value,
-        }
-        json_like_types = {
-            DataTypeChoices.JSON.value,
-            DataTypeChoices.ARRAY.value,
-        }
         cells_by_name = {
             cell["column_name"]: cell for cell in row_data.get("cells", [])
         }
@@ -6697,58 +6683,9 @@ class AddDataRowsView(APIView):
 
             cell_data = cells_by_name.get(column.name)
             if cell_data is not None:
-                raw_value = cell_data.get("value", "")
-                if column.data_type in json_like_types:
-                    # Preserve strictly valid JSON/Array strings verbatim (no
-                    # float rounding or \uXXXX Unicode escaping); when strict
-                    # parsing fails on repairable syntax (e.g. trailing comma),
-                    # store the repaired valid JSON string; serialize native
-                    # Python dicts/lists with ensure_ascii=False.
-                    if isinstance(raw_value, str):
-                        if raw_value.strip() == "":
-                            cell_value = ""
-                        else:
-                            strict_valid = False
-                            try:
-                                strict_parsed = json.loads(raw_value)
-                                if column.data_type == DataTypeChoices.ARRAY.value:
-                                    strict_valid = isinstance(strict_parsed, list)
-                                else:
-                                    strict_valid = isinstance(
-                                        strict_parsed, (dict, list)
-                                    )
-                            except (ValueError, TypeError, json.JSONDecodeError):
-                                strict_valid = False
-                            if strict_valid:
-                                cell_value = raw_value
-                            else:
-                                repaired, is_valid = parse_json_safely(raw_value)
-                                if is_valid and (
-                                    column.data_type != DataTypeChoices.ARRAY.value
-                                    or isinstance(repaired, list)
-                                ):
-                                    cell_value = json.dumps(
-                                        repaired, ensure_ascii=False
-                                    )
-                                else:
-                                    cell_value = raw_value
-                    elif isinstance(raw_value, (dict, list)):
-                        cell_value = json.dumps(raw_value, ensure_ascii=False)
-                    else:
-                        cell_value = _serialize_cell_value(column.data_type, raw_value)
-                elif column.data_type in typed_normalize_types and not (
-                    raw_value is None
-                    or (isinstance(raw_value, str) and raw_value.strip() == "")
-                ):
-                    converted, val_err = validate_and_convert_cell_value(
-                        raw_value, column.data_type
-                    )
-                    if not val_err and converted is not None:
-                        cell_value = converted
-                    else:
-                        cell_value = _serialize_cell_value(column.data_type, raw_value)
-                else:
-                    cell_value = _serialize_cell_value(column.data_type, raw_value)
+                cell_value = _serialize_cell_value(
+                    column.data_type, cell_data.get("value", "")
+                )
                 if as_json and isinstance(cell_value, (dict, list)):
                     # Else a text column stores Python's form, {'a': None}.
                     cell_value = json.dumps(cell_value, ensure_ascii=False)
@@ -6900,30 +6837,6 @@ class AddDataRowsView(APIView):
             if schema_refusal is not None:
                 return schema_refusal
 
-            from model_hub.services.dataset_validators import (
-                validate_and_convert_cell_value,
-            )
-
-            columns_by_name = {column.name: column for column in columns}
-            typed_validation_types = {
-                DataTypeChoices.INTEGER.value,
-                DataTypeChoices.FLOAT.value,
-                DataTypeChoices.BOOLEAN.value,
-                DataTypeChoices.JSON.value,
-                DataTypeChoices.ARRAY.value,
-            }
-            for row_idx, row_data in enumerate(rows_to_insert, start=1):
-                for cell in row_data.get("cells", []):
-                    col = columns_by_name.get(cell["column_name"])
-                    if col and col.data_type in typed_validation_types:
-                        _, val_err = validate_and_convert_cell_value(
-                            cell.get("value", ""), col.data_type
-                        )
-                        if val_err:
-                            return self._gm.bad_request(
-                                f"Row {row_idx}, column '{col.name}': {val_err}"
-                            )
-
             # Validate row limit
             organization = _request_organization(request)
             existing_rows_count = Row.objects.filter(
@@ -7073,7 +6986,7 @@ def _serialize_cell_value(data_type: str, value: Any) -> Any:
         DataTypeChoices.ARRAY.value,
         DataTypeChoices.IMAGES.value,
     ) and isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False)
+        return json.dumps(value)
     return value
 
 

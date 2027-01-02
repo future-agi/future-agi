@@ -1,6 +1,7 @@
 """Unit tests for Track D (Dataset Grid, Cell Editors, Row/Column CRUD)."""
 
 import io
+import json
 import uuid
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -527,30 +528,153 @@ class TestCrossTenantDatasetScoping:
         assert resp2.status_code == status.HTTP_400_BAD_REQUEST
 
 
-class TestAddDataRowsTypedValidation:
-    def test_rejects_non_integer_value_pasted_into_integer_column(self, monkeypatch):
+class TestAddDataRowsSdkBackwardCompat:
+    @pytest.mark.parametrize(
+        "data_type,sent_value,expected_stored",
+        [
+            # Integer: previously accepted loose/pandas forms and verbatim strings
+            (DataTypeChoices.INTEGER.value, "1.0", "1.0"),
+            (DataTypeChoices.INTEGER.value, "1.5", "1.5"),
+            (DataTypeChoices.INTEGER.value, "x", "x"),
+            (DataTypeChoices.INTEGER.value, True, True),
+            (DataTypeChoices.INTEGER.value, "007", "007"),
+            (DataTypeChoices.INTEGER.value, 7.0, 7.0),
+            # Float: previously accepted loose strings, scientific notation, and exact integers
+            (DataTypeChoices.FLOAT.value, "nan", "nan"),
+            (DataTypeChoices.FLOAT.value, "x", "x"),
+            (DataTypeChoices.FLOAT.value, "1.50", "1.50"),
+            (DataTypeChoices.FLOAT.value, "1e3", "1e3"),
+            (DataTypeChoices.FLOAT.value, 1, 1),
+            (DataTypeChoices.FLOAT.value, 9007199254740993, 9007199254740993),
+            (DataTypeChoices.FLOAT.value, "9007199254740993", "9007199254740993"),
+            # Boolean: previously accepted ints, booleans, and string tokens verbatim
+            (DataTypeChoices.BOOLEAN.value, 0, 0),
+            (DataTypeChoices.BOOLEAN.value, "x", "x"),
+            (DataTypeChoices.BOOLEAN.value, "yes", "yes"),
+            (DataTypeChoices.BOOLEAN.value, "1", "1"),
+            (DataTypeChoices.BOOLEAN.value, "0", "0"),
+            (DataTypeChoices.BOOLEAN.value, True, True),
+            # Array: previously accepted CSV-like/non-JSON strings verbatim and serialized native lists
+            (DataTypeChoices.ARRAY.value, "a,b", "a,b"),
+            (DataTypeChoices.ARRAY.value, "not json", "not json"),
+            (
+                DataTypeChoices.ARRAY.value,
+                ["東京", "大阪"],
+                json.dumps(["東京", "大阪"]),
+            ),
+            # JSON: previously accepted primitive/non-JSON/single-quote strings verbatim
+            # and serialized native dicts with standard ASCII-escaped json.dumps
+            (DataTypeChoices.JSON.value, "5", "5"),
+            (DataTypeChoices.JSON.value, "not json", "not json"),
+            (DataTypeChoices.JSON.value, "{'a': 1}", "{'a': 1}"),
+            (
+                DataTypeChoices.JSON.value,
+                {"accent": "café"},
+                '{"accent": "caf\\u00e9"}',
+            ),
+            (
+                DataTypeChoices.JSON.value,
+                '{"p": 0.1234567890123456789, "city": "東京"}',
+                '{"p": 0.1234567890123456789, "city": "東京"}',
+            ),
+        ],
+    )
+    def test_prepare_row_cells_preserves_values_verbatim(
+        self, data_type: str, sent_value: Any, expected_stored: Any
+    ) -> None:
         dataset = SimpleNamespace(
             id=uuid.uuid4(), pk=uuid.uuid4(), organization_id=uuid.uuid4()
         )
-        col_int = SimpleNamespace(
+        col = SimpleNamespace(
             id=uuid.uuid4(),
-            name="count",
-            data_type=DataTypeChoices.INTEGER.value,
+            name="val",
+            data_type=data_type,
             source=SourceChoices.OTHERS.value,
         )
-        monkeypatch.setattr(views, "_request_dataset_queryset", lambda r: object())
+        prepared = views.AddDataRowsView._prepare_row_cells(
+            dataset,
+            str(dataset.id),
+            [col],
+            {"cells": [{"column_name": "val", "value": sent_value}]},
+        )
+        assert len(prepared) == 1
+        _col, stored_value, _info, _meta = prepared[0]
+        assert stored_value == expected_stored
+        assert type(stored_value) is type(expected_stored)
+
+    def _run_add_rows_post(
+        self, monkeypatch, columns: list[Any], rows_payload: list[dict[str, Any]]
+    ) -> tuple[Any, list[Any], list[Any]]:
+        dataset_pk = uuid.uuid4()
+        dataset = SimpleNamespace(
+            id=dataset_pk, pk=dataset_pk, organization_id=uuid.uuid4()
+        )
+
+        class FakeDatasetQS:
+            def select_for_update(self, *args: Any, **kwargs: Any) -> "FakeDatasetQS":
+                return self
+
+        created_rows: list[Any] = []
+        created_cells: list[Any] = []
+
+        class FakeRowQS:
+            def filter(self, *args: Any, **kwargs: Any) -> "FakeRowQS":
+                return self
+
+            def count(self) -> int:
+                return 0
+
+            def order_by(self, *args: Any) -> "FakeRowQS":
+                return self
+
+            def values_list(self, *args: Any, **kwargs: Any) -> "FakeRowQS":
+                return self
+
+            def first(self) -> None:
+                return None
+
+            def bulk_create(self, rows: list[Any], **kwargs: Any) -> list[Any]:
+                created_rows.extend(rows)
+                return rows
+
+        class FakeRow:
+            objects = FakeRowQS()
+            all_objects = FakeRowQS()
+
+            def __init__(self, **kwargs: Any) -> None:
+                self.__dict__.update(kwargs)
+
+        class FakeCellQS:
+            def bulk_create(self, cells: list[Any], **kwargs: Any) -> list[Any]:
+                created_cells.extend(cells)
+                return cells
+
+        class FakeCell:
+            objects = FakeCellQS()
+
+            def __init__(self, **kwargs: Any) -> None:
+                self.__dict__.update(kwargs)
+
+        monkeypatch.setattr(
+            views, "_request_dataset_queryset", lambda r: FakeDatasetQS()
+        )
         monkeypatch.setattr(views, "get_object_or_404", lambda *a, **kw: dataset)
         monkeypatch.setattr(
             views.AddDataRowsView,
             "_writable_columns",
-            staticmethod(lambda ds: [col_int]),
+            staticmethod(lambda ds: columns),
         )
         monkeypatch.setattr(views, "added_rows_refusal", lambda *a, **kw: None)
+        monkeypatch.setattr(views, "log_and_deduct_cost_for_resource_request", None)
+        monkeypatch.setattr(views.transaction, "atomic", lambda: nullcontext())
+        monkeypatch.setattr(views, "Row", FakeRow)
+        monkeypatch.setattr(views, "Cell", FakeCell)
+        monkeypatch.setattr(views, "mark_dataset_updated", lambda pk: None)
 
         factory = APIRequestFactory()
         req: Any = factory.post(
             "/add_rows/",
-            {"rows": [{"cells": [{"column_name": "count", "value": "abc"}]}]},
+            {"rows": rows_payload},
             format="json",
         )
         user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
@@ -559,71 +683,216 @@ class TestAddDataRowsTypedValidation:
         req.workspace = SimpleNamespace(id=uuid.uuid4())
 
         resp = views.AddDataRowsView.as_view()(req, dataset_id=str(dataset.id))
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Invalid integer" in str(resp.data)
+        return resp, created_rows, created_cells
 
-    def test_prepare_row_cells_preserves_json_precision_and_unicode(self):
-        dataset = SimpleNamespace(
-            id=uuid.uuid4(), pk=uuid.uuid4(), organization_id=uuid.uuid4()
-        )
-        col_json = SimpleNamespace(
-            id=uuid.uuid4(),
-            name="payload",
-            data_type=DataTypeChoices.JSON.value,
-            source=SourceChoices.OTHERS.value,
-        )
-        col_arr = SimpleNamespace(
-            id=uuid.uuid4(),
-            name="tags",
-            data_type=DataTypeChoices.ARRAY.value,
-            source=SourceChoices.OTHERS.value,
-        )
-        raw_json_str = '{"p": 0.1234567890123456789, "city": "東京"}'
-        prepared = views.AddDataRowsView._prepare_row_cells(
-            dataset,
-            str(dataset.id),
-            [col_json, col_arr],
+    def test_post_accepts_loose_and_verbatim_typed_values_without_400(
+        self, monkeypatch
+    ) -> None:
+        columns = [
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="int_col",
+                data_type=DataTypeChoices.INTEGER.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="float_col",
+                data_type=DataTypeChoices.FLOAT.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="bool_col",
+                data_type=DataTypeChoices.BOOLEAN.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="arr_col",
+                data_type=DataTypeChoices.ARRAY.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="json_col",
+                data_type=DataTypeChoices.JSON.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+        ]
+
+        strict_json = '{"p": 0.1234567890123456789, "city": "東京"}'
+        rows_payload: list[dict[str, Any]] = [
             {
                 "cells": [
-                    {"column_name": "payload", "value": raw_json_str},
-                    {"column_name": "tags", "value": ["東京", "大阪"]},
+                    {"column_name": "int_col", "value": "1.0"},
+                    {"column_name": "float_col", "value": "nan"},
+                    {"column_name": "bool_col", "value": 0},
+                    {"column_name": "arr_col", "value": "a,b"},
+                    {"column_name": "json_col", "value": "5"},
                 ]
             },
-        )
-        by_col = {col.name: val for col, val, _info, _meta in prepared}
-        assert by_col["payload"] == raw_json_str
-        assert by_col["tags"] == '["東京", "大阪"]'
-
-    def test_prepare_row_cells_repairs_invalid_repairable_json_and_array(self):
-        dataset = SimpleNamespace(
-            id=uuid.uuid4(), pk=uuid.uuid4(), organization_id=uuid.uuid4()
-        )
-        col_json = SimpleNamespace(
-            id=uuid.uuid4(),
-            name="payload",
-            data_type=DataTypeChoices.JSON.value,
-            source=SourceChoices.OTHERS.value,
-        )
-        col_arr = SimpleNamespace(
-            id=uuid.uuid4(),
-            name="tags",
-            data_type=DataTypeChoices.ARRAY.value,
-            source=SourceChoices.OTHERS.value,
-        )
-        prepared = views.AddDataRowsView._prepare_row_cells(
-            dataset,
-            str(dataset.id),
-            [col_json, col_arr],
             {
                 "cells": [
-                    {"column_name": "payload", "value": '{"a":1,}'},
-                    {"column_name": "tags", "value": "[1,]"},
+                    {"column_name": "int_col", "value": "1.5"},
+                    {"column_name": "float_col", "value": "x"},
+                    {"column_name": "bool_col", "value": "x"},
+                    {"column_name": "arr_col", "value": "not json"},
+                    {"column_name": "json_col", "value": "not json"},
                 ]
             },
+            {
+                "cells": [
+                    {"column_name": "int_col", "value": "x"},
+                    {"column_name": "float_col", "value": "1.50"},
+                    {"column_name": "bool_col", "value": "yes"},
+                    {"column_name": "arr_col", "value": ["東京", "大阪"]},
+                    {"column_name": "json_col", "value": "{'a': 1}"},
+                ]
+            },
+            {
+                "cells": [
+                    {"column_name": "int_col", "value": True},
+                    {"column_name": "float_col", "value": "1e3"},
+                    {"column_name": "bool_col", "value": "1"},
+                    {"column_name": "arr_col", "value": "a,b"},
+                    {"column_name": "json_col", "value": {"accent": "café"}},
+                ]
+            },
+            {
+                "cells": [
+                    {"column_name": "int_col", "value": "007"},
+                    {"column_name": "float_col", "value": 1},
+                    {"column_name": "bool_col", "value": "0"},
+                    {"column_name": "arr_col", "value": ["東京", "大阪"]},
+                    {"column_name": "json_col", "value": strict_json},
+                ]
+            },
+            {
+                "cells": [
+                    {"column_name": "int_col", "value": 7.0},
+                    {"column_name": "float_col", "value": 9007199254740993},
+                    {"column_name": "bool_col", "value": True},
+                    {"column_name": "arr_col", "value": "a,b"},
+                    {"column_name": "json_col", "value": strict_json},
+                ]
+            },
+        ]
+
+        resp, created_rows, created_cells = self._run_add_rows_post(
+            monkeypatch, columns, rows_payload
         )
-        by_col = {col.name: val for col, val, _info, _meta in prepared}
-        assert by_col["payload"] == '{"a": 1}'
-        assert by_col["tags"] == "[1]"
+        assert resp.status_code == status.HTTP_200_OK
+        assert len(created_rows) == 6
+        assert len(created_cells) == 30
+
+        stored_by_row: dict[Any, dict[str, Any]] = {}
+        for cell in created_cells:
+            stored_by_row.setdefault(cell.row.order, {})[cell.column.name] = cell.value
+
+        expected_rows: list[dict[str, Any]] = [
+            {
+                "int_col": "1.0",
+                "float_col": "nan",
+                "bool_col": 0,
+                "arr_col": "a,b",
+                "json_col": "5",
+            },
+            {
+                "int_col": "1.5",
+                "float_col": "x",
+                "bool_col": "x",
+                "arr_col": "not json",
+                "json_col": "not json",
+            },
+            {
+                "int_col": "x",
+                "float_col": "1.50",
+                "bool_col": "yes",
+                "arr_col": json.dumps(["東京", "大阪"]),
+                "json_col": "{'a': 1}",
+            },
+            {
+                "int_col": True,
+                "float_col": "1e3",
+                "bool_col": "1",
+                "arr_col": "a,b",
+                "json_col": '{"accent": "caf\\u00e9"}',
+            },
+            {
+                "int_col": "007",
+                "float_col": 1,
+                "bool_col": "0",
+                "arr_col": json.dumps(["東京", "大阪"]),
+                "json_col": strict_json,
+            },
+            {
+                "int_col": 7.0,
+                "float_col": 9007199254740993,
+                "bool_col": True,
+                "arr_col": "a,b",
+                "json_col": strict_json,
+            },
+        ]
+        for row_order, expected in enumerate(expected_rows):
+            actual = stored_by_row[row_order]
+            assert actual == expected
+            for col_name, exp_val in expected.items():
+                assert type(actual[col_name]) is type(exp_val)
+
+    def test_post_multi_row_batch_with_one_non_integer_cell_stores_all_rows(
+        self, monkeypatch
+    ) -> None:
+        columns = [
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="count",
+                data_type=DataTypeChoices.INTEGER.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                name="label",
+                data_type=DataTypeChoices.TEXT.value,
+                source=SourceChoices.OTHERS.value,
+            ),
+        ]
+        rows_payload: list[dict[str, Any]] = [
+            {
+                "cells": [
+                    {"column_name": "count", "value": 10},
+                    {"column_name": "label", "value": "first"},
+                ]
+            },
+            {
+                "cells": [
+                    {"column_name": "count", "value": "x"},
+                    {"column_name": "label", "value": "second"},
+                ]
+            },
+            {
+                "cells": [
+                    {"column_name": "count", "value": 30},
+                    {"column_name": "label", "value": "third"},
+                ]
+            },
+        ]
+
+        resp, created_rows, created_cells = self._run_add_rows_post(
+            monkeypatch, columns, rows_payload
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        assert len(created_rows) == 3
+
+        stored_by_row: dict[Any, dict[str, Any]] = {}
+        for cell in created_cells:
+            stored_by_row.setdefault(cell.row.order, {})[cell.column.name] = cell.value
+
+        assert stored_by_row == {
+            0: {"count": 10, "label": "first"},
+            1: {"count": "x", "label": "second"},
+            2: {"count": 30, "label": "third"},
+        }
 
 
 class TestUpdateCellValueViewFalsyPreservation:
