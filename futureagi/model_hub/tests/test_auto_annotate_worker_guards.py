@@ -272,7 +272,7 @@ def test_column_statuses_never_cross_dataset_boundary(
         == ["sentinel"] * 3
     )
     output.refresh_from_db()
-    assert output.status == ("Failed" if failure else "Completed")
+    assert output.status == ("Running" if failure else "Completed")
     assert Cell.objects.get(column=output, row=own.row).status == (
         "error" if failure else "pass"
     )

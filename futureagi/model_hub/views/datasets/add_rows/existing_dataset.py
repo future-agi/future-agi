@@ -17,7 +17,6 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
-from model_hub.services.column_state_reconciler import sanitize_copied_cell_status
 from model_hub.services.dataset_append_lock import (
     live_rows_in_batches,
     lock_dataset_for_append,
@@ -296,7 +295,7 @@ class AddRowsFromExistingView(APIView):
                                         if cell.value_infos
                                         else json.dumps({})
                                     ),
-                                    status=sanitize_copied_cell_status(cell.status),
+                                    status=cell.status,
                                 )
                             )
 

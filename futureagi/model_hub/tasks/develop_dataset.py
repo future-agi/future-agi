@@ -30,7 +30,6 @@ from model_hub.utils.compare_cleanup import (
 # Activity-aware stub: invocations raise a Temporal non-retryable
 # ApplicationError (these tasks run inside Temporal evaluation activities).
 from tfc.ee_stub import _ee_activity_stub as _ee_stub
-from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 
 try:
     from ee.agenthub.eval_recommendation.eval_recommendation import (
@@ -168,11 +167,7 @@ def run_generate_new_rows_test(
 MAX_EXAMPLE_ROWS = 200
 
 
-@temporal_activity(
-    time_limit=3600,
-    queue="tasks_xl",
-    workflow_class=MarksFailedTaskWorkflow,
-)
+@temporal_activity(time_limit=3600, queue="tasks_xl")
 def generate_new_rows(
     dataset_id, validated_data, gen_columns, new_rows_id, sample_size_reference_data=5
 ):
@@ -185,25 +180,6 @@ def generate_new_rows(
         if getattr(exc, "non_retryable", False) or not _temporal_will_retry():
             _mark_new_rows_failed(dataset_id, gen_columns, new_rows_id, exc)
         raise
-
-
-@failure_marker("generate_new_rows")
-def mark_generate_new_rows_failed(
-    dataset_id,
-    validated_data=None,
-    gen_columns=None,
-    new_rows_id=None,
-    sample_size_reference_data=5,
-) -> None:
-    """Settle still-RUNNING new rows/columns if generate_new_rows dies."""
-    if not new_rows_id:
-        return
-    _mark_new_rows_failed(
-        dataset_id,
-        gen_columns or [],
-        new_rows_id,
-        RuntimeError("Synthetic row generation failed before completion."),
-    )
 
 
 def _mark_new_rows_failed(dataset_id, gen_columns, new_rows_id, error) -> None:
@@ -337,7 +313,7 @@ def _write_generated_rows(dataset_id, validated_data, gen_columns, new_rows_id):
             for i in range(validated_data["num_rows"]):
                 try:
                     value = synthetic_df.iloc[i][col.name]
-                except (KeyError, IndexError):
+                except KeyError:
                     value = ""
                 if isinstance(value, (dict, list)):
                     value = json.dumps(value, ensure_ascii=False)
@@ -377,56 +353,7 @@ def _write_generated_rows(dataset_id, validated_data, gen_columns, new_rows_id):
             col.save()
 
 
-def _mark_new_columns_failed(
-    dataset_id, row_ids, new_column_db_model_ids, error
-) -> None:
-    """Settle still-RUNNING cells/columns for a failed generate_new_columns job."""
-    if not new_column_db_model_ids:
-        return
-    try:
-        cell_qs = Cell.no_workspace_objects.filter(
-            dataset_id=dataset_id,
-            column_id__in=list(new_column_db_model_ids),
-            status=CellStatus.RUNNING.value,
-            deleted=False,
-        )
-        if row_ids:
-            cell_qs = cell_qs.filter(row_id__in=list(row_ids))
-        cell_qs.update(
-            status=CellStatus.ERROR.value,
-            value_infos={"reason": synthetic_failure_reason(error)},
-        )
-        for col_id in new_column_db_model_ids:
-            has_pass = Cell.no_workspace_objects.filter(
-                dataset_id=dataset_id,
-                column_id=col_id,
-                status=CellStatus.PASS.value,
-                deleted=False,
-                row__deleted=False,
-            ).exists()
-            Column.no_workspace_objects.filter(
-                id=col_id,
-                dataset_id=dataset_id,
-                status=StatusType.RUNNING.value,
-                deleted=False,
-            ).update(
-                status=(
-                    StatusType.PARTIAL_COMPLETED.value
-                    if has_pass
-                    else StatusType.FAILED.value
-                )
-            )
-    except Exception:
-        logger.exception(
-            "synthetic_new_columns_mark_failed", dataset_id=str(dataset_id)
-        )
-
-
-@temporal_activity(
-    time_limit=3600,
-    queue="tasks_xl",
-    workflow_class=MarksFailedTaskWorkflow,
-)
+@temporal_activity(time_limit=3600, queue="tasks_xl")
 def generate_new_columns(
     dataset_id,
     row_ids,
@@ -436,118 +363,77 @@ def generate_new_columns(
     gen_columns,
     max_order,
 ):
-    try:
-        dataset = Dataset.objects.get(id=dataset_id)
-        agent = SyntheticDataAgent(
-            dataset_id=dataset_id,
-            organization_id=dataset.organization_id,
-            workspace_id=dataset.workspace_id,
-        )
-        # Read once: the generated values are matched to the rows by position.
-        rows = list(Row.objects.filter(id__in=row_ids))
-        new_column_db_models = list(
-            Column.objects.filter(id__in=new_column_db_model_ids)
-        )
-        total_columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
-            source__in=[
-                SourceChoices.EXPERIMENT.value,
-                SourceChoices.EXPERIMENT_EVALUATION.value,
-                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-            ]
-        )
-        payload = {
-            "requirements": {
-                "Dataset Name": dataset.name,
-                "Dataset Description": validated_data["dataset"]["description"],
-                "Objective": validated_data["dataset"]["objective"],
-                "patterns": validated_data["dataset"]["patterns"],
-            },
-            "constraints": [
-                {
-                    "field": col.get("name"),
-                    "type": col.get("data_type"),
-                    "content": col.get("description", ""),
-                    **(
-                        {"min length": col["min_length"]}
-                        if col.get("min_length") is not None
-                        else {}
-                    ),
-                    **(
-                        {"max length": col["max_length"]}
-                        if col.get("max_length") is not None
-                        else {}
-                    ),
-                    **(
-                        {"values": col["values"]}
-                        if col.get("values") is not None
-                        else {}
-                    ),
-                }
-                for col in new_columns_required_info
-            ],
-            "schema": {
-                col["name"]: {"type": col["data_type"]}
-                for col in new_columns_required_info
-            },
-            "reference_data": _stored_values(
-                dataset,
-                [col for col in total_columns if col not in new_column_db_models],
-                [row.pk for row in rows],
-            ),
-            "batch_size": max_order,
-        }
-
-        synthetic_columns = asyncio.run(agent.generate_column_data(payload))
-
-        for row_index, row in enumerate(rows):
-            for col in new_column_db_models:
-                try:
-                    value = synthetic_columns.iloc[row_index][col.name]
-                    # weird bug with model generating arrays for booleans, temp fix
-                    if isinstance(value, np.generic):
-                        value = value.item()
-                except (KeyError, IndexError):
-                    value = ""
-
-                cell, _ = Cell.objects.get_or_create(
-                    dataset=dataset, column=col, row=row
-                )
-                cell.value = value
-                cell.status = CellStatus.PASS.value
-                cell.save()
-
-        # Mark newly populated columns COMPLETED so they never remain stuck in RUNNING.
-        Column.no_workspace_objects.filter(
-            id__in=[col.id for col in new_column_db_models],
-            dataset=dataset,
-            status=StatusType.RUNNING.value,
-            deleted=False,
-        ).update(status=StatusType.COMPLETED.value)
-    except Exception as exc:
-        from model_hub.tasks.annotation_export import _temporal_will_retry
-
-        if getattr(exc, "non_retryable", False) or not _temporal_will_retry():
-            _mark_new_columns_failed(dataset_id, row_ids, new_column_db_model_ids, exc)
-        raise
-
-
-@failure_marker("generate_new_columns")
-def mark_generate_new_columns_failed(
-    dataset_id,
-    row_ids=None,
-    validated_data=None,
-    new_columns_required_info=None,
-    new_column_db_model_ids=None,
-    gen_columns=None,
-    max_order=None,
-) -> None:
-    """Settle still-RUNNING columns/cells if generate_new_columns dies."""
-    _mark_new_columns_failed(
-        dataset_id,
-        row_ids,
-        new_column_db_model_ids,
-        RuntimeError("Synthetic column generation failed before completion."),
+    dataset = Dataset.objects.get(id=dataset_id)
+    agent = SyntheticDataAgent(
+        dataset_id=dataset_id,
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
     )
+    # Read once: the generated values are matched to the rows by position.
+    rows = list(Row.objects.filter(id__in=row_ids))
+    new_column_db_models = list(Column.objects.filter(id__in=new_column_db_model_ids))
+    total_columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
+        source__in=[
+            SourceChoices.EXPERIMENT.value,
+            SourceChoices.EXPERIMENT_EVALUATION.value,
+            SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+        ]
+    )
+    payload = {
+        "requirements": {
+            "Dataset Name": dataset.name,
+            "Dataset Description": validated_data["dataset"]["description"],
+            "Objective": validated_data["dataset"]["objective"],
+            "patterns": validated_data["dataset"]["patterns"],
+        },
+        "constraints": [
+            {
+                "field": col.get("name"),
+                "type": col.get("data_type"),
+                "content": col.get("description", ""),
+                **(
+                    {"min length": col["min_length"]}
+                    if col.get("min_length") is not None
+                    else {}
+                ),
+                **(
+                    {"max length": col["max_length"]}
+                    if col.get("max_length") is not None
+                    else {}
+                ),
+                **({"values": col["values"]} if col.get("values") is not None else {}),
+            }
+            for col in new_columns_required_info
+        ],
+        "schema": {
+            col["name"]: {"type": col["data_type"]} for col in new_columns_required_info
+        },
+        "reference_data": _stored_values(
+            dataset,
+            [col for col in total_columns if col not in new_column_db_models],
+            [row.pk for row in rows],
+        ),
+        "batch_size": max_order,
+    }
+
+    # logger.info(f"payload: {payload}")
+
+    synthetic_columns = asyncio.run(agent.generate_column_data(payload))
+
+    for row_index, row in enumerate(rows):
+        for col in new_column_db_models:
+            try:
+                value = synthetic_columns.iloc[row_index][col.name]
+                # weird bug with model generating arrays for booleans, temp fix
+                if isinstance(value, np.generic):
+                    value = value.item()
+            except KeyError:
+                value = ""
+
+            cell = Cell.objects.get(dataset=dataset, column=col, row=row)
+            cell.value = value
+            cell.status = CellStatus.PASS.value
+            cell.save()
 
 
 def _knowledge_base_payload(kb_id, description, organization_id) -> dict:
@@ -668,11 +554,7 @@ def clear_synthetic_generation_error(
             dataset.save(update_fields=["dataset_config", "updated_at"])
 
 
-@temporal_activity(
-    time_limit=3600 * 12,
-    queue="tasks_xl",
-    workflow_class=MarksFailedTaskWorkflow,
-)
+@temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
     dataset_id,
@@ -764,13 +646,6 @@ def create_synthetic_dataset(
 
         synthetic_df = agent.generate_and_validate(payload)
         if not agent.should_continue():
-            # If this run was stopped without a newer replacement taking over,
-            # do not leave RUNNING columns and cells stranded indefinitely.
-            if not _is_superseded_synthetic_request(dataset_id, request_uuid):
-                mark_synthetic_dataset_failed(
-                    dataset_id,
-                    "Synthetic data generation was cancelled before completion.",
-                )
             return
         tik_total_tokens = 0
         for col in synthetic_df.columns:
@@ -829,43 +704,6 @@ def create_synthetic_dataset(
             except Exception as col_error:
                 logger.error(f"Error processing column {column_name}: {str(col_error)}")
                 continue
-
-        # Settle any remaining RUNNING cells (e.g. LLM returned fewer rows than
-        # created in DB or omitted a requested column) before marking Completed.
-        Cell.no_workspace_objects.filter(
-            dataset=dataset,
-            status=CellStatus.RUNNING.value,
-            deleted=False,
-        ).update(
-            status=CellStatus.ERROR.value,
-            value_infos={
-                "reason": "Synthetic generation did not produce a value for this cell."
-            },
-        )
-        remaining_running_cols = list(
-            Column.no_workspace_objects.filter(
-                dataset=dataset,
-                status=StatusType.RUNNING.value,
-                deleted=False,
-            )
-        )
-        for col in remaining_running_cols:
-            has_pass = Cell.no_workspace_objects.filter(
-                dataset=dataset,
-                column=col,
-                status=CellStatus.PASS.value,
-                deleted=False,
-                row__deleted=False,
-            ).exists()
-            Column.no_workspace_objects.filter(
-                id=col.id, status=StatusType.RUNNING.value, deleted=False
-            ).update(
-                status=(
-                    StatusType.PARTIAL_COMPLETED.value
-                    if has_pass
-                    else StatusType.FAILED.value
-                )
-            )
         agent.update_current_creation(100.0)
 
         recommendations = EvalRecommender(dataset_id=dataset_id).recommend_evals()
@@ -1063,40 +901,12 @@ def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
             config["synthetic_generation_status"] = "failed"
             config["synthetic_generation_error"] = reason[:1000]
             dataset.dataset_config = config
-            dataset.status = StatusType.FAILED.value
-            dataset.failure_reason = reason[:1000]
-            dataset.save(
-                update_fields=[
-                    "dataset_config",
-                    "status",
-                    "failure_reason",
-                    "updated_at",
-                ]
-            )
+            dataset.save(update_fields=["dataset_config", "updated_at"])
     except Exception:
         logger.exception(
             "synthetic_dataset_failure_state_update_failed",
             dataset_id=str(dataset_id),
         )
-
-
-@failure_marker("create_synthetic_dataset")
-def mark_create_synthetic_dataset_job_failed(
-    validated_data=None,
-    dataset_id=None,
-    organization_id=None,
-    creating_synthetic_dataset=None,
-    request_uuid=None,
-) -> None:
-    """Settle still-RUNNING synthetic dataset if the Temporal activity dies."""
-    if dataset_id is None:
-        return
-    if _is_superseded_synthetic_request(dataset_id, request_uuid):
-        return
-    dataset = Dataset.no_workspace_objects.filter(id=dataset_id, deleted=False).first()
-    if dataset is None or dataset.status != StatusType.RUNNING.value:
-        return
-    mark_synthetic_dataset_failed(dataset_id, SYNTHETIC_GENERIC_FAILURE_MESSAGE)
 
 
 def _file_metadata_with_error(metadata, error):

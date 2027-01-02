@@ -324,15 +324,12 @@ class SyntheticTaskManager:
             )
             return 100.0
 
-    def get_task_info(
-        self, dataset_id: str, *, raise_on_error: bool = False
-    ) -> dict[str, Any] | None:
+    def get_task_info(self, dataset_id: str) -> dict[str, Any] | None:
         """
         Get current task information.
 
         Args:
             dataset_id: The dataset ID
-            raise_on_error: When True, propagate cache errors instead of returning None.
 
         Returns:
             Optional[Dict]: Task information or None if not found
@@ -347,8 +344,6 @@ class SyntheticTaskManager:
 
         except Exception as e:
             logger.error(f"Failed to get task info for dataset {dataset_id}: {str(e)}")
-            if raise_on_error:
-                raise
             return None
 
     def clear_task_data(self, dataset_id: str) -> bool:

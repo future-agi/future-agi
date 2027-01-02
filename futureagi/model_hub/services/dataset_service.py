@@ -613,10 +613,6 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
     """
     from model_hub.models.choices import SourceChoices
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-    from model_hub.services.column_state_reconciler import (
-        sanitize_copied_cell_status,
-        sanitize_copied_dataset_config,
-    )
 
     try:
         source = Dataset.objects.get(
@@ -656,7 +652,7 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
         organization=organization,
         workspace=workspace,
         model_type=source.model_type,
-        dataset_config=sanitize_copied_dataset_config(source.dataset_config),
+        dataset_config=source.dataset_config,
         user=user,
     )
 
@@ -712,8 +708,6 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
                         column_id=new_col_id,
                         row=new_row,
                         value=old_cell.value,
-                        value_infos=old_cell.value_infos,
-                        status=sanitize_copied_cell_status(old_cell.status),
                     )
                 )
         if cells_to_create:
@@ -816,7 +810,6 @@ def duplicate_rows(*, dataset_id, row_ids, num_copies, organization, workspace):
     import json
 
     from model_hub.models.develop_dataset import Cell, Dataset, Row
-    from model_hub.services.column_state_reconciler import sanitize_copied_cell_status
     from model_hub.services.dataset_validators import MAX_DUPLICATE_COPIES
 
     try:
@@ -882,7 +875,7 @@ def duplicate_rows(*, dataset_id, row_ids, num_copies, organization, workspace):
                                 if source_cell.value_infos
                                 else json.dumps({})
                             ),
-                            status=sanitize_copied_cell_status(source_cell.status),
+                            status=source_cell.status,
                         )
                     )
 
@@ -908,7 +901,6 @@ def duplicate_dataset(*, dataset_id, name, row_ids, organization, workspace, use
 
     from model_hub.models.choices import SourceChoices
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-    from model_hub.services.column_state_reconciler import sanitize_copied_cell_status
 
     try:
         source_dataset = Dataset.objects.get(
@@ -1032,7 +1024,7 @@ def duplicate_dataset(*, dataset_id, name, row_ids, organization, workspace, use
                         value_infos=(
                             cell.value_infos if cell.value_infos else json.dumps({})
                         ),
-                        status=sanitize_copied_cell_status(cell.status),
+                        status=cell.status,
                     )
                 )
 
@@ -1060,7 +1052,6 @@ def merge_datasets(
 
     from model_hub.models.choices import DataTypeChoices, SourceChoices
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-    from model_hub.services.column_state_reconciler import sanitize_copied_cell_status
 
     try:
         source_dataset = Dataset.objects.get(
@@ -1204,7 +1195,7 @@ def merge_datasets(
                         value_infos=(
                             cell.value_infos if cell.value_infos else json.dumps({})
                         ),
-                        status=sanitize_copied_cell_status(cell.status),
+                        status=cell.status,
                     )
                 )
 
@@ -1234,7 +1225,6 @@ def add_rows_from_existing(
     import json
 
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-    from model_hub.services.column_state_reconciler import sanitize_copied_cell_status
 
     try:
         target_dataset = Dataset.objects.get(
@@ -1342,7 +1332,7 @@ def add_rows_from_existing(
                         value_infos=(
                             cell.value_infos if cell.value_infos else json.dumps({})
                         ),
-                        status=sanitize_copied_cell_status(cell.status),
+                        status=cell.status,
                     )
                 )
 
@@ -1701,47 +1691,29 @@ def create_dataset_from_huggingface(
         dataset.column_config = column_config_updates
         dataset.save()
 
-        rows_to_create = [
-            Row(id=uuid.uuid4(), dataset=dataset, order=index)
-            for index in range(rows_in_dataset)
-        ]
-        if rows_to_create:
-            Row.objects.bulk_create(rows_to_create, batch_size=1000)
-
-    rows_map = {index: str(row.id) for index, row in enumerate(rows_to_create)}
+    # Create rows
+    rows_map = {}
+    for index in range(rows_in_dataset):
+        rows_map[index] = str(Row.objects.create(dataset=dataset, order=index).id)
 
     # Start background processing via Temporal
     import tfc.temporal.background_tasks.activities  # noqa: F401
-    from model_hub.views.utils.hugginface import (
-        mark_huggingface_import_columns_failed,
-        record_huggingface_import_workflow_id,
-    )
     from tfc.temporal.drop_in import start_activity
 
-    try:
-        workflow_id = start_activity(
-            "process_huggingface_dataset_activity",
-            args=(
-                str(dataset.id),
-                hf_dataset_name,
-                hf_config,
-                hf_split,
-                str(organization.id),
-                rows_in_dataset,
-                column_order,
-                rows_map,
-            ),
-            queue="tasks_l",
-        )
-    except Exception:
-        mark_huggingface_import_columns_failed(
-            dataset_id=str(dataset.id),
-            column_order=column_order,
-            imported_column_ids=column_order,
-            rows=rows_map,
-        )
-        raise
-    record_huggingface_import_workflow_id(str(dataset.id), column_order, workflow_id)
+    start_activity(
+        "process_huggingface_dataset_activity",
+        args=(
+            str(dataset.id),
+            hf_dataset_name,
+            hf_config,
+            hf_split,
+            str(organization.id),
+            rows_in_dataset,
+            column_order,
+            rows_map,
+        ),
+        queue="tasks_l",
+    )
 
     return {
         "dataset_id": str(dataset.id),
