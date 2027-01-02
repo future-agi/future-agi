@@ -746,7 +746,7 @@ def _check_for_images(column_values):
     """
     Check if column contains multiple image URLs.
     Supports two formats:
-    1. JSON array of URLs (Python list or JSON string): ["url1", "url2"]
+    1. JSON array of URLs: ["url1", "url2"]
     2. Comma-separated URLs: url1, url2
 
     Returns True if ALL non-null values are lists of valid image URLs.
@@ -759,18 +759,13 @@ def _check_for_images(column_values):
             return False
 
         for val in non_null_values:
-            if isinstance(val, list):
-                if len(val) < 2 or not all(isinstance(p, str) for p in val):
-                    return False
-                parts = [p.strip() for p in val if p.strip()]
-            else:
-                val_str = str(val).strip()
+            val_str = str(val).strip()
 
-                parts = parse_image_urls(val_str)
+            parts = parse_image_urls(val_str)
 
-                # Must contain a comma for comma-separated to be considered multi-image
-                if not val_str.startswith("[") and "," not in val_str:
-                    return False
+            # Must contain a comma for comma-separated to be considered multi-image
+            if not val_str.startswith("[") and "," not in val_str:
+                return False
 
             # Need at least 2 parts to be "images" (multiple)
             if len(parts) < 2:
@@ -1239,11 +1234,6 @@ def determine_data_type(column_values):
     if _check_for_image(column_values):
         return DataTypeChoices.IMAGE.value
 
-    # Check for multiple image URLs (both Python list values from JSONL and
-    # JSON/comma-separated strings from CSV) BEFORE generic list -> ARRAY.
-    if _check_for_images(column_values):
-        return DataTypeChoices.IMAGES.value
-
     # 3. Check if values are Python list/dict objects (parsed JSON from pd.read_json)
     non_null = column_values.dropna()
     if len(non_null) > 0 and all(isinstance(val, (dict, list)) for val in non_null):
@@ -1258,12 +1248,19 @@ def determine_data_type(column_values):
                 return DataTypeChoices.ARRAY.value
         return DataTypeChoices.JSON.value
 
-    # 4. Preserve origin/dev stringification for primitive type checks (Step 5)
-    # so sparse big-integer columns stored as object strings with NaN gaps
-    # continue to classify as FLOAT (matching pandas float64), while media/URL/
-    # datetime/array/JSON checks (Steps 6-10) drop nulls before stringifying so
-    # sparse document/image/audio URL columns do not fail on "None"/"nan".
+    # 4. Preserve raw stringification (where nulls stringify to "None"/"nan")
+    # for primitive, datetime, array, and JSON checks (Steps 5, 8-10) so sparse
+    # big-integer columns stored as object strings with NaN gaps classify as
+    # FLOAT (matching pandas float64) and sparse columns with empty/null cells
+    # stay TEXT; drop nulls before stringifying only for media data URL and
+    # media URL checks (Steps 6-7) so sparse media columns do not fail on
+    # "None"/"nan".
     raw_str_values = [v for v in column_values.astype(str).dropna() if v]
+
+    # Check if all values are comma-separated or JSON-string image URLs (multiple images)
+    # This must come AFTER Step 3 (native Python lists stay ARRAY) and BEFORE the array check
+    if _check_for_images(column_values):
+        return DataTypeChoices.IMAGES.value
 
     # 5. Check for string representations of primitive types (from CSV)
     # Boolean strings: "true", "false", "True", "False", etc.
@@ -1295,15 +1292,15 @@ def determine_data_type(column_values):
         return _classify_url_column(non_null_strs)
 
     # 8. Datetime check with stricter validation (regex-based, not pd.to_datetime)
-    if _is_strict_datetime_column(non_null_strs):
+    if _is_strict_datetime_column(raw_str_values):
         return DataTypeChoices.DATETIME.value
 
     # 9. Array check - bracket syntax [a,b,c] - BEFORE JSON to catch simple arrays
-    if _is_array_column(non_null_strs):
+    if _is_array_column(raw_str_values):
         return DataTypeChoices.ARRAY.value
 
     # 10. JSON check - only for objects or arrays containing objects
-    if _all_valid_json_strings(non_null_strs):
+    if _all_valid_json_strings(raw_str_values):
         return DataTypeChoices.JSON.value
 
     return DataTypeChoices.TEXT.value  # Default to TEXT if none of the conditions match

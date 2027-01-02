@@ -386,7 +386,7 @@ class TestDetermineDataTypeAndMediaUrls:
 
         urls = ["https://cdn.example.com/a.png", "https://cdn.example.com/b.jpg"]
         df = pd.DataFrame({"gallery": [urls]})
-        assert determine_data_type(df["gallery"]) == DataTypeChoices.IMAGES.value
+        assert determine_data_type(df["gallery"]) == DataTypeChoices.ARRAY.value
         assert parse_image_urls(urls) == urls
 
         created_cells: list = []
@@ -462,14 +462,81 @@ class TestDetermineDataTypeAndMediaUrls:
         )
         assert is_document_url("https://example.com/note") is True
 
-    def test_jsonl_python_list_of_image_urls_detected_as_images(self):
-        col = pd.Series(
+    def test_jsonl_python_list_of_image_urls_inferred_as_array_and_strings_as_images(
+        self,
+    ):
+        native_list_col = pd.Series(
             [
                 ["https://example.com/1.png", "https://example.com/2.jpg"],
                 ["https://example.com/3.webp", "https://example.com/4.png"],
             ]
         )
-        assert determine_data_type(col) == DataTypeChoices.IMAGES.value
+        assert determine_data_type(native_list_col) == DataTypeChoices.ARRAY.value
+
+        csv_comma_col = pd.Series(
+            [
+                "https://example.com/1.png, https://example.com/2.jpg",
+                "https://example.com/3.webp, https://example.com/4.png",
+            ]
+        )
+        assert determine_data_type(csv_comma_col) == DataTypeChoices.IMAGES.value
+
+        json_str_col = pd.Series(
+            [
+                json.dumps(["https://example.com/1.png", "https://example.com/2.jpg"]),
+                json.dumps(["https://example.com/3.webp", "https://example.com/4.png"]),
+            ]
+        )
+        assert determine_data_type(json_str_col) == DataTypeChoices.IMAGES.value
+
+    def test_sparse_json_array_and_datetime_columns_infer_as_text(self):
+        # Sparse columns containing empty/null cells stay TEXT for backward compatibility.
+        assert (
+            determine_data_type(pd.Series(['{"a": 1}', None, '{"b": 2}']))
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(pd.Series(['{"a": 1}', float("nan"), '{"b": 2}']))
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(pd.Series(['["x", "y"]', None, '["z"]']))
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(pd.Series(['["x", "y"]', float("nan"), '["z"]']))
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(["2024-03-21T10:00:00Z", None, "2024-03-22T12:00:00Z"])
+            )
+            == DataTypeChoices.TEXT.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(
+                    ["2024-03-21T10:00:00Z", float("nan"), "2024-03-22T12:00:00Z"]
+                )
+            )
+            == DataTypeChoices.TEXT.value
+        )
+
+        # Non-sparse columns still infer as JSON, ARRAY, and DATETIME.
+        assert (
+            determine_data_type(pd.Series(['{"a": 1}', '{"b": 2}']))
+            == DataTypeChoices.JSON.value
+        )
+        assert (
+            determine_data_type(pd.Series(['["x", "y"]', '["z"]']))
+            == DataTypeChoices.ARRAY.value
+        )
+        assert (
+            determine_data_type(
+                pd.Series(["2024-03-21T10:00:00Z", "2024-03-22T12:00:00Z"])
+            )
+            == DataTypeChoices.DATETIME.value
+        )
 
 
 class TestUpdateCellValueHelpersAndBehavior:
