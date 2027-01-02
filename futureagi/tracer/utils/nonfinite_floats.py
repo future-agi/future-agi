@@ -1,5 +1,6 @@
-"""Floats that are not finite, written as null in a stored JSON value."""
+"""Non-finite numbers in stored JSON and display content."""
 
+import json
 import math
 from typing import Any
 
@@ -36,6 +37,38 @@ def _nonfinite_float_text(value: float) -> str:
     if math.isnan(value):
         return "NaN"
     return "Infinity" if value > 0 else "-Infinity"
+
+
+def _content_float(text: str) -> float | str:
+    number = float(text)
+    # An otherwise valid JSON number (e.g. 1e400) can overflow a Python float.
+    return number if math.isfinite(number) else text
+
+
+def _readable_numbers(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        return _nonfinite_float_text(value)
+    if isinstance(value, dict):
+        return {key: _readable_numbers(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_readable_numbers(item) for item in value]
+    return value
+
+
+def parse_span_content(value: Any) -> Any:
+    """Decode span input or output for display, retaining non-finite values as text."""
+    if value is None:
+        return {}
+    if not isinstance(value, str):
+        return _readable_numbers(value)
+    if not value:
+        return value
+    try:
+        # Keep NaN and signed infinities readable at any depth. A strict JSON
+        # renderer cannot serialize the floats json.loads normally produces.
+        return json.loads(value, parse_constant=str, parse_float=_content_float)
+    except ValueError:
+        return value
 
 
 def _sanitize_value(value: Any, path: tuple[Any, ...] | None) -> Any:

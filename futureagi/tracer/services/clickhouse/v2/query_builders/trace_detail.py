@@ -34,6 +34,7 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.eval_tiles import build_eval_rollup, latest_row_per_eval
 from tracer.utils.helper import _normalize_eval_output_type
+from tracer.utils.nonfinite_floats import parse_span_content
 from tracer.utils.semantic_conventions import AttributeAliases
 from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
@@ -729,14 +730,6 @@ def retrieve_trace_detail_ch(
         except (ValueError, TypeError):
             return default
 
-    def _parse_content(val):
-        if not isinstance(val, str) or not val:
-            return _parse_json(val)
-        try:
-            return _json.loads(val)
-        except (ValueError, TypeError):
-            return val
-
     for row in span_rows:
         span_id = str(row.get("id", ""))
         parent_id = row.get("parent_span_id")
@@ -773,8 +766,8 @@ def retrieve_trace_detail_ch(
             "observation_type": row.get("observation_type"),
             "start_time": row.get("start_time"),
             "end_time": row.get("end_time"),
-            "input": _parse_content(row.get("input")),
-            "output": _parse_content(row.get("output")),
+            "input": parse_span_content(row.get("input")),
+            "output": parse_span_content(row.get("output")),
             "model": row.get("model"),
             "model_parameters": _parse_json(row.get("model_parameters")),
             "latency_ms": row.get("latency_ms"),

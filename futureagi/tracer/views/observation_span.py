@@ -312,6 +312,7 @@ from tracer.utils.helper import (
     update_column_config_based_on_eval_config,
     update_span_column_config_based_on_annotations,
 )
+from tracer.utils.nonfinite_floats import parse_span_content
 from tracer.utils.otel import (
     NumberFieldError,
     ResourceLimitError,
@@ -2039,15 +2040,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             except (ValueError, TypeError):
                 return default
 
-        def _parse_content(val):
-            """Parse JSON payloads while preserving plain-text strings as-is."""
-            if not isinstance(val, str) or not val:
-                return _parse_json(val)
-            try:
-                return _json.loads(val)
-            except (ValueError, TypeError):
-                return val
-
         # Build span_attributes from the raw JSON string or decomposed maps
         span_attrs_raw = row.get("span_attributes") or "{}"
         try:
@@ -2097,8 +2089,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "observation_type": row.get("observation_type"),
             "start_time": row.get("start_time"),
             "end_time": row.get("end_time"),
-            "input": _parse_content(row.get("input")),
-            "output": _parse_content(row.get("output")),
+            "input": parse_span_content(row.get("input")),
+            "output": parse_span_content(row.get("output")),
             "model": row.get("model"),
             "model_parameters": _parse_json(row.get("model_parameters")),
             "latency_ms": row.get("latency_ms"),
@@ -2155,12 +2147,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 cost=None if agent and cost is None else row.get("cost"),
                 # Preserve None when input/output is absent on an eval context.
                 input=(
-                    _parse_content(row["input"])
-                    if row.get("input") is not None
-                    else None
+                    observation_span["input"] if row.get("input") is not None else None
                 ),
                 output=(
-                    _parse_content(row["output"])
+                    observation_span["output"]
                     if row.get("output") is not None
                     else None
                 ),
