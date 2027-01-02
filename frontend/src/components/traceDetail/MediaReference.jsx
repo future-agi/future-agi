@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useObserveMediaUrl } from "src/api/project/observe-media";
@@ -174,13 +174,30 @@ export function MediaAwareMarkdown({
   const [visibleLimit, setVisibleLimit] = useState(limit);
   const effectiveLimit = hideShowMore ? limit : visibleLimit;
 
-  if (typeof children !== "string" || !containsMediaRef(children)) {
+  const parsedView = useMemo(() => {
+    if (typeof children !== "string" || !containsMediaRef(children)) {
+      return null;
+    }
+    const jsonInfo = tryParseJsonContainer(children);
+    if (jsonInfo) {
+      return {
+        kind: "json",
+        tokens: extractMediaRefs(children),
+        formatted: formatMediaRefsForSummary(jsonInfo.formatted),
+      };
+    }
+    return {
+      kind: "segments",
+      segments: splitMediaRefSegments(children),
+    };
+  }, [children]);
+
+  if (!parsedView) {
     return <Markdown {...markdownProps}>{children}</Markdown>;
   }
 
-  const jsonInfo = tryParseJsonContainer(children);
-  if (jsonInfo) {
-    const tokens = extractMediaRefs(children);
+  if (parsedView.kind === "json") {
+    const { tokens, formatted } = parsedView;
     return (
       <Stack spacing={1}>
         {hideShowMore ? (
@@ -208,13 +225,13 @@ export function MediaAwareMarkdown({
             wordBreak: "break-word",
           }}
         >
-          <code>{formatMediaRefsForSummary(jsonInfo.formatted)}</code>
+          <code>{formatted}</code>
         </Box>
       </Stack>
     );
   }
 
-  const segments = splitMediaRefSegments(children);
+  const { segments } = parsedView;
   if (segments.length === 1 && segments[0].type === "media") {
     return effectiveLimit > 0 ? (
       <MediaReference token={segments[0].token} />

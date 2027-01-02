@@ -9,7 +9,7 @@ import MediaReference, { MediaAwareMarkdown } from "./MediaReference";
 import {
   DEFAULT_MEDIA_LIMIT,
   containsMediaRef,
-  extractMediaRefs,
+  countRenderedMediaRefs,
   extractPartMediaRef,
   parseMediaRef,
 } from "./mediaRefUtils";
@@ -307,7 +307,7 @@ const MessageCard = ({ message, position }) => {
         return;
       }
       if (containsMediaRef(block)) {
-        const blockCount = extractMediaRefs(block).length;
+        const blockCount = countRenderedMediaRefs(block);
         const budget = Math.max(0, visibleMediaLimit - renderedMedia);
         renderedMedia += Math.min(blockCount, budget);
         hiddenMedia += Math.max(0, blockCount - budget);

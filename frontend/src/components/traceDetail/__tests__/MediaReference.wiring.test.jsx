@@ -174,6 +174,25 @@ describe("unit: mediaRefUtils", () => {
     expect(segments[2].tokens).toEqual([AUD_TOKEN]);
     expect(segments[3].tokens).toEqual([AUD_TOKEN]);
     expect(segments[5].token).toBe(VID_TOKEN);
+    // Unquoted fence is not closed by a quoted fence line, and stray backticks stop at blank lines.
+    const edgeMd = [
+      "```md",
+      "> ```",
+      `inside ${IMG_TOKEN}`,
+      "```",
+      "",
+      "Stray ` tick in first paragraph.",
+      "",
+      `${VID_TOKEN}`,
+      "",
+      "Stray ` tick in third paragraph.",
+    ].join("\n");
+    const edgeSegments = splitMediaRefSegments(edgeMd);
+    expect(edgeSegments[0].type).toBe("fenced");
+    expect(edgeSegments[0].tokens).toEqual([IMG_TOKEN]);
+    expect(
+      edgeSegments.some((s) => s.type === "media" && s.token === VID_TOKEN),
+    ).toBe(true);
     expect(extractMediaRefs(`${IMG_TOKEN} and ${IMG_TOKEN}`)).toEqual([
       IMG_TOKEN,
     ]);
@@ -480,10 +499,7 @@ describe("unit: ChatMessageView and SmartPreview resolve offloaded media", () =>
           },
           {
             role: "tool",
-            content: JSON.stringify({
-              status: "ok",
-              screenshot: VID_TOKEN,
-            }),
+            content: `{"id":1234567890123456789,"status":"ok","screenshot":"${VID_TOKEN}"}`,
           },
         ]}
       />,
@@ -518,9 +534,40 @@ describe("unit: ChatMessageView and SmartPreview resolve offloaded media", () =>
       "https://storage.example/signed-video.mp4",
     );
     const toolPre = container.querySelector("pre code");
-    expect(toolPre?.textContent).toContain('"status": "ok"');
+    expect(toolPre?.textContent).toContain("1234567890123456789");
     expect(toolPre?.textContent).toContain('"[Video]"');
     expect(toolPre?.textContent).not.toContain("@@@fi-media:");
+  });
+
+  it("shows a Show more button when a single text block repeats the same token over the limit", async () => {
+    const repeated = Array.from({ length: 25 }, () => IMG_TOKEN).join("\n");
+    render(
+      <ChatMessageView
+        input={[
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Repeated set" },
+              { type: "text", text: repeated },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("img", { name: "Image in this message" }),
+      ).toHaveLength(20);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show 5 more media items" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("img", { name: "Image in this message" }),
+      ).toHaveLength(25);
+    });
   });
 
   it("keeps Responses API offloaded media visible in non-LLM SmartPreview cards", async () => {

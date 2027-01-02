@@ -119,6 +119,7 @@ function splitByCodeFences(text) {
   let buffer = [];
   let fenceChar = null;
   let fenceLen = 0;
+  let fenceQuoted = false;
 
   const flush = (fenced) => {
     if (buffer.length > 0) {
@@ -132,6 +133,7 @@ function splitByCodeFences(text) {
       const open = FENCE_OPEN_RE.exec(line);
       if (open) {
         flush(false);
+        fenceQuoted = open[1].includes(">");
         fenceChar = open[2][0];
         fenceLen = open[2].length;
         buffer.push(line);
@@ -140,7 +142,9 @@ function splitByCodeFences(text) {
       }
     } else {
       buffer.push(line);
-      const trimmed = line.replace(/^ {0,3}(?:> ?)*/, "");
+      const trimmed = fenceQuoted
+        ? line.replace(/^ {0,3}(?:> ?)*/, "")
+        : line.replace(/^ {0,3}/, "");
       let count = 0;
       while (count < trimmed.length && trimmed[count] === fenceChar) {
         count += 1;
@@ -149,6 +153,7 @@ function splitByCodeFences(text) {
         flush(true);
         fenceChar = null;
         fenceLen = 0;
+        fenceQuoted = false;
       }
     }
   }
@@ -156,40 +161,59 @@ function splitByCodeFences(text) {
   return blocks;
 }
 
-/** Find `[start, end)` bounds of inline backtick code spans in linear time. */
+/** Find `[start, end)` bounds of inline backtick code spans in O(n) time, stopping at blank lines. */
 function findInlineCodeRanges(text) {
   const ranges = [];
-  let i = 0;
-  while (i < text.length) {
-    if (text[i] !== "`") {
-      i += 1;
-      continue;
-    }
-    let ticks = 0;
-    while (i + ticks < text.length && text[i + ticks] === "`") {
-      ticks += 1;
-    }
-    const needle = "`".repeat(ticks);
-    let search = i + ticks;
-    let found = -1;
-    while (search < text.length) {
-      const idx = text.indexOf(needle, search);
-      if (idx === -1) break;
-      const beforeOk = idx === 0 || text[idx - 1] !== "`";
-      const afterOk = idx + ticks >= text.length || text[idx + ticks] !== "`";
-      if (beforeOk && afterOk) {
-        found = idx + ticks;
-        break;
+  const blankLineRe = /\n[ \t]*\n/g;
+  let paraStart = 0;
+
+  const scanParagraph = (startOffset, endOffset) => {
+    const runs = [];
+    const byLen = new Map();
+    let i = startOffset;
+    while (i < endOffset) {
+      if (text[i] !== "`") {
+        i += 1;
+        continue;
       }
-      search = idx + 1;
+      const runStart = i;
+      while (i < endOffset && text[i] === "`") {
+        i += 1;
+      }
+      const len = i - runStart;
+      const runIdx = runs.length;
+      runs.push({ start: runStart, end: i, len });
+      const list = byLen.get(len);
+      if (list) list.push(runIdx);
+      else byLen.set(len, [runIdx]);
     }
-    if (found !== -1) {
-      ranges.push([i, found]);
-      i = found;
-    } else {
-      i += ticks;
+    const cursors = new Map();
+    let idx = 0;
+    while (idx < runs.length) {
+      const { start, len } = runs[idx];
+      const list = byLen.get(len);
+      let pos = cursors.get(len) ?? 0;
+      while (pos < list.length && list[pos] <= idx) {
+        pos += 1;
+      }
+      cursors.set(len, pos);
+      if (pos < list.length) {
+        const closeIdx = list[pos];
+        ranges.push([start, runs[closeIdx].end]);
+        idx = closeIdx + 1;
+      } else {
+        idx += 1;
+      }
     }
+  };
+
+  let sep = blankLineRe.exec(text);
+  while (sep !== null) {
+    scanParagraph(paraStart, sep.index);
+    paraStart = sep.index + sep[0].length;
+    sep = blankLineRe.exec(text);
   }
+  scanParagraph(paraStart, text.length);
   return ranges;
 }
 
@@ -227,8 +251,17 @@ export function splitMediaRefSegments(text) {
     const codeRanges = block.text.includes("`")
       ? findInlineCodeRanges(block.text)
       : [];
-    const insideCode = (pos) =>
-      codeRanges.some(([start, end]) => pos >= start && pos < end);
+    let rangeIdx = 0;
+    const insideCode = (pos) => {
+      while (rangeIdx < codeRanges.length && codeRanges[rangeIdx][1] <= pos) {
+        rangeIdx += 1;
+      }
+      return (
+        rangeIdx < codeRanges.length &&
+        pos >= codeRanges[rangeIdx][0] &&
+        pos < codeRanges[rangeIdx][1]
+      );
+    };
 
     MEDIA_REF_OR_MD_IMAGE.lastIndex = 0;
     let cursor = 0;
@@ -255,7 +288,7 @@ export function splitMediaRefSegments(text) {
   return segments;
 }
 
-/** Parse a JSON object/array string for intact display, or return null. */
+/** Parse a JSON object/array string for intact display, preserving long numeric IDs. */
 export function tryParseJsonContainer(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trim();
@@ -269,12 +302,28 @@ export function tryParseJsonContainer(text) {
   try {
     const parsed = JSON.parse(trimmed);
     if (parsed && typeof parsed === "object") {
-      return { parsed, formatted: JSON.stringify(parsed, null, 2) };
+      // JSON.parse rounds numbers with >15 significant digits; keep raw text when present.
+      const formatted = /\d[\d.]{15}/.test(trimmed)
+        ? trimmed
+        : JSON.stringify(parsed, null, 2);
+      return { parsed, formatted };
     }
   } catch {
     // Not valid JSON
   }
   return null;
+}
+
+/** Count media references that MediaAwareMarkdown will render for `text`. */
+export function countRenderedMediaRefs(text) {
+  if (typeof text !== "string" || !containsMediaRef(text)) return 0;
+  if (tryParseJsonContainer(text)) {
+    return extractMediaRefs(text).length;
+  }
+  return splitMediaRefSegments(text).reduce((total, segment) => {
+    if (segment.type === "media") return total + 1;
+    return total + (segment.tokens ? segment.tokens.length : 0);
+  }, 0);
 }
 
 function asMediaToken(candidate) {
