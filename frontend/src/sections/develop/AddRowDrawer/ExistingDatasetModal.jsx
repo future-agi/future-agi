@@ -377,6 +377,8 @@ const ExistingDatasetModal = ({
       axios
         .post(IMPORTS_PATH, {
           op: "preview",
+          // Add copies all rows separately. This only needs the summary.
+          estimate_only: true,
           source: {
             kind: "dataset",
             dataset_id: selectedValue,
