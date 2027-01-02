@@ -18,10 +18,11 @@ import SectionTitle from "../components/SectionTitle";
 import {
   MAX_BUDGET_BYTES_DEFAULT,
   formatBytesLabel,
+  isReservedScannerName,
   mergeAttachedChecks,
+  validateAttachableOrgCheck,
   validateBudgetBytes,
   validateJsonPointers,
-  validateOrgCheckName,
 } from "./firewallSchema";
 
 const STAGE_LABELS = {
@@ -67,7 +68,8 @@ export default function ShapingWebhooksSection({
   maxBudgetBytes = MAX_BUDGET_BYTES_DEFAULT,
   disabled,
   onShapingChange,
-  onAttachedChecksChange,
+  onAttachCheck,
+  onRemoveCheck,
   onValidationChange,
   onPendingChange,
 }) {
@@ -100,17 +102,26 @@ export default function ShapingWebhooksSection({
     onPendingChange?.(hasPendingOverride || hasPendingCheck);
   }, [hasPendingOverride, hasPendingCheck, onPendingChange]);
 
-  const orgCheckByName = useMemo(
-    () => new Map((orgChecks || []).map((c) => [c.name, c])),
+  const orgCheckByName = useMemo(() => {
+    const map = new Map();
+    (orgChecks || []).forEach((c) => {
+      map.set(c.name, c);
+    });
+    return map;
+  }, [orgChecks]);
+
+  const attachableOrgChecks = useMemo(
+    () => (orgChecks || []).filter((c) => !isReservedScannerName(c.name)),
     [orgChecks],
   );
+  const orgCheckOptions = useMemo(
+    () => attachableOrgChecks.map((c) => c.name),
+    [attachableOrgChecks],
+  );
+
   const attachedRows = useMemo(
     () => mergeAttachedChecks(argAttachedChecks, resultAttachedChecks),
     [argAttachedChecks, resultAttachedChecks],
-  );
-  const orgCheckOptions = useMemo(
-    () => (orgChecks || []).map((c) => c.name),
-    [orgChecks],
   );
 
   const commitDefaultPointerInput = () => {
@@ -180,8 +191,10 @@ export default function ShapingWebhooksSection({
     });
   };
 
+  // P1-2: refuse attaching any check name not present in the org's normalized
+  // guardrails so typos cannot fail-closed and block every MCP call.
   const handleAttachCheck = () => {
-    const err = validateOrgCheckName(checkDraft.name);
+    const err = validateAttachableOrgCheck(checkDraft.name, orgChecks);
     if (err) {
       setCheckError(err);
       return;
@@ -194,29 +207,13 @@ export default function ShapingWebhooksSection({
     const hasPre = argAttachedChecks.includes(name);
     const hasPost = resultAttachedChecks.includes(name);
     if ((!wantsPre || hasPre) && (!wantsPost || hasPost)) {
-      setCheckError(
-        `Check "${name}" is already attached for that stage.`,
-      );
+      setCheckError(`Check "${name}" is already attached for that stage.`);
       return;
     }
 
-    const nextArgs =
-      wantsPre && !hasPre ? [...argAttachedChecks, name] : argAttachedChecks;
-    const nextResults =
-      wantsPost && !hasPost
-        ? [...resultAttachedChecks, name]
-        : resultAttachedChecks;
-
-    onAttachedChecksChange(nextArgs, nextResults);
+    onAttachCheck(name, checkDraft.stage);
     setCheckDraft(EMPTY_CHECK_DRAFT);
     setCheckError("");
-  };
-
-  const handleRemoveCheck = (name) => {
-    onAttachedChecksChange(
-      argAttachedChecks.filter((item) => item !== name),
-      resultAttachedChecks.filter((item) => item !== name),
-    );
   };
 
   const formattedBudget = formatBytesLabel(shaping.defaultBudgetBytes);
@@ -455,11 +452,10 @@ export default function ShapingWebhooksSection({
         Webhooks and custom guardrail checks
       </Typography>
       <Typography typography="s2" color="text.secondary" sx={{ mb: 2 }}>
-        Attach named checks from your organization Guardrails Checks to MCP
-        arguments or results. Webhook URLs (HTTPS-only, SSRF-guarded,
-        secret-masked) with Continue, Block, or Override verdicts and Future AGI
-        custom conditions are configured in Organization Guardrails and
-        referenced here by name.
+        Attach named checks from your organization Guardrails to MCP arguments
+        or results. Webhook URLs (HTTPS-only, SSRF-guarded, secret-masked) with
+        Continue, Block, or Override verdicts and Future AGI custom conditions
+        are configured in Gateway Guardrails and referenced here by name.
       </Typography>
 
       {attachedRows.length > 0 && (
@@ -507,8 +503,9 @@ export default function ShapingWebhooksSection({
                     />
                   ) : (
                     <Chip
-                      label="Not in org checks"
+                      label="Not found in org checks — blocks every call when enforcing"
                       size="small"
+                      color="error"
                       variant="outlined"
                     />
                   )}
@@ -516,13 +513,14 @@ export default function ShapingWebhooksSection({
                     <Chip
                       label="Disabled in org guardrails"
                       size="small"
+                      color="warning"
                       variant="outlined"
                     />
                   )}
                   <IconButton
                     size="small"
                     aria-label={`Remove attached check ${item.name}`}
-                    onClick={() => handleRemoveCheck(item.name)}
+                    onClick={() => onRemoveCheck(item.name)}
                     disabled={disabled}
                   >
                     <Iconify icon="solar:close-linear" width={14} />
@@ -582,7 +580,11 @@ export default function ShapingWebhooksSection({
                 {...params}
                 size="small"
                 label="Guardrail check name"
-                placeholder="acme-mcp-webhook"
+                placeholder={
+                  orgCheckOptions.length > 0
+                    ? "Select an organization guardrail check"
+                    : "Create a check in Gateway Guardrails first"
+                }
               />
             )}
           />
@@ -623,6 +625,12 @@ export default function ShapingWebhooksSection({
             Attach check
           </Button>
         </Stack>
+        {attachableOrgChecks.length === 0 && (
+          <Typography typography="s2" color="text.secondary">
+            No custom webhook or condition checks are configured in Gateway
+            Guardrails yet. Create one there first to attach it here.
+          </Typography>
+        )}
         {checkError && (
           <Typography typography="s2" color="error.main" role="alert">
             {checkError}
@@ -662,7 +670,8 @@ ShapingWebhooksSection.propTypes = {
   maxBudgetBytes: PropTypes.number,
   disabled: PropTypes.bool,
   onShapingChange: PropTypes.func.isRequired,
-  onAttachedChecksChange: PropTypes.func.isRequired,
+  onAttachCheck: PropTypes.func.isRequired,
+  onRemoveCheck: PropTypes.func.isRequired,
   onValidationChange: PropTypes.func,
   onPendingChange: PropTypes.func,
 };

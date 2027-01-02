@@ -2,7 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import {
   isMCPFirewallConflict,
@@ -47,7 +47,9 @@ describe("useMCPFirewallPatch", () => {
     await act(async () => {
       await result.current.mutateAsync({
         gatewayId: "gw-1",
-        patch: { flow_control: { mode: "enforce", on_egress_after_taint: "deny" } },
+        patch: {
+          flow_control: { mode: "enforce", on_egress_after_taint: "deny" },
+        },
         expectedVersion: 7,
       });
     });
@@ -118,11 +120,52 @@ describe("useMCPFirewallPatch", () => {
     );
   });
 
+  it("wraps timeouts via asRequestError and marks meta.errorHandled (P2-F)", async () => {
+    const timeoutErr = Object.assign(new Error("timeout of 30000ms exceeded"), {
+      code: "ECONNABORTED",
+    });
+    axios.post.mockRejectedValue(timeoutErr);
+    const onMutationError = vi.fn();
+    const queryClient = new QueryClient({
+      mutationCache: new MutationCache({
+        onError: (err, _vars, _ctx, mutation) => {
+          onMutationError(err?.message, mutation?.options?.meta);
+        },
+      }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+
+    const { result } = renderHook(() => useMCPFirewallPatch(), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    let caught = null;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({
+          gatewayId: "gw-1",
+          patch: { scanning: { shadow: false } },
+        });
+      } catch (err) {
+        caught = err;
+      }
+    });
+
+    expect(caught?.message).toMatch(/Saving MCP firewall settings timed out/);
+    expect(caught?.cause).toBe(timeoutErr);
+    expect(onMutationError).toHaveBeenCalledWith(
+      expect.stringMatching(/Saving MCP firewall settings timed out/),
+      { errorHandled: true },
+    );
+  });
+
   it("detects HTTP 409 conflicts accurately (P1-2)", () => {
     expect(isMCPFirewallConflict({ response: { status: 409 } })).toBe(true);
     expect(isMCPFirewallConflict({ statusCode: 409 })).toBe(true);
     expect(
-      isMCPFirewallConflict({ response: { data: { code: "active_version_conflict" } } }),
+      isMCPFirewallConflict({
+        response: { data: { code: "active_version_conflict" } },
+      }),
     ).toBe(true);
     expect(isMCPFirewallConflict({ response: { status: 400 } })).toBe(false);
     expect(isMCPFirewallConflict(null)).toBe(false);

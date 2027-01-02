@@ -1,6 +1,8 @@
 import React from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
@@ -13,6 +15,11 @@ import SegmentedFilter from "../../components/SegmentedFilter";
 import { AdminSwitch } from "../../components/GatewayWriteControls";
 import { GatewayStatusChip } from "../../components/frame";
 import SectionTitle from "../components/SectionTitle";
+import {
+  deriveStageState,
+  findDisabledBuiltinOrgCheck,
+  updateStageBuiltinToken,
+} from "./firewallSchema";
 
 const DESCRIPTION_MODE_OPTIONS = [
   { value: "off", label: "Off" },
@@ -32,27 +39,60 @@ const SECRET_ACTION_OPTIONS = [
   { value: "block", label: "Block — refuse call or result" },
 ];
 
-export default function ScanningSection({ scanning, disabled, onChange }) {
-  const update = (patch) => onChange({ ...scanning, ...patch });
+export default function ScanningSection({
+  scanning,
+  orgChecks,
+  disabled,
+  onChange,
+}) {
+  const argStage = deriveStageState(scanning.argumentsTokens);
+  const resStage = deriveStageState(scanning.resultsTokens);
 
-  const updateStageBuiltin = (stageKey, builtinKey, patch) => {
-    const prevStage = scanning[stageKey];
-    update({
-      [stageKey]: {
-        ...prevStage,
-        [builtinKey]: {
-          ...prevStage[builtinKey],
-          ...patch,
-          modified: true,
-        },
-      },
-    });
+  const update = (patch) =>
+    onChange({ ...scanning, configured: true, ...patch });
+
+  const updateStageBuiltin = (stageKey, kind, nextSpec) => {
+    const tokenKey =
+      stageKey === "arguments" ? "argumentsTokens" : "resultsTokens";
+    const nextTokens = updateStageBuiltinToken(
+      scanning[tokenKey],
+      kind,
+      nextSpec,
+    );
+    update({ [tokenKey]: nextTokens });
   };
 
   const descriptionOptions = DESCRIPTION_MODE_OPTIONS.map((opt) => ({
     ...opt,
     disabled: Boolean(disabled),
   }));
+
+  // P2-2 / P2-G: warn ONLY when an active scanner token in arguments/results
+  // exactly matches a disabled org guardrail check's canonical name (wiring_mcp_scan.go:221).
+  const activeTokens = [
+    ...(scanning.argumentsTokens || []),
+    ...(scanning.resultsTokens || []),
+  ];
+  const disabledInjection = findDisabledBuiltinOrgCheck(
+    orgChecks,
+    "promptInjection",
+    activeTokens,
+  );
+  const disabledMcpsec = findDisabledBuiltinOrgCheck(
+    orgChecks,
+    "mcpsec",
+    activeTokens,
+  );
+  const disabledPii = findDisabledBuiltinOrgCheck(
+    orgChecks,
+    "pii",
+    activeTokens,
+  );
+  const disabledSecrets = findDisabledBuiltinOrgCheck(
+    orgChecks,
+    "secrets",
+    activeTokens,
+  );
 
   return (
     <Stack spacing={3}>
@@ -71,9 +111,31 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
             </Typography>
           </Box>
           <Stack direction="row" spacing={1.5} alignItems="center">
+            {!scanning.configured && (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => update({})}
+                disabled={disabled}
+              >
+                Enable scanning defaults
+              </Button>
+            )}
             <GatewayStatusChip
-              tone={scanning.shadow ? "warning" : "healthy"}
-              label={scanning.shadow ? "Audit only" : "Enforcing"}
+              tone={
+                !scanning.configured
+                  ? "neutral"
+                  : scanning.shadow
+                    ? "warning"
+                    : "healthy"
+              }
+              label={
+                !scanning.configured
+                  ? "Not configured"
+                  : scanning.shadow
+                    ? "Audit only"
+                    : "Enforcing"
+              }
             />
             <FormControlLabel
               control={
@@ -99,6 +161,14 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
           tool outputs, and poisoned tool descriptions on discovery. Enforcement
           follows Shadow mode above.
         </Typography>
+
+        {disabledInjection && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            Organization guardrail check &quot;{disabledInjection.name}&quot; is
+            disabled — the gateway skips this MCP shield while its org-level
+            check is off.
+          </Alert>
+        )}
 
         <Stack spacing={2}>
           <Stack
@@ -129,7 +199,7 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
           <FormControlLabel
             control={
               <AdminSwitch
-                checked={scanning.arguments.promptInjection.enabled}
+                checked={argStage.promptInjection.enabled}
                 onChange={(e) =>
                   updateStageBuiltin("arguments", "promptInjection", {
                     enabled: e.target.checked,
@@ -144,7 +214,7 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
           <FormControlLabel
             control={
               <AdminSwitch
-                checked={scanning.results.promptInjection.enabled}
+                checked={resStage.promptInjection.enabled}
                 onChange={(e) =>
                   updateStageBuiltin("results", "promptInjection", {
                     enabled: e.target.checked,
@@ -165,11 +235,18 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
           >
             Built-in MCPSec regex guard
           </Typography>
+          {disabledMcpsec && (
+            <Alert severity="warning">
+              Organization guardrail check &quot;{disabledMcpsec.name}&quot; is
+              disabled — the gateway skips MCPSec scanning while its org-level
+              check is off.
+            </Alert>
+          )}
           <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
             <FormControlLabel
               control={
                 <AdminSwitch
-                  checked={scanning.arguments.mcpsec.enabled}
+                  checked={argStage.mcpsec.enabled}
                   onChange={(e) =>
                     updateStageBuiltin("arguments", "mcpsec", {
                       enabled: e.target.checked,
@@ -183,7 +260,7 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
             <FormControlLabel
               control={
                 <AdminSwitch
-                  checked={scanning.results.mcpsec.enabled}
+                  checked={resStage.mcpsec.enabled}
                   onChange={(e) =>
                     updateStageBuiltin("results", "mcpsec", {
                       enabled: e.target.checked,
@@ -224,6 +301,13 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
             >
               PII detection
             </Typography>
+            {disabledPii && (
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                Organization guardrail check &quot;{disabledPii.name}&quot; is
+                disabled — the gateway skips PII scanning while its org-level
+                check is off.
+              </Alert>
+            )}
             <Stack spacing={1.5}>
               <Stack
                 direction={{ xs: "column", md: "row" }}
@@ -234,10 +318,11 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                 <FormControlLabel
                   control={
                     <AdminSwitch
-                      checked={scanning.arguments.pii.enabled}
+                      checked={argStage.pii.enabled}
                       onChange={(e) =>
                         updateStageBuiltin("arguments", "pii", {
                           enabled: e.target.checked,
+                          action: argStage.pii.action,
                         })
                       }
                       disabled={disabled}
@@ -249,13 +334,14 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                   select
                   size="small"
                   label="PII action (arguments)"
-                  value={scanning.arguments.pii.action}
+                  value={argStage.pii.action}
                   onChange={(e) =>
                     updateStageBuiltin("arguments", "pii", {
+                      enabled: true,
                       action: e.target.value,
                     })
                   }
-                  disabled={disabled || !scanning.arguments.pii.enabled}
+                  disabled={disabled || !argStage.pii.enabled}
                   sx={{ minWidth: 260 }}
                 >
                   {PII_ACTION_OPTIONS.map((opt) => (
@@ -275,10 +361,11 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                 <FormControlLabel
                   control={
                     <AdminSwitch
-                      checked={scanning.results.pii.enabled}
+                      checked={resStage.pii.enabled}
                       onChange={(e) =>
                         updateStageBuiltin("results", "pii", {
                           enabled: e.target.checked,
+                          action: resStage.pii.action,
                         })
                       }
                       disabled={disabled}
@@ -290,13 +377,14 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                   select
                   size="small"
                   label="PII action (results)"
-                  value={scanning.results.pii.action}
+                  value={resStage.pii.action}
                   onChange={(e) =>
                     updateStageBuiltin("results", "pii", {
+                      enabled: true,
                       action: e.target.value,
                     })
                   }
-                  disabled={disabled || !scanning.results.pii.enabled}
+                  disabled={disabled || !resStage.pii.enabled}
                   sx={{ minWidth: 260 }}
                 >
                   {PII_ACTION_OPTIONS.map((opt) => (
@@ -325,6 +413,13 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
             >
               Secret protection
             </Typography>
+            {disabledSecrets && (
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                Organization guardrail check &quot;{disabledSecrets.name}&quot;
+                is disabled — the gateway skips secret scanning while its
+                org-level check is off.
+              </Alert>
+            )}
             <Stack spacing={1.5}>
               <Stack
                 direction={{ xs: "column", md: "row" }}
@@ -335,10 +430,11 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                 <FormControlLabel
                   control={
                     <AdminSwitch
-                      checked={scanning.arguments.secrets.enabled}
+                      checked={argStage.secrets.enabled}
                       onChange={(e) =>
                         updateStageBuiltin("arguments", "secrets", {
                           enabled: e.target.checked,
+                          action: argStage.secrets.action,
                         })
                       }
                       disabled={disabled}
@@ -350,13 +446,14 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                   select
                   size="small"
                   label="Secret action (arguments)"
-                  value={scanning.arguments.secrets.action}
+                  value={argStage.secrets.action}
                   onChange={(e) =>
                     updateStageBuiltin("arguments", "secrets", {
+                      enabled: true,
                       action: e.target.value,
                     })
                   }
-                  disabled={disabled || !scanning.arguments.secrets.enabled}
+                  disabled={disabled || !argStage.secrets.enabled}
                   sx={{ minWidth: 260 }}
                 >
                   {SECRET_ACTION_OPTIONS.map((opt) => (
@@ -376,10 +473,11 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                 <FormControlLabel
                   control={
                     <AdminSwitch
-                      checked={scanning.results.secrets.enabled}
+                      checked={resStage.secrets.enabled}
                       onChange={(e) =>
                         updateStageBuiltin("results", "secrets", {
                           enabled: e.target.checked,
+                          action: resStage.secrets.action,
                         })
                       }
                       disabled={disabled}
@@ -391,13 +489,14 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
                   select
                   size="small"
                   label="Secret action (results)"
-                  value={scanning.results.secrets.action}
+                  value={resStage.secrets.action}
                   onChange={(e) =>
                     updateStageBuiltin("results", "secrets", {
+                      enabled: true,
                       action: e.target.value,
                     })
                   }
-                  disabled={disabled || !scanning.results.secrets.enabled}
+                  disabled={disabled || !resStage.secrets.enabled}
                   sx={{ minWidth: 260 }}
                 >
                   {SECRET_ACTION_OPTIONS.map((opt) => (
@@ -415,28 +514,20 @@ export default function ScanningSection({ scanning, disabled, onChange }) {
   );
 }
 
-const stageShape = PropTypes.shape({
-  promptInjection: PropTypes.shape({ enabled: PropTypes.bool.isRequired })
-    .isRequired,
-  mcpsec: PropTypes.shape({ enabled: PropTypes.bool.isRequired }).isRequired,
-  pii: PropTypes.shape({
-    enabled: PropTypes.bool.isRequired,
-    action: PropTypes.oneOf(["block", "redact", "mask", "hash"]).isRequired,
-  }).isRequired,
-  secrets: PropTypes.shape({
-    enabled: PropTypes.bool.isRequired,
-    action: PropTypes.oneOf(["redact", "block"]).isRequired,
-  }).isRequired,
-  attachedChecks: PropTypes.arrayOf(PropTypes.string).isRequired,
-});
-
 ScanningSection.propTypes = {
   scanning: PropTypes.shape({
+    configured: PropTypes.bool.isRequired,
     descriptions: PropTypes.oneOf(["off", "warn", "block"]).isRequired,
     shadow: PropTypes.bool.isRequired,
-    arguments: stageShape.isRequired,
-    results: stageShape.isRequired,
+    argumentsTokens: PropTypes.arrayOf(PropTypes.string).isRequired,
+    resultsTokens: PropTypes.arrayOf(PropTypes.string).isRequired,
   }).isRequired,
+  orgChecks: PropTypes.arrayOf(
+    PropTypes.shape({
+      name: PropTypes.string.isRequired,
+      enabled: PropTypes.bool.isRequired,
+    }),
+  ),
   disabled: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };

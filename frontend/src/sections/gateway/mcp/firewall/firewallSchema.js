@@ -1,7 +1,9 @@
 // Pure schema parsing, validation, and RFC 7386 merge-patch builders aligned 1:1
 // with agentcc-gateway/internal/tenant/config_mcp.go, PR #18902
-// (cmd/agentcc/wiring_mcp_scan.go, internal/mcp/policy/expr.go), and
+// (cmd/agentcc/wiring_mcp_scan.go, internal/mcp/policy/engine.go, expr.go),
+// agentcc-gateway/internal/mcp/client.go, and
 // api_contracts/gateway/agentcc-admin.schema.json (MCPOrgConfig).
+import { normalizeGuardrails } from "../../guardrails/catalog/rule-model";
 
 export const SCAN_DESCRIPTION_MODES = ["off", "warn", "block"];
 export const PII_ACTIONS = ["block", "redact", "mask", "hash"];
@@ -31,7 +33,8 @@ export const DEFAULT_TIER_DEFAULTS = Object.freeze({
   destructive_prod: "deny",
 });
 
-export const MAX_BUDGET_BYTES_DEFAULT = 10 * 1024 * 1024; // 10 MiB
+// Matches agentcc-gateway/internal/mcp/client.go:193 default ceiling (8 MiB, P2-D).
+export const MAX_BUDGET_BYTES_DEFAULT = 8 * 1024 * 1024;
 
 const GUARDRAIL_ALLOWED_KEYS = new Set([
   "enabled",
@@ -48,13 +51,10 @@ const RESERVED_SCANNER_EXACT = new Set([
   "toolguard",
   "prompt-injection",
   "injection",
-  "prompt_injection",
   "pii",
   "pii-detection",
-  "pii-detector",
   "secrets",
   "secret-detection",
-  "secret",
 ]);
 const RESERVED_SCANNER_PREFIXES = [
   "pii:",
@@ -65,7 +65,7 @@ const RESERVED_SCANNER_PREFIXES = [
 ];
 
 // Mirrors agentcc-gateway/internal/mcp/policy/expr.go constants and grammar.
-const MAX_EXPR_LEN = 4096;
+const MAX_EXPR_BYTES = 4096;
 const MAX_EXPR_TOKENS = 256;
 const MAX_EXPR_AST_DEPTH = 32;
 const INFIX_CMP_IDENTS = new Set([
@@ -93,6 +93,10 @@ const EXPR_METHODS_0_ARGS = new Set([
   "upper",
   "trim",
 ]);
+
+const UNICODE_LETTER_RE = /\p{L}/u;
+const UNICODE_DIGIT_RE = /\p{Nd}/u;
+const UTF8_ENCODER = new TextEncoder();
 
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -123,187 +127,148 @@ function hasControlChars(text) {
   return false;
 }
 
-function emptyStageBuiltins() {
-  return {
-    promptInjection: { enabled: false, rawToken: null, modified: false },
-    mcpsec: { enabled: false, rawToken: null, modified: false },
-    pii: { enabled: false, action: "redact", rawToken: null, modified: false },
-    secrets: {
-      enabled: false,
-      action: "redact",
-      rawToken: null,
-      modified: false,
-    },
+export function isReservedScannerName(rawName) {
+  const lower = String(rawName || "").trim().toLowerCase();
+  return (
+    RESERVED_SCANNER_EXACT.has(lower) ||
+    RESERVED_SCANNER_PREFIXES.some((prefix) => lower.startsWith(prefix))
+  );
+}
+
+// Exact engine token classification (P2-B): recognizes ONLY the exact engine
+// spellings from wiring_mcp_scan.go + legacy pii-detection / secret-detection.
+export function classifyScannerToken(rawToken) {
+  const token = String(rawToken || "").trim();
+  const lower = token.toLowerCase();
+
+  if (lower === "mcpsec" || lower === "toolguard") {
+    return { kind: "mcpsec" };
+  }
+  if (lower === "prompt-injection" || lower === "injection") {
+    return { kind: "promptInjection" };
+  }
+  if (lower === "pii" || lower === "pii-detection") {
+    return { kind: "pii", action: "block" };
+  }
+  if (lower.startsWith("pii:") || lower.startsWith("pii-detection:")) {
+    const suffix = lower.slice(lower.indexOf(":") + 1);
+    if (PII_ACTIONS.includes(suffix)) {
+      return { kind: "pii", action: suffix };
+    }
+    return { kind: "custom" };
+  }
+  if (lower === "secrets" || lower === "secret-detection") {
+    return { kind: "secrets", action: "block" };
+  }
+  if (lower.startsWith("secrets:") || lower.startsWith("secret-detection:")) {
+    const suffix = lower.slice(lower.indexOf(":") + 1);
+    if (suffix === "block") {
+      return { kind: "secrets", action: "block" };
+    }
+    if (suffix === "redact" || (lower.startsWith("secrets:") && suffix === "mask")) {
+      return { kind: "secrets", action: "redact" };
+    }
+    return { kind: "custom" };
+  }
+  return { kind: "custom" };
+}
+
+// Derives UI shield state from a stage's exact ordered token array without
+// mutating, reordering, or dropping duplicates (P2-B).
+export function deriveStageState(tokens) {
+  const state = {
+    promptInjection: { enabled: false },
+    mcpsec: { enabled: false },
+    pii: { enabled: false, action: "redact" },
+    secrets: { enabled: false, action: "redact" },
     attachedChecks: [],
   };
-}
 
-// Parses one stage's scanner list (mcp.scanning.arguments or results) strictly
-// matching PR #18902 wiring_mcp_scan.go, while preserving rawToken spelling and
-// any unrecognized tokens verbatim so untouched entries are never weakened.
-function parseStageTokens(entries) {
-  const stage = emptyStageBuiltins();
-
-  for (const raw of asStringArray(entries)) {
+  for (const raw of asStringArray(tokens)) {
     const token = raw.trim();
-    const lower = token.toLowerCase();
-
-    if (lower === "mcpsec" || lower === "toolguard") {
-      if (!stage.mcpsec.enabled) {
-        stage.mcpsec = { enabled: true, rawToken: token, modified: false };
+    const info = classifyScannerToken(token);
+    if (info.kind === "mcpsec") {
+      state.mcpsec.enabled = true;
+    } else if (info.kind === "promptInjection") {
+      state.promptInjection.enabled = true;
+    } else if (info.kind === "pii") {
+      if (!state.pii.enabled) {
+        state.pii = { enabled: true, action: info.action };
       }
-      continue;
-    }
-
-    if (
-      lower === "prompt-injection" ||
-      lower === "injection" ||
-      lower === "prompt_injection"
-    ) {
-      if (!stage.promptInjection.enabled) {
-        stage.promptInjection = {
-          enabled: true,
-          rawToken: token,
-          modified: false,
-        };
+    } else if (info.kind === "secrets") {
+      if (!state.secrets.enabled) {
+        state.secrets = { enabled: true, action: info.action };
       }
-      continue;
-    }
-
-    if (
-      lower === "pii" ||
-      lower === "pii-detection" ||
-      lower === "pii-detector"
-    ) {
-      if (!stage.pii.enabled) {
-        stage.pii = {
-          enabled: true,
-          action: "block",
-          rawToken: token,
-          modified: false,
-        };
-      }
-      continue;
-    }
-
-    if (lower.startsWith("pii:") || lower.startsWith("pii-detection:")) {
-      const suffix = lower.slice(lower.indexOf(":") + 1);
-      if (PII_ACTIONS.includes(suffix)) {
-        if (!stage.pii.enabled) {
-          stage.pii = {
-            enabled: true,
-            action: suffix,
-            rawToken: token,
-            modified: false,
-          };
-        }
-        continue;
-      }
-      // Unrecognized suffix: preserve untouched as an attached/raw token.
-      stage.attachedChecks.push(token);
-      continue;
-    }
-
-    if (lower === "secrets" || lower === "secret-detection") {
-      if (!stage.secrets.enabled) {
-        stage.secrets = {
-          enabled: true,
-          action: "block",
-          rawToken: token,
-          modified: false,
-        };
-      }
-      continue;
-    }
-
-    if (lower.startsWith("secrets:") || lower.startsWith("secret-detection:")) {
-      const suffix = lower.slice(lower.indexOf(":") + 1);
-      if (suffix === "block" || suffix === "redact" || suffix === "mask") {
-        if (!stage.secrets.enabled) {
-          stage.secrets = {
-            enabled: true,
-            action: suffix === "block" ? "block" : "redact",
-            rawToken: token,
-            modified: false,
-          };
-        }
-        continue;
-      }
-      stage.attachedChecks.push(token);
-      continue;
-    }
-
-    if (!stage.attachedChecks.includes(token)) {
-      stage.attachedChecks.push(token);
+    } else if (!state.attachedChecks.includes(token)) {
+      state.attachedChecks.push(token);
     }
   }
 
-  return stage;
+  return state;
 }
 
-function serializeStageTokens(stage) {
-  const out = [];
+// Updates a single built-in shield in place inside a stage's token array while
+// preserving every other token's exact order, spelling, and duplicates (P2-B).
+export function updateStageBuiltinToken(tokens, kind, { enabled, action }) {
+  const list = asStringArray(tokens).map((t) => t.trim());
+  const canonical =
+    kind === "mcpsec"
+      ? "mcpsec"
+      : kind === "promptInjection"
+        ? "prompt-injection"
+        : kind === "pii"
+          ? `pii:${pickEnum(action, PII_ACTIONS, "block")}`
+          : `secrets:${pickEnum(action, SECRET_ACTIONS, "redact")}`;
 
-  if (stage.mcpsec.enabled) {
-    out.push(
-      !stage.mcpsec.modified && stage.mcpsec.rawToken
-        ? stage.mcpsec.rawToken
-        : "mcpsec",
-    );
+  if (!enabled) {
+    return list.filter((tok) => classifyScannerToken(tok).kind !== kind);
   }
 
-  if (stage.promptInjection.enabled) {
-    out.push(
-      !stage.promptInjection.modified && stage.promptInjection.rawToken
-        ? stage.promptInjection.rawToken
-        : "prompt-injection",
-    );
-  }
-
-  if (stage.pii.enabled) {
-    const action = pickEnum(stage.pii.action, PII_ACTIONS, "block");
-    out.push(
-      !stage.pii.modified && stage.pii.rawToken
-        ? stage.pii.rawToken
-        : `pii:${action}`,
-    );
-  }
-
-  if (stage.secrets.enabled) {
-    const action = pickEnum(stage.secrets.action, SECRET_ACTIONS, "redact");
-    out.push(
-      !stage.secrets.modified && stage.secrets.rawToken
-        ? stage.secrets.rawToken
-        : `secrets:${action}`,
-    );
-  }
-
-  for (const name of stage.attachedChecks || []) {
-    const trimmed = String(name || "").trim();
-    if (trimmed && !out.includes(trimmed)) {
-      out.push(trimmed);
+  let replacedFirst = false;
+  const next = [];
+  for (const tok of list) {
+    if (classifyScannerToken(tok).kind === kind) {
+      if (!replacedFirst) {
+        next.push(canonical);
+        replacedFirst = true;
+      }
+    } else {
+      next.push(tok);
     }
   }
-
-  return out;
+  if (!replacedFirst) {
+    next.push(canonical);
+  }
+  return next;
 }
 
-// Extracts configured org guardrail checks (config.guardrails.checks) so the
-// MCP Firewall UI can list available webhook and custom condition checks.
+export function attachStageCheckToken(tokens, checkName) {
+  const name = String(checkName || "").trim();
+  const list = asStringArray(tokens).map((t) => t.trim());
+  if (!name || list.includes(name)) return list;
+  return [...list, name];
+}
+
+export function removeStageCheckToken(tokens, checkName) {
+  const name = String(checkName || "").trim();
+  return asStringArray(tokens)
+    .map((t) => t.trim())
+    .filter((tok) => tok !== name);
+}
+
+// Extracts all org guardrail checks via normalizeGuardrails() so modern
+// guardrails.rules, checks lists, and legacy checks maps are all supported (P1-2).
 export function extractOrgGuardrailChecks(guardrailsConfig) {
   if (!isRecord(guardrailsConfig)) return [];
-  const rawChecks = guardrailsConfig.checks;
-  const entries = Array.isArray(rawChecks)
-    ? rawChecks
-        .filter((item) => isRecord(item) && typeof item.name === "string")
-        .map((item) => [item.name, item])
-    : isRecord(rawChecks)
-      ? Object.entries(rawChecks)
-      : [];
+  const normalized = normalizeGuardrails(guardrailsConfig);
+  const checksMap = isRecord(normalized?.checks) ? normalized.checks : {};
 
-  return entries
-    .filter(([name, check]) => typeof name === "string" && name.trim() && isRecord(check))
-    .map(([name, check]) => {
+  return Object.entries(checksMap)
+    .filter(
+      ([name, check]) =>
+        typeof name === "string" && name.trim() !== "" && isRecord(check),
+    )
+    .map(([catalogName, check]) => {
       const cfg = isRecord(check.config) ? check.config : {};
       const type = String(cfg.type || cfg.provider || "").toLowerCase();
       const isWebhook =
@@ -318,12 +283,38 @@ export function extractOrgGuardrailChecks(guardrailsConfig) {
       if (isWebhook) kind = "webhook";
       else if (isFutureAGI) kind = "futureagi";
       return {
-        name: name.trim(),
+        name: catalogName.trim(),
         enabled: check.enabled !== false,
         kind,
         action: typeof check.action === "string" ? check.action : "",
       };
     });
+}
+
+// P2-2: matches wiring_mcp_scan.go:221 exact lookup — triggers ONLY when an
+// active MCP scanner token for shieldKind exactly matches a disabled org
+// guardrail check's canonical name.
+export function findDisabledBuiltinOrgCheck(
+  orgChecks,
+  shieldKind,
+  activeTokens = [],
+) {
+  const disabledByName = new Map();
+  (orgChecks || []).forEach((check) => {
+    if (check && check.enabled === false && typeof check.name === "string") {
+      disabledByName.set(check.name, check);
+    }
+  });
+  if (disabledByName.size === 0) return null;
+
+  for (const raw of asStringArray(activeTokens)) {
+    const token = raw.trim();
+    if (classifyScannerToken(token).kind !== shieldKind) continue;
+    if (disabledByName.has(token)) {
+      return disabledByName.get(token);
+    }
+  }
+  return null;
 }
 
 export function mergeAttachedChecks(argNames, resultNames) {
@@ -368,10 +359,14 @@ export function parseGuardrailsForm(mcpConfig) {
 
 export function parseFirewallV2Form(mcpConfig) {
   const mcp = isRecord(mcpConfig) ? mcpConfig : {};
-  const rawScanning = isRecord(mcp.scanning) ? mcp.scanning : {};
-  const rawPolicy = isRecord(mcp.policy) ? mcp.policy : {};
-  const rawTier = isRecord(rawPolicy.default_tier) ? rawPolicy.default_tier : {};
-  const rawFlow = isRecord(mcp.flow_control) ? mcp.flow_control : {};
+  const hasStoredScanning = isRecord(mcp.scanning);
+  const rawScanning = hasStoredScanning ? mcp.scanning : {};
+  const hasStoredPolicy = isRecord(mcp.policy);
+  const rawPolicy = hasStoredPolicy ? mcp.policy : {};
+  const hasStoredDefaultTier = isRecord(rawPolicy.default_tier);
+  const rawTier = hasStoredDefaultTier ? rawPolicy.default_tier : {};
+  const hasStoredFlow = isRecord(mcp.flow_control);
+  const rawFlow = hasStoredFlow ? mcp.flow_control : {};
   const rawShaping = isRecord(mcp.shaping) ? mcp.shaping : {};
   const rawPerTool = isRecord(rawShaping.per_tool) ? rawShaping.per_tool : {};
 
@@ -385,8 +380,8 @@ export function parseFirewallV2Form(mcpConfig) {
       ? rawScanning.shadow
       : SCANNING_DEFAULTS.shadow;
 
-  const argStage = parseStageTokens(rawScanning.arguments);
-  const resStage = parseStageTokens(rawScanning.results);
+  const argTokens = asStringArray(rawScanning.arguments).map((t) => t.trim());
+  const resTokens = asStringArray(rawScanning.results).map((t) => t.trim());
 
   const rules = Array.isArray(rawPolicy.rules)
     ? rawPolicy.rules
@@ -456,12 +451,14 @@ export function parseFirewallV2Form(mcpConfig) {
 
   return {
     scanning: {
+      configured: hasStoredScanning,
       descriptions,
       shadow,
-      arguments: argStage,
-      results: resStage,
+      argumentsTokens: argTokens,
+      resultsTokens: resTokens,
     },
     policy: {
+      defaultTierEnabled: hasStoredDefaultTier,
       defaultTier: {
         read_only: pickEnum(
           rawTier.read_only,
@@ -488,6 +485,7 @@ export function parseFirewallV2Form(mcpConfig) {
       combos,
     },
     flowControl: {
+      configured: hasStoredFlow,
       mode: pickEnum(rawFlow.mode, FLOW_MODES, FLOW_CONTROL_DEFAULTS.mode),
       onEgressAfterTaint: pickEnum(
         rawFlow.on_egress_after_taint,
@@ -510,42 +508,16 @@ export function serializeScanning(scanning) {
       SCAN_DESCRIPTION_MODES,
       SCANNING_DEFAULTS.descriptions,
     ),
-    arguments: serializeStageTokens(scanning.arguments),
-    results: serializeStageTokens(scanning.results),
+    arguments: [...(scanning.argumentsTokens || [])],
+    results: [...(scanning.resultsTokens || [])],
     shadow: Boolean(scanning.shadow),
   };
 }
 
-// Sparse default_tier serialization (P2-6): only include keys that differ from
-// gateway defaults or were already stored (emitting null to unpin a previously
-// stored key reverted to default).
-function buildDefaultTierPatch(defaultTier, storedDefaultTier) {
-  const stored = isRecord(storedDefaultTier) ? storedDefaultTier : {};
-  const tierPatch = {};
-  let hasPinnedKey = false;
-
-  for (const key of Object.keys(DEFAULT_TIER_DEFAULTS)) {
-    const nextVal = pickEnum(
-      defaultTier?.[key],
-      POLICY_ACTIONS,
-      DEFAULT_TIER_DEFAULTS[key],
-    );
-    const isDefault = nextVal === DEFAULT_TIER_DEFAULTS[key];
-    const wasStored = typeof stored[key] === "string" && stored[key] !== "";
-
-    if (!isDefault) {
-      tierPatch[key] = nextVal;
-      hasPinnedKey = true;
-    } else if (wasStored) {
-      tierPatch[key] = null;
-    }
-  }
-
-  if (Object.keys(tierPatch).length === 0) return undefined;
-  if (!hasPinnedKey && Object.keys(stored).length > 0) return null;
-  return tierPatch;
-}
-
+// P1-1: When defaultTierEnabled is true, ALWAYS emit all four explicit tier
+// values so policy/engine.go (cfg.DefaultTier != nil) enforces them. NEVER emit
+// default_tier: null unless the admin explicitly switched default tiers OFF
+// when it was previously stored.
 export function serializePolicy(policy, storedPolicy = null) {
   const rules = (policy.rules || []).map((rule) => {
     const match = {
@@ -577,14 +549,38 @@ export function serializePolicy(policy, storedPolicy = null) {
     action: pickEnum(combo.action, COMBO_ACTIONS, "deny"),
   }));
 
-  const defaultTierPatch = buildDefaultTierPatch(
-    policy.defaultTier,
-    storedPolicy?.default_tier,
-  );
+  const storedHadDefaultTier = isRecord(storedPolicy?.default_tier);
+  let defaultTierEntry;
+  if (policy.defaultTierEnabled) {
+    defaultTierEntry = {
+      read_only: pickEnum(
+        policy.defaultTier?.read_only,
+        POLICY_ACTIONS,
+        DEFAULT_TIER_DEFAULTS.read_only,
+      ),
+      undeclared: pickEnum(
+        policy.defaultTier?.undeclared,
+        POLICY_ACTIONS,
+        DEFAULT_TIER_DEFAULTS.undeclared,
+      ),
+      destructive: pickEnum(
+        policy.defaultTier?.destructive,
+        POLICY_ACTIONS,
+        DEFAULT_TIER_DEFAULTS.destructive,
+      ),
+      destructive_prod: pickEnum(
+        policy.defaultTier?.destructive_prod,
+        POLICY_ACTIONS,
+        DEFAULT_TIER_DEFAULTS.destructive_prod,
+      ),
+    };
+  } else if (storedHadDefaultTier) {
+    defaultTierEntry = null;
+  }
 
   return {
-    ...(defaultTierPatch !== undefined
-      ? { default_tier: defaultTierPatch }
+    ...(defaultTierEntry !== undefined
+      ? { default_tier: defaultTierEntry }
       : {}),
     rules,
     combos,
@@ -724,19 +720,33 @@ export function buildFirewallPatch(firewallForm, storedMcpConfig) {
 
   const nextScanning = serializeScanning(firewallForm.scanning);
   const prevScanning = serializeScanning(baseline.scanning);
-  if (JSON.stringify(nextScanning) !== JSON.stringify(prevScanning)) {
-    patch.scanning = nextScanning;
+  const scanningValuesChanged =
+    JSON.stringify(nextScanning) !== JSON.stringify(prevScanning);
+  if (
+    firewallForm.scanning.configured !== baseline.scanning.configured ||
+    scanningValuesChanged
+  ) {
+    if (firewallForm.scanning.configured || scanningValuesChanged) {
+      patch.scanning = nextScanning;
+    }
   }
 
   const nextPolicyComparable = {
-    default_tier: firewallForm.policy.defaultTier,
-    rules: serializePolicy(firewallForm.policy).rules,
-    combos: serializePolicy(firewallForm.policy).combos,
+    defaultTierEnabled: Boolean(firewallForm.policy.defaultTierEnabled),
+    default_tier: firewallForm.policy.defaultTierEnabled
+      ? firewallForm.policy.defaultTier
+      : null,
+    rules: serializePolicy(firewallForm.policy, storedMcpConfig?.policy).rules,
+    combos: serializePolicy(firewallForm.policy, storedMcpConfig?.policy)
+      .combos,
   };
   const prevPolicyComparable = {
-    default_tier: baseline.policy.defaultTier,
-    rules: serializePolicy(baseline.policy).rules,
-    combos: serializePolicy(baseline.policy).combos,
+    defaultTierEnabled: Boolean(baseline.policy.defaultTierEnabled),
+    default_tier: baseline.policy.defaultTierEnabled
+      ? baseline.policy.defaultTier
+      : null,
+    rules: serializePolicy(baseline.policy, storedMcpConfig?.policy).rules,
+    combos: serializePolicy(baseline.policy, storedMcpConfig?.policy).combos,
   };
   if (
     JSON.stringify(nextPolicyComparable) !==
@@ -750,8 +760,15 @@ export function buildFirewallPatch(firewallForm, storedMcpConfig) {
 
   const nextFlow = serializeFlowControl(firewallForm.flowControl);
   const prevFlow = serializeFlowControl(baseline.flowControl);
-  if (JSON.stringify(nextFlow) !== JSON.stringify(prevFlow)) {
-    patch.flow_control = nextFlow;
+  const flowValuesChanged =
+    JSON.stringify(nextFlow) !== JSON.stringify(prevFlow);
+  if (
+    firewallForm.flowControl.configured !== baseline.flowControl.configured ||
+    flowValuesChanged
+  ) {
+    if (firewallForm.flowControl.configured || flowValuesChanged) {
+      patch.flow_control = nextFlow;
+    }
   }
 
   const nextShapingMap = serializeShapingMap(firewallForm.shaping);
@@ -767,6 +784,23 @@ export function buildFirewallPatch(firewallForm, storedMcpConfig) {
   }
 
   return patch;
+}
+
+// RFC 7386 JSON Merge Patch for advancing local baselines immediately on save
+// success even if react-query refetches before caller onSuccess runs.
+export function applyMcpMergePatch(target, patch) {
+  if (!isRecord(patch)) return patch;
+  const next = isRecord(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) {
+      delete next[key];
+    } else if (isRecord(value)) {
+      next[key] = applyMcpMergePatch(next[key], value);
+    } else {
+      next[key] = value;
+    }
+  }
+  return next;
 }
 
 export function hasFirewallV2Changed(firewallForm, storedMcpConfig) {
@@ -824,7 +858,7 @@ export function validateJsonPointers(rawList) {
   return "";
 }
 
-// Validates a named org guardrail check attached to mcp.scanning.* (P1-4/P1-5).
+// Validates a named org guardrail check attached to mcp.scanning.* (P1-2/P1-5).
 // Rejects raw URLs, credentials, query strings, spaces, and built-in prefixes.
 export function validateOrgCheckName(rawName) {
   const name = String(rawName ?? "").trim();
@@ -838,11 +872,7 @@ export function validateOrgCheckName(rawName) {
   ) {
     return "Enter an organization guardrail check name (not a URL or credential). Configure webhook URLs in Organization Guardrails.";
   }
-  const lower = name.toLowerCase();
-  if (
-    RESERVED_SCANNER_EXACT.has(lower) ||
-    RESERVED_SCANNER_PREFIXES.some((prefix) => lower.startsWith(prefix))
-  ) {
+  if (isReservedScannerName(name)) {
     return `"${name}" is a built-in scanner — configure it in the scanning shields above.`;
   }
   if (!ORG_CHECK_NAME_RE.test(name)) {
@@ -851,19 +881,35 @@ export function validateOrgCheckName(rawName) {
   return "";
 }
 
-// --- Policy `when` expression validator mirroring internal/mcp/policy/expr.go (P2-3) ---
-
-function isIdentStart(ch) {
-  return /[a-zA-Z_]/.test(ch);
+// P1-2: refuses attaching any check name not configured in the organization's
+// normalized guardrails, preventing fail-closed total MCP outage on typos.
+export function validateAttachableOrgCheck(rawName, orgChecks) {
+  const syntaxErr = validateOrgCheckName(rawName);
+  if (syntaxErr) return syntaxErr;
+  const name = String(rawName || "").trim();
+  const exists = (orgChecks || []).some((c) => c.name === name);
+  if (!exists) {
+    return `Check "${name}" was not found in this organization's Guardrails. Create the webhook or custom guardrail in Gateway Guardrails first.`;
+  }
+  return "";
 }
 
-function isIdentPart(ch) {
-  return /[a-zA-Z0-9_]/.test(ch);
+// --- Policy `when` expression validator mirroring internal/mcp/policy/expr.go (P2-3, P2-E) ---
+
+function isUnicodeIdentStart(ch) {
+  return ch === "_" || UNICODE_LETTER_RE.test(ch);
+}
+
+function isUnicodeIdentPart(ch) {
+  return (
+    ch === "_" || UNICODE_LETTER_RE.test(ch) || UNICODE_DIGIT_RE.test(ch)
+  );
 }
 
 function tokenizeWhenExpr(src) {
+  const chars = Array.from(src);
   const tokens = [];
-  const n = src.length;
+  const n = chars.length;
   let i = 0;
 
   const push = (kind, val) => {
@@ -876,7 +922,7 @@ function tokenizeWhenExpr(src) {
   };
 
   while (i < n) {
-    const ch = src[i];
+    const ch = chars[i];
     if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
       i += 1;
       continue;
@@ -912,7 +958,7 @@ function tokenizeWhenExpr(src) {
       continue;
     }
     if (ch === "!") {
-      if (i + 1 < n && src[i + 1] === "=") {
+      if (i + 1 < n && chars[i + 1] === "=") {
         push("neq", "!=");
         i += 2;
       } else {
@@ -922,7 +968,7 @@ function tokenizeWhenExpr(src) {
       continue;
     }
     if (ch === "=") {
-      if (i + 1 < n && src[i + 1] === "=") {
+      if (i + 1 < n && chars[i + 1] === "=") {
         push("eq", "==");
         i += 2;
         continue;
@@ -930,7 +976,7 @@ function tokenizeWhenExpr(src) {
       throw new Error('Expected "==" (single "=" is not valid).');
     }
     if (ch === "&") {
-      if (i + 1 < n && src[i + 1] === "&") {
+      if (i + 1 < n && chars[i + 1] === "&") {
         push("and", "&&");
         i += 2;
         continue;
@@ -938,7 +984,7 @@ function tokenizeWhenExpr(src) {
       throw new Error('Expected "&&" (single "&" is not valid).');
     }
     if (ch === "|") {
-      if (i + 1 < n && src[i + 1] === "|") {
+      if (i + 1 < n && chars[i + 1] === "|") {
         push("or", "||");
         i += 2;
         continue;
@@ -946,7 +992,7 @@ function tokenizeWhenExpr(src) {
       throw new Error('Expected "||" (single "|" is not valid).');
     }
     if (ch === "<") {
-      if (i + 1 < n && src[i + 1] === "=") {
+      if (i + 1 < n && chars[i + 1] === "=") {
         push("lte", "<=");
         i += 2;
       } else {
@@ -956,7 +1002,7 @@ function tokenizeWhenExpr(src) {
       continue;
     }
     if (ch === ">") {
-      if (i + 1 < n && src[i + 1] === "=") {
+      if (i + 1 < n && chars[i + 1] === "=") {
         push("gte", ">=");
         i += 2;
       } else {
@@ -970,7 +1016,7 @@ function tokenizeWhenExpr(src) {
       i += 1;
       let closed = false;
       while (i < n) {
-        const c = src[i];
+        const c = chars[i];
         if (c === "\\") {
           if (i + 1 >= n) throw new Error("Unterminated escape in string.");
           i += 2;
@@ -989,13 +1035,13 @@ function tokenizeWhenExpr(src) {
     }
     if (
       (ch >= "0" && ch <= "9") ||
-      (ch === "-" && i + 1 < n && src[i + 1] >= "0" && src[i + 1] <= "9")
+      (ch === "-" && i + 1 < n && chars[i + 1] >= "0" && chars[i + 1] <= "9")
     ) {
       const start = i;
       if (ch === "-") i += 1;
       let seenDot = false;
       while (i < n) {
-        const c = src[i];
+        const c = chars[i];
         if (c >= "0" && c <= "9") {
           i += 1;
         } else if (c === "." && !seenDot) {
@@ -1005,17 +1051,17 @@ function tokenizeWhenExpr(src) {
           break;
         }
       }
-      const numStr = src.slice(start, i);
+      const numStr = chars.slice(start, i).join("");
       if (!Number.isFinite(Number(numStr))) {
         throw new Error(`Invalid number "${numStr}".`);
       }
       push("number", numStr);
       continue;
     }
-    if (isIdentStart(ch)) {
+    if (isUnicodeIdentStart(ch)) {
       const start = i;
-      while (i < n && isIdentPart(src[i])) i += 1;
-      const word = src.slice(start, i);
+      while (i < n && isUnicodeIdentPart(chars[i])) i += 1;
+      const word = chars.slice(start, i).join("");
       if (word === "true" || word === "false") push("bool", word);
       else if (word === "null") push("null", word);
       else if (word === "and") push("and", word);
@@ -1033,8 +1079,9 @@ function tokenizeWhenExpr(src) {
 
 export function validatePolicyWhenExpr(raw) {
   if (typeof raw !== "string") return "";
-  if (raw.length > MAX_EXPR_LEN) {
-    return `Condition exceeds maximum length (${MAX_EXPR_LEN} characters).`;
+  // P2-E: enforce UTF-8 byte length matching Go len(src) > 4096.
+  if (UTF8_ENCODER.encode(raw).length > MAX_EXPR_BYTES) {
+    return `Condition exceeds maximum length (${MAX_EXPR_BYTES} bytes).`;
   }
   const trimmed = raw.trim();
   if (!trimmed) return "";

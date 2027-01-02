@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -96,19 +96,44 @@ function mergePendingChip(list, pendingText) {
 export default function PolicyRulesSection({
   policy,
   configuredServers,
+  reloadNonce = 0,
   disabled,
   onChange,
   onPendingChange,
 }) {
   const [ruleDraft, setRuleDraft] = useState(EMPTY_RULE_DRAFT);
-  const [editingIndex, setEditingIndex] = useState(-1);
+  // P2-H: track edited rule by stable rule ID rather than array index.
+  const [editingRuleId, setEditingRuleId] = useState(null);
   const [serverInputValue, setServerInputValue] = useState("");
   const [ruleError, setRuleError] = useState("");
   const [comboDraft, setComboDraft] = useState(EMPTY_COMBO_DRAFT);
   const [comboError, setComboError] = useState("");
 
-  const isEditing = editingIndex >= 0;
+  const isEditing = editingRuleId !== null;
   const liveWhenError = validatePolicyWhenExpr(ruleDraft.when);
+
+  const resetRuleEditor = useCallback(() => {
+    setRuleDraft(EMPTY_RULE_DRAFT);
+    setEditingRuleId(null);
+    setServerInputValue("");
+    setRuleError("");
+  }, []);
+
+  // P2-H: close the rule editor automatically on remote reload or if the rule disappears.
+  useEffect(() => {
+    if (reloadNonce > 0) {
+      resetRuleEditor();
+    }
+  }, [reloadNonce, resetRuleEditor]);
+
+  useEffect(() => {
+    if (
+      editingRuleId !== null &&
+      !policy.rules.some((rule) => rule.id === editingRuleId)
+    ) {
+      resetRuleEditor();
+    }
+  }, [editingRuleId, policy.rules, resetRuleEditor]);
 
   const hasPendingRule = Boolean(
     !disabled &&
@@ -135,18 +160,12 @@ export default function PolicyRulesSection({
   const updateTier = (tierKey, value) => {
     onChange({
       ...policy,
+      defaultTierEnabled: true,
       defaultTier: {
         ...policy.defaultTier,
         [tierKey]: value,
       },
     });
-  };
-
-  const resetRuleEditor = () => {
-    setRuleDraft(EMPTY_RULE_DRAFT);
-    setEditingIndex(-1);
-    setServerInputValue("");
-    setRuleError("");
   };
 
   // P2-1: commit any unsubmitted text in Servers input on blur or submit.
@@ -175,7 +194,7 @@ export default function PolicyRulesSection({
       ...(ruleDraft.extraMatch ? { extraMatch: ruleDraft.extraMatch } : {}),
     };
     const otherIds = policy.rules
-      .filter((_, idx) => idx !== editingIndex)
+      .filter((r) => r.id !== editingRuleId)
       .map((r) => r.id);
     const error = validatePolicyRuleDraft(nextRule, otherIds);
     if (error) {
@@ -184,7 +203,7 @@ export default function PolicyRulesSection({
     }
 
     const nextRules = isEditing
-      ? policy.rules.map((r, idx) => (idx === editingIndex ? nextRule : r))
+      ? policy.rules.map((r) => (r.id === editingRuleId ? nextRule : r))
       : [...policy.rules, nextRule];
     onChange({
       ...policy,
@@ -193,8 +212,7 @@ export default function PolicyRulesSection({
     resetRuleEditor();
   };
 
-  const handleEditRule = (index) => {
-    const rule = policy.rules[index];
+  const handleEditRule = (rule) => {
     if (!rule) return;
     setRuleDraft({
       id: rule.id,
@@ -207,7 +225,7 @@ export default function PolicyRulesSection({
       shadow: Boolean(rule.shadow),
       extraMatch: rule.extraMatch,
     });
-    setEditingIndex(index);
+    setEditingRuleId(rule.id);
     setServerInputValue("");
     setRuleError("");
   };
@@ -220,20 +238,13 @@ export default function PolicyRulesSection({
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
     onChange({ ...policy, rules: next });
-    if (editingIndex === index) setEditingIndex(target);
-    else if (editingIndex === target) setEditingIndex(index);
   };
 
-  const handleRemoveRule = (id, index) => {
+  const handleRemoveRule = (id) => {
     onChange({
       ...policy,
       rules: policy.rules.filter((rule) => rule.id !== id),
     });
-    if (editingIndex === index) {
-      resetRuleEditor();
-    } else if (editingIndex > index) {
-      setEditingIndex((prev) => prev - 1);
-    }
   };
 
   const handleToggleRuleShadow = (id, checked) => {
@@ -296,14 +307,51 @@ export default function PolicyRulesSection({
         a run.
       </Typography>
 
-      <Typography
-        typography="s1"
-        color="text.primary"
-        fontWeight="fontWeightMedium"
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        alignItems={{ xs: "flex-start", sm: "center" }}
+        justifyContent="space-between"
+        spacing={1}
         sx={{ mb: 1 }}
       >
-        Default risk tiers
-      </Typography>
+        <Box>
+          <Typography
+            typography="s1"
+            color="text.primary"
+            fontWeight="fontWeightMedium"
+          >
+            Default risk tiers
+          </Typography>
+          <Typography typography="s2" color="text.secondary">
+            {policy.defaultTierEnabled
+              ? "Applied whenever no policy rule or combo matches a tool call."
+              : "Not enforced — enable to apply fallback risk tiers when no rule matches."}
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <GatewayStatusChip
+            tone={policy.defaultTierEnabled ? "healthy" : "neutral"}
+            label={policy.defaultTierEnabled ? "Enforced" : "Not enforced"}
+          />
+          <FormControlLabel
+            control={
+              <AdminSwitch
+                checked={Boolean(policy.defaultTierEnabled)}
+                onChange={(e) =>
+                  onChange({
+                    ...policy,
+                    defaultTierEnabled: e.target.checked,
+                  })
+                }
+                disabled={disabled}
+              />
+            }
+            label="Enable default risk tiers"
+            sx={{ mr: 0 }}
+          />
+        </Stack>
+      </Stack>
+
       <Stack
         spacing={1}
         sx={{
@@ -337,7 +385,7 @@ export default function PolicyRulesSection({
               label={tier.label}
               value={policy.defaultTier[tier.key]}
               onChange={(e) => updateTier(tier.key, e.target.value)}
-              disabled={disabled}
+              disabled={disabled || !policy.defaultTierEnabled}
               sx={{ minWidth: 160 }}
             >
               <MenuItem value="allow">Allow</MenuItem>
@@ -481,7 +529,7 @@ export default function PolicyRulesSection({
                 <IconButton
                   size="small"
                   aria-label={`Edit policy rule ${rule.id}`}
-                  onClick={() => handleEditRule(index)}
+                  onClick={() => handleEditRule(rule)}
                   disabled={disabled}
                 >
                   <Iconify icon="solar:pen-linear" width={14} />
@@ -489,7 +537,7 @@ export default function PolicyRulesSection({
                 <IconButton
                   size="small"
                   aria-label={`Remove policy rule ${rule.id}`}
-                  onClick={() => handleRemoveRule(rule.id, index)}
+                  onClick={() => handleRemoveRule(rule.id)}
                   disabled={disabled}
                 >
                   <Iconify icon="solar:close-linear" width={14} />
@@ -875,6 +923,7 @@ export default function PolicyRulesSection({
 
 PolicyRulesSection.propTypes = {
   policy: PropTypes.shape({
+    defaultTierEnabled: PropTypes.bool.isRequired,
     defaultTier: PropTypes.shape({
       read_only: PropTypes.string.isRequired,
       undeclared: PropTypes.string.isRequired,
@@ -885,6 +934,7 @@ PolicyRulesSection.propTypes = {
     combos: PropTypes.arrayOf(PropTypes.object).isRequired,
   }).isRequired,
   configuredServers: PropTypes.arrayOf(PropTypes.string).isRequired,
+  reloadNonce: PropTypes.number,
   disabled: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
   onPendingChange: PropTypes.func,

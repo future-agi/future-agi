@@ -6,38 +6,59 @@ import Typography from "@mui/material/Typography";
 
 import { GatewayStatusChip } from "../../components/frame";
 import StatTile from "../components/StatTile";
-import { formatBytesLabel, mergeAttachedChecks } from "./firewallSchema";
+import {
+  deriveStageState,
+  formatBytesLabel,
+  mergeAttachedChecks,
+} from "./firewallSchema";
 
 function isStageActive(stage) {
   return Boolean(
-    stage?.promptInjection?.enabled ||
-      stage?.mcpsec?.enabled ||
-      stage?.pii?.enabled ||
-      stage?.secrets?.enabled ||
-      (stage?.attachedChecks?.length || 0) > 0,
+    stage.promptInjection.enabled ||
+      stage.mcpsec.enabled ||
+      stage.pii.enabled ||
+      stage.secrets.enabled ||
+      stage.attachedChecks.length > 0,
   );
 }
 
-// Separates scanning posture and flow-control posture (P2-8): never shows
-// "Enforcing live" when either scanning or flow control is in shadow mode.
-function getPostureBadge(scanning, flowControl) {
-  const scanningActive =
-    scanning.descriptions !== "off" ||
-    isStageActive(scanning.arguments) ||
-    isStageActive(scanning.results);
-  const flowActive = flowControl.mode !== "off";
+// Separates unconfigured state, scanning, flow control, and live policy
+// enforcement (P2-C / P2-8).
+function getPostureBadge(scanning, argStage, resStage, policy, flowControl) {
+  const hasPolicyConfig =
+    Boolean(policy.defaultTierEnabled) ||
+    (policy.rules || []).length > 0 ||
+    (policy.combos || []).length > 0;
 
-  if (!scanningActive && !flowActive) {
+  if (!scanning.configured && !flowControl.configured && !hasPolicyConfig) {
+    return { tone: "neutral", label: "Not configured" };
+  }
+
+  const scanningActive =
+    scanning.configured &&
+    (scanning.descriptions !== "off" ||
+      isStageActive(argStage) ||
+      isStageActive(resStage));
+  const scanningEnforcing = scanningActive && !scanning.shadow;
+  const scanningShadow = scanningActive && scanning.shadow;
+
+  const flowActive = flowControl.configured && flowControl.mode !== "off";
+  const flowEnforcing =
+    flowControl.configured && flowControl.mode === "enforce";
+  const flowShadow = flowControl.configured && flowControl.mode === "shadow";
+
+  const policyEnforcing =
+    Boolean(policy.defaultTierEnabled) ||
+    (policy.rules || []).some((rule) => !rule.shadow) ||
+    (policy.combos || []).length > 0;
+  const policyShadow = (policy.rules || []).some((rule) => Boolean(rule.shadow));
+
+  if (!scanningActive && !flowActive && !policyEnforcing && !policyShadow) {
     return { tone: "neutral", label: "Monitoring off" };
   }
 
-  const scanningEnforcing = scanningActive && !scanning.shadow;
-  const scanningShadow = scanningActive && scanning.shadow;
-  const flowEnforcing = flowControl.mode === "enforce";
-  const flowShadow = flowControl.mode === "shadow";
-
-  const anyEnforcing = scanningEnforcing || flowEnforcing;
-  const anyShadow = scanningShadow || flowShadow;
+  const anyEnforcing = scanningEnforcing || flowEnforcing || policyEnforcing;
+  const anyShadow = scanningShadow || flowShadow || policyShadow;
 
   if (anyEnforcing && anyShadow) {
     return { tone: "warning", label: "Mixed (Shadow + Enforcing)" };
@@ -50,29 +71,40 @@ function getPostureBadge(scanning, flowControl) {
 
 export default function FirewallSummaryStrip({ firewall }) {
   const { scanning, policy, flowControl, shaping } = firewall;
-  const badge = getPostureBadge(scanning, flowControl);
+  const argStage = deriveStageState(scanning.argumentsTokens);
+  const resStage = deriveStageState(scanning.resultsTokens);
+
+  const badge = getPostureBadge(
+    scanning,
+    argStage,
+    resStage,
+    policy,
+    flowControl,
+  );
 
   const activeShields = [];
-  if (
-    scanning.descriptions !== "off" ||
-    scanning.arguments.promptInjection.enabled ||
-    scanning.results.promptInjection.enabled
-  ) {
-    activeShields.push("Injection");
-  }
-  if (scanning.arguments.mcpsec.enabled || scanning.results.mcpsec.enabled) {
-    activeShields.push("MCPSec");
-  }
-  if (scanning.arguments.pii.enabled || scanning.results.pii.enabled) {
-    activeShields.push("PII");
-  }
-  if (scanning.arguments.secrets.enabled || scanning.results.secrets.enabled) {
-    activeShields.push("Secrets");
+  if (scanning.configured) {
+    if (
+      scanning.descriptions !== "off" ||
+      argStage.promptInjection.enabled ||
+      resStage.promptInjection.enabled
+    ) {
+      activeShields.push("Injection");
+    }
+    if (argStage.mcpsec.enabled || resStage.mcpsec.enabled) {
+      activeShields.push("MCPSec");
+    }
+    if (argStage.pii.enabled || resStage.pii.enabled) {
+      activeShields.push("PII");
+    }
+    if (argStage.secrets.enabled || resStage.secrets.enabled) {
+      activeShields.push("Secrets");
+    }
   }
 
   const attachedChecks = mergeAttachedChecks(
-    scanning.arguments.attachedChecks,
-    scanning.results.attachedChecks,
+    argStage.attachedChecks,
+    resStage.attachedChecks,
   );
   const ruleCount = (policy.rules || []).length;
   const comboCount = (policy.combos || []).length;
@@ -85,6 +117,14 @@ export default function FirewallSummaryStrip({ firewall }) {
     shadow: "Shadow",
     enforce: `Enforce (${flowControl.onEgressAfterTaint})`,
   };
+
+  let shieldsValue = "Not configured";
+  if (scanning.configured) {
+    shieldsValue =
+      activeShields.length > 0
+        ? `${activeShields.length} · ${scanningPostureText}`
+        : "None";
+  }
 
   return (
     <Box sx={{ mb: 3 }} data-testid="mcp-firewall-summary">
@@ -116,25 +156,31 @@ export default function FirewallSummaryStrip({ firewall }) {
       >
         <StatTile
           label="Active shields"
-          value={
-            activeShields.length > 0
-              ? `${activeShields.length} · ${scanningPostureText}`
-              : "None"
-          }
+          value={shieldsValue}
           note={
-            activeShields.length > 0
-              ? activeShields.join(" · ")
-              : "Enable scanning shields below"
+            !scanning.configured
+              ? "Configure scanning shields below"
+              : activeShields.length > 0
+                ? activeShields.join(" · ")
+                : "Enable scanning shields below"
           }
         />
         <StatTile
           label="Policy rules"
           value={`${ruleCount} rules · ${comboCount} combos`}
-          note={`Destructive prod: ${policy.defaultTier.destructive_prod}`}
+          note={
+            policy.defaultTierEnabled
+              ? `Destructive prod: ${policy.defaultTier.destructive_prod}`
+              : "Default risk tiers: not enforced"
+          }
         />
         <StatTile
           label="Taint flow control"
-          value={flowLabelMap[flowControl.mode] || "Shadow"}
+          value={
+            flowControl.configured
+              ? flowLabelMap[flowControl.mode] || "Shadow"
+              : "Not configured"
+          }
           note="Outbound egress after untrusted read"
         />
         <StatTile
