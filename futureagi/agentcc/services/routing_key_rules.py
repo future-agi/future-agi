@@ -112,8 +112,11 @@ def with_rejection_param(response: Any, exc: Exception) -> Any:
 
     The error envelope carries the exception's ``code`` and message; a
     rejection that names one config key (``UnsupportedRoutingKey``) also
-    names it as ``param``.
+    names it as ``param``. An envelope that carries another error's ``code``
+    keeps its own answer.
     """
+    if isinstance(exc, UnsupportedRoutingKey) and response.data.get("code") != exc.code:
+        return response
     param = getattr(exc, "param", None)
     if param:
         response.data["param"] = param
@@ -142,14 +145,21 @@ def _unsupported_param(routing: Any, *, stored: Any) -> str | None:
     ``stored`` does not hold in the same section; ``None`` when there is none.
 
     Both spellings are checked when a section has both. The gateway reads only
-    one, but the other would take effect once that one is removed.
+    one, but the other would take effect once that one is removed. So the value
+    it reads must be the one it read before, too: a stored value it did not
+    read may not take its place.
     """
     stored_sections = _sections(stored)
     for path, section in _sections(routing).items():
         stored_section = stored_sections.get(path, {})
         for key in UNSUPPORTED_KEYS:
             held = _values(stored_section, key)
-            if any(value not in held for value in _values(section, key)):
+            for value in _values(section, key):
+                if not any(_json_equal(value, other) for other in held):
+                    return f"{path}.{key}"
+            read = _read_value(section, key)
+            stored_read = _read_value(stored_section, key)
+            if not _is_empty(read) and not _json_equal(read, stored_read):
                 return f"{path}.{key}"
     return None
 
@@ -180,4 +190,33 @@ def _values(section: Mapping[str, Any], key: str) -> list[Any]:
     """The values ``section`` holds for ``key``, one per spelling, without the
     absent and empty ones."""
     values = [section.get(spelling) for spelling in KEY_SPELLINGS[key]]
-    return [v for v in values if v is not None and v not in ({}, [], "")]
+    return [v for v in values if not _is_empty(v)]
+
+
+def _read_value(section: Mapping[str, Any], key: str) -> Any:
+    """The value the contract reads for ``key``: the first spelling that is
+    present, also when its value is empty."""
+    for spelling in KEY_SPELLINGS[key]:
+        if spelling in section:
+            return section[spelling]
+    return None
+
+
+def _is_empty(value: Any) -> bool:
+    return value is None or value in ({}, [], "")
+
+
+def _json_equal(left: Any, right: Any) -> bool:
+    """Whether two parsed JSON values are the same, at every depth. Python's
+    ``==`` takes ``True`` for ``1`` and ``False`` for ``0``; JSON does not."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and bool(left == right)
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _json_equal(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _json_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return bool(left == right)
