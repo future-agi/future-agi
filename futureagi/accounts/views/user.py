@@ -89,6 +89,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from model_hub.models.api_key import ApiKey
+from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
@@ -98,7 +99,7 @@ from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.client_ip import get_auth_peer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.project import Project
+from tracer.models.project import Project, ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 
@@ -1084,6 +1085,71 @@ def _effective_gateway_credentials(rows, workspace) -> dict[str, Any]:
     return effective
 
 
+def _is_usable_custom_model(row) -> bool:
+    """A model card alone does not prove that the model has credentials."""
+    from agentcc.serializers.provider_credential import masked_value_error
+    from agentcc.services.credential_manager import is_secret_name
+    from model_hub.models.choices import LiteLlmModelProvider
+    from model_hub.utils.custom_model_credentials import (
+        api_base_url_error,
+        api_key_is_json_text,
+        custom_model_credential_error,
+        disallowed_credential_fields,
+        is_filled_secret,
+        openai_base_url_is_misspelled,
+    )
+    from model_hub.utils.model_endpoints import (
+        normalize_custom_model_config,
+        submitted_config_not_valid,
+    )
+
+    provider = (row.provider or "").strip().lower()
+    try:
+        config = row.actual_json
+        if (
+            not isinstance(config, dict)
+            or not config
+            or disallowed_credential_fields(config)
+            or submitted_config_not_valid(config, provider=provider)
+            or api_key_is_json_text(config)
+            or openai_base_url_is_misspelled(provider, config)
+        ):
+            return False
+
+        # Reject saved display masks, including nested service accounts and
+        # HTTP headers. A nonempty string alone would pass provider validation.
+        placeholders = {"placeholder", "[redacted]", "your_api_key"}
+        for layer in (config, config.get("config_json"), config.get("headers")):
+            if not isinstance(layer, dict):
+                continue
+            if masked_value_error(layer) or any(
+                "***" in value
+                or "•••" in value
+                or value.strip().lower() in placeholders
+                for value in layer.values()
+                if isinstance(value, str)
+            ):
+                return False
+
+        if provider == "custom":
+            # Plain HTTP models bypass the provider validator. An endpoint
+            # alone is not a provider key.
+            endpoint = normalize_custom_model_config(config)
+            has_key = any(is_filled_secret(config.get(k)) for k in ("key", "api_key"))
+            has_auth = any(
+                is_secret_name(name) and is_filled_secret(value)
+                for name, value in endpoint["headers"].items()
+            )
+            if not (has_key or has_auth):
+                return False
+            return api_base_url_error(endpoint["api_base"]) is None
+
+        provider_id = LiteLlmModelProvider(provider).value
+        return custom_model_credential_error(provider_id, config) is None
+    except (ValueError, TypeError, RuntimeError):
+        return False
+
+
 def get_user_checks(user, *, organization=None, workspace=None):
     if (
         organization is None
@@ -1092,6 +1158,8 @@ def get_user_checks(user, *, organization=None, workspace=None):
             workspace is not None
             and (
                 workspace.organization_id != organization.pk
+                or workspace.deleted
+                or not workspace.is_active
                 or not user.can_access_workspace(workspace)
             )
         )
@@ -1114,13 +1182,22 @@ def get_user_checks(user, *, organization=None, workspace=None):
     datasets_qs = Dataset.no_workspace_objects.filter(user=user)
     evaluations_qs = UserEvalMetric.no_workspace_objects.filter(user=user)
     experiments_qs = ExperimentsTable.no_workspace_objects.filter(user=user)
-    observe_qs = Project.no_workspace_objects.filter(trace_type="observe", user=user)
+    # SDK and OTLP projects belong to the workspace and can have no creator.
+    observe_qs = Project.no_workspace_objects.filter(
+        organization_id=organization_id, trace_type="observe"
+    ).exclude(source=ProjectSourceChoices.DEMO.value)
+    live_workspace = Q(workspace__isnull=True) | Q(
+        workspace__organization_id=organization_id,
+        workspace__is_active=True,
+        workspace__deleted=False,
+    )
+    if workspace is None:
+        observe_qs = observe_qs.filter(live_workspace)
 
     if organization_id:
         datasets_qs = datasets_qs.filter(organization_id=organization_id)
         evaluations_qs = evaluations_qs.filter(organization_id=organization_id)
         experiments_qs = experiments_qs.filter(dataset__organization_id=organization_id)
-        observe_qs = observe_qs.filter(organization_id=organization_id)
 
     effective_keys = _effective_provider_api_keys(list(keys_qs), workspace)
     has_provider_key = any(
@@ -1157,6 +1234,23 @@ def get_user_checks(user, *, organization=None, workspace=None):
             _is_usable_gateway_credential(cred, shadowed_providers=shadowed_providers)
             for cred in effective_gateway.values()
         )
+    if not has_provider_key and organization_id:
+        # Custom model cards include organization models in every workspace.
+        # The unscoped manager still filters out soft-deleted models.
+        models_qs = CustomAIModel.no_workspace_objects.filter(
+            organization_id=organization_id, key_config__isnull=False
+        )
+        if workspace is not None:
+            models_qs = models_qs.filter(
+                _workspace_scope_q(workspace) | Q(workspace__isnull=True)
+            )
+        else:
+            models_qs = models_qs.filter(live_workspace)
+        has_provider_key = any(
+            _is_usable_custom_model(model)
+            for model in models_qs.only("provider", "key_config").iterator()
+        )
+
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )
