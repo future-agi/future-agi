@@ -49,7 +49,15 @@ const DoubleClickEditCell = ({ dataset }) => {
   // The column's own writer: on the versioned dataset grid a dialog edit is
   // one pending change (Save version commits it); scenario grids write now.
   const versioned = Boolean(params?.colDef?.cellRendererParams?.versioned);
-  const onCellValueChanged = cellWriter({ versioned, queryClient, dataset });
+  const writeCell = cellWriter({ versioned, queryClient, dataset });
+
+  // Dialogs edit a local draft, so the opening value is safe to restore.
+  // An inline grid event can already carry the new value in that field.
+  const oldValue = params?.value;
+  const onCellValueChanged = (event) =>
+    writeCell(
+      Object.hasOwn(event, "oldValue") ? event : { ...event, oldValue },
+    );
 
   const formattedValue = useMemo(() => {
     if (dataType !== "persona") return {};
