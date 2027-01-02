@@ -851,7 +851,6 @@ OSS_AVAILABLE_MODELS = [
             "agentic workflows",
             "code generation",
         ],
-        "cutoff": "05-2026",
         "context_window": 1050000,
         "pricing": {
             "input_per_1M_tokens": 8.0,
@@ -2917,29 +2916,6 @@ OSS_AVAILABLE_MODELS = [
         "notes": "Mistral 5 Nano; 1M context window.",
     },
     {
-        "model_name": "mistral/mistral-large-4",
-        "providers": "mistral",
-        "api_key_name": "MISTRAL_API_KEY",
-        "mode": "chat",
-        "best_for": [
-            "frontier reasoning",
-            "multilingual tasks",
-            "complex coding",
-        ],
-        "use_case": [
-            "agent workflows",
-            "enterprise reasoning",
-            "LLM-as-judge evaluations",
-        ],
-        "context_window": 1048576,
-        "pricing": {
-            "input_per_1M_tokens": 0.68,
-            "output_per_1M_tokens": 2.09,
-            "cached_input_per_1M_tokens": 0.068,
-        },
-        "notes": "Mistral Large 4 flagship model; 1M context window.",
-    },
-    {
         "model_name": "mistral/mistral-large-4-0",
         "providers": "mistral",
         "api_key_name": "MISTRAL_API_KEY",
@@ -2966,29 +2942,6 @@ OSS_AVAILABLE_MODELS = [
         "context_window": 128000,
         "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
         "notes": "Mistral Pixtral Large 2502 multimodal vision model; 128K context window.",
-    },
-    {
-        "model_name": "mistral/mistral-medium-3.5",
-        "providers": "mistral",
-        "api_key_name": "MISTRAL_API_KEY",
-        "mode": "chat",
-        "best_for": [
-            "balanced reasoning",
-            "coding",
-            "multilingual tasks",
-        ],
-        "use_case": [
-            "production agents",
-            "evaluations",
-            "document analysis",
-        ],
-        "context_window": 262144,
-        "pricing": {
-            "input_per_1M_tokens": 1.5,
-            "output_per_1M_tokens": 7.5,
-            "cached_input_per_1M_tokens": 0.15,
-        },
-        "notes": "Mistral Medium 3.5; 256K context window.",
     },
     {
         "model_name": "mistral/magistral-medium-latest",
@@ -3530,44 +3483,6 @@ OSS_AVAILABLE_MODELS = [
         },
         "latency": 70,
         "pricing": {"input_per_1M_tokens": 0, "output_per_1M_tokens": 0},
-    },
-    {
-        "model_name": "groq/qwen/qwen3.8-27b",
-        "providers": "groq",
-        "api_key_name": "GROQ_API_KEY",
-        "mode": "chat",
-        "best_for": [
-            "low-latency reasoning",
-            "coding",
-            "instruction following",
-        ],
-        "use_case": [
-            "real-time agents",
-            "evaluations",
-            "interactive chat",
-        ],
-        "context_window": 131072,
-        "pricing": {"input_per_1M_tokens": 0.8, "output_per_1M_tokens": 4.0},
-        "notes": "Qwen 3.8 27B reasoning model on Groq; 128K context window.",
-    },
-    {
-        "model_name": "groq/qwen/qwen3.6-27b",
-        "providers": "groq",
-        "api_key_name": "GROQ_API_KEY",
-        "mode": "chat",
-        "best_for": [
-            "low-latency reasoning",
-            "cost-effective inference",
-            "instruction following",
-        ],
-        "use_case": [
-            "real-time assistants",
-            "evaluations",
-            "structured extraction",
-        ],
-        "context_window": 131072,
-        "pricing": {"input_per_1M_tokens": 0.6, "output_per_1M_tokens": 3.0},
-        "notes": "Qwen 3.6 27B reasoning model on Groq; 128K context window.",
     },
     {
         "model_name": "groq/meta-llama/llama-4-scout-17b-16e-instruct",

@@ -79,12 +79,8 @@ class TestNamedModelListPrices:
             ("vertex_ai/gemini-3.8-flash", 0.75, 3.75),
             ("mistral/mistral-5-flash", 0.21, 0.60),
             ("mistral/mistral-5-nano", 0.105, 0.30),
-            ("mistral/mistral-large-4", 0.68, 2.09),
-            ("mistral/mistral-medium-3.5", 1.50, 7.50),
             ("mistral/magistral-medium-latest", 1.50, 7.50),
             ("mistral/magistral-small-latest", 0.15, 0.60),
-            ("groq/qwen/qwen3.8-27b", 0.80, 4.00),
-            ("groq/qwen/qwen3.6-27b", 0.60, 3.00),
             ("command-a-03-2025", 2.50, 10.00),
             ("openrouter/qwen/qwen3.8-max", 2.00, 6.00),
             ("openrouter/z-ai/glm-5.3", 1.40, 4.40),
@@ -153,6 +149,14 @@ class TestFrontierCatalogAdditions:
         assert "gpt-6.2-cyber" not in chat_names
         assert "gpt-6.3-astra-healthcare" not in chat_names
 
+    def test_qwen3_8_27b_openrouter_pricing_is_not_shadowed_by_direct_provider(self):
+        # OpenRouter bare/prefixed qwen/qwen3.8-27b must keep its OpenRouter rate (/opt/homebrew/bin/zsh.42/.00).
+        for model_name in ("qwen/qwen3.8-27b", "openrouter/qwen/qwen3.8-27b"):
+            pricing = get_model_pricing(model_name)
+            assert pricing is not None
+            assert pricing["input_per_1M_tokens"] == pytest.approx(0.42)
+            assert pricing["output_per_1M_tokens"] == pytest.approx(3.00)
+
     def test_newest_flagships_appear_at_top_of_provider_chat_sections(self):
         def _chat_names_for(provider: str) -> list[str]:
             return [
@@ -173,7 +177,7 @@ class TestFrontierCatalogAdditions:
         assert _chat_names_for("mistral")[:3] == [
             "mistral/mistral-5-flash",
             "mistral/mistral-5-nano",
-            "mistral/mistral-large-4",
+            "mistral/mistral-large-4-0",
         ]
 
     @pytest.mark.parametrize(
@@ -186,11 +190,15 @@ class TestFrontierCatalogAdditions:
             ("claude-sonnet-5-6", 0.1),
             ("gemini/gemini-helium", 0.075),
             ("vertex_ai/gemini-helium", 0.075),
+            ("vertex_ai/gemini-3.8-flash", 0.075),
             ("mistral/mistral-5-flash", 0.025),
             ("mistral/mistral-5-nano", 0.0125),
-            ("mistral/mistral-large-4", 0.068),
-            ("mistral/mistral-medium-3.5", 0.15),
+            ("mistral/magistral-medium-latest", 0.15),
+            ("mistral/magistral-small-latest", 0.015),
+            ("openrouter/qwen/qwen3.8-max", 0.25),
             ("openrouter/z-ai/glm-5.3", 0.14),
+            ("openrouter/z-ai/glm-5.3-flash", 0.015),
+            ("openrouter/z-ai/glm-5.2", 0.1932),
             ("openrouter/minimax/minimax-m3", 0.06),
         ],
     )
@@ -214,7 +222,11 @@ class TestFrontierCatalogAdditions:
         [
             ("gpt-6.3-astra", "openai", ["low", "medium", "high", "xhigh", "max"]),
             ("gpt-6-cyber", "openai", ["low", "medium", "high", "xhigh", "max"]),
-            ("gpt-6-rosalind", "openai", ["low", "medium", "high", "xhigh", "max"]),
+            (
+                "gpt-6-rosalind",
+                "openai",
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
             (
                 "claude-opus-5-6",
                 "anthropic",
@@ -236,6 +248,11 @@ class TestFrontierCatalogAdditions:
                 ["minimal", "low", "medium", "high", "xhigh"],
             ),
             (
+                "vertex_ai/gemini-3.8-flash",
+                "vertex_ai",
+                ["low", "medium", "high"],
+            ),
+            (
                 "mistral/mistral-5-flash",
                 "mistral",
                 ["none", "low", "medium", "high"],
@@ -246,21 +263,15 @@ class TestFrontierCatalogAdditions:
                 ["none", "low", "medium", "high"],
             ),
             (
-                "mistral/mistral-large-4",
+                "mistral/magistral-medium-latest",
                 "mistral",
                 ["none", "low", "medium", "high"],
             ),
             (
-                "mistral/mistral-medium-3.5",
+                "mistral/magistral-small-latest",
                 "mistral",
                 ["none", "low", "medium", "high"],
             ),
-            (
-                "groq/qwen/qwen3.8-27b",
-                "groq",
-                ["none", "low", "medium", "high"],
-            ),
-            ("groq/qwen/qwen3.6-27b", "groq", ["none", "medium"]),
             (
                 "openrouter/qwen/qwen3.8-max",
                 "openrouter",
