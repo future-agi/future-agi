@@ -52,6 +52,7 @@ class CodeExecution(Step):
     code: str
     language: str | None = None
     name: str | None = None
+    raw_result: bool = False
 
     def detect_language(self, code: str) -> str:
         """The language of ``code`` (``language_of_code``), else Python."""
@@ -77,6 +78,7 @@ class CodeExecution(Step):
                 code=self.code,
                 input_data=input_data,
                 timeout=30,
+                **({"raw_result": True} if self.raw_result else {}),
             )
         except Exception as e:
             logger.error(

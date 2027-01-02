@@ -7,12 +7,13 @@ model cannot resolve "the last seven days" and guesses at relative syntax
 
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ee.falcon_ai import prompt_builder as prompt_builder_module
-from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.prompt_builder import PAGE_LINKS, PromptBuilder
 from mcp_server.generated_registry import GeneratedToolRegistry
 
 FIXED_NOW = datetime(2026, 10, 1, 9, 30, 15, tzinfo=UTC)
@@ -106,23 +107,52 @@ def test_time_section_tracks_the_clock(monkeypatch):
     assert "2026-10-01" not in built
 
 
-# Every dashboard link the prompt asks the model to write, <id> standing for an
-# id. Falcon's dataset completion card already deep-links to
-# /dashboard/develop/{id}. The frontend test "Falcon-recommended dashboard
-# links" runs each of these through the real route matcher, so a link added to
-# the prompt goes into both lists.
-PROMPT_DASHBOARD_LINKS = {"/dashboard/develop/<id>", "/dashboard/observe"}
+# Every dashboard link the prompt asks the model to write, <..._id> standing for an
+# id. The frontend test "Falcon-recommended dashboard links" runs each of these
+# through the real route matcher, so a link added to the prompt goes into both lists.
+PROMPT_DASHBOARD_LINKS = {address for _, address in PAGE_LINKS}
+ROUTE_TEST = (
+    Path(__file__).resolve().parents[4]
+    / "frontend/src/routes/sections/__tests__/dashboard-routes.test.jsx"
+)
 LINK_RE = re.compile(r"/dashboard/[A-Za-z0-9_<>/\-]*[A-Za-z0-9_>]")
 
 
 def test_dataset_links_use_the_dataset_detail_route(prompt):
-    assert "/dashboard/develop/<id> for datasets" in prompt
+    assert "dataset /dashboard/develop/<dataset_id>" in prompt
     # No route serves /dashboard/data; links to it open the 404 page.
     assert "/dashboard/data" not in prompt
 
 
 def test_the_prompt_writes_exactly_the_route_checked_links(prompt):
     assert set(LINK_RE.findall(prompt)) == PROMPT_DASHBOARD_LINKS
+    assert "never make up another address" in prompt
+    # An answer from the documentation or the web can name its source.
+    assert "documentation or a web source, can be linked as it is" in prompt
+
+
+def test_the_shorter_prompt_writes_the_same_links():
+    from ee.falcon_ai.prompt_builder_v2 import PromptBuilderV2
+
+    built = PromptBuilderV2().build(
+        mode="general",
+        skill=None,
+        memories=[],
+        tools=[],
+        context="",
+        workspace_name="W",
+        user_email="e@f.com",
+    )
+    assert set(LINK_RE.findall(built)) == PROMPT_DASHBOARD_LINKS
+    assert "never make up another address" in built
+
+
+def test_the_frontend_checks_the_same_links():
+    if not ROUTE_TEST.exists():
+        pytest.skip("the frontend is not in this checkout")
+    source = ROUTE_TEST.read_text(encoding="utf-8")
+    listed = source.split("const FALCON_PROMPT_LINKS = [", 1)[1].split("];", 1)[0]
+    assert set(LINK_RE.findall(listed)) == PROMPT_DASHBOARD_LINKS
 
 
 def test_the_workspace_name_is_a_marked_label_on_one_line():

@@ -501,10 +501,10 @@ def test_dataset_run_refuses_continuous_task_with_dataset_filters(
 
 
 @pytest.mark.django_db
-def test_dataset_run_without_scorer_reports_no_scores(
+def test_dataset_run_without_scorer_is_refused(
     auth_client, organization, workspace, project, custom_eval_config
 ):
-    from tracer.models.eval_task import EvalTask, EvalTaskStatus
+    from tracer.models.eval_task import EvalTask
 
     dataset = _seed_dataset_with_rows(organization, workspace, row_count=3)
 
@@ -520,16 +520,9 @@ def test_dataset_run_without_scorer_reports_no_scores(
         format="json",
     )
 
-    assert response.status_code == 200, response.json()
-    payload = response.json()["result"]
-    progress = payload["progress"]
-    assert progress["status"] == "pending"
-    assert progress["scored_rows"] == 0
-    assert progress["dispatched_rows"] == 0
-
-    task = EvalTask.objects.get(id=payload["id"])
-    assert task.status == EvalTaskStatus.PENDING
-    assert "dataset_progress" not in (task.filters or {})
+    assert response.status_code == 400
+    assert "evaluation column" in str(response.data)
+    assert not EvalTask.objects.filter(project=project).exists()
 
 
 @pytest.mark.django_db
@@ -562,29 +555,25 @@ def test_patch_refuses_dataset_filter_keys(
 
 
 @pytest.mark.django_db
-def test_attach_to_existing_dataset_task_still_works(
+def test_attach_and_run_refused_before_changing_dataset(
     auth_client, organization, workspace, project, custom_eval_config
 ):
-    from tracer.models.eval_task import EvalTask
 
     first_dataset = _seed_dataset_with_rows(organization, workspace, name="Dataset One")
     second_dataset = _seed_dataset_with_rows(
         organization, workspace, name="Dataset Two"
     )
 
-    create_resp = auth_client.post(
-        "/tracer/eval-task/dataset-source/",
-        {
-            "name": "Reusable Dataset Task",
-            "project": str(project.id),
-            "evals": [str(custom_eval_config.id)],
-            "dataset_id": str(first_dataset.id),
-            "run_immediately": False,
-        },
-        format="json",
+    task = _create_observe_task(
+        project, custom_eval_config, status="pending", run_type="historical"
     )
-    assert create_resp.status_code == 200, create_resp.json()
-    task_id = create_resp.json()["result"]["id"]
+    task.filters = {
+        **task.filters,
+        "source_type": SOURCE_TYPE_DATASET,
+        "dataset_id": str(first_dataset.id),
+    }
+    task.save(update_fields=["filters"])
+    task_id = str(task.id)
 
     reattach_resp = auth_client.post(
         "/tracer/eval-task/dataset-source/",
@@ -596,11 +585,9 @@ def test_attach_to_existing_dataset_task_still_works(
         format="json",
     )
 
-    assert reattach_resp.status_code == 200, reattach_resp.json()
-    result = reattach_resp.json()["result"]
-    assert "progress" in result
-    task = EvalTask.objects.get(id=task_id)
-    assert task.filters["dataset_id"] == str(second_dataset.id)
+    assert reattach_resp.status_code == 400
+    task.refresh_from_db()
+    assert task.filters["dataset_id"] == str(first_dataset.id)
 
 
 @pytest.mark.django_db
@@ -680,19 +667,16 @@ def test_attach_to_an_existing_dataset_task_still_works(
     first = _seed_dataset_with_rows(organization, workspace, name="Dataset One")
     second = _seed_dataset_with_rows(organization, workspace, name="Dataset Two")
 
-    created = auth_client.post(
-        "/tracer/eval-task/dataset-source/",
-        {
-            "name": "Reusable Dataset Task",
-            "project": str(project.id),
-            "evals": [str(custom_eval_config.id)],
-            "dataset_id": str(first.id),
-            "run_immediately": False,
-        },
-        format="json",
+    task = _create_observe_task(
+        project, custom_eval_config, status="pending", run_type="historical"
     )
-    assert created.status_code == 200, created.json()
-    task_id = created.json()["result"]["id"]
+    task.filters = {
+        **task.filters,
+        "source_type": SOURCE_TYPE_DATASET,
+        "dataset_id": str(first.id),
+    }
+    task.save(update_fields=["filters"])
+    task_id = str(task.id)
 
     reattached = auth_client.post(
         "/tracer/eval-task/dataset-source/",

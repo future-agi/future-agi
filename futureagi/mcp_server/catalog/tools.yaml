@@ -1269,12 +1269,16 @@ tools:
   # datasets
   - name: list_knowledge_bases
     group: datasets
-    operation: {method: GET, path: "/model-hub/knowledge-base/list/"}
+    operation: {method: GET, path: "/model-hub/knowledge-base/get/"}
     access: read
+    pagination:
+      page_size: {maximum: 100}
   - name: get_knowledge_base
     group: datasets
-    operation: {method: GET, path: "/model-hub/kb/{id}/"}
+    operation: {method: POST, path: "/model-hub/knowledge-base/files/"}
     access: read
+    pagination:
+      page_size: {maximum: 100}
   # dashboards
   - name: list_dashboards
     group: dashboards
@@ -1306,6 +1310,7 @@ tools:
     group: dashboards
     operation: {method: POST, path: "/tracer/dashboard/{dashboard_pk}/widgets/"}
     access: write
+    body_schemas: {query_config: DashboardQuery}
   - name: update_dashboard_widget
     group: dashboards
     operation: {method: PATCH, path: "/tracer/dashboard/{dashboard_pk}/widgets/{id}/"}

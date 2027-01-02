@@ -6,9 +6,10 @@ from uuid import UUID
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
-from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.base import ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._membership import ForOrganizationAdmins
 from ai_tools.tools.users._pending_invites import may_replace_pending_invite
 from tfc.ee_gating import FeatureUnavailable
 
@@ -248,7 +249,7 @@ def _mail_offer_to_address(email, organization, inviter, level):
 
 
 @register_tool
-class InviteUsersTool(BaseTool):
+class InviteUsersTool(ForOrganizationAdmins):
     name = "invite_users"
     description = (
         "Invites users to the organization and adds them to specified workspaces, "
@@ -259,6 +260,10 @@ class InviteUsersTool(BaseTool):
     )
     category = "users"
     input_model = InviteUsersInput
+    refused_to_others = (
+        "You do not have permission to invite users. "
+        "Only Owner or Admin roles can invite."
+    )
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError, OperationalError, transaction
@@ -274,33 +279,22 @@ class InviteUsersTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
-        from accounts.services.organization_access import (
-            is_organization_admin,
-            membership_level,
-        )
+        from accounts.services.organization_access import membership_level
         from accounts.services.workspace_membership import (
             UnknownWorkspaceRole,
             workspace_role_and_level,
         )
         from accounts.utils import persist_pending_org_invite, send_invite_email
-        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
 
-        refused = refuse_support_session(context)
+        refused = self.refusal_to(context)
         if refused is not None:
             return refused
 
         org = context.organization
         inviter = context.user
-
-        if not is_organization_admin(inviter, org):
-            return ToolResult.error(
-                "You do not have permission to invite users. "
-                "Only Owner or Admin roles can invite.",
-                error_code="PERMISSION_DENIED",
-            )
 
         # Validate emails
         email_pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"

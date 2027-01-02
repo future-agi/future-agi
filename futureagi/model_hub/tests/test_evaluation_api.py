@@ -303,6 +303,76 @@ class TestAddUserEvalView:
 
         assert response.status_code == status.HTTP_200_OK
 
+    @pytest.fixture
+    def add_mapped(self, auth_client, dataset, eval_template):
+        """Attach an evaluation with this mapping; the answer and the stored mapping."""
+
+        def add(mapping):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/add_user_eval/",
+                {
+                    "name": "mapped-eval",
+                    "template_id": str(eval_template.id),
+                    "config": {"mapping": mapping, "config": {}},
+                    "run": False,
+                },
+                format="json",
+            )
+            metric = UserEvalMetric.objects.filter(
+                name="mapped-eval", dataset=dataset
+            ).first()
+            return response, metric and metric.config["mapping"]
+
+        return add
+
+    def test_add_user_eval_takes_the_name_of_a_column(
+        self, add_mapped, dataset, input_column, output_column
+    ):
+        """A name was stored as it came, and the run then failed on every row."""
+        dotted = Column.objects.create(
+            name="answer.v2 [0]",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        response, stored = add_mapped(
+            {
+                "output": "Output Column",
+                "path": "Input Column.user.name",
+                "index": "Input Column[2]",
+                "whole": "answer.v2 [0]",
+                "several": ["Output Column", str(input_column.id)],
+                "id": str(output_column.id),
+                "id_path": f"{output_column.id}.text",
+                "empty": "",
+                "call_type": "conversation",
+            }
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert stored == {
+            "output": str(output_column.id),
+            "path": f"{input_column.id}.user.name",
+            "index": f"{input_column.id}[2]",
+            "whole": str(dotted.id),
+            "several": [str(output_column.id), str(input_column.id)],
+            "id": str(output_column.id),
+            "id_path": f"{output_column.id}.text",
+            "empty": "",
+            "call_type": "conversation",
+        }
+
+    def test_add_user_eval_takes_a_column_called_output(self, add_mapped, dataset):
+        """ "output" means something else in an experiment only."""
+        column = Column.objects.create(
+            name="output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        response, stored = add_mapped({"output": "output"})
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert stored == {"output": str(column.id)}
+
     def test_add_user_eval_persists_selected_pinned_version(
         self,
         auth_client,
@@ -628,7 +698,7 @@ class TestAddUserEvalView:
         ]
 
     def test_add_user_eval_rejects_composite_missing_child_required_mapping(
-        self, auth_client, dataset, composite_eval_template
+        self, auth_client, dataset, output_column, composite_eval_template
     ):
         """Composite bindings must include required keys from every child eval."""
         payload = {
@@ -2775,8 +2845,8 @@ class TestSingleRowEvaluationView:
         mock_task.assert_called_once()
         eval_cell.refresh_from_db()
         assert eval_cell.status == CellStatus.RUNNING.value
-        assert eval_cell.value is None
-        assert eval_cell.value_infos == {}
+        assert eval_cell.value == "existing"
+        assert eval_cell.value_infos == {"kept": True}
 
     def test_an_evaluation_that_cannot_start_keeps_the_results(
         self, auth_client, dataset, row, user_eval_metric

@@ -41,6 +41,7 @@ import GatewayNavigationFocus from "src/sections/gateway/shell/GatewayNavigation
 import FalconIcon from "src/components/falcon-icon";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import { useRefreshShownData } from "src/sections/falcon-ai/helpers/falconChanges";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
 import { isPrototypeMode } from "src/utils/prototype";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
@@ -116,9 +117,14 @@ export default function DashboardLayout({ children }) {
   const closeFalcon = useFalconStore((s) => s.closeSidebar);
   const toggleFalcon = useFalconStore((s) => s.toggleSidebar);
   const [falconMounted, setFalconMounted] = useState(false);
+  // The Chat page is Falcon itself: a sidebar behind it would follow the same chat on
+  // a connection of its own. It takes the answer over when the page is left.
+  const onChatPage = pathname.startsWith("/dashboard/falcon-ai");
   useEffect(() => {
-    if (falconOpen) setFalconMounted(true);
-  }, [falconOpen]);
+    if (!falconOpen) return;
+    if (onChatPage) closeFalcon();
+    else setFalconMounted(true);
+  }, [falconOpen, onChatPage, closeFalcon]);
   // The on-demand hosts below load after the page's own code and reads
   // when the app opens straight on a change explanation.
   const hostsReady = useHostsReady(defersHosts(pathname));
@@ -134,6 +140,8 @@ export default function DashboardLayout({ children }) {
       clearPendingNavigation();
     }
   }, [pendingNavigation, router, clearPendingNavigation]);
+
+  useRefreshShownData();
 
   const lgUp = useResponsive("up", "md");
   const nav = useBoolean();
@@ -241,7 +249,7 @@ export default function DashboardLayout({ children }) {
               falconAllowed &&
               !onHub &&
               !inSkills &&
-              !pathname.startsWith("/dashboard/falcon-ai") &&
+              !onChatPage &&
               !falconOpen ? (
                 <IconButton
                   data-testid="falcon-mobile-header-btn"
@@ -299,7 +307,7 @@ export default function DashboardLayout({ children }) {
           >
             {navComponent}
             {mainRegion}
-            {falconAllowed && falconMounted && (
+            {falconAllowed && falconMounted && !onChatPage && (
               <Suspense fallback={null}>
                 <FalconAISidebar variant="overlay" />
               </Suspense>
@@ -310,7 +318,7 @@ export default function DashboardLayout({ children }) {
             {navComponent}
             {/* The phone bar sits above the scrolling panel; the panel fills the frame under it. */}
             {mainRegion}
-            {falconAllowed && !onHub && falconMounted && (
+            {falconAllowed && !onHub && falconMounted && !onChatPage && (
               <Suspense fallback={null}>
                 <FalconAISidebar />
               </Suspense>

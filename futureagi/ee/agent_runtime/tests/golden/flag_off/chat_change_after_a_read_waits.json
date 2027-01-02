@@ -1,0 +1,2922 @@
+{
+ "turns": [
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "724d4938b7c72d33"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look at my dataset rows and make a dataset for refunds"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "724d4938b7c72d33"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look at my dataset rows and make a dataset for refunds"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "list_datasets",
+          "arguments": "{}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n[{\"id\": 1}, {\"id\": 2}]\n⟦/tool_result⟧"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "datasets",
+      "tool_count": 12,
+      "total_tools_available": 12
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "list_datasets",
+      "tool_description": "Test tool list_datasets.",
+      "params": {},
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_1",
+      "tool_name": "list_datasets",
+      "status": "completed",
+      "result_summary": "List with 2 items",
+      "result_full": "[{\"id\": 1}, {\"id\": 2}]",
+      "step": 1
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 2,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "step": 2
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "step": 3
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_4",
+      "tool_name": "update_dataset",
+      "tool_description": "Test tool update_dataset.",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "step": 4
+     }
+    },
+    {
+     "type": "confirmation_required",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "params": {
+       "item": "refunds"
+      },
+      "step": 2
+     }
+    },
+    {
+     "type": "confirmation_required",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "create_dataset",
+      "params": {
+       "item": "refunds"
+      },
+      "step": 3
+     }
+    },
+    {
+     "type": "confirmation_required",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_4",
+      "tool_name": "update_dataset",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "step": 4
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "step": 2,
+      "requires_confirmation": true
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_3",
+      "tool_name": "create_dataset",
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "step": 3,
+      "requires_confirmation": true
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-1>",
+      "call_id": "tc_4",
+      "tool_name": "update_dataset",
+      "status": "error",
+      "result_summary": "Confirmation required before running 'update_dataset' with parameters {\"item\": \"refunds\", \"limit\": 3}. No changes were made.",
+      "result_full": "Confirmation required before running 'update_dataset' with parameters {\"item\": \"refunds\", \"limit\": 3}. No changes were made.",
+      "step": 4,
+      "requires_confirmation": true
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": {
+       "$text": "9e1beea42c3a6d0c"
+      },
+      "message_id": "<id-1>"
+     }
+    },
+    {
+     "type": "confirmation_question",
+     "data": {
+      "question_id": "<id-2>",
+      "message_id": "<id-1>",
+      "calls": [
+       {
+        "tool_name": "create_dataset",
+        "text": "Create dataset (limit: 10)",
+        "details": "{\n  \"item\": \"refunds\",\n  \"limit\": 10\n}",
+        "details_open": false
+       },
+       {
+        "tool_name": "update_dataset",
+        "text": "Update dataset (item: refunds, limit: 3)",
+        "details": "{\n  \"item\": \"refunds\",\n  \"limit\": 3\n}",
+        "details_open": true
+       }
+      ],
+      "also_covers": [
+       "more of the same",
+       "add dataset rows"
+      ],
+      "destructive": false
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": {
+     "$text": "9e1beea42c3a6d0c"
+    },
+    "tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "list_datasets",
+      "tool_description": "Test tool list_datasets.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "List with 2 items",
+      "result_full": "[{\"id\": 1}, {\"id\": 2}]",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "step": 2,
+      "requires_confirmation": true
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "step": 3,
+      "requires_confirmation": true
+     },
+     {
+      "call_id": "tc_4",
+      "tool_name": "update_dataset",
+      "tool_description": "Test tool update_dataset.",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'update_dataset' with parameters {\"item\": \"refunds\", \"limit\": 3}. No changes were made.",
+      "result_full": "Confirmation required before running 'update_dataset' with parameters {\"item\": \"refunds\", \"limit\": 3}. No changes were made.",
+      "step": 4,
+      "requires_confirmation": true
+     }
+    ],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "datasets",
+    "input_tokens": 200,
+    "output_tokens": 20,
+    "title": null,
+    "finish_reason": "confirmation_required"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "datasets",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key"
+    ],
+    "partial_content": {
+     "$text": "9e1beea42c3a6d0c"
+    },
+    "final_turn_content": {
+     "$text": "9e1beea42c3a6d0c"
+    },
+    "partial_tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "list_datasets",
+      "tool_description": "Test tool list_datasets.",
+      "params": {},
+      "status": "completed",
+      "result_summary": "List with 2 items",
+      "result_full": "[{\"id\": 1}, {\"id\": 2}]",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "step": 2,
+      "requires_confirmation": true
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "result_full": "Confirmation required before running 'create_dataset' with parameters {\"item\": \"refunds\"}. No changes were made.",
+      "step": 3,
+      "requires_confirmation": true
+     },
+     {
+      "call_id": "tc_4",
+      "tool_name": "update_dataset",
+      "tool_description": "Test tool update_dataset.",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "status": "error",
+      "result_summary": "Confirmation required before running 'update_dataset' with parameters {\"item\": \"refunds\", \"limit\": 3}. No changes were made.",
+      "result_full": "Confirmation required before running 'update_dataset' with parameters {\"item\": \"refunds\", \"limit\": 3}. No changes were made.",
+      "step": 4,
+      "requires_confirmation": true
+     }
+    ],
+    "tokens": [
+     200,
+     20
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {
+    "held_calls": {
+     "asked": {
+      "question_id": "<id-2>",
+      "message_id": "<id-1>",
+      "shown": [
+       {
+        "text": "Create dataset (limit: 10)",
+        "details": "",
+        "details_open": false,
+        "line": "- Create dataset (limit: 10)\n  `create_dataset` with parameters `{\"item\":\"refunds\"}`"
+       },
+       {
+        "text": "Update dataset (item: refunds, limit: 3)",
+        "details": "",
+        "details_open": true,
+        "line": "- Update dataset (item: refunds, limit: 3)\n  `update_dataset` with parameters `{\"item\":\"refunds\",\"limit\":3}`"
+       }
+      ]
+     }
+    },
+    "pending_destructive_confirmation": [
+     {
+      "tool_name": "create_dataset",
+      "args": {
+       "item": "refunds"
+      },
+      "args_digest": "79096b8ff1e45b0383b6a9fe49206e8a65a5b06398b43e0e39562dd300dacc82",
+      "final": false,
+      "read_as": {
+       "item": "refunds",
+       "limit": 10
+      },
+      "verb": "create",
+      "nouns": [
+       "dataset"
+      ],
+      "named": [],
+      "order": {
+       "ends": []
+      },
+      "ignored": [],
+      "mode": "datasets",
+      "follow_ups": [
+       "add_dataset_rows",
+       "create_dataset",
+       "update_dataset"
+      ],
+      "outside_content": true,
+      "question_id": "<id-2>"
+     },
+     {
+      "tool_name": "update_dataset",
+      "args": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "args_digest": "1b9c68f0eb2aa723ca3c6cf1c5dc659dd4d51e13857e0213cc4c50e4c8d1ff11",
+      "final": false,
+      "verb": "update",
+      "nouns": [
+       "dataset"
+      ],
+      "named": [],
+      "order": {
+       "ends": []
+      },
+      "ignored": [],
+      "mode": "datasets",
+      "follow_ups": [
+       "add_dataset_rows",
+       "create_dataset",
+       "update_dataset"
+      ],
+      "outside_content": true,
+      "question_id": "<id-2>"
+     }
+    ]
+   },
+   "unused_replies": 0
+  },
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "22b39c1b0da9a3d4"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look at my dataset rows and make a dataset for refunds"
+      },
+      {
+       "role": "assistant",
+       "content": {
+        "$text": "19568abe65e3f377"
+       }
+      },
+      {
+       "role": "user",
+       "content": "yes please"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_user_role",
+        "description": "Test tool update_user_role.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "22b39c1b0da9a3d4"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look at my dataset rows and make a dataset for refunds"
+      },
+      {
+       "role": "assistant",
+       "content": {
+        "$text": "19568abe65e3f377"
+       }
+      },
+      {
+       "role": "user",
+       "content": "yes please"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "create_dataset",
+          "arguments": "{\"item\": \"refunds\"}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "create_dataset",
+          "arguments": "{\"item\": \"refunds\"}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"id\": \"<id-3>\", \"name\": \"refunds\"}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": "⟦tool_result⟧\nNot run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.\n⟦/tool_result⟧"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_user_role",
+        "description": "Test tool update_user_role.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "22b39c1b0da9a3d4"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look at my dataset rows and make a dataset for refunds"
+      },
+      {
+       "role": "assistant",
+       "content": {
+        "$text": "19568abe65e3f377"
+       }
+      },
+      {
+       "role": "user",
+       "content": "yes please"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "create_dataset",
+          "arguments": "{\"item\": \"refunds\"}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "create_dataset",
+          "arguments": "{\"item\": \"refunds\"}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"id\": \"<id-3>\", \"name\": \"refunds\"}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": "⟦tool_result⟧\nNot run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.\n⟦/tool_result⟧"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "update_dataset",
+          "arguments": "{\"item\": \"refunds\", \"limit\": 3}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"updated\": true}\n⟦/tool_result⟧"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_user_role",
+        "description": "Test tool update_user_role.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      }
+     ]
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "22b39c1b0da9a3d4"
+       }
+      },
+      {
+       "role": "user",
+       "content": "Look at my dataset rows and make a dataset for refunds"
+      },
+      {
+       "role": "assistant",
+       "content": {
+        "$text": "19568abe65e3f377"
+       }
+      },
+      {
+       "role": "user",
+       "content": "yes please"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "create_dataset",
+          "arguments": "{\"item\": \"refunds\"}"
+         }
+        },
+        {
+         "id": "toolu_1",
+         "type": "function",
+         "function": {
+          "name": "create_dataset",
+          "arguments": "{\"item\": \"refunds\"}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"id\": \"<id-3>\", \"name\": \"refunds\"}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_1",
+       "content": "⟦tool_result⟧\nNot run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.\n⟦/tool_result⟧"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "update_dataset",
+          "arguments": "{\"item\": \"refunds\", \"limit\": 3}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"updated\": true}\n⟦/tool_result⟧"
+      },
+      {
+       "role": "assistant",
+       "content": null,
+       "tool_calls": [
+        {
+         "id": "toolu_0",
+         "type": "function",
+         "function": {
+          "name": "add_dataset_rows",
+          "arguments": "{\"rows\": [{\"a\": 1}, {\"a\": 2}]}"
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "tool_call_id": "toolu_0",
+       "content": "⟦tool_result⟧\n{\"added\": 2}\n⟦/tool_result⟧"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_user_role",
+        "description": "Test tool update_user_role.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "general",
+      "tool_count": 14,
+      "total_tools_available": 14
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-4>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "step": 2
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "status": "completed",
+      "result_summary": "Result with 2 fields: id, name",
+      "result_full": "{\"id\": \"<id-3>\", \"name\": \"refunds\"}",
+      "step": 1
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "status": "error",
+      "result_summary": "Not run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.",
+      "result_full": "Not run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.",
+      "step": 2
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-4>",
+      "iteration": 2,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_3",
+      "tool_name": "update_dataset",
+      "tool_description": "Test tool update_dataset.",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "step": 3
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_3",
+      "tool_name": "update_dataset",
+      "status": "completed",
+      "result_summary": "Result with 1 fields: updated",
+      "result_full": "{\"updated\": true}",
+      "step": 3
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-4>",
+      "iteration": 3,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "tool_call_start",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_4",
+      "tool_name": "add_dataset_rows",
+      "tool_description": "Test tool add_dataset_rows.",
+      "params": {
+       "rows": [
+        {
+         "a": 1
+        },
+        {
+         "a": 2
+        }
+       ]
+      },
+      "step": 4
+     }
+    },
+    {
+     "type": "tool_call_result",
+     "data": {
+      "message_id": "<id-4>",
+      "call_id": "tc_4",
+      "tool_name": "add_dataset_rows",
+      "status": "completed",
+      "result_summary": "Result with 1 fields: added",
+      "result_full": "{\"added\": 2}",
+      "step": 4
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-4>",
+      "iteration": 4,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Made and filled.",
+      "message_id": "<id-4>"
+     }
+    },
+    {
+     "type": "completion",
+     "data": {
+      "message_id": "<id-4>",
+      "completion_card": {
+       "title": "Dataset created",
+       "status": "completed",
+       "action_label": "Go to dataset",
+       "action_path": "/dashboard/develop/<id-3>"
+      }
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-4>",
+    "content": "Made and filled.",
+    "tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "completed",
+      "result_summary": "Result with 2 fields: id, name",
+      "result_full": "{\"id\": \"<id-3>\", \"name\": \"refunds\"}",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "error",
+      "result_summary": "Not run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.",
+      "result_full": "Not run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.",
+      "step": 2
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "update_dataset",
+      "tool_description": "Test tool update_dataset.",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "status": "completed",
+      "result_summary": "Result with 1 fields: updated",
+      "result_full": "{\"updated\": true}",
+      "step": 3
+     },
+     {
+      "call_id": "tc_4",
+      "tool_name": "add_dataset_rows",
+      "tool_description": "Test tool add_dataset_rows.",
+      "params": {
+       "rows": [
+        {
+         "a": 1
+        },
+        {
+         "a": 2
+        }
+       ]
+      },
+      "status": "completed",
+      "result_summary": "Result with 1 fields: added",
+      "result_full": "{\"added\": 2}",
+      "step": 4
+     }
+    ],
+    "completion_card": {
+     "title": "Dataset created",
+     "status": "completed",
+     "action_label": "Go to dataset",
+     "action_path": "/dashboard/develop/<id-3>"
+    },
+    "model_used": "served-model",
+    "mode": "general",
+    "input_tokens": 400,
+    "output_tokens": 40,
+    "title": null,
+    "finish_reason": "stop"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "general",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "partial_content": "Made and filled.",
+    "final_turn_content": "Made and filled.",
+    "partial_tool_calls": [
+     {
+      "call_id": "tc_1",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "completed",
+      "result_summary": "Result with 2 fields: id, name",
+      "result_full": "{\"id\": \"<id-3>\", \"name\": \"refunds\"}",
+      "step": 1
+     },
+     {
+      "call_id": "tc_2",
+      "tool_name": "create_dataset",
+      "tool_description": "Test tool create_dataset.",
+      "params": {
+       "item": "refunds"
+      },
+      "status": "error",
+      "result_summary": "Not run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.",
+      "result_full": "Not run a second time: this exact 'create_dataset' call already runs in this step. Change its parameters if you need another one.",
+      "step": 2
+     },
+     {
+      "call_id": "tc_3",
+      "tool_name": "update_dataset",
+      "tool_description": "Test tool update_dataset.",
+      "params": {
+       "item": "refunds",
+       "limit": 3
+      },
+      "status": "completed",
+      "result_summary": "Result with 1 fields: updated",
+      "result_full": "{\"updated\": true}",
+      "step": 3
+     },
+     {
+      "call_id": "tc_4",
+      "tool_name": "add_dataset_rows",
+      "tool_description": "Test tool add_dataset_rows.",
+      "params": {
+       "rows": [
+        {
+         "a": 1
+        },
+        {
+         "a": 2
+        }
+       ]
+      },
+      "status": "completed",
+      "result_summary": "Result with 1 fields: added",
+      "result_full": "{\"added\": 2}",
+      "step": 4
+     }
+    ],
+    "tokens": [
+     400,
+     40
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {
+    "held_calls": {
+     "answers": {
+      "<id-1>": {
+       "at": 0,
+       "answer": "confirm",
+       "clicked": false,
+       "question_id": "<id-2>",
+       "ended": "done"
+      }
+     }
+    }
+   },
+   "unused_replies": 0
+  }
+ ],
+ "ran": {
+  "list_datasets": [
+   {
+    "item": "one",
+    "limit": 10
+   }
+  ],
+  "create_dataset": [
+   {
+    "item": "refunds",
+    "limit": 10
+   }
+  ],
+  "update_dataset": [
+   {
+    "item": "refunds",
+    "limit": 3
+   }
+  ],
+  "add_dataset_rows": [
+   {
+    "rows": [
+     {
+      "a": 1,
+      "id": "<id-5>"
+     },
+     {
+      "a": 2,
+      "id": "<id-6>"
+     }
+    ]
+   }
+  ]
+ }
+}

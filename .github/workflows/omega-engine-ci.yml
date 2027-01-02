@@ -1,0 +1,61 @@
+name: Omega Engine CI
+
+# The tests start the engine as the backend does: as a process, on a real socket and
+# with the permission flags, first from its source and then from the bundle. The log of
+# the bundle tests is the record for Linux: time to `ready`, and memory with 20, 50 and
+# 100 runs open. Every wait in the tests has a limit, and one that fails fails the job.
+on:
+  pull_request:
+    paths:
+      - "futureagi/omega-engine/**"
+      - ".github/workflows/omega-engine-ci.yml"
+  push:
+    branches: [main, dev]
+    paths:
+      - "futureagi/omega-engine/**"
+      - ".github/workflows/omega-engine-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    omega-engine-ci-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
+jobs:
+  test:
+    name: Engine tests (source and bundle)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: futureagi/omega-engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26.15.1"
+          cache: npm
+          cache-dependency-path: futureagi/omega-engine/package-lock.json
+
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Test the source
+        run: node --test test/*.test.mjs
+
+      - name: Build the bundle
+        run: node build.mjs
+
+      - name: Test the bundle
+        env:
+          OMEGA_ENGINE_BUNDLE: dist/engine.mjs
+        run: node --test test/*.test.mjs

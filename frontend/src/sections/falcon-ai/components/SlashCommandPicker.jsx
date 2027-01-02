@@ -16,6 +16,14 @@ const SYSTEM_COMMANDS = [
   },
 ];
 
+// The command of a skill mostly spells its name. Where it does not, as with
+// /cluster-rca, the name that the skill has everywhere else stands beside it.
+const describe = ({ name = "", slug, description }) => {
+  if (!description) return name;
+  const spelled = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return spelled === slug ? description : `${name}: ${description}`;
+};
+
 export default function SlashCommandPicker({
   inputText,
   onSelect,
@@ -32,7 +40,7 @@ export default function SlashCommandPicker({
       .filter((skill) => skill.slug)
       .map((skill) => ({
         command: `/${skill.slug}`,
-        description: skill.description || skill.name,
+        description: describe(skill),
         icon: skillIcon(skill.icon, "solar:bolt-linear"),
         type: "skill",
         skill,

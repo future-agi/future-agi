@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import inspect
 import json
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
@@ -15,7 +17,7 @@ from django.conf import settings
 from django.http import StreamingHttpResponse
 from django.http.request import validate_host
 from django.urls import Resolver404, get_resolver, resolve
-from jsonschema.exceptions import ValidationError
+from jsonschema.exceptions import ValidationError, best_match
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -265,9 +267,49 @@ def _mcp_pagination(
     return data
 
 
+# A caller in this process may take an answer in a form of its own, for the calls it makes
+# while this is set. Such a form sees to its own size and raises ResponseTooLargeError.
+RESULT_SHAPE: ContextVar[Callable[[Any], Any] | None] = ContextVar(
+    "mcp_result_shape", default=None
+)
+
+_MAX_ARGUMENT_ERRORS = 10
 _NAME_ONLY_VALIDATORS = frozenset(
     {"required", "additionalProperties", "dependentRequired", "dependencies"}
 )
+
+
+def argument_errors(tool: GeneratedTool, arguments: dict[str, Any]) -> list[str]:
+    """Everything that is wrong with the arguments, each with its place and, where a field
+    is missing, what belongs there. One call is enough to correct them all."""
+    found = []
+    for error in islice(tool.validator.iter_errors(arguments), _MAX_ARGUMENT_ERRORS):
+        # Of several alternatives the one that fits best says what is wrong.
+        error = best_match([error]) or error
+        text = _argument_error(tool, error)
+        place = ".".join(str(part) for part in error.absolute_path)
+        if error.validator == "required" and isinstance(error.schema, dict):
+            missing = next(
+                (n for n in error.validator_value if f"{n!r} is a required" in text), ""
+            )
+            known = (error.schema.get("properties") or {}).get(missing)
+            if form := _form_of(known, tool.input_schema):
+                text += f" ({form})"
+        if place and not text.startswith(place):
+            text = f"{place}: {text}"
+        found.append(text if len(text) <= 400 else f"{text[:399]}\u2026")
+    return list(dict.fromkeys(found))
+
+
+def _form_of(schema: Any, root: dict[str, Any]) -> str:
+    """ "string", or "one of: text, json"."""
+    if not isinstance(schema, dict):
+        return ""
+    if name := str(schema.get("$ref", "")).rpartition("/")[2]:
+        schema = (root.get("definitions") or root.get("$defs") or {}).get(name) or {}
+    if isinstance(allowed := schema.get("enum"), list):
+        return f"one of: {', '.join(map(str, allowed[:20]))}"
+    return str(schema.get("type") or "")
 
 
 def _argument_error(tool: GeneratedTool, exc: ValidationError) -> str:
@@ -565,7 +607,11 @@ class DjangoAPIExecutor:
         tool: GeneratedTool,
         arguments: dict[str, Any],
         context: MCPRequestContext,
+        *,
+        check_only: bool = False,
     ) -> Any:
+        """Run the tool. ``check_only`` ends before the handler is called: it raises what
+        the arguments and the rights of the caller would end it with, and does nothing."""
         if (
             context is not None
             and context.support_session
@@ -598,7 +644,7 @@ class DjangoAPIExecutor:
             # Outside the handler: the text of a validation error holds every
             # argument, and would be logged with any failure of the view.
             return with_notice(
-                self.execute_sync(earlier, arguments, context),
+                self.execute_sync(earlier, arguments, context, check_only=check_only),
                 earlier_inputs_notice(tool, arguments),
             )
         method = tool.request["method"].upper()
@@ -665,7 +711,7 @@ class DjangoAPIExecutor:
                 request_path,
                 **request_kwargs,
             )
-        if context.organization is not None:
+        if context.organization is not None and not check_only:
             try:
                 from ee.usage.middleware.rate_limit import check_org_api_rate_limit
             except ImportError:
@@ -759,6 +805,8 @@ class DjangoAPIExecutor:
                 "2FA required", status_code=exc.status_code, data=exc.detail
             ) from exc
         force_authenticate(request, user=context.user)
+        if check_only:
+            return None
 
         mark = None
         if (
@@ -797,7 +845,10 @@ class DjangoAPIExecutor:
             # commit fails, propagate the error rather than return the result.
             if mark is not None:
                 mark()
+        shape = RESULT_SHAPE.get()
         try:
+            if shape is not None:
+                return shape(result)
             return bounded_response(
                 result, whole_text=tool.response.get("whole_text") is True
             )
@@ -814,6 +865,9 @@ class DjangoAPIExecutor:
                 and not opened_without_insert
             ):
                 return _oversized_write_receipt(tool, result, response.status_code)
+            if shape is not None:
+                # Whoever asked for this form asks again for fewer rows.
+                raise APIExecutionError(str(exc), status_code=413) from exc
             try:
                 return shortened_response(
                     result,

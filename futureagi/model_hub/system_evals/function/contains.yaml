@@ -33,7 +33,7 @@ config:
         keyword = kwargs.get("keyword", "")
         case_sensitive = kwargs.get("case_sensitive", True)
         if not keyword:
-            return {"score": 0.0, "reason": "No keyword provided"}
+            return {"status": "error", "error_code": "keyword_missing"}
         text = str(text)
         keyword = str(keyword)
         if not case_sensitive:

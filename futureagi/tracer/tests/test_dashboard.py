@@ -2004,6 +2004,56 @@ class TestDashboardWidgetCRUD:
         assert data["width"] == 12
 
     @pytest.mark.django_db
+    def test_a_chart_says_which_aggregation_it_uses(
+        self, auth_client, dashboard, sample_query_config
+    ):
+        """ "Cost per model" without one shows the average of a call."""
+        [given] = sample_query_config["metrics"]
+        given["aggregation"] = "sum"
+        silent = {"id": "cost", "name": "cost", "type": "system_metric"}
+        sample_query_config["metrics"].append(silent)
+        response = auth_client.post(
+            f"/tracer/dashboard/{dashboard.id}/widgets/",
+            {"name": "Cost per model", "query_config": sample_query_config},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        answered = response.json()["result"]["query_config"]["metrics"]
+        assert answered == [given, {**silent, "aggregation": "avg"}]
+        stored = DashboardWidget.objects.get(id=response.json()["result"]["id"])
+        assert stored.query_config["metrics"] == answered
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("second", ["avg", None], ids=["equal", "silent"])
+    def test_a_chart_may_hold_a_metric_twice(
+        self, auth_client, dashboard, dashboard_widget, sample_query_config, second
+    ):
+        """The editor adds "Cost" a second time without a word."""
+        cost = {
+            "id": "cost",
+            "name": "cost",
+            "display_name": "Cost",
+            "type": "system_metric",
+            "source": "traces",
+        }
+        first = {**cost, "aggregation": "avg"}
+        again = {**cost, **({"aggregation": second} if second else {})}
+        sample_query_config["metrics"] = [first, again]
+        url = f"/tracer/dashboard/{dashboard.id}/widgets/"
+        made = auth_client.post(
+            url, {"name": "Cost", "query_config": sample_query_config}, format="json"
+        )
+        changed = auth_client.patch(
+            f"{url}{dashboard_widget.id}/",
+            {"query_config": sample_query_config},
+            format="json",
+        )
+        for response in (made, changed):
+            assert response.status_code == 200, response.json()
+            metrics = response.json()["result"]["query_config"]["metrics"]
+            assert metrics == [first, first]
+
+    @pytest.mark.django_db
     def test_create_widget_default_name(self, auth_client, dashboard):
         response = auth_client.post(
             f"/tracer/dashboard/{dashboard.id}/widgets/",

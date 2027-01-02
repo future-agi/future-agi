@@ -33,7 +33,11 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from common.utils.data_injection import normalize as _di_normalize
-from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from common.utils.data_injection import reads_full_row
+from evaluations.constants import (  # noqa: E402
+    AGENT_EVALUATOR_TYPE_ID,
+    FUTUREAGI_EVAL_TYPES,
+)
 from evaluations.engine.billing import (  # noqa: E402
     OWN_KEY_EVENT_PROPERTIES,
     eval_llm_cost,
@@ -85,6 +89,7 @@ from model_hub.serializers.eval_runner import (
     EvalUserTemplateSerializer,
 )
 from model_hub.services import eval_template_audit
+from model_hub.services.agent_engine_groups import engine_group, v2_is_on
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
@@ -92,6 +97,7 @@ from model_hub.services.http_evaluation_fence import (  # noqa: E402
     http_evaluation_write,
 )
 from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE  # noqa: E402
+from model_hub.utils.eval_input_validation import was_given
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -198,16 +204,27 @@ _RERUN_REASON = "No reasoning available. Please rerun the evaluation."
 def _failed_reason_cell_text(error):
     """The text a failed row's reason cell shows.
 
-    A refusal and a mapping that lacks a required input say why; rerunning the
-    same input cannot help, so the cell shows that text instead of asking for a
-    rerun. Anything else asks for a rerun.
+    A refusal, a mapping that lacks a required input and a judge that can come to
+    no result say why; rerunning the same input cannot help, so the cell shows
+    that text instead of asking for a rerun. Anything else asks for a rerun.
     """
-    from model_hub.views.utils.evals import MISSING_INPUT_MESSAGE
+    from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EvalWithoutResultError,
+        MissingRequiredInputError,
+    )
 
     refusal = input_too_large_refusal(error)
     if refusal is not None:
         return str(refusal)
-    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+    if isinstance(
+        error,
+        (
+            EvalWithoutResultError,
+            MissingRequiredInputError,
+            ProviderRequestRefusalError,
+        ),
+    ):
         return str(error)
     return _RERUN_REASON
 
@@ -453,6 +470,11 @@ def bulk_update_or_create_cells(
     existing_cells = Cell.objects.filter(
         row__in=rows_list, column=column_id, dataset=dataset_id
     )
+
+    if new_values.get("status") == CellStatus.RUNNING.value:
+        from model_hub.services.agent_engine_groups import settle_before_reset
+
+        settle_before_reset(existing_cells)
 
     # Create a dictionary mapping (row_id, column_id, dataset_id) -> cell
     existing_dict = {
@@ -814,6 +836,7 @@ def _resolve_special_value(value, row, runner):
                 dataset_id=row.dataset_id,
                 column__dataset_id=row.dataset_id,
             )
+            _check_prompt_cell(cell)
             if cell.status == CellStatus.ERROR.value:
                 raise ValueError(get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"))
             return cell.value
@@ -904,6 +927,113 @@ def _resolve_special_value(value, row, runner):
     return None
 
 
+def _is_prompt_column(column) -> bool:
+    return getattr(column, "source", None) == SourceChoices.RUN_PROMPT.value
+
+
+PROMPT_INPUT_NOT_READY = (
+    "A prompt input failed or has not finished. Run the prompt successfully before "
+    "evaluating this row."
+)
+
+
+# What a judge that reads the whole row finds for such a prompt when nothing it has to
+# judge is taken from it. The text of the cell is a provider's error, and no answer.
+NO_PROMPT_ANSWER = "(no answer: this prompt failed or has not finished)"
+
+
+def _check_prompt_cell(cell):
+    if (
+        _is_prompt_column(getattr(cell, "column", None))
+        and cell.status != CellStatus.PASS.value
+    ):
+        raise EvalConfigError(PROMPT_INPUT_NOT_READY)
+
+
+def whole_row(row, *, is_mapped: bool) -> dict[str, Any]:
+    """The inputs of a row by the names of their columns, without earlier evaluations.
+
+    A mapped cell was checked when the mapping was read. Another prompt of the row that
+    failed, still runs or never ran is no reason to refuse what stands there: the judge
+    reads that it gave no answer. With nothing mapped the row is all there is to judge.
+    """
+    context = {}
+    unready = []
+    prompts = dict(
+        Column.objects.filter(
+            dataset_id=row.dataset_id,
+            source=SourceChoices.RUN_PROMPT.value,
+            deleted=False,
+        ).values_list("id", "name")
+    )
+    cells = (
+        Cell.objects.filter(
+            row=row,
+            dataset_id=row.dataset_id,
+            column__dataset_id=row.dataset_id,
+            deleted=False,
+            column__deleted=False,
+        )
+        .exclude(column__source__contains="evaluation")
+        .select_related("column")
+    )
+    for cell in cells:
+        prompts.pop(cell.column_id, None)
+        value = cell.value
+        if _is_prompt_column(cell.column) and cell.status != CellStatus.PASS.value:
+            unready.append(cell.column.name)
+            continue
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        if cell.column.name:
+            context[cell.column.name] = value
+    # A prompt without a cell has not come to this row yet.
+    unready += prompts.values()
+    if unready and not is_mapped:
+        raise EvalConfigError(PROMPT_INPUT_NOT_READY)
+    context |= dict.fromkeys(filter(None, unready), NO_PROMPT_ANSWER)
+    if not context:
+        raise EvalConfigError("This row has no inputs to evaluate.")
+    return context
+
+
+def prepare_dataset_inputs(
+    row,
+    inputs,
+    template_config,
+    binding_config,
+    *,
+    template,
+    evaluator,
+    organization_id,
+):
+    """Use the same stored evidence for a grid row and its preview."""
+    from model_hub.services.eval_criteria_prompt import bind_mapped_context
+
+    config = template_config if isinstance(template_config, dict) else {}
+    if reads_full_row(config, binding_config):
+        inputs["row_context"] = whole_row(
+            row,
+            is_mapped=any(
+                was_given(inputs, key) for key in inputs.get("required_keys") or ()
+            ),
+        )
+    if getattr(template, "eval_type", "") == "code":
+        from evaluations.engine.preprocessing import preprocess_inputs
+
+        inputs = preprocess_inputs(
+            getattr(template, "name", ""),
+            inputs,
+            evaluator=evaluator,
+            organization_id=organization_id,
+        )
+    bind_mapped_context(config, inputs)
+    return inputs
+
+
 def process_mapping(
     mappings,
     row,
@@ -947,7 +1077,9 @@ def process_mapping(
             column__dataset_id=row.dataset_id,
             dataset_id=row.dataset_id,
         ).select_related("column")
-        cells_by_column = {str(cell.column_id): cell for cell in cells}
+        for found in cells:
+            _check_prompt_cell(found)
+            cells_by_column[str(found.column_id)] = found
 
     for key, value in mappings.items():
         if key == "call_type":
@@ -1105,6 +1237,23 @@ def process_mapping(
     return required_field, mapping
 
 
+def mapped_columns(mappings, dataset_id) -> list[str]:
+    """The inputs among ``mappings``, all without a cell in a row, that are mapped to a
+    column of the dataset. They are empty, and not forgotten. But a prompt that has no
+    cell there never ran for this row, and what it did not say cannot be judged."""
+    found = []
+    for key, value in (mappings or {}).items():
+        if not value or not isinstance(value, str):
+            continue
+        reference, _ = _extract_column_id_and_path(value)
+        column = _resolve_column_reference(reference, dataset_id)
+        if _is_prompt_column(column):
+            raise EvalConfigError(PROMPT_INPUT_NOT_READY)
+        if column:
+            found.append(key)
+    return found
+
+
 class FewShotExamples(list):
     """Few-shot content blocks, with how many feedback examples they hold.
 
@@ -1119,25 +1268,10 @@ class FewShotExamples(list):
         self.example_count = example_count
 
 
-_SKIPPED_EVAL_STATUSES = frozenset({"skipped", "na", "n/a", "not_applicable"})
-
-
 def _is_skipped_eval_result(result_data) -> bool:
-    """Return True when evaluator metadata marks the evaluation as skipped/N/A."""
-    if not isinstance(result_data, dict):
-        return False
-    metadata = result_data.get("metadata")
-    if isinstance(metadata, str) and metadata.strip().startswith("{"):
-        try:
-            metadata = json.loads(metadata)
-        except ValueError:
-            metadata = None
-    if not isinstance(metadata, dict):
-        return False
-    if metadata.get("skipped") is True:
-        return True
-    status = str(metadata.get("status", "")).strip().lower()
-    return status in _SKIPPED_EVAL_STATUSES
+    from evaluations.result_status import is_skipped
+
+    return isinstance(result_data, dict) and is_skipped(result_data.get("metadata"))
 
 
 def _metadata_dict(raw: Any) -> dict[str, Any]:
@@ -1161,6 +1295,8 @@ class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
     examples_from_feedback = True
+    # The evaluation of a dataset that this run belongs to, if any.
+    user_eval_metric_id: Any = None
     actor_user_id: str | uuid.UUID | None = None
     # The scheduled activity that evaluates the rows, and the column that gets the
     # results. The rows run in threads that do not see the activity, so whoever
@@ -1280,7 +1416,7 @@ class EvaluationRunner:
         organization_id = run_organization_id
         workspace_id = run_workspace_id
         metric = self.user_eval_metric
-        if self.user_eval_metric_id and metric is None:
+        if metric is None and self._names_a_metric():
             logger.warning("feedback_retrieval_missing_metric_binding")
             return []
         if metric is not None:
@@ -1354,7 +1490,10 @@ class EvaluationRunner:
                 self._optimizer_feedback_scope = scope
             feedback_ids = self._optimizer_feedback_ids
             if not feedback_ids:
-                return []
+                frozen = self._frozen_few_shots(
+                    [], [], dataset.organization_id, None, []
+                )
+                return [] if frozen is None else frozen
             organization_id = dataset.organization_id
             # Eligible IDs include legacy default-workspace records. Private
             # workspaces also retain the exact vector workspace predicate.
@@ -1362,6 +1501,11 @@ class EvaluationRunner:
                 workspace_id = dataset.workspace_id
             else:
                 workspace_id = None
+        frozen = self._frozen_few_shots(
+            mapping, required_field, organization_id, workspace_id, feedback_ids
+        )
+        if frozen is not None:
+            return frozen
         all_examples = FewShotExamples()
         if not organization_id:
             logger.warning(
@@ -1373,6 +1517,7 @@ class EvaluationRunner:
             return all_examples
 
         embedding_manager = None
+        shown: list[Any] = []
         try:
             embedding_manager = EmbeddingManager()
             if feedback_ids is not None:
@@ -1423,7 +1568,8 @@ class EvaluationRunner:
             # so the retrieved examples are the count (it can be high only when
             # formatting fails part-way, which process_examples logs).
             if dataset_few_shots:
-                all_examples.example_count += len(examples or [])
+                shown = examples or []
+                all_examples.example_count += len(shown)
 
         except Exception as e:
             logger.warning(
@@ -1440,7 +1586,53 @@ class EvaluationRunner:
                     embedding_manager.close()
                 except Exception:
                     logger.exception("Error closing feedback vector client")
+        if self._may_be_a_v2_judge(organization_id):
+            from model_hub.services.eval_calibration import live_few_shots
+
+            return live_few_shots(all_examples, shown, organization_id)
         return all_examples
+
+    def _names_a_metric(self) -> bool:
+        """Whether this runner was made for the evaluation of a dataset. The
+        playground, the dataset preview and evals on other platforms have none: they
+        give the evaluator's type in its place."""
+        try:
+            uuid.UUID(str(self.user_eval_metric_id))
+        except ValueError:
+            return False
+        return True
+
+    def _may_be_a_v2_judge(self, organization_id) -> bool:
+        """The setting is asked first: with it off, nothing here reads the template."""
+        if not organization_id or not v2_is_on(organization_id):
+            return False
+        # The version that runs decides, as for the evaluator class: a pinned
+        # version can be of another type than the template is today.
+        eval_type_id = self._get_effective_eval_config().get("eval_type_id")
+        return bool(eval_type_id == AGENT_EVALUATOR_TYPE_ID)
+
+    def _frozen_few_shots(
+        self, mapping, required_field, organization_id, workspace_id, feedback_ids
+    ):
+        """What a v2 agent judge gets instead of the live search, else None. With the
+        setting off the frozen search is not even loaded."""
+        if not self._may_be_a_v2_judge(organization_id):
+            return None
+        from model_hub.services.eval_calibration import frozen_few_shots
+
+        assert self.eval_template is not None
+        return frozen_few_shots(
+            eval_template_id=self.eval_template.id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            inputs=list(mapping or []),
+            input_cols=list(required_field or []),
+            only=feedback_ids,
+            workspace_required=feedback_ids is None,
+            dataset_id=(
+                self.optimize.dataset_id if self.optimize is not None else None
+            ),
+        )
 
     def _preview_diagnostics(self, log, value, response, mappings):
         """Overridden by NativeEvaluationRunner for write-free preview diagnostics."""
@@ -1841,9 +2033,13 @@ class EvaluationRunner:
             # Preserve existing cell values and value_infos across a full re-run
             # so prior scores survive if re-evaluation fails mid-run. Only rows
             # that are evaluated: a deleted row's cell would stay Running.
-            Cell.objects.filter(
-                column__id=self.replace_column_id, deleted=False, row__deleted=False
-            ).update(status=CellStatus.RUNNING.value)
+            from model_hub.utils.eval_cell_status import start_eval_rerun
+
+            start_eval_rerun(
+                Cell.objects.filter(
+                    column__id=self.replace_column_id, deleted=False, row__deleted=False
+                )
+            )
             return Column.objects.get(id=self.replace_column_id)
 
         # Use select_for_update to prevent race conditions when multiple async tasks
@@ -2315,10 +2511,12 @@ class EvaluationRunner:
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
             for v in mappings.values():
-                if v and not _is_special_mapping_value(v):
-                    base_col_id, _ = _extract_column_id_and_path(str(v))
-                    if base_col_id:
-                        base_column_ids.append(base_col_id)
+                # One variable can be mapped to a list of columns.
+                for one in v if isinstance(v, list) else [v]:
+                    if one and not _is_special_mapping_value(one):
+                        base_col_id, _ = _extract_column_id_and_path(str(one))
+                        if base_col_id:
+                            base_column_ids.append(base_col_id)
 
             col_map = read_evaluation_column_types(
                 base_column_ids, dataset_id=row.dataset_id
@@ -2651,8 +2849,15 @@ class EvaluationRunner:
             mapping = req_map.get("mapping")
             api_call_config.update(
                 {
+                    # The preview runs on the same two lists, so this is where its
+                    # examples are looked for.
                     "mappings": self.map_fields(
-                        required_field, mapping, eval_template, config
+                        required_field,
+                        mapping,
+                        eval_template,
+                        config,
+                        columns=mappings,
+                        mapped_keys=req_map.get("mapped_keys") or (),
                     )
                 }
             )
@@ -3021,9 +3226,25 @@ class EvaluationRunner:
         return final_required_field, final_mapping
 
     def map_fields(
-        self, required_field, mapping, eval_template=None, config=None, bypass=False
+        self,
+        required_field,
+        mapping,
+        eval_template=None,
+        config=None,
+        bypass=False,
+        columns=None,
+        mapped_keys=(),
     ):
+        """The inputs of one run, with everything else its evaluator is told.
+
+        ``mapped_keys`` are inputs that are mapped, also where this run has no value
+        for them: such an input is empty, and one that nobody mapped is refused.
+
+        ``columns`` is the saved mapping of a dataset preview: corrections of a
+        dataset are kept under its columns and not under the eval's variables.
+        """
         input_required_field = list(required_field or [])
+        inputs = dict(zip(input_required_field, mapping or [], strict=False))
         if eval_template:
             self.eval_template = self._prepare_template(eval_template)
             # Invalidate memoized effective config — caller swapped the template.
@@ -3114,6 +3335,15 @@ class EvaluationRunner:
                         config=config,
                         required_field=required_field,
                     )
+                elif columns is not None:
+                    # As a run of the column names them: without the empty inputs.
+                    filled = [
+                        (str(columns.get(key) or key), value)
+                        for key, value in zip(required_field, mapping, strict=False)
+                        if value
+                    ]
+                    resolved_required_field = [name for name, _ in filled]
+                    resolved_mapping = [value for _, value in filled]
                 else:
                     resolved_required_field = list(required_field)
                     resolved_mapping = list(mapping)
@@ -3146,7 +3376,11 @@ class EvaluationRunner:
             #   - User evals: treat ALL required_keys as optional. Users can
             #     use Jinja2 templating (`{% if input %}...{% endif %}`) in
             #     their rule_prompt to handle nulls however they want — we
-            #     shouldn't block the run when a field is missing.
+            #     shouldn't block the run when a field is empty. One that
+            #     nobody mapped, or whose column is gone, is named to the
+            #     evaluator, which refuses it as for the SDK, the CI and the
+            #     tasks, unless the criteria handle it: "Is it justified by
+            #     {{reference}}?" passed without a reference.
             is_system_eval = (
                 getattr(self.eval_template, "owner", None) == OwnerChoices.SYSTEM.value
             )
@@ -3159,6 +3393,17 @@ class EvaluationRunner:
                 # User eval → everything is optional.
                 required_field.append("optional_keys")
                 mapping.append(list(template_required_keys))
+                declared = effective_config.get("optional_keys") or []
+                unmapped = [
+                    key
+                    for key in template_required_keys
+                    if not was_given(inputs, key)
+                    and key not in declared
+                    and key not in mapped_keys
+                ]
+                if unmapped:
+                    required_field.append("unmapped_keys")
+                    mapping.append(unmapped)
         elif self.user_eval_metric_id == "CustomPromptEvaluator":
             required_field.append("required_keys")
             mapping.append(config.get("required_keys"))
@@ -3422,7 +3667,9 @@ class EvaluationRunner:
         # Handle output type specific processing
         if output_type == "Pass/Fail":
             if _is_skipped_eval_result(result_data):
-                return "N/A"
+                from evaluations.result_status import SkippedValue
+
+                return SkippedValue("N/A")
             data = result_data.get("data")
             # Function evals return data as dict (input kwargs), use failure flag
             if isinstance(data, dict):
@@ -3494,6 +3741,10 @@ class EvaluationRunner:
         elif output_type == "reason":
             value = result_data.get("reason")
         elif output_type == "choices":
+            if _is_skipped_eval_result(result_data):
+                from evaluations.result_status import SkippedValue
+
+                return SkippedValue("N/A")
             choice_result = result_data.get("data")
             # Extract choice from nested {"result": "choice"} objects
             if isinstance(choice_result, dict):
@@ -3718,7 +3969,16 @@ class EvaluationRunner:
                     )
 
         _mapped = self.map_fields(
-            required_field=required_field, mapping=mapping, config=config
+            required_field=required_field,
+            mapping=mapping,
+            config=config,
+            # An absent key is rare: only then is it worth a look at its column.
+            mapped_keys=mapped_columns(
+                {k: v for k, v in mappings.items() if k not in required_field},
+                row.dataset_id,
+            )
+            if isinstance(mappings, dict)
+            else (),
         )
 
         if getattr(self.eval_template, "config", None):
@@ -3742,46 +4002,15 @@ class EvaluationRunner:
         )
         _mapped = merge_code_eval_kwargs(_mapped, self.eval_template, binding_config)
 
-        if getattr(self.eval_template, "eval_type", "") == "code":
-            from evaluations.engine.preprocessing import preprocess_inputs
-
-            _mapped = preprocess_inputs(self.eval_template.name, _mapped)
-
-        # Inject row_context when full_row data injection is enabled.
-        # data_injection lives in the user's eval metric config (run_config)
-        # or the eval template config — check both.
-        _di_raw = {}
-        if self.user_eval_metric and self.user_eval_metric.config:
-            _uem_cfg = self.user_eval_metric.config
-            _di_raw = _uem_cfg.get("run_config", {}).get(
-                "data_injection", {}
-            ) or _uem_cfg.get("data_injection", {})
-        if not _di_raw and self.eval_template:
-            _di_raw = effective_config.get("data_injection", {})
-        _di = _di_normalize(_di_raw)
-
-        if _di["full_row"] and "row_context" not in _mapped:
-            try:
-                row_dict = {}
-                cells = Cell.objects.filter(row=row, deleted=False).select_related(
-                    "column"
-                )
-                for cell in cells:
-                    col_name = cell.column.name if cell.column else None
-                    if not col_name:
-                        continue
-                    val = cell.value
-                    if isinstance(val, str):
-                        try:
-                            val = json.loads(val)
-                        except (json.JSONDecodeError, TypeError):
-                            pass
-                    row_dict[col_name] = val
-                if row_dict:
-                    _mapped["row_context"] = row_dict
-            except Exception as e:
-                logger.warning("eval_runner_row_context_build_failed", error=str(e))
-
+        _mapped = prepare_dataset_inputs(
+            row,
+            _mapped,
+            effective_config,
+            binding_config,
+            template=self.eval_template,
+            evaluator=eval_instance,
+            organization_id=self.organization_id,
+        )
         eval_result = eval_instance.run(**_mapped)
         if _evaluator_returned_no_result(eval_result):
             raise EvalConfigError(EVAL_NO_RESULT_REASON)
@@ -4879,7 +5108,8 @@ class EvaluationRunner:
                     return
             if context is not None:
                 token = _http_result_cells.set((self, row.pk, []))
-            response, status, value = self._process_eval_result(row, mappings)
+            with engine_group("eval_column", self.user_eval_metric_id):
+                response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
         except Exception as e:
             logger.error(
@@ -4938,7 +5168,8 @@ class EvaluationRunner:
             self._usage_declined_row_ids = set()
 
             # Process the evaluation result for the specific row
-            response, status, value = self._process_eval_result(row, mappings)
+            with engine_group("eval_column", self.user_eval_metric_id):
+                response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
             return str(row.id) in self._usage_declined_row_ids
 
@@ -5534,6 +5765,7 @@ class NativeEvaluationRunner(EvaluationRunner):
         outcome = composite.score_mapping(
             composite._decode_mapping(dict(zip(keys, values, strict=True))),
             metric_weight_overrides(metric),
+            row_source=lambda *, is_mapped: deepcopy(self._native_row_context),
         )
         reason = composite.reason_text(outcome)
         response = {**composite.value_infos(outcome), "reason": reason}
@@ -5619,6 +5851,10 @@ class NativeEvaluationRunner(EvaluationRunner):
         if source_fields == fields:
             return examples
         dataset_examples = super().get_few_shot_examples(mapping, source_fields)
+        if any(hasattr(part, "calibration") for part in (examples, dataset_examples)):
+            from model_hub.services.eval_calibration import joined_few_shots
+
+            return joined_few_shots(examples, dataset_examples)
         if not examples or not dataset_examples:
             return examples or dataset_examples
         # Both lists open with the same instruction block; keep it once.
@@ -6091,10 +6327,14 @@ class NativeEvaluationRunner(EvaluationRunner):
                     record_usage_limit_denial(self.organization_id, usage)
                     raise ValueError("Usage limit exceeded")
             metric = self.user_eval_metric
-            response, status, value = self._process_eval_result(
-                row,
-                (metric.config if metric is not None else {}).get("mapping", {}),
-            )
+            # A preview stores no result, so it follows the setting like a
+            # playground run.
+            group_id = None if self._native_preview else self.user_eval_metric_id
+            with engine_group("eval_column", group_id):
+                response, status, value = self._process_eval_result(
+                    row,
+                    (metric.config if metric is not None else {}).get("mapping", {}),
+                )
         except RunWriteError:
             raise  # Identity/cancellation refusals are never execution scores.
         except Exception:

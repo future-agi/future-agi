@@ -630,7 +630,7 @@ def _refresh_access_token(connector, *, before_save=None) -> dict:
     if before_save is not None:
         before_save()
 
-    connector.last_error = ""
+    connector.last_error = getattr(connector, "discovery_warning", "")
     saved = save_registration(
         connector,
         update_fields=[

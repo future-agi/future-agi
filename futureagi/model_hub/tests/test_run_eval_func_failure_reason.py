@@ -20,6 +20,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     EvalConfigError,
     MediaNotAccessibleError,
+    MissingRequiredInputError,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
@@ -293,7 +294,7 @@ MISSING_INPUTS = (
     "message", [MISSING_INPUT, MISSING_INPUTS], ids=["one-key", "two-keys"]
 )
 def test_the_reason_for_a_missing_input_is_its_own_text(message):
-    reason = evals_module.failed_evaluation_reason(ValueError(message))
+    reason = evals_module.failed_evaluation_reason(MissingRequiredInputError(message))
 
     assert reason == message
 
@@ -304,35 +305,13 @@ def test_another_value_error_gets_the_fixed_reason():
     assert reason == evals_module.EVALUATION_FAILED_REASON
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        ValueError(f"{MARKER}: Missing required input(s) for eval: conversation."),
-        RuntimeError(MISSING_INPUT),
-        ValueError("Missing required input(s) for eval: "),
-        ValueError(
-            "Missing required input(s) for eval: output. Required keys: ['output']."
-        ),
-        ValueError(f"Missing required input(s) for eval: conversation. {MARKER}"),
-        ValueError(f"{MISSING_INPUT} {MARKER}"),
-        ValueError(f"{MISSING_INPUT}\n"),
-        ValueError(MISSING_INPUT.replace("'transcript'", f"'{MARKER}'")),
-    ],
-    ids=[
-        "prefix-mid-string",
-        "not-a-value-error",
-        "prefix-only",
-        "prefix-and-first-sentence",
-        "provider-text-after-the-prefix",
-        "provider-text-after-the-message",
-        "trailing-newline",
-        "provider-text-as-a-key",
-    ],
-)
-def test_only_a_whole_missing_input_message_of_a_value_error_counts(error):
-    reason = evals_module.failed_evaluation_reason(error)
+@pytest.mark.parametrize("error_class", [ValueError, RuntimeError])
+def test_a_text_that_only_looks_like_a_missing_input_gets_the_fixed_reason(error_class):
+    """A provider's text can hold the same words. Only our own error is shown."""
+    for message in (MISSING_INPUT, f"{MISSING_INPUT} {MARKER}"):
+        reason = evals_module.failed_evaluation_reason(error_class(message))
 
-    assert reason == evals_module.EVALUATION_FAILED_REASON
+        assert reason == evals_module.EVALUATION_FAILED_REASON
 
 
 def test_a_failed_feedback_recalculate_logs_only_the_error_class(

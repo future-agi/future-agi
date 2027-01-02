@@ -1,0 +1,912 @@
+{
+ "turns": [
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "724d4938b7c72d33"
+       }
+      },
+      {
+       "role": "user",
+       "content": "message 0 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "[Used: list_datasets → List 1] message 1 word word word word word "
+      },
+      {
+       "role": "user",
+       "content": "message 2 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": {
+        "$text": "834252cc4a1d71fc"
+       }
+      },
+      {
+       "role": "user",
+       "content": "message 4 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "[Used: list_datasets → List 5] message 5 word word word word word "
+      },
+      {
+       "role": "user",
+       "content": "message 6 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "message 7 word word word word word "
+      },
+      {
+       "role": "user",
+       "content": "message 8 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\n[Tools: list_datasets → List 9]\nmessage 9 word word word word word \n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "message 10 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\nmessage 11 word word word word word \n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "message 12 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\n[Tools: list_datasets → List 13]\nmessage 13 word word word word word \n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "And now my datasets?"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "datasets",
+      "tool_count": 12,
+      "total_tools_available": 12
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Two.",
+      "message_id": "<id-1>"
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "Two.",
+    "tool_calls": [],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "datasets",
+    "input_tokens": 100,
+    "output_tokens": 10,
+    "title": null,
+    "finish_reason": "stop"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "datasets",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key"
+    ],
+    "partial_content": "Two.",
+    "final_turn_content": "Two.",
+    "partial_tool_calls": [],
+    "tokens": [
+     100,
+     10
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {},
+   "unused_replies": 0
+  },
+  {
+   "requests": [
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "07602320bfbff77f"
+       }
+      },
+      {
+       "role": "user",
+       "content": {
+        "$text": "3438f1518d68231e"
+       }
+      }
+     ],
+     "max_tokens": 2048,
+     "temperature": 0.2
+    },
+    {
+     "model": "falcon_ai",
+     "messages": [
+      {
+       "role": "system",
+       "content": {
+        "$text": "22b39c1b0da9a3d4"
+       }
+      },
+      {
+       "role": "system",
+       "content": "The following is a summary of the earlier part of this conversation. Use it as context but do not repeat or reference the summary itself.\n\n⟦conversation_summary⟧\nThe user asked about refunds.\n⟦/conversation_summary⟧"
+      },
+      {
+       "role": "user",
+       "content": "message 8 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\n[Tools: list_datasets → List 9]\nmessage 9 word word word word word \n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "message 10 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\nmessage 11 word word word word word \n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "message 12 word word word word word "
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\n[Tools: list_datasets → List 13]\nmessage 13 word word word word word \n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "And now my datasets?"
+      },
+      {
+       "role": "assistant",
+       "content": "⟦replayed_assistant⟧\nTwo.\n⟦/replayed_assistant⟧"
+      },
+      {
+       "role": "user",
+       "content": "Go on"
+      }
+     ],
+     "temperature": 0.2,
+     "max_tokens": 16384,
+     "stream": true,
+     "stream_options": {
+      "include_usage": true
+     },
+     "tools": [
+      {
+       "type": "function",
+       "function": {
+        "name": "whoami",
+        "description": "Test tool whoami.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "search",
+        "description": "Test tool search.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "list_datasets",
+        "description": "Test tool list_datasets.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_rows",
+        "description": "Test tool read_rows.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "broken_report",
+        "description": "Test tool broken_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "refuse_report",
+        "description": "Test tool refuse_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "slow_report",
+        "description": "Test tool slow_report.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "create_dataset",
+        "description": "Test tool create_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_dataset",
+        "description": "Test tool update_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "add_dataset_rows",
+        "description": "Test tool add_dataset_rows.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "delete_dataset",
+        "description": "Test tool delete_dataset.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "make_key",
+        "description": "Test tool make_key.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "read_trace_span",
+        "description": "Test tool read_trace_span.",
+        "parameters": {
+         "properties": {
+          "item": {
+           "default": "one",
+           "title": "Item",
+           "type": "string"
+          },
+          "limit": {
+           "default": 10,
+           "title": "Limit",
+           "type": "integer"
+          }
+         },
+         "title": "ItemInput",
+         "type": "object"
+        }
+       }
+      },
+      {
+       "type": "function",
+       "function": {
+        "name": "update_user_role",
+        "description": "Test tool update_user_role.",
+        "parameters": {
+         "type": "object",
+         "properties": {}
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "general",
+      "tool_count": 14,
+      "total_tools_available": 14
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-2>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "text_delta",
+     "data": {
+      "delta": "Three.",
+      "message_id": "<id-2>"
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-2>",
+    "content": "Three.",
+    "tool_calls": [],
+    "completion_card": null,
+    "model_used": "served-model",
+    "mode": "general",
+    "input_tokens": 1000,
+    "output_tokens": 50,
+    "title": null,
+    "finish_reason": "stop"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "general",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role"
+    ],
+    "partial_content": "Three.",
+    "final_turn_content": "Three.",
+    "partial_tool_calls": [],
+    "tokens": [
+     1000,
+     50
+    ],
+    "model_used": "served-model",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {
+    "context_summary": "The user asked about refunds.",
+    "total_tokens": 74,
+    "metadata": {
+     "summary_has_stored_content": true
+    }
+   },
+   "metadata": {
+    "summary_has_stored_content": true
+   },
+   "unused_replies": 0
+  }
+ ],
+ "ran": {}
+}

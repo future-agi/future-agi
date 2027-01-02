@@ -651,3 +651,57 @@ def test_d16_dataset_copy_keeps_result_created_after_freeze(
             "error_message": None,
         }
     }
+
+
+@pytest.mark.parametrize("action", ["feedback", "recalculate"])
+def test_collector_only_span_verdict(
+    action,
+    auth_client,
+    observation_span,
+    custom_eval_config,
+    eval_task,
+    no_embeddings,
+    user,
+    monkeypatch,
+    stub_run_eval,
+    stub_cost_log,
+):
+    from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2 import eval_loader
+    from tracer.tests.test_replica_recalculate_task_result import (
+        _feedback,
+        _recalculate,
+    )
+
+    span = observation_span
+    span.pk = uuid.uuid4().hex[:16]
+    span.trace_id = uuid.uuid4().hex
+    span.trace = Trace(id=span.trace_id, project=span.project)
+    entry = _result(
+        span.trace,
+        span,
+        custom_eval_config,
+        eval_task_id=str(eval_task.pk),
+        status=EvalEntryStatus.COMPLETED,
+    )
+    reads = []
+
+    def load(span_id, **kwargs):
+        reads.append(
+            (str(span_id), str(kwargs["project_id"]), eval_loader._read_source())
+        )
+        return span
+
+    monkeypatch.setattr(eval_loader, "get_observation_span", load)
+    if action == "feedback":
+        response = _submit_feedback(auth_client, span, custom_eval_config)
+    else:
+        feedback = _feedback(user, span, custom_eval_config)
+        response = _recalculate(auth_client, span, custom_eval_config, feedback)
+    assert response.status_code == 200, response.data
+    assert reads and set(reads) == {(span.id, str(eval_task.project_id), "clickhouse")}
+    if action == "feedback":
+        assert Feedback.objects.filter(source_id=span.id, user=user).exists()
+    else:
+        assert not EvalLogger.objects.filter(id=entry.id).exists()
+        assert len(stub_run_eval.requests) == 1

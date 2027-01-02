@@ -272,3 +272,45 @@ describe("useFalconStore", () => {
     expect(useFalconStore.getState().isStreaming).toBe(false);
   });
 });
+
+describe("a reply that is still being written", () => {
+  const store = () => useFalconStore.getState();
+  const question = { id: "q1", role: "user", content: "Essay?" };
+  const live = { id: "r1", role: "assistant", content: "", isUnsaved: true };
+
+  beforeEach(() => store().resetAll());
+
+  it("stays when the history of the chat arrives after its first words", () => {
+    store().addMessage(live);
+    store().setStreaming(true, "r1");
+    store().appendTextDelta("r1", "Rivers");
+    store().setMessages([question]);
+    expect(store().messages.map((m) => [m.id, m.content])).toEqual([
+      ["q1", "Essay?"],
+      ["r1", "Rivers"],
+    ]);
+  });
+
+  it("gives way to the saved reply", () => {
+    store().addMessage(live);
+    store().setStreaming(true, "r1");
+    store().setMessages([question, { ...live, isUnsaved: false }]);
+    expect(store().messages).toHaveLength(2);
+  });
+
+  it("loses the start of an answer that the model began anew", () => {
+    store().addMessage(live);
+    store().appendTextDelta("r1", "Looking.");
+    store().addToolCall("r1", { call_id: "tc_1", tool_name: "whoami" });
+    store().appendTextDelta("r1", "\n\nTracing sho");
+    store().takeBackText("r1", "Looking.");
+    store().appendTextDelta("r1", "\n\nTwo 🙂.");
+    const [reply] = store().messages;
+    expect(reply.content).toBe("Looking.\n\nTwo 🙂.");
+    expect(reply.blocks.map((b) => b.content ?? b.type)).toEqual([
+      "Looking.",
+      "tool_call",
+      "\n\nTwo 🙂.",
+    ]);
+  });
+});

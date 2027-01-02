@@ -299,7 +299,9 @@ def assert_infrastructure_reason(case, reason_cell):
     assert case.output_cell.status == CellStatus.ERROR.value
     assert reason_cell.status == CellStatus.ERROR.value
     assert result["error_code"] == "EVALUATION_METADATA_UNAVAILABLE"
-    assert json.loads(reason_cell.value_infos) == result
+    assert json.loads(reason_cell.value_infos) == {
+        k: v for k, v in result.items() if k != "preserved_value"
+    }
     assert reason_cell.value == result["reason"]
     assert (
         Cell.objects.filter(
@@ -327,7 +329,10 @@ def test_exhaustion_replaces_existing_dataset_reason(evaluation_case, path, tabl
 
 
 @pytest.mark.parametrize("table", ["model_hub_column", "accounts_workspace"])
-def test_exhaustion_terminalizes_experiment_rerun_reason(evaluation_case, table):
+@pytest.mark.parametrize("new_answer", [True, False])
+def test_exhaustion_terminalizes_experiment_rerun_reason(
+    evaluation_case, table, new_answer, auth_client
+):
     case = evaluation_case
     runner = case.runner
     # Experiments require reasons even when the dataset's legacy flag is false.
@@ -336,7 +341,10 @@ def test_exhaustion_terminalizes_experiment_rerun_reason(evaluation_case, table)
     case.template.config["eval_type_id"] = "CustomCodeEval"
     case.template.save(update_fields=["config"])
     experiment = ExperimentsTable.objects.create(
-        name="metadata-rerun", dataset=case.dataset, status=StatusType.RUNNING.value
+        name="metadata-rerun",
+        dataset=case.dataset,
+        user=case.user,
+        status=StatusType.RUNNING.value,
     )
     experiment.user_eval_template_ids.add(runner.user_eval_metric)
     edt = ExperimentDatasetTable.objects.create(
@@ -351,6 +359,7 @@ def test_exhaustion_terminalizes_experiment_rerun_reason(evaluation_case, table)
     runner.column.save(update_fields=["source", "source_id"])
     case.output_cell.status = CellStatus.PASS.value
     case.output_cell.save(update_fields=["status"])
+    experiment.experiments_datasets.add(edt)
     edt.columns.add(runner.column)
     runner.experiment_dataset = edt
     runner.is_only_eval = False
@@ -370,7 +379,13 @@ def test_exhaustion_terminalizes_experiment_rerun_reason(evaluation_case, table)
     # Execute the real rerun initializer, not a hand-written status reset.
     experiment_runner = ExperimentRunner(experiment.id)
     experiment_runner.load_experiment()
-    experiment_runner.empty_or_create_evals_column()
+    experiment_runner.empty_or_create_evals_column(
+        eval_template_ids=None if new_answer else [runner.user_eval_metric.id]
+    )
+    if new_answer:
+        Cell.objects.filter(column=runner.column, row_id=case.row_id).update(
+            value="NEW ANSWER"
+        )
     reason_cell.refresh_from_db()
     case.output_cell.refresh_from_db()
     assert reason_cell.status == case.output_cell.status == CellStatus.RUNNING.value
@@ -384,6 +399,20 @@ def test_exhaustion_terminalizes_experiment_rerun_reason(evaluation_case, table)
     assert fault.calls == 3
     assert check_and_update_experiment_status(experiment.id)
     assert_infrastructure_reason(case, reason_cell)
+    if new_answer:
+        assert case.output_cell.value != "1.0"
+        assert "preserved_value" not in json.loads(case.output_cell.value_infos)
+        response = auth_client.get(f"/model-hub/experiments/{experiment.id}/download/")
+        assert response.status_code == 200
+        csv = (
+            b"".join(response.streaming_content)
+            if response.streaming
+            else response.content
+        )
+        assert b"NEW ANSWER" in csv and b"NEW ANSWER,1.0" not in csv
+    else:
+        assert case.output_cell.value == "1.0"
+        assert json.loads(case.output_cell.value_infos)["preserved_value"] == "1.0"
     experiment.refresh_from_db()
     reason_cell.column.refresh_from_db()
     assert experiment.status == StatusType.COMPLETED.value
@@ -555,3 +584,21 @@ def test_statement_timeout_is_not_retried(evaluation_case):
         with pytest.raises(OperationalError, match="statement timeout"):
             read_evaluation_column_types(evaluation_case.mappings.values())
     assert fault.calls == 1
+
+
+def test_preview_prepares_image(evaluation_case):
+    from base64 import b64encode
+    from io import BytesIO
+
+    from PIL import Image
+
+    image = BytesIO()
+    Image.new("RGB", (24, 24), "red").save(image, format="PNG")
+    encoded = b64encode(image.getvalue()).decode()
+    case = evaluation_case
+    case.template.name = "image_properties"
+    case.template.eval_type = "code"
+    case.template.config["eval_type_id"] = "CustomCodeEval"
+    case.runner.map_fields.return_value = {"text": "data:image/png;base64," + encoded}
+    run_case(case, "preview")
+    assert case.evaluator.run.call_args.kwargs["text"] == encoded

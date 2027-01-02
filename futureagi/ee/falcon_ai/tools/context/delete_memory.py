@@ -16,6 +16,8 @@ class DeleteMemoryTool(BaseTool):
     description = "Delete a workspace memory by key."
     category = "context"
     input_model = DeleteMemoryInput
+    # Falcon asks before every call.
+    destructive = True
 
     def execute(self, params: DeleteMemoryInput, context: ToolContext) -> ToolResult:
         denied = memory_write_denial(context)

@@ -20,6 +20,7 @@ import {
   renameConversation,
   checkStreamStatus,
 } from "../hooks/useFalconAPI";
+import { DeleteChatDialog, RenameChatDialog } from "./ChatDialogs";
 
 // ---------------------------------------------------------------------------
 // Date grouping
@@ -150,7 +151,7 @@ ConversationItem.propTypes = {
 // ---------------------------------------------------------------------------
 const PAGE_SIZE = 30;
 
-export default function ChatListPanel() {
+export default function ChatListPanel({ onResume }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -169,6 +170,8 @@ export default function ChatListPanel() {
   const [search, setSearch] = useState("");
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [menuConvId, setMenuConvId] = useState(null);
+  // {kind: "rename" | "delete", chat}
+  const [dialog, setDialog] = useState(null);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const searchTimerRef = useRef(null);
@@ -251,7 +254,11 @@ export default function ChatListPanel() {
           if (!isCurrent()) return;
           // Only a reply that is still being generated locks the composer;
           // "done", "error", "cancelled" and "none" mean the chat is idle.
-          setStreaming(s.result?.stream_status === "running", null);
+          const isRunning = s.result?.stream_status === "running";
+          setStreaming(isRunning, null);
+          // The reply, and the word that it has ended, come only to a page
+          // that asks for them.
+          if (isRunning) onResume?.(id);
         })
         .catch(() => {
           /* non-critical: the chat stays idle */
@@ -267,7 +274,7 @@ export default function ChatListPanel() {
           completion_card: m.completion_card || null,
           created_at: m.created_at,
         }));
-        setMessages(msgs);
+        setMessages(msgs, conv.open_confirmation);
       } catch {
         /* failed */
       }
@@ -278,6 +285,7 @@ export default function ChatListPanel() {
       setStreaming,
       isOnFalconPage,
       navigate,
+      onResume,
     ],
   );
 
@@ -291,35 +299,27 @@ export default function ChatListPanel() {
     setMenuConvId(null);
   };
 
-  const handleDelete = async () => {
-    if (!menuConvId) return;
-    try {
-      await deleteConversation(menuConvId);
-      setConversations(conversations.filter((c) => c.id !== menuConvId));
-      if (currentConversationId === menuConvId) handleNewChat();
-    } catch {
-      /* silent */
-    }
+  const openDialog = (kind) => {
+    const chat = conversations.find((c) => c.id === menuConvId);
+    if (chat) setDialog({ kind, chat });
     handleMenuClose();
   };
+  const closeDialog = () => setDialog(null);
 
-  const handleRename = async () => {
-    if (!menuConvId) return;
-    const conv = conversations.find((c) => c.id === menuConvId);
-    const newTitle = window.prompt("Rename conversation", conv?.title || "");
-    if (newTitle && newTitle !== conv?.title) {
-      try {
-        await renameConversation(menuConvId, newTitle);
-        setConversations(
-          conversations.map((c) =>
-            c.id === menuConvId ? { ...c, title: newTitle } : c,
-          ),
-        );
-      } catch {
-        /* silent */
-      }
-    }
-    handleMenuClose();
+  const handleDelete = async (id) => {
+    await deleteConversation(id);
+    const store = useFalconStore.getState();
+    setConversations(store.conversations.filter((c) => c.id !== id));
+    if (store.currentConversationId === id) handleNewChat();
+  };
+
+  const handleRename = async (id, title) => {
+    await renameConversation(id, title);
+    setConversations(
+      useFalconStore
+        .getState()
+        .conversations.map((c) => (c.id === id ? { ...c, title } : c)),
+    );
   };
 
   const grouped = search
@@ -539,7 +539,7 @@ export default function ChatListPanel() {
         }}
       >
         <MenuItem
-          onClick={handleRename}
+          onClick={() => openDialog("rename")}
           sx={{ py: 0.75, gap: 1.5 }}
         >
           <Iconify
@@ -550,13 +550,32 @@ export default function ChatListPanel() {
           Rename
         </MenuItem>
         <MenuItem
-          onClick={handleDelete}
+          onClick={() => openDialog("delete")}
           sx={{ py: 0.75, gap: 1.5 }}
         >
           <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           Delete
         </MenuItem>
       </Menu>
+
+      {dialog?.kind === "rename" && (
+        <RenameChatDialog
+          chat={dialog.chat}
+          onRename={handleRename}
+          onClose={closeDialog}
+        />
+      )}
+      {dialog?.kind === "delete" && (
+        <DeleteChatDialog
+          chat={dialog.chat}
+          onDelete={handleDelete}
+          onClose={closeDialog}
+        />
+      )}
     </Box>
   );
 }
+
+ChatListPanel.propTypes = {
+  onResume: PropTypes.func,
+};

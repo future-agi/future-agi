@@ -655,7 +655,14 @@ err_dict = {
     "FAILED_TO_UPDATE_PROJECT_CONFIG": [
         "Unable to update project configuration. Please try again."
     ],
-    "ERROR_GETTING_TRACE": ["Unable to retrieve trace. Please try again."],
+    "TRACE_NOT_FOUND": [
+        "Trace not found: no trace with this ID in the projects you can read. "
+        "Asking again gives the same answer."
+    ],
+    "TRACE_NOT_FOUND_HERE": [
+        "Trace not found in the project, run or call that was given. It may be in "
+        "another one: ask once more with the trace ID alone."
+    ],
     "ERROR_COMPARING_TRACES": ["Unable to compare traces. Please try again."],
     "ERROR_CREATING_TRACES": ["Unable to create traces in bulk. Please try again."],
     "ERROR_GETTING_TRACE_LIST": ["Unable to retrieve traces list. Please try again."],

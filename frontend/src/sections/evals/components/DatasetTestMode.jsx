@@ -1313,11 +1313,17 @@ const DatasetTestMode = React.forwardRef(
             }
           }
 
-          // Build full row context for data injection (all column values)
+          // Build full row context for data injection. As in the real run, the
+          // results of evaluations are no part of the row that is judged
+          // (whole_row in eval_runner.py); a variable can still be mapped to one.
           if (currentRow && columns.length) {
             columns
               .filter(
-                (c) => c.id && c.name && !["id", "orgId"].includes(c.name),
+                (c) =>
+                  c.id &&
+                  c.name &&
+                  !["id", "orgId"].includes(c.name) &&
+                  !c.origin_type?.includes("evaluation"),
               )
               .forEach((col) => {
                 const cell = currentRow[col.id];
@@ -1917,7 +1923,7 @@ const DatasetTestMode = React.forwardRef(
                             display: "-webkit-box",
                             WebkitLineClamp: 2,
                             WebkitBoxOrient: "vertical",
-                            wordBreak: "break-all",
+                            overflowWrap: "anywhere",
                             cursor: "pointer",
                           }}
                           onClick={() =>

@@ -14,6 +14,7 @@ import copy
 import json
 from typing import Any
 
+import pytest
 from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 # module imports httpx + structlog only, which are dev deps.
 # ---------------------------------------------------------------------------
 from ee.falcon_ai.llm_client import _inline_refs
+from ee.falcon_ai.tool_schema import tool_form, tools_form
 
 # ---------------------------------------------------------------------------
 # Helpers shared by the assertion suite
@@ -314,6 +316,327 @@ class TestSafety:
         # We don't care about the exact shape — just that it terminated and
         # is serialisable / valid Python.
         json.dumps(result)
+
+    def test_a_schema_inside_itself_ends_without_a_reference(self):
+        """A filter group with groups in it: the inner one is an object, no more."""
+        schema = {
+            "type": "object",
+            "properties": {"all": {"$ref": "#/definitions/Group"}},
+            "definitions": {
+                "Group": {
+                    "type": "object",
+                    "properties": {
+                        "left": {"$ref": "#/definitions/Group"},
+                        "right": {
+                            "$ref": "#/definitions/Group",
+                            "description": "the other side",
+                        },
+                    },
+                }
+            },
+        }
+        flat = _inline_refs(schema)
+        _assert_no_refs(flat)
+        sides = flat["properties"]["all"]["properties"]
+        assert sides["left"] == {"type": "object"}
+        assert sides["right"] == {"type": "object", "description": "the other side"}
+
+    @pytest.mark.parametrize("keyword", ["$defs", "definitions"])
+    def test_definitions_that_double_stay_small(self, keyword):
+        """Forty definitions that each use the next one twice would be 2^40 nodes."""
+        names = [f"D{i}" for i in range(40)]
+        pool = {
+            name: {
+                "type": "object",
+                "properties": {
+                    side: {"$ref": f"#/{keyword}/{after}"} for side in ("a", "b")
+                },
+            }
+            for name, after in zip(names, names[1:], strict=False)
+        }
+        pool[names[-1]] = {"type": "string"}
+        tool = {
+            "type": "object",
+            "properties": {"x": {"$ref": f"#/{keyword}/D0"}},
+            keyword: pool,
+        }
+        flat = _inline_refs([tool, tool])
+        _assert_no_refs(flat)
+        assert len(json.dumps(flat)) < 1_000_000
+        # The second tool is not cut because of the first.
+        assert flat[0] == flat[1]
+
+
+# ---------------------------------------------------------------------------
+# "#/definitions/": how the tools made from our own API name their types
+# ---------------------------------------------------------------------------
+
+
+class TestDefinitions:
+    def test_reference_is_resolved_and_the_pool_is_gone(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "metrics": {
+                    "type": "array",
+                    "items": {"$ref": "#/definitions/Metric"},
+                }
+            },
+            "definitions": {
+                "Metric": {
+                    "type": "object",
+                    "properties": {"aggregation": {"$ref": "#/definitions/Agg"}},
+                },
+                "Agg": {"type": "string", "enum": ["sum", "avg"]},
+            },
+        }
+        flat = _inline_refs(schema)
+        _assert_no_refs(flat)
+        assert "definitions" not in flat
+        metric = flat["properties"]["metrics"]["items"]
+        assert metric["properties"]["aggregation"]["enum"] == ["sum", "avg"]
+
+    def test_an_argument_may_be_called_definitions(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "definitions": {"type": "object", "description": "word list"},
+                "$defs": {"type": "string"},
+            },
+            "required": ["definitions"],
+        }
+        assert _inline_refs(schema) == schema
+
+    def test_values_are_left_alone(self):
+        value = {"definitions": {"a": 1}, "$ref": "#/definitions/A"}
+        schema = {
+            "type": "object",
+            "properties": {"x": {"type": "object", "default": value}},
+            "definitions": {"A": {"type": "string"}},
+        }
+        assert _inline_refs(schema)["properties"]["x"]["default"] == value
+
+
+def _blank_lists(schema: object, path: str = "") -> list[str]:
+    """Lists whose entries say nothing, as the gateway leaves them for Gemini."""
+    found: list[str] = []
+    if isinstance(schema, list):
+        for item in schema:
+            found += _blank_lists(item, path)
+    elif isinstance(schema, dict):
+        items = schema.get("items")
+        if isinstance(items, dict) and not set(items) - {"$ref", "allOf", "title"}:
+            found.append(path)
+        for key in ("items", "anyOf", "oneOf"):
+            found += _blank_lists(schema.get(key), f"{path}/{key}")
+        for name, item in (schema.get("properties") or {}).items():
+            found += _blank_lists(item, f"{path}.{name}")
+    return found
+
+
+def _query_language(kinds: list[str], keyword: str = "definitions") -> dict:
+    """A search filter as Elastic, Mongo or a syntax tree has it: each kind of clause may
+    hold every other one."""
+
+    def ref(kind: str) -> dict:
+        return {"$ref": f"#/{keyword}/{kind}"}
+
+    clauses = {
+        kind: {
+            "type": "object",
+            "description": f"A {kind} clause of the search",
+            "properties": {
+                "boost": {"type": "number", "description": "Weight of this clause"},
+                **{other: ref(other) for other in kinds if other != kind},
+            },
+        }
+        for kind in kinds
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "index": {"type": "string"},
+            "query": {"anyOf": [ref(kind) for kind in kinds]},
+        },
+        keyword: clauses,
+    }
+
+
+KINDS = ["bool", "must", "should", "filter", "nested", "match", "range", "exists"]
+
+
+class TestSizeOfATool:
+    @pytest.mark.parametrize("keyword", ["$defs", "definitions"])
+    @pytest.mark.parametrize("count", [3, 5, 6, 8])
+    def test_types_that_refer_to_each_other_stay_small(self, keyword, count):
+        """2.5 KB of a connector became 334 KB in every model call."""
+        written = _query_language(KINDS[:count], keyword)
+        sent = tool_form(written)
+        _assert_no_refs(sent)
+        assert keyword not in sent
+        assert len(json.dumps(sent)) <= 2 * len(json.dumps(written))
+        # Every kind is still told with its fields, and what it may hold by its name.
+        clauses = sent["properties"]["query"]["anyOf"]
+        assert [clause["description"] for clause in clauses] == [
+            f"A {kind} clause of the search" for kind in KINDS[:count]
+        ]
+        assert set(clauses[0]["properties"]) == {"boost", *KINDS[1:count]}
+
+    def test_the_short_form_is_shorter_than_what_was_written(self):
+        written = _query_language(KINDS)
+        sent = tool_form(written, short=True)
+        _assert_no_refs(sent)
+        assert len(json.dumps(sent)) < len(json.dumps(written)) / 4
+        assert set(sent["properties"]) == {"index", "query"}
+
+    def test_a_long_description_is_not_repeated_at_every_use(self):
+        written = {
+            "type": "object",
+            "properties": {f"f{n}": {"$ref": "#/$defs/T"} for n in range(300)},
+            "$defs": {"T": {"type": "string", "description": "words " * 1_000}},
+        }
+        sent = tool_form(written)
+        assert len(json.dumps(sent)) <= 2 * len(json.dumps(written))
+        assert sent["properties"]["f7"]["type"] == "string"
+
+    def test_what_is_only_outlined_has_no_wrong_type(self):
+        """A list needs its entries named, and a union has no type of its own."""
+        long = {"type": "string", "description": "x" * 900}
+        written = {
+            "type": "object",
+            "properties": {
+                "many": {"$ref": "#/$defs/Many"},
+                "either": {"$ref": "#/$defs/Either"},
+            },
+            "$defs": {
+                "Many": {"type": "array", "items": long},
+                "Either": {"anyOf": [long, {"type": "number"}]},
+            },
+        }
+        sent = tool_form(written, short=True)["properties"]
+        assert sent["many"] == {"type": "array", "items": {"type": "string"}}
+        assert sent["either"] == {}
+
+    def test_tools_in_a_list_do_not_share_their_room(self):
+        tool = {
+            "type": "function",
+            "function": {"name": "search", "parameters": _query_language(KINDS)},
+        }
+        first, second = tools_form([tool, tool])
+        assert first == second
+        assert first["function"]["name"] == "search"
+        assert "definitions" in tool["function"]["parameters"]
+
+
+class TestPointers:
+    """A reference is a path, and not only the name of a definition."""
+
+    ROW = {"type": "object", "properties": {"a": {"type": "number"}}}
+
+    @pytest.mark.parametrize("keyword", ["$defs", "definitions"])
+    @pytest.mark.parametrize(
+        ("path", "definitions"),
+        [
+            ("Record%3Cstring%2Cnumber%3E", {"Record<string,number>": ROW}),
+            ("Record<string,number>", {"Record<string,number>": ROW}),
+            ("api~1Row", {"api/Row": ROW}),
+            ("a~0b", {"a~b": ROW}),
+            ("Mail/properties/from", {"Mail": {"properties": {"from": ROW}}}),
+            ("v1/definitions/Row", {"v1": {"definitions": {"Row": ROW}}}),
+            ("Either/anyOf/1", {"Either": {"anyOf": [{"type": "null"}, ROW]}}),
+        ],
+    )
+    def test_every_way_to_a_definition_is_followed(self, keyword, path, definitions):
+        schema = {
+            "type": "object",
+            "properties": {"row": {"$ref": f"#/{keyword}/{path}", "title": "Row"}},
+            keyword: definitions,
+        }
+        for form in (_inline_refs, tool_form):
+            assert form(schema) == {
+                "type": "object",
+                "properties": {"row": {**self.ROW, "title": "Row"}},
+            }
+
+    def test_a_reference_to_another_argument(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "from": {"type": "string", "format": "email"},
+                "to": {"$ref": "#/properties/from"},
+                "next": {"$ref": "#"},
+            },
+        }
+        sent = tool_form(schema)["properties"]
+        assert sent["to"] == sent["from"]
+        assert sent["next"] == {"type": "object"}
+
+    def test_a_name_that_only_the_definitions_explain_keeps_them(self):
+        """Claude and OpenAI can follow it. Without them nobody could."""
+        schema = {
+            "type": "object",
+            "properties": {"row": {"$ref": "#row"}},
+            "$defs": {"Row": {"$anchor": "row", "type": "object"}},
+        }
+        assert tool_form(schema) == schema
+
+
+class TestEveryRegisteredTool:
+    """What the model is told of the tools Falcon really has."""
+
+    @pytest.fixture(scope="class")
+    def tools(self):
+        from ai_tools.registry import registry
+
+        return registry.list_all()
+
+    def test_no_reference_and_no_blank_list_is_left(self, tools):
+        assert len(tools) > 250
+        wrong = {}
+        for tool in tools:
+            flat = _inline_refs(tool.input_schema)
+            left = _walk_count(flat, "$ref"), _blank_lists(flat)
+            if any(left):
+                wrong[tool.name] = left
+        assert wrong == {}
+
+    def test_none_is_cut(self, tools):
+        for tool in tools:
+            assert tool_form(tool.input_schema) == _inline_refs(tool.input_schema)
+
+    def test_a_request_hardly_grows(self, tools):
+        """The limits of the toolkit count the schema as it is written."""
+        written = sum(len(json.dumps(tool.input_schema)) for tool in tools)
+        sent = sum(len(json.dumps(_inline_refs(tool.input_schema))) for tool in tools)
+        assert sent < written * 1.05
+
+    def test_the_fields_of_a_dashboard_metric_are_told(self, tools):
+        tool = next(t for t in tools if t.name == "query_dashboard_metrics")
+        fields = _inline_refs(tool.input_schema)["properties"]
+        metric = fields["metrics"]["items"]["properties"]
+        assert {"name", "type", "aggregation"} <= set(metric)
+        assert fields["time_range"]["properties"]
+
+
+@pytest.mark.parametrize(
+    ("beside", "stays"),
+    [({"description": "When"}, False), ({"properties": {"b": {}}}, True)],
+)
+def test_a_described_reference_keeps_its_fields_for_every_provider(beside, stays):
+    """{"allOf": [it], "description": ...} is how our catalogue describes a reference.
+    The gateway passes no "allOf" on to Gemini."""
+    written = {
+        "definitions": {"Range": {"type": "object", "properties": {"preset": {}}}},
+        "properties": {"when": {"allOf": [{"$ref": "#/definitions/Range"}], **beside}},
+    }
+    field = _inline_refs(written)["properties"]["when"]
+    assert ("allOf" in field) is stays
+    if not stays:
+        assert field == {
+            "type": "object",
+            "properties": {"preset": {}},
+            "description": "When",
+        }
 
 
 # ---------------------------------------------------------------------------

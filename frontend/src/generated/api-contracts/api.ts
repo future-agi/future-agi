@@ -1655,6 +1655,7 @@ import type {
   ModelHubKbDownloadFileParams,
   ModelHubKbListParams,
   ModelHubKbSupportedEmbeddingModelsParams,
+  ModelHubKnowledgeBaseGetListParams,
   ModelHubOptimisationList200,
   ModelHubOptimisationListParams,
   ModelHubOptimizeDatasetList200,
@@ -74676,15 +74677,34 @@ export type modelHubKnowledgeBaseGetListResponse =
   | modelHubKnowledgeBaseGetListResponseSuccess
   | modelHubKnowledgeBaseGetListResponseError;
 
-export const getModelHubKnowledgeBaseGetListUrl = () => {
-  return `/model-hub/knowledge-base/get/`;
+export const getModelHubKnowledgeBaseGetListUrl = (
+  params?: ModelHubKnowledgeBaseGetListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/knowledge-base/get/?${stringifiedParams}`
+    : `/model-hub/knowledge-base/get/`;
 };
 
 export const modelHubKnowledgeBaseGetList = async (
+  params?: ModelHubKnowledgeBaseGetListParams,
   options?: RequestInit,
 ): Promise<modelHubKnowledgeBaseGetListResponse> => {
   return apiMutator<modelHubKnowledgeBaseGetListResponse>(
-    getModelHubKnowledgeBaseGetListUrl(),
+    getModelHubKnowledgeBaseGetListUrl(params),
     {
       ...options,
       method: "GET",
@@ -150653,7 +150673,7 @@ export const getTracerEvalTaskDatasetSourceCreateUrl = () => {
 };
 
 /**
- * Create a dataset-sourced EvalTask or attach a dataset to an existing task.
+ * Only allow updating the dataset on an existing task without running it.
  */
 export const tracerEvalTaskDatasetSourceCreate = async (
   datasetSourceTaskRequestApi: DatasetSourceTaskRequestApi,

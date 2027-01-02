@@ -8,6 +8,8 @@ from ee.falcon_ai.models import MCPConnector
 class _MCPConnectorSerializerBase(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if data.get("discovery_warning"):
+            data["last_error"] = ""
         if "server_url" in data:
             data["server_url"] = mask_url(data["server_url"])
         return data
@@ -28,6 +30,7 @@ class MCPConnectorListSerializer(_MCPConnectorSerializerBase):
             "is_verified",
             "tool_count",
             "last_discovery_at",
+            "discovery_warning",
             "last_error",
             "created_at",
         ]
@@ -57,6 +60,7 @@ class MCPConnectorDetailSerializer(_MCPConnectorSerializerBase):
             "discovered_tools",
             "enabled_tool_names",
             "last_discovery_at",
+            "discovery_warning",
             "last_error",
             "created_at",
             "updated_at",

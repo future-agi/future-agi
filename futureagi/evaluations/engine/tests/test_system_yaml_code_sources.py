@@ -32,10 +32,12 @@ def _empty_cache():
 
 
 def _expected_sources():
+    """Each code with the name of its eval, which chooses how inputs are prepared."""
     earlier = {
-        instance_module._normalize_code_source(body) for body in EARLIER_BUILTIN_CODE
+        instance_module._normalize_code_source(body): "embedding_similarity"
+        for body in EARLIER_BUILTIN_CODE
     }
-    return frozenset(earlier | {NORMALIZED_CODE})
+    return {**earlier, NORMALIZED_CODE: "code_eval"}
 
 
 def test_concurrent_first_calls_read_the_definitions_once(monkeypatch):

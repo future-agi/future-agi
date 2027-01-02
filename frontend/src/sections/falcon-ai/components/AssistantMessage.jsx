@@ -7,9 +7,11 @@ import IconButton from "@mui/material/IconButton";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
 import TextBlock from "./TextBlock";
-import { groupBlocks } from "../helpers/toolTrail";
+import { asksInText } from "../helpers/confirmation";
+import { groupBlocks, isHeld, settleHeld } from "../helpers/toolTrail";
 import ThinkingTrail from "./ThinkingTrail";
 import CompletionCard from "./CompletionCard";
+import ConfirmationCard from "./ConfirmationCard";
 
 // The question a reply answers: the nearest user message before it.
 function questionBefore(messages, id) {
@@ -20,11 +22,15 @@ function questionBefore(messages, id) {
   return null;
 }
 
+const messagesAfter = (messages, id) =>
+  messages.slice(messages.findIndex((m) => m.id === id) + 1);
+
 // `store` is the chat this reply belongs to: an embedded chat (Imagine) keeps
 // its own, so its replies must not read the sidebar's streaming state.
 export default function AssistantMessage({
   message,
   onFeedback,
+  onAnswer,
   store: useChatStore = useFalconStore,
 }) {
   const [hovered, setHovered] = useState(false);
@@ -42,6 +48,28 @@ export default function AssistantMessage({
   // empty reply but not its error) or one stopped before any text.
   const noAnswer = isEmpty && !isThisStreaming && !message.completion_card;
   const failed = !isThisStreaming && (Boolean(message.error) || noAnswer);
+
+  const hasHeld = toolCalls.some(isHeld);
+  const nextCalls = useChatStore((s) =>
+    hasHeld
+      ? messagesAfter(s.messages, message.id).find(
+          // One that was stopped before its first word did nothing with it.
+          (m) =>
+            m.role === "assistant" && (m.content || m.tool_calls?.length > 0),
+        )?.tool_calls
+      : undefined,
+  );
+  const isLast = useChatStore(
+    (s) =>
+      !hasHeld ||
+      messagesAfter(s.messages, message.id).every((m) => m.role !== "user"),
+  );
+  const settle = (calls) =>
+    settleHeld(calls, {
+      confirmation: message.confirmation,
+      isAsking: isThisStreaming || (isLast && asksInText(message.content)),
+      nextCalls,
+    });
 
   // Puts the question back in the message box, focused, to send again.
   const askAgain = () => {
@@ -117,7 +145,7 @@ export default function AssistantMessage({
               return (
                 <ThinkingTrail
                   key={block.id}
-                  toolCalls={block.toolCalls}
+                  toolCalls={settle(block.toolCalls)}
                   isStreaming={isThisStreaming}
                 />
               );
@@ -125,13 +153,23 @@ export default function AssistantMessage({
             if (block.type === "completion_card" && block.card) {
               return <CompletionCard key={block.id} card={block.card} />;
             }
+            if (block.type === "confirmation" && message.confirmation) {
+              return (
+                <ConfirmationCard
+                  key={block.id}
+                  question={message.confirmation}
+                  busy={isStreaming}
+                  onAnswer={onAnswer}
+                />
+              );
+            }
             return null;
           })
         ) : (
           <>
             {toolCalls.length > 0 && (
               <ThinkingTrail
-                toolCalls={toolCalls}
+                toolCalls={settle(toolCalls)}
                 isStreaming={isThisStreaming}
               />
             )}
@@ -161,6 +199,15 @@ export default function AssistantMessage({
           </Typography>
         )}
 
+        {message.stopped && !isThisStreaming && !isEmpty && (
+          <Typography
+            variant="body2"
+            sx={{ mt: 0.5, color: "text.secondary", fontSize: 12 }}
+          >
+            Stopped. This answer isn&apos;t finished.
+          </Typography>
+        )}
+
         {failed && (
           <Button
             size="small"
@@ -185,6 +232,15 @@ export default function AssistantMessage({
         )}
 
         {/* Persistent loading indicator while streaming — shows between tool calls and during LLM thinking */}
+        {isThisStreaming && message.waiting && (
+          <Typography
+            role="status"
+            variant="body2"
+            sx={{ mt: 0.5, color: "text.secondary", fontSize: 12 }}
+          >
+            {message.waiting}
+          </Typography>
+        )}
         {isThisStreaming && !isEmpty && (
           <Box
             sx={{
@@ -309,12 +365,20 @@ AssistantMessage.propTypes = {
     created_at: PropTypes.string,
     error: PropTypes.string,
     feedback: PropTypes.string,
+    stopped: PropTypes.bool,
+    waiting: PropTypes.string,
     completion_card: PropTypes.object,
+    confirmation: PropTypes.object,
     tool_calls: PropTypes.array,
     blocks: PropTypes.arrayOf(
       PropTypes.shape({
         id: PropTypes.string,
-        type: PropTypes.oneOf(["text", "tool_call", "completion_card"]),
+        type: PropTypes.oneOf([
+          "text",
+          "tool_call",
+          "completion_card",
+          "confirmation",
+        ]),
         content: PropTypes.string,
         toolCall: PropTypes.object,
         card: PropTypes.object,
@@ -322,5 +386,6 @@ AssistantMessage.propTypes = {
     ),
   }).isRequired,
   onFeedback: PropTypes.func,
+  onAnswer: PropTypes.func,
   store: PropTypes.func,
 };

@@ -154,6 +154,8 @@ def hosted():
 
 @pytest.fixture
 def self_hosted(monkeypatch):
+    # Let the loopback HTTP fixture stand in for an allowed connector.
+    treat_as_public(monkeypatch)
     monkeypatch.setenv("FALCON_MCP_ALLOW_PRIVATE_URLS", "true")
     with override_settings(CLOUD_DEPLOYMENT=""):
         yield
@@ -165,7 +167,6 @@ def public_only_self_hosted(self_hosted, monkeypatch):
     loopback test server counts as public. Plain http is allowed there, so the
     test server can answer."""
     monkeypatch.setenv(DENY_PRIVATE, "true")
-    treat_as_public(monkeypatch)
 
 
 @pytest.fixture
@@ -408,7 +409,7 @@ def proxy_without_saves(monkeypatch):
     monkeypatch.setattr(
         proxy,
         "_save_discovery",
-        lambda record, tools: saved.discoveries.append(tools),
+        lambda record, tools, warning: saved.discoveries.append(tools),
     )
     return proxy, saved
 

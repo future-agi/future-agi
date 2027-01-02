@@ -25,6 +25,7 @@ import EmptyLayout from "../../../components/EmptyLayout/EmptyLayout";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import ContentSkeleton from "src/components/content-skeleton";
+import { useFalconChange } from "src/sections/falcon-ai/helpers/falconChanges";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 
@@ -231,6 +232,10 @@ const DatasetOptimizationRunList = ({
     queryClient.removeQueries({ queryKey: ["dataset-optimization-runs"] });
     gridRef?.current?.api.refreshServerSide({ purge: false });
   };
+  useFalconChange(() => {
+    queryClient.invalidateQueries({ queryKey: ["dataset-optimization-runs"] });
+    gridRef.current?.api?.refreshServerSide({ purge: false });
+  });
 
   if (isCheckingData) {
     return (

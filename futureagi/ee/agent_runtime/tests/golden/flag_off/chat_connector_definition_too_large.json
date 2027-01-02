@@ -1,0 +1,97 @@
+{
+ "turns": [
+  {
+   "requests": [],
+   "events": [
+    {
+     "type": "mode_detected",
+     "data": {
+      "mode": "general",
+      "tool_count": 15,
+      "total_tools_available": 15
+     }
+    },
+    {
+     "type": "iteration_start",
+     "data": {
+      "message_id": "<id-1>",
+      "iteration": 1,
+      "max_iterations": 200
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Connector 'Support desk' tool 'huge' definition exceeds the chat prompt budget (176379 > 150000 tokens).",
+      "conversation_id": "<id-2>"
+     }
+    }
+   ],
+   "shown_once": [],
+   "result": {
+    "id": "<id-1>",
+    "content": "",
+    "tool_calls": [],
+    "completion_card": null,
+    "model_used": "",
+    "mode": "general",
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "title": null,
+    "finish_reason": "tool_budget_exceeded"
+   },
+   "raised": null,
+   "loop": {
+    "mode": "general",
+    "tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role",
+     "desk_huge"
+    ],
+    "all_tools": [
+     "whoami",
+     "search",
+     "list_datasets",
+     "read_rows",
+     "broken_report",
+     "refuse_report",
+     "slow_report",
+     "create_dataset",
+     "update_dataset",
+     "add_dataset_rows",
+     "delete_dataset",
+     "make_key",
+     "read_trace_span",
+     "update_user_role",
+     "desk_huge"
+    ],
+    "partial_content": "",
+    "final_turn_content": "",
+    "partial_tool_calls": [],
+    "tokens": [
+     0,
+     0
+    ],
+    "model_used": "",
+    "workspace_ended": false,
+    "conversation_deleted": false
+   },
+   "pending_updates": {},
+   "metadata": {},
+   "unused_replies": 0
+  }
+ ],
+ "ran": {}
+}

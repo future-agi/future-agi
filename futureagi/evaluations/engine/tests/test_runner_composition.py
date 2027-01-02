@@ -51,7 +51,7 @@ def wired(instance):
         get_cls.return_value = MagicMock(name="EvalClass")
         create.return_value = (instance, "criteria-from-instance")
         prep.return_value = {"text": "hello"}
-        pre.side_effect = lambda _name, params: params
+        pre.side_effect = lambda _name, params, **_: params
         extract.return_value = {
             "data": {"echo": 1},
             "reason": "because",
@@ -159,15 +159,29 @@ class TestHappyPathComposition:
 
     def test_preprocessing_sits_between_params_and_execution(self, wired):
         """The evaluator sees the preprocessed params, not the raw ones."""
-        wired["preprocess_inputs"].side_effect = lambda _n, p: {**p, "added": "by-pre"}
+        wired["preprocess_inputs"].side_effect = lambda _n, p, **_: {
+            **p,
+            "added": "by-pre",
+        }
         run_eval(EvalRequest(eval_template=_Template(), inputs={}))
 
         assert wired["instance"].run.call_args.kwargs["added"] == "by-pre"
 
     def test_preprocessing_is_keyed_by_template_name(self, wired):
-        run_eval(EvalRequest(eval_template=_Template(name="Dead Air"), inputs={}))
+        run_eval(
+            EvalRequest(
+                eval_template=_Template(name="psnr"),
+                inputs={},
+                organization_id="caller",
+            )
+        )
 
-        assert wired["preprocess_inputs"].call_args[0][0] == "Dead Air"
+        wired["preprocess_inputs"].assert_called_once_with(
+            "psnr",
+            {"text": "hello"},
+            evaluator=wired["instance"],
+            organization_id="caller",
+        )
 
     def test_result_fields_are_mapped_from_the_extracted_response(self, wired):
         result = run_eval(EvalRequest(eval_template=_Template(), inputs={}))

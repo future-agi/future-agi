@@ -1,0 +1,229 @@
+{
+ "requests": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "abbdb5b088b346de"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "abbdb5b088b346de"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": "Investigation summary:\n1. explore_trace({\"item\": \"span-1\"}) [completed] → span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te..."
+    },
+    {
+     "role": "user",
+     "content": {
+      "$text": "0371c462abfb42b0"
+     }
+    }
+   ],
+   "tools": null,
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  }
+ ],
+ "events": [
+  {
+   "type": "mode_detected",
+   "data": {
+    "mode": "datasets",
+    "tool_count": 1,
+    "total_tools_available": 1
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 1,
+    "max_iterations": 15
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_1",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 1
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_1",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 1
+   }
+  }
+ ],
+ "loop_results": [
+  {
+   "id": "<id-2>",
+   "content": "",
+   "tool_calls": [
+    {
+     "call_id": "tc_1",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 1
+    }
+   ],
+   "completion_card": null,
+   "model_used": "served-model",
+   "mode": "datasets",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "title": null,
+   "finish_reason": "max_tokens"
+  }
+ ],
+ "outcome": {
+  "name": "AgentEvaluator",
+  "display_name": "Agent Evaluation",
+  "data": {
+   "result": "Fail"
+  },
+  "failure": true,
+  "metadata": {
+   "$text": "9cff57749a9564aa"
+  },
+  "reason": "The refund was not made.",
+  "runtime": "<ms>",
+  "model": "turing_large",
+  "metrics": [
+   {
+    "id": "agent_eval_score",
+    "value": "Fail"
+   }
+  ],
+  "datapoint_field_annotations": null
+ },
+ "tokens": {
+  "total_tokens": 220,
+  "prompt_tokens": 200,
+  "completion_tokens": 20
+ },
+ "unused_replies": 0
+}

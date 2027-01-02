@@ -193,19 +193,49 @@ def agent_evaluator_present() -> bool:
     return isinstance(fi_evals.AgentEvaluator, type)
 
 
+def agent_judge_is_v2(organization_id: Any) -> bool:
+    """Whether this organization's agent evals run on a v2 engine. False where the
+    evaluator is absent."""
+    if _ee("ee.agent_runtime.selection") is None:
+        return False
+    from model_hub.services.agent_engine_groups import engine_for_eval
+
+    return bool(engine_for_eval(organization_id).v2)
+
+
 def agent_message_too_large(
-    criteria: str, values: Mapping[str, str], template_format: str
+    criteria: str,
+    values: Mapping[str, str],
+    template_format: str,
+    *,
+    organization_id: Any = None,
+    model: str | None = None,
+    agent_mode: str | None = None,
 ) -> bool:
     """Whether the agent evaluator would not grade this message as it is: a value
     over its context limit is windowed, and rendered criteria the evaluator's
     first-message fit refuses are never sent. Rendered and fitted with the
     evaluator's own functions, so this check and the grading cannot disagree.
     An ask carries no examples, so none are passed. False where the evaluator
-    is absent: agent evals don't run there."""
+    is absent: agent evals don't run there.
+
+    On a v2 engine a long value keeps its place or moves behind a handle, so only
+    what the evaluator itself would refuse is too large. That depends on the
+    organization, the model's window and whether the mode has tools."""
     first_message = _ee("ee.evals.llm.agent_evaluator.context.first_message")
     evaluator = _ee("ee.evals.llm.agent_evaluator.evaluator")
     if first_message is None or evaluator is None:
         return False
+    if organization_id is not None and agent_judge_is_v2(organization_id):
+        judge = evaluator.AgentEvaluator(
+            rule_prompt=criteria,
+            template_format=template_format,
+            model=model,
+            agent_mode=agent_mode or "agent",
+            organization_id=str(organization_id),
+        )
+        judge.read_inputs_as_text = True
+        return bool(judge.refuses_as_too_large(dict(values)))
     if any(len(value) > evaluator._MAX_CONTEXT_CHARS for value in values.values()):
         return True
     renderer = evaluator.AgentEvaluator(

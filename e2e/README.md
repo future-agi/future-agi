@@ -289,6 +289,24 @@ tags with any dev stack you are running, and its `--reload` watcher restarts the
 Attach mode covers the hot-reload need without any of that. In CI none of this applies: the workflow
 builds `:e2e-ci` images from the PR's own code.
 
+### Falcon AI (`E2E_FALCON=1`)
+
+Falcon is an app of licensed installs, so the ordinary stack answers its routes with 402. With
+`E2E_FALCON=1`, `bin/e2e` adds `stack/docker-compose.falcon-e2e.yml`: the test settings install the
+app without a licence, and its chat asks the mock model through the real gateway. Only licensed test
+customers may use it. No CI job starts this profile yet, so `flows/falcon-ai/` skips there.
+
+```bash
+bin/e2e build backend && bin/e2e build frontend
+E2E_FALCON=1 FUTURE_AGI_VERSION=e2e-local FRONTEND_VERSION=e2e-local bin/e2e up   # a new database
+E2E_FALCON=1 bin/e2e test flows/falcon-ai/
+```
+
+`lib/agent-engine.ts` puts one organization on a loop of [the agent engine](../docs/omega-engine.md)
+while the stack runs. `lib/mock-replies.ts` (`setChatScript`) writes what the model answers turn by
+turn, tool calls included. `FALCON-E2E-001` runs on `python_v2`; with a backend image that holds the
+Omega engine, `E2E_AGENT_ENGINES=python,python_v2,omega` runs it on all three.
+
 ### The Standalone stack (`E2E_STACK=standalone`)
 
 With `E2E_STACK=standalone`, every `bin/e2e` subcommand targets the Standalone setup instead:

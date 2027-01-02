@@ -170,3 +170,11 @@ def test_falcon_endpoints_have_typed_error_contracts():
     for endpoint, definition_name in expected.items():
         method, path, status_code = endpoint
         assert _response_ref(_operation(path, method), status_code) == definition_name
+
+
+def test_connector_discovery_warning_contract():
+    definitions = _swagger()["definitions"]
+    for name in ("MCPConnectorList", "MCPConnectorDetail"):
+        field = definitions[name]["properties"]["discovery_warning"]
+        assert field["type"] == "string"
+        assert field["readOnly"] is True

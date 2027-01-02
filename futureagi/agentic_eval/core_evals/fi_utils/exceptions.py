@@ -41,6 +41,33 @@ class EvalConfigError(ValueError):
     so callers may show it to users."""
 
 
+class MissingRequiredInputError(ValueError):
+    """Raised when inputs that a judge needs were neither sent nor mapped. Its message
+    is the backend's own text. It holds the names of inputs, never their values, so
+    callers may show it to users. ``missing`` are these names."""
+
+    missing: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, missing, *, required=(), optional=(), mapped=()):
+        names = tuple(map(str, missing))
+        error = cls(
+            f"Missing required input(s) for eval: {', '.join(names)}. "
+            f"Required keys: {list(required)}. Optional keys: {list(optional)}. "
+            f"Mapped inputs: {list(mapped)}. Map each missing key to a field "
+            "in this evaluator's variable mapping."
+        )
+        error.missing = names
+        return error
+
+
+class EvalWithoutResultError(ValueError):
+    """Raised when a judge ran and gave no result, for a reason that whoever runs the
+    evaluation can do something about, such as labels of which none fits. Its message
+    is the backend's own text, never the judge's or a provider's, so callers may show
+    it to users."""
+
+
 class UpstreamUnavailableError(ValueError):
     """Raised when the model gateway could not be reached for an evaluation
     call: connection error, timeout or gateway 5xx, after the retries. Never

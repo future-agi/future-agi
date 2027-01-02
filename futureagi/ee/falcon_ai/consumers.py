@@ -1,11 +1,13 @@
 import asyncio
 import base64
+import math
 import threading
 import time
 import uuid
 import weakref
 from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any, cast
 from urllib.parse import parse_qs
 
@@ -14,15 +16,38 @@ from channels.db import database_sync_to_async
 from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, transaction
+from django.db import (
+    DatabaseError,
+    InterfaceError,
+    InternalError,
+    OperationalError,
+    transaction,
+)
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Left, Length
+from django.utils import timezone
 
 from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from ai_tools.base import ToolContext
+from ee.agent_runtime.selection import resolve_engine
 from ee.agenthub.untrusted_content import outside_content_block
 from ee.falcon_ai._compat import MemberSocketMixin, align_legacy_organization
-from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.agent import SKILL_ASKED_FOR, AgentLoop
+from ee.falcon_ai.change_confirmation import withdraw_question
+from ee.falcon_ai.chat_metadata import (
+    ChatIsGone,
+    change_stored_metadata,
+    wait_shortly_for_locks,
+)
+from ee.falcon_ai.context_manager import keep_stored_entries
+from ee.falcon_ai.file_text import SHOWN_CHARS, CutFile, show_file
+from ee.falcon_ai.llm_client import CHAT_SILENCE_LIMITS
+from ee.falcon_ai.model_errors import model_error_text
+from ee.falcon_ai.pictures import sendable_picture
 from ee.falcon_ai.snapshot_results import scrub_snapshot_result_event
-from ee.falcon_ai.stream_buffer import StreamBuffer
+from ee.falcon_ai.stream_buffer import BEAT_SECONDS, StreamBuffer
+from ee.falcon_ai.toolkit.outcomes import what_was_changed
+from ee.licensing.activation_client import ManagedServiceError
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import UsageEvent
 from ee.usage.services.config import BillingConfig
@@ -60,13 +85,53 @@ _RUN_DELIVERY_FRAMES = frozenset(
         "widget_render",
         "completion",
         "rca_synthesis",
+        "confirmation_question",
     }
+)
+
+# What a turn reads of its chat. A summary tells of the rest; without one, so many
+# older messages are looked through for what still fits.
+RECENT_MESSAGES = 30
+MOST_OLDER_MESSAGES = 400
+# Dollars for a million input and output tokens of a model without a price: what it can
+# cost at the most, and what a stopped call of it is booked at, whose whole answer would
+# have got its price from the gateway.
+CEILING_PRICE = (5.0, 15.0)
+LOWEST_PRICE = (0.1, 0.4)
+# The longest name of a turn that is taken from a page.
+MAX_TURN_ID = 64
+# How long a run may take to notice a Stop before it is asked again.
+CANCEL_AGAIN_SECONDS = 0.5
+# ``outcome`` of a saved reply that was stopped before its end, and what the next turn
+# reads behind it.
+STOPPED = "stopped"
+FAILED = "error"
+# Answered with a fixed text, such as "The question is no longer open".
+WITHOUT_MODEL = "without_model"
+FAILED_REPLY_NOTE = "[This reply ended here with an error that the user has seen.]"
+# What a person calls "try again" is the whole order, also the part that was done.
+DONE_BEFORE_NOTE = (
+    "[What its tools did before that is done and stays. If the user asks to try again, go "
+    "on with what is missing, and do nothing a second time.]"
+)
+UNKNOWN_BEFORE_NOTE = (
+    "[Of a change in this reply nobody knows whether it was made. Read the current state "
+    "before you say that it is there, and before you make it again.]"
+)
+STOPPED_REPLY_NOTE = (
+    "[This reply was stopped here before it was finished. Do not go on with it unless "
+    "the user asks for that.]"
 )
 
 # Attachment limits for one chat message.
 MAX_ATTACHMENTS_PER_MESSAGE = 10
 MAX_IMAGES_PER_MESSAGE = 10
 MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
+# Pictures of earlier messages are added only up to this size of all pictures together:
+# the gateway as we ship it takes requests of 10 MB, and base64 needs a third more.
+MAX_IMAGE_BYTES_WITH_EARLIER = 6_500_000
+# Characters of all files of a turn that it can read on in, those of this message first.
+MAX_FILE_CHARS_PER_TURN = 5_000_000
 # Seconds one image read may take once started, and the whole attachment load.
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
@@ -83,6 +148,22 @@ _ATTACHMENT_READ_EXECUTOR = ThreadPoolExecutor(
 _ORG_ATTACHMENT_SEMAPHORES: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Semaphore]
 ] = weakref.WeakKeyDictionary()
+
+
+def _turn_id(content: Any) -> str | None:
+    """The name that a page gave to the turn a frame is about. Older pages give none."""
+    name = content.get("turn_id") if isinstance(content, dict) else None
+    return name[:MAX_TURN_ID] if name and isinstance(name, str) else None
+
+
+def _delivery_key(conversation_id: str, turn_id: Any) -> str:
+    return f"{conversation_id}:{turn_id if isinstance(turn_id, str) else ''}"
+
+
+def _is_other_turn(wanted: str | None, running: Any) -> bool:
+    """Whether a run is surely not the turn that is meant. One without a name may be: an
+    older worker does not keep it."""
+    return bool(wanted and isinstance(running, str) and wanted != running)
 
 
 def _get_org_attachment_semaphore(
@@ -175,6 +256,26 @@ def _normalize_file_ids(raw_file_ids):
     return file_ids, None
 
 
+def _clicked_answer(content):
+    """Return ``(click, error)`` for the button of a question, if one was clicked.
+
+    ``click`` is None for a typed message. A malformed click is refused as a whole: its
+    text says "Yes", and must not be read as a typed answer to another question.
+    """
+    raw = content.get("confirmation")
+    if raw is None:
+        return None, None
+    question_id = raw.get("question_id") if isinstance(raw, dict) else None
+    answer = raw.get("answer") if isinstance(raw, dict) else None
+    if (
+        not isinstance(question_id, str)
+        or not 0 < len(question_id) <= 64
+        or answer not in ("confirm", "cancel")
+    ):
+        return None, "This answer could not be read. Please reply in the chat."
+    return {"question_id": question_id, "answer": answer}, None
+
+
 def _mark_started(started):
     if not started.done():
         started.set_result(None)
@@ -208,6 +309,39 @@ _INVALID_FRAME_ERROR = {"type": "error", "data": {"error": "Invalid message"}}
 # WebSocket has disconnected and exited its ASGI message loop.
 _ACTIVE_CONVERSATION_RUNS: dict[str, tuple[str, asyncio.Task[Any]]] = {}
 
+# Replies of v2 runs that are still being saved when their run is over. The event loop
+# keeps no strong reference to a task.
+_SAVES_GOING_ON: set[asyncio.Task[Any]] = set()
+# The runs of this worker by chat and name of the turn, for a Stop.
+_RUNS_BY_TURN: dict[tuple[str, str | None], tuple[str, asyncio.Task[Any]]] = {}
+# How long the save of a v2 reply is tried again, and the longest pause between tries.
+_SAVE_AGAIN_SECONDS = 60.0
+# A database that is away, that restarts, or that takes no writes during a failover.
+_PASSING_ERRORS = (
+    OperationalError,
+    InterfaceError,
+    InternalError,
+    transaction.TransactionManagementError,
+)
+_SAVE_AGAIN_MAX_PAUSE = 5.0
+# How long a run that was stopped or failed waits for its save before it ends.
+_WAIT_FOR_SAVE_SECONDS = 3.0
+_REMOTE_RUN_CHECK_SECONDS = 1.0
+# The signs of life of all runs of this process. Python's shared pool can be full of
+# calls that hang, and then a run that lives would be taken for dead.
+_BEATS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="falcon-beat")
+
+
+class _ReplyNotSavedError(Exception):
+    """The database was away for longer than the save of a reply is tried again."""
+
+
+def _save_is_over(task: asyncio.Task[Any]) -> None:
+    _SAVES_GOING_ON.discard(task)
+    if not task.cancelled():
+        # Its run may be over and ask no more. The error is in the log.
+        task.exception()
+
 
 def _conversation_group_name(conversation_id: Any) -> str:
     return f"falcon_conv_{conversation_id}"
@@ -226,6 +360,14 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         self._agent_task = None
         # Every run started on this socket, including ones a later chat replaced.
         self._agent_runs = set()
+        # Chats whose run another worker has: a Stop without an answer yet, and the
+        # tasks that watch whether that worker is alive.
+        # Stops of runs of other workers, by chat: for which turn.
+        self._stops_asked: dict[str, str | None] = {}
+        # The turn whose message is being read, its name, and the state it ends in if no
+        # run takes it. The first step of its run does.
+        self._turn_begun: tuple[StreamBuffer, str | None, str] | None = None
+        self._remote_watches: dict[str, asyncio.Task[None]] = {}
         self.user = None
         self.organization = None
         self.workspace = None
@@ -238,6 +380,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         self.user_group_name = None
         self._watched_conversation_groups: set[str] = set()
         self._last_delivered_seq: dict[str, int] = {}
+        # Which turn of a chat this connection follows, if it has a name.
+        self._followed_turns: dict[str, Any] = {}
         self._reconnected_conversation_id: str | None = None
         # Set once a close has been sent, so the error guard does not send a
         # second one.
@@ -436,6 +580,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         await self.send_json(_INVALID_FRAME_ERROR)
 
     async def receive_json(self, content, **kwargs):
+        from ee.agent_runtime.change_record import savable
+
+        # Half an emoji or a NUL in what the user typed would lose the message.
+        content = savable(content)
         if not await self._ensure_live(inbound=True):
             return
         msg_type = content.get("type")
@@ -465,7 +613,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self._message_timestamps.append(now)
 
         if msg_type == "chat":
-            await self._handle_chat(content)
+            try:
+                await self._handle_chat(content)
+            finally:
+                await self._end_unbegun_turn()
         elif msg_type == "stop":
             # A stop frame answers to the same account check as a feedback frame.
             if not await self._chat_access_allowed():
@@ -493,6 +644,35 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     "data": {"error": f"Unknown message type: {msg_type}"},
                 }
             )
+
+    async def _begin_turn(self, conversation_id, turn_id: str | None) -> None:
+        """From here on the chat has a running turn, also while files and links are
+        read. A page that comes back in that time waits for it, and a Stop counts."""
+        stream_buffer = StreamBuffer(conversation_id)
+        # Before the state is written: this can end at any moment.
+        self._turn_begun = (stream_buffer, turn_id, "error")
+        await database_sync_to_async(stream_buffer.clear)()
+        if turn_id:
+            await database_sync_to_async(stream_buffer.name_turn)(turn_id)
+        await database_sync_to_async(stream_buffer.set_status)("running")
+
+    async def _end_unbegun_turn(self) -> None:
+        """Whoever began the turn ends it if no run has taken it: the message was refused
+        or failed, or the run was cancelled before its first step. Else every page that
+        opens the chat waits for an answer that nobody writes."""
+        begun, self._turn_begun = getattr(self, "_turn_begun", None), None
+        if begun is None:
+            return
+        stream_buffer, turn_id, status = begun
+
+        def end():
+            current = stream_buffer.turn_id()
+            # Another tab may have asked the next question by now.
+            if not isinstance(current, str) or current == turn_id:
+                stream_buffer.set_status(status)
+
+        # Also when the connection is being torn down.
+        await asyncio.shield(database_sync_to_async(end)())
 
     @database_sync_to_async
     def _chat_access_allowed(self):
@@ -605,7 +785,24 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if conversation_id and not await self._owns_conversation(conversation_id):
             await self._refuse_workspace_unavailable(content)
             return
+        click, click_error = _clicked_answer(content)
+        if click_error:
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": click_error,
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
         message_content = content.get("message", "")
+        typed_message = message_content
+        if click:
+            # The text beside a click is for the history. No rule reads it.
+            typed_message = "Yes" if click["answer"] == "confirm" else "Cancel"
+            message_content = message_content or typed_message
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
         raw_context = content.get("context", content.get("context_page", ""))
         if isinstance(raw_context, dict):
@@ -617,7 +814,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         skill_id = content.get("skill_id")
 
         # Parse inline slash command: "/skill-slug rest of message"
-        if not skill_id and message_content.startswith("/"):
+        if not skill_id and not click and message_content.startswith("/"):
             parts = message_content.split(" ", 1)
             slug = parts[0][1:]  # strip leading "/"
             if slug:
@@ -639,8 +836,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 if slash_skill:
                     skill_id = str(slash_skill.id)
                     # Strip the slash command from the message, keep the rest
-                    rest = parts[1].strip() if len(parts) > 1 else ""
-                    message_content = rest or f"Help me with: {slash_skill.name}"
+                    typed_message = parts[1].strip() if len(parts) > 1 else ""
+                    # The name tells the model the topic. Its author chose it, so
+                    # no rule that trusts the user's own words may read it.
+                    message_content = (
+                        typed_message or f"{SKILL_ASKED_FOR}{slash_skill.name}"
+                    )
                 else:
                     # An unresolved slug silently downgrades the turn to a plain
                     # chat, so a skill that failed to seed looks like a feature
@@ -691,12 +892,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
             return
 
+        turn_id = _turn_id(content)
+        await self._begin_turn(conversation_id, turn_id)
+
         # Load attached file contents — kept separate from visible message.
         # Include previously attached files from this authorized conversation
         # (rechecking current file access) so follow-up turns do not lose
         # attachment content when the composer clears staged uploads.
         file_context = ""
         file_images = []
+        cut_files = []
         files_metadata = []
         prior_file_ids = await self._load_conversation_prior_file_ids(
             conversation_id, exclude_ids=file_ids
@@ -712,6 +917,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             file_notices = (
                 file_data.get("file_notices", {}) if isinstance(file_data, dict) else {}
             )
+            if isinstance(file_data, dict):
+                cut_files += file_data.get("cut_files", [])
             files_metadata = await self._get_files_metadata(file_ids)
             if file_notices:
                 files_metadata = self._apply_file_notices(files_metadata, file_notices)
@@ -730,8 +937,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
         if prior_file_ids:
             prior_file_data = await self._load_file_contents(
-                prior_file_ids, include_images=False, prior=True
+                prior_file_ids,
+                include_images=await self._answered_file_ids(conversation_id),
+                prior=True,
+                beside=file_images,
+                cut_before=cut_files,
             )
+            if isinstance(prior_file_data, dict):
+                # In the order in which the text names them.
+                file_images = [*prior_file_data.get("images", []), *file_images]
+                cut_files += prior_file_data.get("cut_files", [])
             prior_text = (
                 prior_file_data.get("text", "")
                 if isinstance(prior_file_data, dict)
@@ -742,11 +957,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         # Fetch URLs from message
         url_context = ""
-        if message_content:
+        if typed_message:
             try:
                 from ee.falcon_ai.url_fetcher import fetch_urls_for_chat
 
-                url_context = await fetch_urls_for_chat(message_content)
+                url_context = await fetch_urls_for_chat(typed_message)
             except Exception as e:
                 logger.warning("url_fetch_error", error=str(e))
 
@@ -768,6 +983,19 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         pending_ids[str(conversation_id)] = getattr(user_message, "id", None)
 
         # Launch agent loop — pass full context + file context + images
+        options = {"skill_id": skill_id}
+        if turn_id:
+            options["turn_id"] = turn_id
+        if typed_message != message_content:
+            options["typed_message"] = typed_message
+        if cut_files:
+            options["cut_files"] = cut_files
+        if click:
+            options["confirmation"] = click
+        elif isinstance(seen := content.get("question_seen"), str):
+            # The question on this person's screen. In another tab a newer one may be
+            # open, and their "yes" does not mean that one.
+            options["question_seen"] = seen[:64]
         self._start_agent_run(
             self._run_agent(
                 conversation_id,
@@ -776,9 +1004,14 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 combined_context,
                 context_info,
                 file_images,
-                skill_id=skill_id,
+                **options,
             )
         )
+        # Its first step takes the turn over. A run that is cancelled before that never
+        # gets into ``_run_agent``.
+        if self._turn_begun:
+            self._turn_begun = (*self._turn_begun[:2], "cancelled")
+        await asyncio.sleep(0)
 
     async def _close_if_workspace_unavailable(self):
         """Close the socket with 4404 when its workspace can no longer be used.
@@ -855,12 +1088,37 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if not isinstance(event, dict):
             return
         conv_id = str(message.get("conversation_id") or "")
+        name = (event.get("data") or {}).get("turn_id")
+        if _is_other_turn(self._followed_turns.get(conv_id), name):
+            # Two tabs can have an answer each in one chat. The end of the other one is
+            # not the end of this one.
+            return
         seq = event.get("seq")
         if isinstance(seq, int) and seq > 0 and conv_id:
-            if seq <= self._last_delivered_seq.get(conv_id, 0):
+            # Two turns of a chat count each for itself.
+            counted = _delivery_key(conv_id, name)
+            if seq <= self._last_delivered_seq.get(counted, 0):
                 return
-            self._last_delivered_seq[conv_id] = seq
+            self._last_delivered_seq[counted] = seq
         await self.send_json(event)
+        if message.get("ends_run"):
+            self._stops_asked.pop(conv_id, None)
+            await self._leave_conversation_group(conv_id)
+
+    async def _leave_conversation_group(self, conv_id: str) -> None:
+        """The run this socket followed is over. The next one of the chat may be asked
+        by another socket of the same page, which would then get everything twice."""
+        group_name = _conversation_group_name(conv_id)
+        if group_name not in self._watched_conversation_groups:
+            return
+        self._watched_conversation_groups.discard(group_name)
+        self._followed_turns.pop(conv_id, None)
+        for counted in [k for k in self._last_delivered_seq if k.startswith(conv_id)]:
+            del self._last_delivered_seq[counted]
+        if self._reconnected_conversation_id == conv_id:
+            self._reconnected_conversation_id = None
+        if self.channel_layer is not None:
+            await self.channel_layer.group_discard(group_name, self.channel_name)
 
     async def falcon_run_stopped(self, message):
         """Deliver cancellation acknowledgement once a stopped run finishes cleanup."""
@@ -874,10 +1132,104 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         ):
             return
         conv_id = message.get("conversation_id")
+        name = message.get("turn_id")
+        is_other = _is_other_turn(self._followed_turns.get(str(conv_id)), name)
+        if is_other and self._stops_asked.get(str(conv_id)) != name:
+            return
+        self._stops_asked.pop(str(conv_id), None)
         payload: dict[str, Any] = {"type": "stopped"}
         if conv_id:
             payload["data"] = {"conversation_id": str(conv_id)}
+            if message.get("finished"):
+                payload["data"]["finished"] = True
+            if message.get("turn_id"):
+                payload["data"]["turn_id"] = message["turn_id"]
         await self.send_json(payload)
+        if not is_other:
+            await self._leave_conversation_group(str(conv_id))
+
+    @staticmethod
+    def _stopped_frame(conversation_id, run_task) -> dict[str, Any]:
+        """``finished``: the answer was complete, and only its title was stopped."""
+        frame: dict[str, Any] = {"type": "stopped"}
+        if conversation_id:
+            frame["data"] = {"conversation_id": str(conversation_id)}
+            if getattr(run_task, "_reply_was_over", False) is True:
+                frame["data"]["finished"] = True
+            turn_id = getattr(run_task, "_turn_id", None)
+            if isinstance(turn_id, str):
+                frame["data"]["turn_id"] = turn_id
+        return frame
+
+    def _follow_remote_run(self, conv_key: str) -> None:
+        """Watch a run of another worker, which may die without a word."""
+        if conv_key not in self._remote_watches:
+            watch = asyncio.create_task(self._tell_when_remote_run_ends(conv_key))
+            self._remote_watches[conv_key] = watch
+            watch.add_done_callback(lambda _: self._remote_watches.pop(conv_key, None))
+
+    async def _tell_when_remote_run_ends(self, conv_key: str) -> None:
+        """A live run tells the browser itself how it ended. This speaks for one whose
+        worker is dead, and answers a Stop that nobody else has answered."""
+        stream_buffer = StreamBuffer(conv_key)
+        status: Any = "running"
+        unread = 0
+        # No status can also mean that Redis did not answer just now.
+        while (
+            status == "running" or (status is None and unread < 5)
+        ) and not self._socket_closed():
+            await asyncio.sleep(_REMOTE_RUN_CHECK_SECONDS)
+            status = await database_sync_to_async(stream_buffer.get_status)()
+            unread = unread + 1 if status is None else 0
+        if self._access_refused() or self._socket_closed():
+            return
+        if not await self._tell_if_worker_died(stream_buffer, conv_key):
+            await asyncio.sleep(_REMOTE_RUN_CHECK_SECONDS)
+        if conv_key in self._stops_asked:
+            turn_id = self._stops_asked.pop(conv_key)
+            stopped: dict[str, Any] = {"conversation_id": conv_key}
+            if status == "done":
+                stopped["finished"] = True
+            if turn_id:
+                # The page may have asked the next question by now.
+                stopped["turn_id"] = turn_id
+            await self.send_json({"type": "stopped", "data": stopped})
+
+    async def _tell_if_worker_died(self, stream_buffer, conv_key: str) -> bool:
+        """Show under a partial reply that nobody works on it any more."""
+        died = await database_sync_to_async(stream_buffer.has_fallen_silent)()
+        if died is not True:
+            return False
+        events = await database_sync_to_async(stream_buffer.get_all_events)()
+        data = {
+            "error": (
+                "The server stopped while it was working on this reply. Any text shown "
+                "is partial. Please ask again: Falcon knows which changes were started."
+            ),
+            "conversation_id": conv_key,
+            # Without one, a page that was loaded again would go on waiting.
+            "message_id": str(uuid.uuid4()),
+        }
+        for event in reversed(events):
+            if message_id := (event.get("data") or {}).get("message_id"):
+                data["message_id"] = message_id
+                break
+        if await self._is_reply_saved(data["message_id"]):
+            # It died between the save and the last frame.
+            data.pop("error")
+            await self.send_json({"type": "done", "data": data})
+        else:
+            await self.send_json({"type": "error", "data": data})
+        return True
+
+    @database_sync_to_async
+    def _is_reply_saved(self, message_id: str) -> bool:
+        from ee.falcon_ai.models import Message
+
+        try:
+            return Message._base_manager.filter(pk=message_id).exists()
+        except (DatabaseError, ValidationError, ValueError):
+            return False
 
     async def _handle_stop(self, content=None):
         requested_conv_id = (
@@ -885,14 +1237,21 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if isinstance(content, dict)
             else None
         )
+        # A Stop can come late, after its connection was away. It is for one turn.
+        wanted = _turn_id(content)
         if self._agent_task and not self._agent_task.done():
             conv_id = getattr(self._agent_task, "_run_source_id", None)
-            if not requested_conv_id or str(conv_id) == str(requested_conv_id):
+            if (
+                not requested_conv_id or str(conv_id) == str(requested_conv_id)
+            ) and not _is_other_turn(
+                wanted, getattr(self._agent_task, "_turn_id", None)
+            ):
+                # This frame answers the person; the run need not say it here again.
+                task = self._agent_task
+                task._stopped_by_its_socket = True
+                task._stop_requester_channel = getattr(self, "channel_name", None)
                 await self._cancel_agent_task()
-                payload: dict[str, Any] = {"type": "stopped"}
-                if conv_id:
-                    payload["data"] = {"conversation_id": str(conv_id)}
-                await self.send_json(payload)
+                await self.send_json(self._stopped_frame(conv_id, task))
                 return
 
         target_conv_id = requested_conv_id or self._reconnected_conversation_id
@@ -909,30 +1268,53 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return
         conv_key = str(target_conv_id)
         owner_id = str(self.user.id)
-        entry = _ACTIVE_CONVERSATION_RUNS.get(conv_key)
+        # Two tabs can have a turn each in one chat.
+        entry = _RUNS_BY_TURN.get((conv_key, wanted)) if wanted else None
+        entry = entry or _ACTIVE_CONVERSATION_RUNS.get(conv_key)
         if entry is not None:
             run_owner_id, run_task = entry
-            if run_owner_id == owner_id and not run_task.done():
+            if (
+                run_owner_id == owner_id
+                and not run_task.done()
+                and not _is_other_turn(wanted, getattr(run_task, "_turn_id", None))
+            ):
                 run_task._stop_requester_channel = getattr(  # type: ignore[attr-defined]
                     self, "channel_name", None
                 )
-                await self._cancel_agent_task(run_task)
-                await self.send_json(
-                    {"type": "stopped", "data": {"conversation_id": conv_key}}
+                run_task._stopped_by_its_socket = (  # type: ignore[attr-defined]
+                    run_task in self._agent_runs
                 )
+                await self._cancel_agent_task(run_task)
+                await self.send_json(self._stopped_frame(conv_key, run_task))
                 return
 
         # Cross-worker fallback: signal stop via Redis and join the conversation
         # group so the remote run's cancellation cleanup delivers ``stopped``.
         stream_buffer = StreamBuffer(conv_key)
         status = await database_sync_to_async(stream_buffer.get_status)()
-        if status == "running":
+        current = await database_sync_to_async(stream_buffer.turn_id)()
+        is_over = _is_other_turn(wanted, current)
+        if status == "running" and not is_over:
             await self._join_conversation_group(conv_key)
-            await database_sync_to_async(stream_buffer.request_stop)()
+            self._stops_asked[conv_key] = wanted
+            await database_sync_to_async(stream_buffer.request_stop)(wanted)
+            self._follow_remote_run(conv_key)
         else:
-            await self.send_json(
-                {"type": "stopped", "data": {"conversation_id": conv_key}}
-            )
+            if wanted or status == "cancelled":
+                # Should it run after all, it really stops: its worker is alive, another
+                # turn of the chat began behind it, or Redis did not answer just now.
+                await database_sync_to_async(stream_buffer.request_stop)(
+                    wanted, is_current=not is_over
+                )
+            if status == "cancelled" and not is_over:
+                await self._tell_if_worker_died(stream_buffer, conv_key)
+            stopped: dict[str, Any] = {"conversation_id": conv_key}
+            if status == "done" and not is_over:
+                # It came too late. Whatever the answer is, this Stop did not cut it.
+                stopped["finished"] = True
+            if wanted:
+                stopped["turn_id"] = wanted
+            await self.send_json({"type": "stopped", "data": stopped})
 
     @staticmethod
     def _request_agent_cancel(task, *, access_ended=False):
@@ -953,9 +1335,41 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         rca_stop_event = getattr(task, "_rca_stop_event", None)
         if rca_stop_event is not None:
             rca_stop_event.set()
+        now = time.monotonic()
+        asked_at = getattr(task, "_cancel_asked_at", None)
         if not task.cancelling():
             task.cancel()
+        elif asked_at is not None:
+            # Two requests right after one another are one Stop.
+            if (
+                now - asked_at < CANCEL_AGAIN_SECONDS * 0.9
+                or not FalconAIConsumer._has_lost_its_cancel(task)
+            ):
+                return True
+            task.cancel()
+        task._cancel_asked_at = now
         return True
+
+    @staticmethod
+    def _has_lost_its_cancel(task) -> bool:
+        """Whether a run that was asked to stop goes on as if it had not been. Some
+        library calls swallow a cancel that comes just as they end. A run that is
+        putting its reply away is left in peace."""
+        return not (
+            getattr(task, "_is_ending", False)
+            or getattr(getattr(task, "_run_agent_loop", None), "stop_arrived", False)
+            is True
+            # A cluster analysis waits for its thread, which has its own sign.
+            or getattr(task, "_rca_stop_event", None) is not None
+        )
+
+    async def _until_ended(self, tasks) -> None:
+        """Wait for runs that were asked to stop, and ask again those that missed it."""
+        waiting = set(tasks)
+        while waiting:
+            _, waiting = await asyncio.wait(waiting, timeout=CANCEL_AGAIN_SECONDS)
+            for task in waiting:
+                self._request_agent_cancel(task)
 
     @staticmethod
     def _tell_worker_access_ended(task):
@@ -974,10 +1388,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if task is asyncio.current_task():
             # Called from the run itself; it unwinds at its next await.
             return
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        await self._until_ended([task])
 
     async def _ensure_member(self, *, force=False, fresh=False):
         """Whether this socket may still act for its organization.
@@ -1002,8 +1413,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if current in self._agent_runs:
             # The calling run stops at its next await.
             self._request_agent_cancel(current, access_ended=True)
-        if runs:
-            await asyncio.wait(runs)
+        await self._until_ended(runs)
 
     async def _ensure_workspace(self) -> bool:
         """Whether the user may still use this socket's workspace, read afresh.
@@ -1033,13 +1443,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     def _access_refused(self) -> bool:
         """Whether a check on this socket has found the user's access ended."""
-        refused: bool = (
-            self._workspace_closed
-            or self._membership.closed
+        refused: bool = self._workspace_closed or self._access_ended()
+        return refused
+
+    def _access_ended(self) -> bool:
+        """``_access_refused`` without the checks that also say no when the database gave
+        no answer. Who relies on this asks the database again."""
+        ended: bool = (
+            self._membership.closed
             or self._guard.revoked
             or self._detached_access_ended
         )
-        return refused
+        return ended
 
     def _socket_closed(self) -> bool:
         """Whether the socket has closed; its runs go on (see _run_may_continue)."""
@@ -1297,11 +1712,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if not status:
             # No active or recent stream — nothing to replay
             await self.send_json(
-                {"type": "reconnect_status", "data": {"status": "none"}}
+                {
+                    "type": "reconnect_status",
+                    "data": {
+                        "status": "none",
+                        "conversation_id": str(conversation_id),
+                    },
+                }
             )
             return
 
         conv_key = str(conversation_id)
+        turn_id = await database_sync_to_async(stream_buffer.turn_id)()
         if status == "running":
             # Subscribe before reading the snapshot so live events emitted
             # during replay are never lost; sequence numbers deduplicate overlap.
@@ -1319,14 +1741,26 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if events is None:
             all_events = await database_sync_to_async(stream_buffer.get_all_events)()
             events = list(all_events[last_seq:])
+        # Two tabs can have an answer each in one chat. The page gets its own, or else
+        # the one that was heard of last.
+        names = {(event.get("data") or {}).get("turn_id") for event in events}
+        if (wanted := _turn_id(content)) in names:
+            turn_id = wanted
+        if isinstance(turn_id, str):
+            others = names - {turn_id, None}
+            events = [
+                event
+                for event in events
+                if (event.get("data") or {}).get("turn_id") not in others
+            ]
         max_seq = last_seq
         for event in events:
             seq = event.get("seq")
             if isinstance(seq, int) and seq > max_seq:
                 max_seq = seq
-        self._last_delivered_seq[conv_key] = max(
-            self._last_delivered_seq.get(conv_key, 0), max_seq
-        )
+        # Not the most of this and an earlier run: every run counts from one.
+        self._last_delivered_seq[_delivery_key(conv_key, turn_id)] = max_seq
+        self._followed_turns[conv_key] = turn_id
 
         if await self._close_if_workspace_unavailable():
             return
@@ -1334,7 +1768,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         await self.send_json(
             {
                 "type": "reconnect_status",
-                "data": {"status": status, "event_count": len(events)},
+                "data": {
+                    "status": status,
+                    "event_count": len(events),
+                    "conversation_id": conv_key,
+                    **({"turn_id": turn_id} if isinstance(turn_id, str) else {}),
+                    # The highest number among them, when some in between are missing.
+                    **(
+                        {"last_seq": max_seq}
+                        if max_seq - last_seq > len(events)
+                        else {}
+                    ),
+                },
             }
         )
 
@@ -1351,6 +1796,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     return
                 last_workspace_check = now
             await self.send_json(event)
+
+        if status == "running":
+            self._follow_remote_run(conv_key)
+        elif (
+            status == "cancelled"
+            and not any(event.get("type") == "stopped" for event in events)
+            and not await self._tell_if_worker_died(stream_buffer, conv_key)
+        ):
+            # Stopped while this page was away, by an older worker or with Redis away.
+            await self.send_json(
+                {"type": "stopped", "data": {"conversation_id": conv_key}}
+            )
 
         logger.info(
             "falcon_ai_reconnect_replay",
@@ -1369,6 +1826,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         file_images=None,
         skill_id=None,
         user_message_id=None,
+        typed_message=None,
+        confirmation=None,
+        question_seen=None,
+        cut_files=None,
+        turn_id=None,
     ):
         # A cluster-analysis run bills its spend from its worker thread, under
         # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
@@ -1380,31 +1842,63 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         run_task: Any = asyncio.current_task()
         if run_task is not None:
             run_task._run_source_id = conv_key
+            # The page's name for this turn. Every frame has it, so that a page takes
+            # none of another turn, and a Stop ends no other one.
+            run_task._turn_id = turn_id
+            if conv_key in self._followed_turns:
+                # This page has come back to the chat before. From here on it waits for
+                # the end of this turn, not of the one that it had come back to.
+                self._followed_turns[conv_key] = turn_id
             if self.user is not None:
                 _ACTIVE_CONVERSATION_RUNS[conv_key] = (str(self.user.id), run_task)
+                if turn_id:
+                    _RUNS_BY_TURN[conv_key, turn_id] = (str(self.user.id), run_task)
 
         # Set up Redis stream buffer for reconnection support
-        stream_buffer = StreamBuffer(conversation_id)
-        await database_sync_to_async(stream_buffer.clear)()
-        await database_sync_to_async(stream_buffer.set_status)("running")
+        # The turn is this run's from here on, and it is ended below in any case.
+        begun, self._turn_begun = getattr(self, "_turn_begun", None), None
+        stream_buffer = begun[0] if begun else StreamBuffer(conversation_id)
         conv_group = _conversation_group_name(conv_key)
         local_seq = 0
+        # What the stream state has to say once the run is over, also when a Stop
+        # falls into its first or its last moments.
+        last_status: str | None = None
+
+        async def end_stream(status):
+            nonlocal last_status
+            await database_sync_to_async(stream_buffer.set_status)(status)
+            # Only now: a Stop can come before it is written.
+            last_status = status
+
+        async def give_signs_of_life():
+            while True:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(_BEATS, stream_buffer.beat)
+                await asyncio.sleep(BEAT_SECONDS)
+
+        beats: asyncio.Task[None] | None = None
 
         async def _watch_remote_stop():
-            while True:
+            while (
+                await database_sync_to_async(stream_buffer.is_stop_requested)(turn_id)
+                is not True
+            ):
                 await asyncio.sleep(0.25)
-                if (
-                    await database_sync_to_async(stream_buffer.is_stop_requested)()
-                    is True
-                ):
-                    self._request_agent_cancel(run_task)
-                    return
+            while self._request_agent_cancel(run_task):
+                await asyncio.sleep(CANCEL_AGAIN_SECONDS)
 
         stop_watcher = asyncio.create_task(_watch_remote_stop())
 
-        async def buffered_send(event):
+        # The last error the person was shown. It is kept with the reply, or a page that
+        # is loaded again shows a question without an answer.
+        told_error = ""
+
+        async def buffered_send(event, *, ends_run=False):
             """Send to WebSocket, buffer in Redis, and fan out to reconnected watchers."""
-            nonlocal local_seq
+            nonlocal local_seq, told_error
+            if isinstance(event, dict) and event.get("type") == "error":
+                shown = event.get("data") or {}
+                told_error = str(shown.get("error") or shown.get("message") or "")
             if isinstance(event, dict) and event.get("type") in (
                 _RUN_STEP_FRAMES | _RUN_DELIVERY_FRAMES
             ):
@@ -1418,20 +1912,27 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 and isinstance(event["data"], dict)
             ):
                 event["data"]["conversation_id"] = conv_key
+                if turn_id:
+                    event["data"]["turn_id"] = turn_id
+            # The numbers of a run only grow, whatever becomes of an event in Redis: a
+            # page that follows takes one that it has seen for a repetition.
             local_seq += 1
             if isinstance(event, dict):
                 event["seq"] = local_seq
-            seq = await database_sync_to_async(stream_buffer.append_event)(event)
+            written = await database_sync_to_async(stream_buffer.append_event)(event)
             if (
-                isinstance(seq, int)
-                and not isinstance(seq, bool)
-                and seq > 0
+                isinstance(written, int)
+                and not isinstance(written, bool)
+                and written > local_seq
                 and isinstance(event, dict)
             ):
-                event["seq"] = seq
-                local_seq = seq
+                # Another run of this chat writes to the same list.
+                event["seq"] = local_seq = written
             await self.send_json(event)
-            if self.channel_layer is not None and self.user is not None:
+            if (
+                getattr(self, "channel_layer", None) is not None
+                and self.user is not None
+            ):
                 try:
                     await self.channel_layer.group_send(
                         conv_group,
@@ -1441,6 +1942,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                             "event": event,
                             "sender_channel": getattr(self, "channel_name", None),
                             "owner_user_id": str(self.user.id),
+                            "ends_run": ends_run,
                         },
                     )
                 except Exception as exc:  # noqa: BLE001
@@ -1461,11 +1963,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 and isinstance(event["data"], dict)
             ):
                 event["data"]["conversation_id"] = str(conversation_id)
+                if turn_id:
+                    event["data"]["turn_id"] = turn_id
             await self.send_json(event)
 
         agent = None
         result = None
-        save_task = None
+        save_task: asyncio.Task[Any] | None = None
         usage_task = None
         pending_updates: dict[str, Any] = {}
 
@@ -1482,6 +1986,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # A summary made when the history was compacted is stored with any
             # reply that is saved, a partial one too. A title is generated only
             # once the run has finished, so a partial reply never carries one.
+            if told_error and told_error != turn.get("content"):
+                turn["told"] = told_error
+            if "run_info" in turn:
+                return await self._save_until_stored(
+                    conversation_id,
+                    turn,
+                    pending_updates,
+                    getattr(agent, "change_record", None),
+                )
             return await self._save_assistant_message(
                 conversation_id,
                 turn,
@@ -1489,7 +2002,61 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 pending_updates=pending_updates,
             )
 
+        def start_save(turn) -> asyncio.Task[Any]:
+            task = asyncio.create_task(save_answer(turn))
+            if "run_info" in turn:
+                _SAVES_GOING_ON.add(task)
+                task.add_done_callback(_save_is_over)
+            return task
+
+        async def wait_for_save(turn):
+            if save_task is None:
+                return
+            # It goes on by itself if the database is away for longer.
+            limit = _WAIT_FOR_SAVE_SECONDS if "run_info" in turn else None
+            await asyncio.wait({save_task}, timeout=limit)
+
+        async def tell_stopped():
+            """Every tab hears once that the run has stopped. The one whose Stop it was
+            hears it from ``_handle_stop``."""
+            if self._run_was_refused():
+                return
+            if self.channel_layer is not None and self.user is not None:
+                try:
+                    await self.channel_layer.group_send(
+                        conv_group,
+                        {
+                            "type": "falcon_run_stopped",
+                            "conversation_id": conv_key,
+                            "owner_user_id": str(self.user.id),
+                            "skip_channel": getattr(
+                                run_task, "_stop_requester_channel", None
+                            ),
+                            "finished": getattr(run_task, "_reply_was_over", False),
+                            "turn_id": turn_id,
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "falcon_ai_stop_broadcast_failed",
+                        conversation_id=conv_key,
+                        error_type=type(exc).__name__,
+                    )
+            if (
+                not getattr(run_task, "_stopped_by_its_socket", False)
+                and conv_group not in self._watched_conversation_groups
+            ):
+                # Stopped in another tab. This one started the run, so it is not in
+                # the group that was just told, and would wait for ever.
+                await self.send_json(self._stopped_frame(conv_key, run_task))
+
         try:
+            if begun is None:
+                await database_sync_to_async(stream_buffer.clear)()
+                if turn_id:
+                    await database_sync_to_async(stream_buffer.name_turn)(turn_id)
+            await database_sync_to_async(stream_buffer.set_status)("running")
+
             # Build ToolContext. Only the organization id of a bound
             # credential is passed on, never the credential.
             auth_scope = (getattr(self, "scope", None) or {}).get("auth_scope")
@@ -1563,7 +2130,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         },
                     }
                 )
-                await database_sync_to_async(stream_buffer.set_status)("error")
+                await end_stream("error")
                 return
 
             async def _recheck_usage():
@@ -1579,6 +2146,19 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 workspace_check=self._workspace_still_allowed,
                 usage_check=_recheck_usage,
             )
+            if run_task is not None:
+                run_task._run_agent_loop = agent
+            agent.engine_choice = resolve_engine(self.organization_id, "chat")
+            agent.llm_client.silence_limits = CHAT_SILENCE_LIMITS
+            agent.llm_client.needs_whole_replies = True
+            agent.load_older_messages = partial(
+                self._get_older_messages,
+                conversation_id,
+                # As the history above was read.
+                None if use_overridden_history else user_message_id,
+            )
+            if agent.engine_choice.v2:
+                beats = asyncio.create_task(give_signs_of_life())
 
             # Pre-check usage before the LLM call
             usage_check = await database_sync_to_async(check_usage)(
@@ -1588,19 +2168,26 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 # Deterministic for any org at its limit: untagged, this denial
                 # was dropped and the user watched a loader forever instead of
                 # being told they were out of credit.
-                await self.send_json(
+                told_error = usage_check.reason or "Usage limit exceeded"
+                unfinished = self._unfinished_reply(agent)
+                # Into the replay, too: a page whose connection broke in this moment
+                # went on waiting for an answer.
+                await buffered_send(
                     {
                         "type": "error",
                         "data": {
-                            "error": usage_check.reason or "Usage limit exceeded",
+                            "error": told_error,
                             # Lets the client offer the matching fix (e.g. a
                             # budget link for BUDGET_PAUSED).
                             "error_code": getattr(usage_check, "error_code", ""),
-                            "conversation_id": conversation_id,
+                            "message_id": str(unfinished["id"]),
                         },
-                    }
+                    },
+                    ends_run=True,
                 )
-                await database_sync_to_async(stream_buffer.set_status)("error")
+                save_task = start_save(unfinished)
+                await asyncio.shield(save_task)
+                await end_stream("error")
                 return
 
             # Run agent with buffered_send so events go to both WS and Redis.
@@ -1617,10 +2204,19 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     "one_time_callback": live_only_send,
                     "pending_updates": pending_updates,
                 }
+                if cut_files:
+                    run_kwargs["cut_files"] = cut_files
                 if has_outside_context:
                     run_kwargs["initial_outside_content"] = True
-                    # A "yes" or "no" inside a file answers nothing.
-                    run_kwargs["typed_message"] = user_message_content or ""
+                    if typed_message is None:
+                        typed_message = user_message_content or ""
+                if typed_message is not None:
+                    # A "yes" or "no" inside a file or a skill's name answers nothing.
+                    run_kwargs["typed_message"] = typed_message
+                if confirmation is not None:
+                    run_kwargs["confirmation"] = confirmation
+                if question_seen is not None:
+                    run_kwargs["question_seen"] = question_seen
                 result = await agent.run(**run_kwargs)
             except asyncio.CancelledError:
                 if (
@@ -1639,8 +2235,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # while the check runs.
             await self._stop_run_unless_allowed()
             mode = result.get("mode", "")
-            save_task = asyncio.create_task(save_answer(result))
+            save_task = start_save(result)
             if await asyncio.shield(save_task) is None:
+                if result.get("finish_reason") == "confirmation_required":
+                    await self._withdraw_question(conversation_id, result["id"])
                 if run_task is not None:
                     run_task._run_access_ended = True
                 raise asyncio.CancelledError
@@ -1663,10 +2261,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     "output_tokens": result.get("output_tokens", 0),
                 },
             }
-            await buffered_send(done_event)
+            await buffered_send(done_event, ends_run=True)
 
             # Mark stream as done in Redis (sets TTL for cleanup)
             await database_sync_to_async(stream_buffer.cleanup_after_done)()
+            last_status = "done"
 
             # The workspace check refused a tool call, which ended the reply.
             # Close with 4404, as for a chat message in that workspace.
@@ -1678,55 +2277,50 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # summary of a compacted history. Once the user's access ended or
             # could not be confirmed, nothing is saved; the spend is still
             # billed.
+            if run_task is not None:
+                run_task._is_ending = True
             logger.info("falcon_ai_agent_cancelled", conversation_id=conversation_id)
-            if agent is not None:
-                turn = result
-                if turn is None:
-                    turn = {
-                        "id": getattr(agent, "assistant_message_id", None)
-                        or str(uuid.uuid4()),
-                        "content": getattr(agent, "partial_content", ""),
-                        "tool_calls": getattr(agent, "partial_tool_calls", None) or [],
-                        "model_used": getattr(agent, "model_used", ""),
-                        "mode": getattr(agent, "mode", ""),
-                        "input_tokens": getattr(agent, "total_input_tokens", 0),
-                        "output_tokens": getattr(agent, "total_output_tokens", 0),
-                    }
-                if save_task is not None:
-                    await save_task
-                elif not self._run_was_refused() and (result or turn["content"]):
-                    await save_answer(turn)
-                while True:
-                    try:
-                        await bill_once(turn)
-                        break
-                    except asyncio.CancelledError:
-                        if usage_task is not None and usage_task.done():
-                            break
-            await database_sync_to_async(stream_buffer.set_status)("cancelled")
-            if (
-                not self._run_was_refused()
-                and self.channel_layer is not None
-                and self.user is not None
-            ):
+            # Also when the Stop came before the model was asked at all.
+            turn = result
+            # Complete, when only its title, its save or its booking was stopped.
+            is_over = result is not None or getattr(agent, "reply_over", False) is True
+            if run_task is not None:
+                run_task._reply_was_over = is_over
+            if turn is None:
+                turn = self._unfinished_reply(agent)
+                turn["stopped"] = not is_over
+            # A stopped reply is saved without a word in it, too: else the next
+            # turn finds a question that nobody has answered, and answers it.
+            refused = self._run_was_refused()
+            if "run_info" in turn:
+                # Also when access could not be confirmed, which is what a database
+                # that is away looks like: the save asks again under its own lock.
+                # Without a word but with a change, the next turn has to know.
+                if save_task is None and (
+                    result or turn["content"] or turn["tool_calls"] or not refused
+                ):
+                    save_task = start_save(turn)
+            elif save_task is None and not refused:
+                save_task = start_save(turn)
+            if save_task is not None:
+                await wait_for_save(turn)
+            while agent is not None:
                 try:
-                    await self.channel_layer.group_send(
-                        conv_group,
-                        {
-                            "type": "falcon_run_stopped",
-                            "conversation_id": conv_key,
-                            "owner_user_id": str(self.user.id),
-                            "skip_channel": getattr(
-                                run_task, "_stop_requester_channel", None
-                            ),
-                        },
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "falcon_ai_stop_broadcast_failed",
-                        conversation_id=conv_key,
-                        error_type=type(exc).__name__,
-                    )
+                    await bill_once(turn)
+                    break
+                except asyncio.CancelledError:
+                    if usage_task is not None and usage_task.done():
+                        break
+            # How it ended, for a page that comes back: only here it is known whether the
+            # answer was complete.
+            # Nothing is kept for a page whose access has ended.
+            if not self._run_was_refused():
+                stopped = self._stopped_frame(conv_key, run_task)
+                await database_sync_to_async(stream_buffer.append_event)(
+                    {**stopped, "seq": local_seq + 1}
+                )
+            await end_stream("cancelled")
+            await tell_stopped()
             if (
                 self._run_was_refused()
                 and not self._access_refused()
@@ -1744,7 +2338,21 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     await self.close(code=CHECK_UNAVAILABLE_CLOSE_CODE)
             return
         except Exception as e:
+            if run_task is not None:
+                run_task._is_ending = True
             logger.exception("falcon_ai_agent_error", error=str(e))
+            told_error = (
+                f"{model_error_text(e)} Any text shown is partial."
+                if isinstance(e, ManagedServiceError)
+                else "An internal error occurred and the response could not be completed. "
+                "Any text shown is partial. Please retry."
+            )
+            unfinished = self._unfinished_reply(agent)
+            if save_task is None:
+                # What was done before the error is done. A retry has to know of it,
+                # or it makes the same change again. First of all: a Stop can end this
+                # part at any moment, and does not end a save that has begun.
+                save_task = start_save(unfinished)
             if agent is not None:
                 reported_in = int(getattr(agent, "total_input_tokens", 0) or 0)
                 reported_out = int(getattr(agent, "total_output_tokens", 0) or 0)
@@ -1754,8 +2362,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
                 if reported_in > 0 or reported_out > 0 or reported_cost > 0:
                     failed_turn = {
-                        "id": getattr(agent, "assistant_message_id", None)
-                        or str(uuid.uuid4()),
+                        "id": unfinished["id"],
                         "model_used": getattr(agent, "model_used", ""),
                         "input_tokens": reported_in,
                         "output_tokens": reported_out,
@@ -1767,19 +2374,21 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                             "falcon_ai_failed_turn_usage_emit_error",
                             conversation_id=conversation_id,
                         )
-            await database_sync_to_async(stream_buffer.set_status)("error")
+            await wait_for_save(unfinished)
+            await end_stream("error")
             try:
                 await buffered_send(
                     {
                         "type": "error",
                         "data": {
-                            "error": (
-                                "An internal error occurred and the response could not be completed. "
-                                "Any text shown is partial. Please retry."
-                            ),
+                            "error": told_error,
                             "conversation_id": conversation_id,
+                            # A page that was opened while the reply was written knows
+                            # no other name for it, and would go on waiting.
+                            "message_id": str(unfinished["id"]),
                         },
-                    }
+                    },
+                    ends_run=True,
                 )
             except Exception:
                 pass
@@ -1789,12 +2398,22 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 await stop_watcher
             except asyncio.CancelledError:
                 pass
+            if last_status is None:
+                # A Stop fell into the end of a run that had failed.
+                await end_stream("cancelled")
+                await tell_stopped()
+            if beats is not None:
+                beats.cancel()
+                await asyncio.to_thread(stream_buffer.end_beats)
+            _RUNS_BY_TURN.pop((conv_key, turn_id), None)
             active_entry = _ACTIVE_CONVERSATION_RUNS.get(conv_key)
             if active_entry is not None and active_entry[1] is run_task:
                 _ACTIVE_CONVERSATION_RUNS.pop(conv_key, None)
 
     async def disconnect(self, close_code):
         self._guard.stop()
+        for watch in list(self._remote_watches.values()):
+            watch.cancel()
         logger.info(
             "falcon_ai_ws_disconnected",
             user_id=str(self.user.id) if self.user else None,
@@ -1830,9 +2449,51 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         error_type=type(exc).__name__,
                     )
 
+    @classmethod
+    def _unfinished_reply(cls, agent) -> dict[str, Any]:
+        """The reply of a run that was stopped or failed, as far as it came."""
+        return cls._unfinished_v2_run(agent) or {
+            "id": getattr(agent, "assistant_message_id", None) or str(uuid.uuid4()),
+            "content": getattr(agent, "partial_content", ""),
+            "tool_calls": getattr(agent, "partial_tool_calls", None) or [],
+            "completion_card": getattr(agent, "partial_completion_card", None),
+            "model_used": getattr(agent, "model_used", ""),
+            "mode": getattr(agent, "mode", ""),
+            "input_tokens": getattr(agent, "total_input_tokens", 0),
+            "output_tokens": getattr(agent, "total_output_tokens", 0),
+        }
+
+    @staticmethod
+    def _unfinished_v2_run(agent) -> dict[str, Any]:
+        """The reply of a v2 run that was stopped or failed, as far as it came.
+        Empty for a legacy run and for one that had not begun."""
+        run_info = getattr(agent, "run_info", None)
+        if not isinstance(run_info, dict):
+            return {}
+        return {
+            "id": agent.assistant_message_id or str(uuid.uuid4()),
+            "content": agent.partial_content,
+            "tool_calls": agent.partial_tool_calls,
+            "completion_card": agent.partial_completion_card,
+            "model_used": agent.model_used,
+            "mode": agent.mode,
+            "input_tokens": agent.total_input_tokens,
+            "output_tokens": agent.total_output_tokens,
+            "run_info": run_info,
+        }
+
     async def _emit_turn_usage(self, result, conversation_id, agent):
         """Emit the AI credit usage event for a finished turn."""
         raw_cost_usd = result.get("cost_usd", 0)
+        stopped_call: dict[str, Any] = {}
+        unpriced = getattr(agent, "unpriced_tokens", None)
+        if isinstance(unpriced, tuple) and any(unpriced):
+            stopped_call["unpriced_tokens"] = unpriced
+            stopped_call["estimated"] = agent.usage_estimated
+            stopped_call["cheap_input"] = agent.cheap_input_tokens
+            stopped_call["has_gateway_price"] = (
+                getattr(agent.llm_client, "names_price", False) is True
+            )
         if raw_cost_usd and raw_cost_usd > 0:
             await database_sync_to_async(self._emit_chat_usage_from_cost)(
                 raw_cost_usd,
@@ -1848,6 +2509,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 str(conversation_id),
                 getattr(agent.llm_client, "_gateway_cost", 0),
                 event_id=result["id"],
+                **stopped_call,
             )
 
     async def _deliver_json(self, content, close=False) -> bool:
@@ -2140,43 +2802,139 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
         return message
 
+    async def _save_until_stored(
+        self, conversation_id, turn, pending_updates, change_record=None
+    ):
+        """Save the reply of a v2 run, and try again while the database is away.
+
+        None when the user's access has ended, which every try checks under its own
+        lock, or when the chat is gone.
+        """
+        ended_at = timezone.now()
+        until = time.monotonic() + _SAVE_AGAIN_SECONDS
+        pause = 0.0
+        while True:
+            try:
+                return await self._save_assistant_message(
+                    conversation_id,
+                    turn,
+                    mode=turn.get("mode", ""),
+                    pending_updates=pending_updates,
+                    again_from=ended_at if pause else None,
+                    raise_unavailable=True,
+                    change_record=change_record,
+                )
+            except _PASSING_ERRORS as exc:
+                pause = min(max(pause * 1.6, 0.25), _SAVE_AGAIN_MAX_PAUSE)
+                if time.monotonic() + pause > until:
+                    logger.error("falcon_reply_not_saved", message_id=str(turn["id"]))
+                    raise _ReplyNotSavedError from exc
+                logger.warning(
+                    "falcon_reply_save_tried_again",
+                    message_id=str(turn["id"]),
+                    error=type(exc).__name__,
+                )
+            await asyncio.sleep(pause)
+
     @database_sync_to_async
     def _save_assistant_message(
-        self, conversation_id, result, mode="", *, pending_updates=None
+        self,
+        conversation_id,
+        result,
+        mode="",
+        *,
+        pending_updates=None,
+        again_from=None,
+        raise_unavailable=False,
+        change_record=None,
     ):
+        """``again_from``: when the reply was at its end, for a save that is tried again.
+        ``raise_unavailable``: let the caller see that the database is away.
+        ``change_record``: what the turn has written down, if it is a v2 run."""
+        from ee.agent_runtime.change_record import savable, with_changes_of
         from ee.falcon_ai.models import Message
 
+        # Only a v2 run says something about itself.
+        is_v2 = isinstance(result.get("run_info"), dict)
         # Nothing is saved once a check on this socket has found the user's
-        # access ended, also when that happened after the run's own check.
-        if self._access_refused():
+        # access ended, also when that happened after the run's own check. A v2 run
+        # asks again below where the check may only have got no answer.
+        refused = self._access_ended if is_v2 else self._access_refused
+        if refused():
             return None
         from ee.falcon_ai.models import Conversation
 
         filters = self._conversation_filters(conversation_id)
         try:
             with transaction.atomic():
+                if raise_unavailable:
+                    # The caller tries again.
+                    wait_shortly_for_locks()
                 # Locked so a rename cannot land between this read and the save.
                 locked = Conversation.no_workspace_objects.select_for_update()
                 conversation = locked.get(**filters)
                 # Held until the answer commits: a change to the user's access
                 # either committed before the read below or waits for it.
                 self._lock_run_access_rows()
-                if not self._detached_access_allowed_now() or self._access_refused():
+                if not self._detached_access_allowed_now() or refused():
                     return None
+                replies = Message._base_manager.filter(pk=result["id"])
+                if again_from is not None and (stored := replies.first()):
+                    # The last try was stored, and the connection was lost before it
+                    # could say so.
+                    return stored
                 message = Message(
                     id=result["id"],
                     conversation=conversation,
                     role="assistant",
-                    content=result.get("content", ""),
+                    # A character that Postgres refuses must not lose the reply.
+                    content=savable(result.get("content", "")),
                     thoughts=[],  # deprecated — tool calls are now first-class
-                    tool_calls=result.get("tool_calls", []),
-                    completion_card=result.get("completion_card"),
+                    tool_calls=savable(result.get("tool_calls", [])),
+                    completion_card=savable(result.get("completion_card")),
                     model_used=result.get("model_used", ""),
                     input_tokens=result.get("input_tokens", 0),
                     output_tokens=result.get("output_tokens", 0),
                 )
+                # A run of the old loop says only how it ended, if not as it should.
+                told = result.get("told")
+                info = dict(result["run_info"]) if is_v2 else {}
+                if not is_v2 and (told or result.get("stopped")):
+                    info["outcome"] = STOPPED if result.get("stopped") else FAILED
+                if told:
+                    info["told"] = told
+                if result.get("without_model"):
+                    info["outcome"] = WITHOUT_MODEL
+                message.run_info = savable(info) or None
                 message.save()
-                updates = dict(pending_updates or {})
+                updates = savable(dict(pending_updates or {}))
+                if isinstance(copied := updates.pop("metadata", None), dict):
+                    # Of the copy, only what the summary says about itself is of this
+                    # turn. The rest is as old as the start of the turn.
+                    updates["metadata"] = keep_stored_entries(
+                        copied, conversation.metadata
+                    )
+                if again_from is not None:
+                    # A later message may have come in between.
+                    replies.update(created_at=again_from)
+                    if Message._base_manager.filter(
+                        conversation=conversation,
+                        role="assistant",
+                        created_at__gt=again_from,
+                    ).exists():
+                        # Its summary and its mode are the newer ones.
+                        for name in ("metadata", "context_summary", "total_tokens"):
+                            updates.pop(name, None)
+                        mode = ""
+                # This reply tells of the changes its turn has written down.
+                metadata = with_changes_of(
+                    conversation.metadata,
+                    updates.get("metadata"),
+                    str(result["id"]),
+                    change_record,
+                )
+                if metadata is not None:
+                    updates["metadata"] = metadata
                 if "title" in updates and conversation.title != "New conversation":
                     # A rename made during the reply wins; the caller reads
                     # pending_updates to announce the title, so drop it there too.
@@ -2198,9 +2956,21 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 return message
         except (Conversation.DoesNotExist, ValueError, ValidationError):
             return None
-        except DatabaseError:
+        except DatabaseError as exc:
+            if raise_unavailable and isinstance(exc, _PASSING_ERRORS):
+                raise
             logger.exception("falcon_ai_checked_answer_save_failed")
             return None
+
+    @database_sync_to_async
+    def _withdraw_question(self, conversation_id, message_id):
+        """Close a question that no reload will show: its message was not saved."""
+        try:
+            change_stored_metadata(
+                conversation_id, partial(withdraw_question, message_id=message_id)
+            )
+        except ChatIsGone:
+            pass
 
     @database_sync_to_async
     def _owns_conversation(self, conversation_id):
@@ -2238,13 +3008,55 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if user_message_id is not None:
             # The agent appends the current message with its attachment context.
             prior_messages = prior_messages.exclude(id=user_message_id)
+        recent = slice(0, RECENT_MESSAGES)
+        return conversation, FalconAIConsumer._read_messages(prior_messages, recent)
+
+    @database_sync_to_async
+    def _get_older_messages(self, conversation_id, user_message_id=None):
+        """The messages before those of ``_conversation_and_recent_messages``."""
+        from ee.falcon_ai.models import Conversation, Message
+
+        rows = Message.no_workspace_objects.filter(
+            conversation__in=Conversation.no_workspace_objects.filter(
+                **self._conversation_filters(conversation_id)
+            )
+        )
+        if user_message_id is not None:
+            rows = rows.exclude(id=user_message_id)
+        older = slice(RECENT_MESSAGES, RECENT_MESSAGES + MOST_OLDER_MESSAGES)
+        return self._read_messages(rows, older)
+
+    @staticmethod
+    def _read_messages(rows, part: slice) -> list[dict[str, Any]]:
+        """A part of a chat, counted from its end, as the agent reads it."""
         messages = list(
-            prior_messages.order_by("-created_at", "-id").values(
-                "role", "content", "tool_calls", "files"
-            )[:30]
+            rows.order_by("-created_at", "-id").values(
+                "role",
+                "content",
+                "tool_calls",
+                "files",
+                outcome=KeyTextTransform("outcome", "run_info"),
+                told=KeyTextTransform("told", "run_info"),
+            )[part]
         )
         messages.reverse()  # Present the recent window in chronological order.
-        return conversation, messages
+        for message in messages:
+            is_stopped, told = message.pop("outcome") == STOPPED, message.pop("told")
+            if is_stopped or told:
+                notes = [STOPPED_REPLY_NOTE if is_stopped else FAILED_REPLY_NOTE]
+                if message["tool_calls"]:
+                    message["is_unfinished"] = True
+                    made, unknown = what_was_changed(message["tool_calls"])
+                    if made and not is_stopped:
+                        notes.append(DONE_BEFORE_NOTE)
+                    if unknown and not is_stopped:
+                        notes.append(UNKNOWN_BEFORE_NOTE)
+                elif not message["content"].strip():
+                    message["is_blank"] = True
+                message["content"] = "\n\n".join(
+                    filter(None, [message["content"], *notes])
+                )
+        return messages
 
     def _authorized_falcon_files(self, file_ids):
         """Return FalconFile rows the current user may access in this org/workspace."""
@@ -2293,6 +3105,45 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     seen.add(str(fid))
                     ordered_ids.append(str(fid))
         return ordered_ids
+
+    @database_sync_to_async
+    def _answered_file_ids(self, conversation_id):
+        """The files of the messages since the last one that got no answer.
+
+        Only their pictures are sent again. Without an answer, the provider may have
+        refused a picture that went with the message, also one of an earlier message.
+        Sent again, it would end every later turn of the chat as well. A Stop is no
+        refusal, also before the first word, nor is a fixed text without a model call.
+        """
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
+            return set()
+        answered, answer_follows = set(), False
+        for role, files, written, outcome in conversation.messages.order_by(
+            "-created_at", "-id"
+        ).values_list(
+            "role",
+            "files",
+            "output_tokens",
+            KeyTextTransform("outcome", "run_info"),
+        )[:60]:
+            if role == "assistant":
+                answer_follows = (
+                    answer_follows
+                    or bool(written)
+                    or outcome in (STOPPED, WITHOUT_MODEL)
+                )
+                continue
+            if not answer_follows:
+                break
+            if isinstance(files, list):
+                answered |= {
+                    str(entry["id"])
+                    for entry in files
+                    if isinstance(entry, dict) and entry.get("id")
+                }
+            answer_follows = False
+        return answered
 
     @database_sync_to_async
     def _update_conversation_tokens(self, conversation_id, turn_tokens):
@@ -2511,39 +3362,76 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return None
 
     @database_sync_to_async
-    def _get_attached_files(self, file_ids):
-        """The attached uploads this socket may use."""
-        return [
-            f
-            for f in self._authorized_falcon_files(file_ids)
-            if f.workspace is None or self.user.can_access_workspace(f.workspace)
-        ]
+    def _get_attached_files(self, file_ids, room=MAX_FILE_CHARS_PER_TURN):
+        """The attached uploads this socket may use, in the order of ``file_ids``.
 
-    async def _load_file_contents(self, file_ids, include_images=True, prior=False):
+        Their texts are whole while there is ``room``. Of one that does not fit, only
+        what the message shows is read, and ``text_chars`` says how long it is.
+        """
+        place = {str(file_id): at for at, file_id in enumerate(file_ids)}
+        files = sorted(
+            (
+                f
+                for f in self._authorized_falcon_files(file_ids)
+                .defer("text_content")
+                .annotate(text_chars=Length("text_content"))
+                if f.workspace is None or self.user.can_access_workspace(f.workspace)
+            ),
+            key=lambda f: place.get(str(f.id), len(place)),
+        )
+        whole: list[uuid.UUID] = []
+        part: list[uuid.UUID] = []
+        for f in files:
+            fits = f.text_chars <= max(room, SHOWN_CHARS)
+            room -= f.text_chars if fits else 0
+            (whole if fits else part).append(f.id)
+        stored = self._authorized_falcon_files(whole)
+        texts = dict(stored.values_list("id", "text_content"))
+        beginning = Left("text_content", SHOWN_CHARS)
+        stored = self._authorized_falcon_files(part)
+        texts.update(stored.values_list("id", beginning))
+        for f in files:
+            f.text_content = texts.get(f.id, "")
+        return files
+
+    async def _load_file_contents(
+        self, file_ids, include_images=True, prior=False, beside=(), cut_before=()
+    ):
         """Load attached file contents for inclusion in LLM context.
 
-        Returns a dict with 'text' (str) and 'images' (list of image content blocks).
+        Returns a dict with 'text' (str) and 'images' (list of image content blocks),
+        both in the order of ``file_ids``, or oldest first for ``prior`` files, whose
+        ids come newest first. ``include_images`` can be the ids of the files whose
+        pictures may be sent. ``beside`` are the pictures the message already has:
+        they count toward its caps, and ``cut_before`` the files of it that are shown
+        in part. 'cut_files' are those of ``file_ids``.
         The lookup runs on the database executor. Images are read on the
         attachment executor within the per-message caps and deadlines.
         """
         if not file_ids:
             return {"text": "", "images": []}
 
-        files = await self._get_attached_files(file_ids)
+        room = MAX_FILE_CHARS_PER_TURN - sum(len(one.text) for one in cut_before)
+        files = await self._get_attached_files(file_ids, room)
 
         # Pick the images to read, in order, within the per-message caps.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + ATTACHMENT_LOAD_DEADLINE_SECONDS
         reads: dict[uuid.UUID, Awaitable[str | None]] = {}
         over_limit = set()
-        image_bytes = 0
+        image_bytes = sum(len(image["source"]["data"]) * 3 // 4 for image in beside)
+        most_bytes = (
+            MAX_IMAGE_BYTES_WITH_EARLIER if prior else MAX_IMAGE_BYTES_PER_MESSAGE
+        )
         if include_images:
             for f in files:
                 if f.text_content or not (f.content_type or "").startswith("image/"):
                     continue
+                if include_images is not True and str(f.id) not in include_images:
+                    continue
                 if (
-                    len(reads) >= MAX_IMAGES_PER_MESSAGE
-                    or image_bytes + f.size > MAX_IMAGE_BYTES_PER_MESSAGE
+                    len(beside) + len(reads) >= MAX_IMAGES_PER_MESSAGE
+                    or image_bytes + f.size > most_bytes
                 ):
                     over_limit.add(f.id)
                     continue
@@ -2557,6 +3445,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         text_parts = []
         images = []
+        cut_files: list[CutFile] = []
         file_notices: dict[str, dict[str, bool]] = {}
         label = (
             "Previously attached file in this conversation"
@@ -2564,11 +3453,31 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             else "Attached file"
         )
 
-        for f in files:
+        for f in reversed(files) if prior else files:
             if f.text_content:
+                # Counting the rows of a long one takes a moment.
+                block, cut = await asyncio.to_thread(
+                    show_file,
+                    label,
+                    f.name,
+                    f.content_type,
+                    f.size,
+                    f.text_content,
+                    number=len(cut_before) + len(cut_files) + 1,
+                    chars=f.text_chars,
+                )
+                text_parts.append(block)
+                if cut is not None:
+                    cut_files.append(cut)
+            elif (
+                prior
+                and (f.content_type or "").startswith("image/")
+                and encoded.get(f.id) is None
+            ):
                 text_parts.append(
-                    f"[{label}: {f.name} ({f.content_type}, {f.size} bytes)]\n"
-                    f"```\n{f.text_content[:20000]}\n```"
+                    f"[Image from an earlier message: {f.name}. It is not attached to "
+                    "this message, so you cannot see it now. To look at it again, ask "
+                    "the user to attach it again]"
                 )
             elif f.id in over_limit:
                 file_notices[str(f.id)] = {"skipped": True}
@@ -2578,21 +3487,49 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
             elif f.id in encoded:
                 img_b64 = encoded[f.id]
+                picture = (
+                    await asyncio.to_thread(sendable_picture, img_b64)
+                    if img_b64
+                    else None
+                )
                 if img_b64 is None:
                     file_notices[str(f.id)] = {"load_error": True}
                     text_parts.append(f"[Attachment {f.name} could not be loaded]")
+                elif not picture:
+                    file_notices[str(f.id)] = {"load_error": True}
+                    text_parts.append(
+                        f"[Image from an earlier message: {f.name}. It is damaged or "
+                        "no picture, so you cannot see it]"
+                        if prior
+                        else f"[Attachment {f.name} is damaged or no picture that can "
+                        "be shown to you. You cannot see it. Say so]"
+                    )
                 else:
+                    media_type, data = picture
+                    # Claude's form. The model client turns it into the form of the
+                    # route that the run takes.
                     images.append(
                         {
                             "type": "image",
                             "source": {
                                 "type": "base64",
-                                "media_type": f.content_type,
-                                "data": img_b64,
+                                "media_type": media_type,
+                                "data": data,
                             },
                         }
                     )
-                    text_parts.append(f"[Attached image: {f.name}]")
+                    named = (
+                        "Image from an earlier message, attached again"
+                        if prior
+                        else "Attached image"
+                    )
+                    # A GIF is the only one that is sent as something else.
+                    first = (
+                        " (a GIF: you see only its first frame)"
+                        if data is not img_b64
+                        else ""
+                    )
+                    text_parts.append(f"[{named}: {f.name}{first}]")
             else:
                 text_parts.append(
                     f"[{label}: {f.name} ({f.content_type}, {f.size} bytes)] "
@@ -2602,6 +3539,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         result: dict[str, object] = {"text": "\n\n".join(text_parts), "images": images}
         if file_notices:
             result["file_notices"] = file_notices
+        if cut_files:
+            result["cut_files"] = cut_files
         return result
 
     @database_sync_to_async
@@ -2620,11 +3559,21 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         gateway_cost_usd: float = 0,
         *,
         event_id: str | None = None,
+        unpriced_tokens: tuple[int, int] = (0, 0),
+        estimated: bool = False,
+        cheap_input: int = 0,
+        has_gateway_price: bool = False,
     ) -> None:
         """Calculate and emit an AI credit usage event for a Falcon AI turn.
 
         Looks up per-token pricing from AVAILABLE_MODELS via calculate_total_cost(),
         then applies the platform markup via calculate_ai_credits().
+        ``unpriced_tokens`` (input, output) are those of a call that was stopped
+        before the gateway named its cost; ``estimated`` says that we counted some of
+        them. ``cheap_input`` of the input tokens were read from the provider's cache, or
+        may have been. They are priced at a tenth: the gateway's cost of a whole reply
+        counts them so, and a Stop may not cost more than that. ``has_gateway_price``:
+        that whole reply would have had such a cost, not one of our catalogue.
         """
         if not self.organization_id:
             return
@@ -2639,11 +3588,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 platform_price_instant,
             )
 
+            def priced(tokens: int) -> int:
+                return tokens - math.ceil(min(tokens, cheap_input) * 0.9)
+
+            def at_price(price: tuple[float, float], read: int, written: int) -> float:
+                return (priced(read) * price[0] + written * price[1]) / 1_000_000.0
+
             # PLATFORM_AI_PRICES_AT may hold our prices: token counts are priced
             # at that instant, and the gateway's figure, at today's, is scaled.
             cost_result = calculate_total_cost(
                 model_used,
-                {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
+                {
+                    "prompt_tokens": priced(input_tokens),
+                    "completion_tokens": output_tokens,
+                },
                 at=platform_price_instant(),
             )
             gateway_cost_usd = float(gateway_cost_usd or 0)
@@ -2651,16 +3609,31 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if gateway_cost_usd > 0:
                 actual_cost_usd = platform_model_cost(model_used, gateway_cost_usd)
                 pricing_source = "gateway"
+                if any(unpriced_tokens):
+                    stopped_cost = calculate_total_cost(
+                        model_used,
+                        {
+                            "prompt_tokens": priced(unpriced_tokens[0]),
+                            "completion_tokens": unpriced_tokens[1],
+                        },
+                        at=platform_price_instant(),
+                    ).get("total_cost")
+                    if stopped_cost is None:
+                        stopped_cost = at_price(LOWEST_PRICE, *unpriced_tokens)
+                    actual_cost_usd += float(stopped_cost)
             elif catalog_cost is not None:
                 actual_cost_usd = float(catalog_cost)
                 pricing_source = cost_result.get("pricing_source", "")
             else:
                 # Fail-closed conservative ceiling for unknown models so Falcon AI
                 # turns are never silently dropped on InvalidOperation(Decimal(None)).
-                actual_cost_usd = (
-                    input_tokens * 5.0 + output_tokens * 15.0
-                ) / 1_000_000.0
-                pricing_source = "unknown_ceiling"
+                is_cut = has_gateway_price and any(unpriced_tokens)
+                actual_cost_usd = at_price(
+                    LOWEST_PRICE if is_cut else CEILING_PRICE,
+                    input_tokens,
+                    output_tokens,
+                )
+                pricing_source = "unknown_lowest" if is_cut else "unknown_ceiling"
                 logger.warning(
                     "falcon_ai_unknown_model_pricing_fallback",
                     model=model_used,
@@ -2697,6 +3670,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         "raw_cost_usd": str(actual_cost_usd),
                         "gateway_cost_usd": str(gateway_cost_usd),
                         "pricing_source": pricing_source,
+                        **({"usage_estimated": True} if estimated else {}),
                     },
                 )
             )

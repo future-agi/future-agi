@@ -389,7 +389,7 @@ def test_tracer_version_lookup_error_logged_when_off_and_raised_when_on(
         monkeypatch.setattr(
             tracer_eval_module,
             "_persist_eval_logger",
-            lambda _kw: SimpleNamespace(id=uuid.uuid4()),
+            lambda _kw: SimpleNamespace(id=uuid.uuid4(), skipped_reason=None),
         )
         monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
         monkeypatch.setattr(
@@ -1360,7 +1360,10 @@ def test_tracer_paths_respect_switch_for_validation_billing_dual_write_and_resol
     monkeypatch.setattr(
         tracer_eval_module,
         "_persist_eval_logger",
-        lambda kw: persisted_rows.append(dict(kw)) or SimpleNamespace(id=uuid.uuid4()),
+        lambda kw: (
+            persisted_rows.append(dict(kw))
+            or SimpleNamespace(id=uuid.uuid4(), skipped_reason=None)
+        ),
     )
     monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
     monkeypatch.setattr(tracer_eval_module, "run_eval", fake_run_eval, raising=False)
@@ -1512,7 +1515,7 @@ def test_tracer_span_experiment_project_config_and_error_localizer_respect_switc
     monkeypatch.setattr(
         tracer_eval_module,
         "_persist_eval_logger",
-        lambda kw: SimpleNamespace(id=uuid.uuid4()),
+        lambda kw: SimpleNamespace(id=uuid.uuid4(), skipped_reason=None),
     )
     monkeypatch.setattr(
         "evaluations.engine.run_eval",

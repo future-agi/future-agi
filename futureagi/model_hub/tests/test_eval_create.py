@@ -75,6 +75,21 @@ class TestEvalTemplateCreateV2API:
         assert template.pass_threshold == 0.5
         assert template.choice_scores is None
 
+    @pytest.mark.parametrize("eval_type", ["agent", "llm"])
+    def test_the_inputs_keep_the_order_of_the_instructions(
+        self, auth_client, eval_type
+    ):
+        names = [f"picture_{n}" for n in (7, 3, 9, 1, 8, 2)]
+        text = " ".join(f"{{{{{name}}}}}" for name in [*names, names[0]])
+        response = auth_client.post(
+            self.url,
+            _valid_payload(eval_type=eval_type, instructions=text),
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        template = EvalTemplate.objects.get(id=response.data["result"]["id"])
+        assert template.config["required_keys"] == names
+
     def test_create_percentage_eval(self, auth_client):
         """Create a Percentage eval successfully."""
         response = auth_client.post(

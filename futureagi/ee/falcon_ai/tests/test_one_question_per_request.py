@@ -14,8 +14,12 @@ from asgiref.sync import sync_to_async
 from ai_tools.base import ToolResult
 from ai_tools.registry import registry
 from ee.agenthub.untrusted_content import outside_content_block
-from ee.falcon_ai.agent import AgentLoop, _classify_confirmation_reply
-from ee.falcon_ai.change_confirmation import FOLLOW_THROUGH_NOTE, workflow_tool_names
+from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.change_confirmation import (
+    FOLLOW_THROUGH_NOTE,
+    read_reply,
+    workflow_tool_names,
+)
 from ee.falcon_ai.consumers import FalconAIConsumer
 from ee.falcon_ai.models import Conversation, Skill
 
@@ -57,7 +61,12 @@ def _model_that_plays(*turns, seen=None):
                 {
                     "index": index,
                     "id": f"call_{index}",
-                    "function": {"name": name, "arguments": json.dumps(arguments)},
+                    "function": {
+                        "name": name,
+                        "arguments": arguments
+                        if isinstance(arguments, str)
+                        else json.dumps(arguments),
+                    },
                 }
                 for index, (name, arguments) in enumerate(calls)
             ]
@@ -90,6 +99,15 @@ def calls():
         return run
 
     with ExitStack() as stack:
+        # These chats are about the question. Whether a call can succeed at all is looked
+        # at in test_checks_before_asking.py.
+        stack.enter_context(
+            patch("ee.falcon_ai.agent.why_not_to_ask", return_value=None)
+        )
+        # Nor about the order of answer and question (test_question_in_a_chat.py).
+        stack.enter_context(
+            patch("ee.falcon_ai.agent._TurnHost.owes_an_answer", return_value=False)
+        )
         for name in (
             "list_datasets",
             "get_dataset",
@@ -317,7 +335,7 @@ async def test_one_yes_runs_the_same_create_once_in_one_step(
         ("", [LOOK]),
         ("", [CREATE] * copies_when_held),
     )
-    assert held["content"].count("- `create_dataset`") == 1
+    assert held["content"].count("`create_dataset` with") == 1
 
     done, _, _ = await _turn(
         falcon_context,
@@ -421,6 +439,8 @@ NEW_DATASET_CHANGES = {
     "create_dataset_column",
     "create_dataset_with_columns",
 }
+# A new column, or a run of its evals, needs no second dataset.
+ALL_OF_A_DATASET = {"create_dataset", "create_dataset_with_columns"}
 # Not set_default_prompt_version: live applications read the default version.
 NEW_PROMPT_CHANGES = {"create_prompt_template", "create_prompt_with_text"}
 NEW_QUEUE_CHANGES = {"create_annotation_queue", "add_annotation_queue_items"}
@@ -438,6 +458,7 @@ NEW_QUEUE_CHANGES = {"create_annotation_queue", "add_annotation_queue_items"}
                 "configure_dataset_evaluation",
                 "create_eval_template",
                 "run_dataset_evals",
+                "run_evaluation",
                 "test_evaluation",
             },
         ),
@@ -445,26 +466,26 @@ NEW_QUEUE_CHANGES = {"create_annotation_queue", "add_annotation_queue_items"}
         ("create_experiment", set()),
         (
             "run_dataset_evals",
-            NEW_DATASET_CHANGES | {"create_eval_template", "test_evaluation"},
+            (NEW_DATASET_CHANGES - ALL_OF_A_DATASET)
+            | {"create_eval_template", "run_evaluation", "test_evaluation"},
         ),
         ("run_prompt", {"create_optimization_run"} | NEW_PROMPT_CHANGES),
-        # An edit the user was asked about covers more edits of that sort only.
-        ("update_dataset_cell", NEW_DATASET_CHANGES | {"update_dataset_cell"}),
-        (
-            "update_dashboard_widget",
-            {
-                "create_dashboard",
-                "create_dashboard_widget",
-                "update_dashboard_widget",
-            },
-        ),
+        # An edit the user was asked about covers more edits of that sort only, and so
+        # does one more row. A new column needs no second dataset.
+        ("update_dataset_cell", {"update_dataset_cell"}),
+        ("update_dashboard_widget", {"update_dashboard_widget"}),
+        ("add_dataset_rows", {"add_dataset_rows"}),
+        ("create_dataset_column", NEW_DATASET_CHANGES - ALL_OF_A_DATASET),
         ("delete_datasets", set()),
         ("update_agent", set()),
+        # One text was shown, and not the rows of a dataset.
+        ("run_evaluation", set()),
+        ("test_evaluation", set()),
         # The question names one prompt, or one run.
-        ("set_default_prompt_version", NEW_PROMPT_CHANGES),
+        ("set_default_prompt_version", set()),
         ("stop_experiment", set()),
         # A yes to filling a queue stores no label in the user's name.
-        ("add_annotation_queue_items", NEW_QUEUE_CHANGES),
+        ("add_annotation_queue_items", {"add_annotation_queue_items"}),
         (
             "submit_annotation",
             NEW_QUEUE_CHANGES | {"submit_annotation", "complete_annotation_item"},
@@ -847,17 +868,15 @@ async def test_opening_a_prompt_is_not_asked_about(falcon_context, conversation,
                 "yep",
                 "yeah go for it",
                 "ok thanks",
+                "yes thanks",
                 "that's fine",
                 "sounds good",
                 "go ahead",
-                "Yes, and call it Refunds",
-                "Yes, the runbook is https://example.com/run?id=7",
                 "I confirm",
                 "Please proceed when you are ready",
                 "ok yes",
                 "Sure, go ahead",
                 "Looks right, go ahead",
-                "These rows aren't used any more, so go ahead",
                 "Let's proceed",
                 "that is approved",
                 "I confirm the deletion",
@@ -868,10 +887,11 @@ async def test_opening_a_prompt_is_not_asked_about(falcon_context, conversation,
                 "confirm and proceed",
                 "confirm delete",
                 "Create it.\nYes",
+                "create it",
             )
         ],
         *[
-            (text, "question")
+            (text, "other")
             for text in (
                 "ok?",
                 "What happens if I confirm?",
@@ -910,7 +930,10 @@ async def test_opening_a_prompt_is_not_asked_about(falcon_context, conversation,
             for text in (
                 "sure, but rename it to B first",
                 "ok then what happens next",
-                "create it",
+                # Says more than a yes: known words only count as one.
+                "Yes, and call it Orders",
+                "Yes, the runbook is https://example.com/run?id=7",
+                "These rows aren't used any more, so go ahead",
                 "thanks",
                 "good",
                 "k8s",
@@ -924,7 +947,9 @@ async def test_opening_a_prompt_is_not_asked_about(falcon_context, conversation,
     ],
 )
 def test_short_replies(reply, expected):
-    assert _classify_confirmation_reply(reply) == expected
+    action = "create" if "create it" in reply.lower() else "delete"
+    held = {"tool_name": f"{action}_dataset", "args": {"name": "Refunds"}}
+    assert read_reply(reply, [held]) == expected
 
 
 def test_built_in_workflows_come_from_the_shipped_skills():

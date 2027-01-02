@@ -12,6 +12,8 @@ experiments run. Saving stays the editor's Save Version.
 import copy
 import re
 
+from model_hub.services.eval_criteria_prompt import declared_llm_input
+
 UNSAVED_DEFINITION_KEY = "unsaved_definition"
 
 # Fields of the template update that do not change what a run does.
@@ -47,7 +49,7 @@ def _first_error(errors):
     return "The unsaved changes are not valid."
 
 
-def _required_keys_and_flags(instructions, messages, template_format):
+def _required_keys_and_flags(instructions, messages, template_format, config):
     """Variables of the prompt and its messages, as the template update reads
     them: auto-context roots become data_injection flags, not inputs."""
     texts = [instructions or ""]
@@ -60,7 +62,7 @@ def _required_keys_and_flags(instructions, messages, template_format):
         for text in texts:
             if text.strip():
                 raw.extend(extract_jinja_variables(text))
-        raw = list(set(raw))
+        raw = list(dict.fromkeys(raw))
     else:
         combined = "\n".join(text for text in texts if text)
         raw = [v.strip() for v in re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", combined)]
@@ -68,11 +70,15 @@ def _required_keys_and_flags(instructions, messages, template_format):
     keys = []
     for name in raw:
         head = name.split(".", 1)[0].strip()
-        if head in _AUTO_CTX_ROOT_TO_FLAG:
+        if head in _AUTO_CTX_ROOT_TO_FLAG and (
+            declared := declared_llm_input(config, name)
+        ):
+            keys.append(declared)
+        elif head in _AUTO_CTX_ROOT_TO_FLAG:
             flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
         else:
             keys.append(name)
-    return list(set(keys)), flags
+    return list(dict.fromkeys(keys)), flags
 
 
 def unsaved_eval_template(template, definition):
@@ -131,6 +137,7 @@ def unsaved_eval_template(template, definition):
             req.instructions,
             req.messages if req.messages else config.get("messages", []),
             template_format,
+            config,
         )
         config["required_keys"] = keys
         config["rule_prompt"] = req.instructions
@@ -226,7 +233,7 @@ def unsaved_eval_template(template, definition):
         if req.instructions is None:
             existing_instructions = config.get("rule_prompt") or preview.criteria or ""
             keys, flags = _required_keys_and_flags(
-                existing_instructions, req.messages, template_format
+                existing_instructions, req.messages, template_format, config
             )
             config["required_keys"] = sorted(keys)
             if flags:

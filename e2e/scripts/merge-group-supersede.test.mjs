@@ -38,6 +38,8 @@ const PER_COMMIT_OR_RUN = {
     "agentcc-gateway-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
   "omega-gateway-ci.yml":
     "omega-gateway-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+  "omega-engine-gates.yml":
+    "omega-engine-gates-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
   "review-patch-id-guard.yml":
     "review-patch-id-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
   "docs-declaration.yml":

@@ -17,6 +17,7 @@ def _build_entry_fakes(*, error=False):
         custom_eval_config_id="cfg-1",
         eval_task_id="task-1",
         error=error,
+        skipped_reason=None,
         refresh_from_db=MagicMock(),
     )
     entries = MagicMock()

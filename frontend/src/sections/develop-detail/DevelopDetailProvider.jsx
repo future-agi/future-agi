@@ -9,7 +9,8 @@ import {
   parseVersionParam,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
-import { withLiveGridApi } from "src/utils/gridApi";
+import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
+import { useFalconChange } from "src/sections/falcon-ai/helpers/falconChanges";
 
 const DevelopDetailProvider = ({ children }) => {
   const gridApi = useRef(null);
@@ -48,6 +49,27 @@ const DevelopDetailProvider = ({ children }) => {
 
   // hook(F33): refresh only the destination of a completed Observe import.
   useProductionImportRefresh(refreshGrid);
+
+  // A cell that is being edited is finished before Falcon's change is shown.
+  const waitingForEdit = useRef(false);
+  const refreshAfterEdit = useCallback(() => {
+    const api = gridApi.current;
+    if (!isGridApiLive(api) || !api.getEditingCells?.()?.length) {
+      refreshGrid();
+      return;
+    }
+    if (waitingForEdit.current) return;
+    waitingForEdit.current = true;
+    const onStopped = () => {
+      api.removeEventListener("cellEditingStopped", onStopped);
+      waitingForEdit.current = false;
+      // Tab goes on to the next cell: look again once it is open.
+      setTimeout(refreshAfterEdit);
+    };
+    api.addEventListener("cellEditingStopped", onStopped);
+  }, [refreshGrid]);
+  useFalconChange(refreshAfterEdit);
+
   const contextValue = useMemo(
     () => ({
       gridApi,

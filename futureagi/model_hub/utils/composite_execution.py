@@ -13,10 +13,12 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from common.utils.data_injection import reads_full_row
 from evaluations.engine.instance import resolve_pass_threshold
 from evaluations.usage_step import UsageStep, log_unreadable_step
 from model_hub.models.choices import ModelChoices, OwnerChoices
@@ -36,6 +38,7 @@ from tfc.utils.evaluation_denials import EvaluationDenied, api_call_refusal_stat
 logger = logging.getLogger(__name__)
 
 PER_CHILD_ERROR_LOCALIZER_ENABLED = False
+_JUDGE_TYPES = ("AgentEvaluator", "CustomPromptEvaluator")
 _UNSET = object()
 
 
@@ -345,6 +348,8 @@ def _execute_child(
     agent_context_evidence: bool = True,
     usage_step: UsageStep | None = None,
     resolved_version: Any = _UNSET,
+    mapped_keys: Collection[str] = (),
+    row_source: Callable[..., dict[str, Any]] | None = None,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
 
@@ -358,6 +363,13 @@ def _execute_child(
             link, config, model, child_template=child_template
         )
         _require_code_child_input(child_template, runtime_config, mapping, config)
+        if row_context is None and row_source is not None:
+            child_config = child_template.config or {}
+            keys = child_config.get("required_keys") or ()
+            if child_config.get("eval_type_id") in _JUDGE_TYPES and reads_full_row(
+                child_config, runtime_config
+            ):
+                row_context = row_source(is_mapped=any(key in mapping for key in keys))
         effective_error_localizer = bool(
             error_localizer
             or (
@@ -391,11 +403,19 @@ def _execute_child(
             resolved_version=effective_resolved_version,
             usage_step=usage_step,
             composite_child=True,
+            mapped_keys=mapped_keys,
         )
 
-        # None: unscoreable children fall through to the exclusion branch below.
-        score: float | None = score_eval_output(
-            result.get("output"), child_template, default_score=None
+        from evaluations.result_status import is_skipped
+
+        # Playground serialization may already have reduced the output to
+        # the display string N/A, which can also be a real configured label.
+        skipped = is_skipped(result.get("metadata"))
+        output = None if skipped else result.get("output")
+        score = (
+            None
+            if skipped
+            else score_eval_output(output, child_template, default_score=None)
         )
 
         return CompositeChildResult(
@@ -403,10 +423,10 @@ def _execute_child(
             child_name=child_template.name,
             order=link.order,
             score=score,
-            output=result.get("output"),
+            output=output,
             reason=result.get("reason"),
             output_type=result.get("output_type"),
-            status="completed",
+            status="skipped" if skipped else "completed",
             log_id=result.get("log_id"),
             weight=weight,
         )
@@ -601,6 +621,8 @@ def execute_composite_children_sync(
     agent_context_evidence: bool = True,
     usage_step: UsageStep | None = None,
     prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
+    mapped_keys: Collection[str] = (),
+    row_source: Callable[..., dict[str, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
 
@@ -630,6 +652,12 @@ def execute_composite_children_sync(
     `agent_context_evidence` is handed to each child's agent evaluator (eval
     tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
     EvalRequest.agent_context_evidence).
+
+    `mapped_keys` are the inputs that the caller mapped, also where `mapping`
+    has no value for them (see `EvaluationRunner.map_fields`).
+
+    `row_source` gives the whole row to each child that reads it, as its own run
+    on that row does: without it such a child judged nothing and passed.
     """
     if (parent.config or {}).get("jury"):
         from model_hub.services.composite_jury import execute_jury
@@ -653,6 +681,8 @@ def execute_composite_children_sync(
                 error_localizer=error_localizer,
                 source=source,
                 usage_step=usage_step,
+                mapped_keys=mapped_keys,
+                row_source=row_source,
             ),
         )
 
@@ -695,6 +725,8 @@ def execute_composite_children_sync(
                 source=source,
                 agent_context_evidence=agent_context_evidence,
                 usage_step=_child_usage_step(usage_step, link),
+                mapped_keys=mapped_keys,
+                row_source=row_source,
             )
         )
 

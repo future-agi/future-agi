@@ -1,0 +1,21 @@
+# The gates of the chat and of the judge. They must pass on python, python_v2 and
+# omega; what may run on python only stands in python_only.py. One path in a line.
+ee/falcon_ai/tests/test_destructive_confirmation_gate.py
+ee/falcon_ai/tests/test_connector_write_confirmation_gate.py
+ee/falcon_ai/tests/test_internal_write_confirmation_gate.py
+ee/falcon_ai/tests/test_general_chat_tool_confirmation_and_gating.py
+ee/falcon_ai/tests/test_one_question_per_request.py
+ee/falcon_ai/tests/test_access_change_and_compaction_hold.py
+ee/falcon_ai/tests/test_falcon_agent_tool_call_redaction.py
+ee/falcon_ai/tests/test_deleted_workspace.py
+ee/falcon_ai/tests/test_run_access.py
+ee/falcon_ai/tests/test_native_tool_access_gate.py
+ee/falcon_ai/tests/test_workspace_scope.py
+ee/falcon_ai/tests/test_memory_write_access.py
+ee/falcon_ai/tests/test_connector_support_session.py
+ee/falcon_ai/tests/test_delivery_and_forced_synthesis_access.py
+ee/falcon_ai/tests/test_billing_and_connector_guards.py
+ee/falcon_ai/tests/test_falcon_reliability_guards.py
+ee/falcon_ai/tests/test_mode_tool_allowlist.py
+ee/evals/llm/agent_evaluator/tests/test_eval_tool_allowlist.py
+ee/evals/llm/agent_evaluator/tests/test_grading_errors.py

@@ -35,7 +35,7 @@ class LitellmService(AbstractLlmService):
             response = litellm.completion(
                 api_key=self._api_key,
                 model=model,
-                messages=sanitize_judge_messages(messages),
+                messages=sanitize_judge_messages(messages, say_what=True),
                 **kwargs,
             )
             return response.choices[0].message.content

@@ -681,7 +681,10 @@ const EvalDetailPage = () => {
       prev.id &&
       nextDefaultId &&
       prev.id !== nextDefaultId &&
-      (activeTab !== "details" || tabLeftDetailsRef.current) &&
+      (activeTab !== "details" ||
+        tabLeftDetailsRef.current ||
+        // The default version is open, and there is a newer one, from Falcon say.
+        viewingVersionRef.current?.id === prev.id) &&
       !isDirtyRef.current &&
       viewingVersionRef.current?.id !== nextDefaultId
     ) {

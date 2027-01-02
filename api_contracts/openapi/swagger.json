@@ -64851,7 +64851,37 @@
             "get": {
                 "operationId": "model-hub_knowledge-base_get_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "page_number",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 10,
+                        "minimum": 1
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -64898,7 +64928,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -135650,7 +135682,7 @@
         "/tracer/eval-task/dataset-source/": {
             "post": {
                 "operationId": "tracer_eval-task_dataset-source_create",
-                "description": "Create a dataset-sourced EvalTask or attach a dataset to an existing task.",
+                "description": "Only allow updating the dataset on an existing task without running it.",
                 "parameters": [
                     {
                         "name": "data",
@@ -217853,6 +217885,35 @@
                     "maximum": 2147483647,
                     "minimum": 0
                 },
+                "confirmation_result": {
+                    "title": "Confirmation result",
+                    "type": "string",
+                    "enum": [
+                        "confirmed",
+                        "cancelled",
+                        "answered in the chat",
+                        "not carried out",
+                        "carried out in part",
+                        "asked again",
+                        "not known"
+                    ],
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "stopped": {
+                    "title": "Stopped",
+                    "description": "Whether the reply was stopped before it was finished.",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "error": {
+                    "title": "Error",
+                    "description": "Why the reply failed, as the person was told.",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -217866,6 +217927,75 @@
                     "readOnly": true
                 }
             }
+        },
+        "FalconOpenConfirmationCall": {
+            "required": [
+                "tool_name",
+                "text",
+                "details",
+                "details_open"
+            ],
+            "type": "object",
+            "properties": {
+                "tool_name": {
+                    "title": "Tool name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "string"
+                },
+                "details_open": {
+                    "title": "Details open",
+                    "type": "boolean"
+                }
+            }
+        },
+        "FalconOpenConfirmation": {
+            "required": [
+                "question_id",
+                "message_id",
+                "calls",
+                "also_covers",
+                "destructive"
+            ],
+            "type": "object",
+            "properties": {
+                "question_id": {
+                    "title": "Question id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message_id": {
+                    "title": "Message id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "calls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FalconOpenConfirmationCall"
+                    }
+                },
+                "also_covers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "destructive": {
+                    "title": "Destructive",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
         },
         "FalconConversationDetail": {
             "type": "object",
@@ -217916,6 +218046,9 @@
                         "$ref": "#/definitions/FalconMessage"
                     },
                     "readOnly": true
+                },
+                "open_confirmation": {
+                    "$ref": "#/definitions/FalconOpenConfirmation"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -218102,6 +218235,11 @@
                     "format": "date-time",
                     "x-nullable": true
                 },
+                "discovery_warning": {
+                    "title": "Discovery warning",
+                    "type": "string",
+                    "readOnly": true
+                },
                 "last_error": {
                     "title": "Last error",
                     "type": "string"
@@ -218277,6 +218415,11 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "discovery_warning": {
+                    "title": "Discovery warning",
+                    "type": "string",
+                    "readOnly": true
                 },
                 "last_error": {
                     "title": "Last error",
@@ -295274,11 +295417,6 @@
             }
         },
         "TestEvalTemplate": {
-            "required": [
-                "config",
-                "name",
-                "output_type"
-            ],
             "type": "object",
             "properties": {
                 "config": {
@@ -295287,8 +295425,8 @@
                 },
                 "model": {
                     "title": "Model",
+                    "description": "The judge. Left out: the model saved on the template, or turing_large for criteria that are not saved.",
                     "type": "string",
-                    "default": "turing_large",
                     "maxLength": 100,
                     "x-nullable": true
                 },
@@ -418902,6 +419040,33 @@
                         "earlier",
                         "current"
                     ]
+                },
+                "threshold_operator": {
+                    "title": "Threshold operator",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "critical_threshold_value": {
+                    "title": "Critical threshold value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "warning_threshold_value": {
+                    "title": "Warning threshold value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project_name": {
+                    "title": "Project name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "trends": {
                     "type": "array",

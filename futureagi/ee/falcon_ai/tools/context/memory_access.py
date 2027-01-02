@@ -10,10 +10,31 @@ from ai_tools.base import ToolContext, ToolResult
 
 logger = logging.getLogger(__name__)
 
+# No text is expected under a name: the last writer wins, as ever.
+ANY_TEXT = object()
+
+
+class MemoryChangedError(Exception):
+    """Under this name stands another text than the one the user has seen."""
+
 
 @transaction.atomic
-def save_memory_value(memory_cls, *, organization, workspace, key, value, source, user):
-    """Create or update a FalconMemory row without reusing a deleted row's ID."""
+def save_memory_value(
+    memory_cls,
+    *,
+    organization,
+    workspace,
+    key,
+    value,
+    source,
+    user,
+    expected=ANY_TEXT,
+):
+    """Create or update a FalconMemory row without reusing a deleted row's ID.
+
+    ``expected`` is the text that may be replaced, None when there should be none. The
+    row is locked, so nobody can change it between this look and the write.
+    """
     fields = {"value": value, "created_by": user, "source": source}
     # The key is unique per workspace. A legacy row owned by another
     # organization is a client error, and nothing of it is revealed.
@@ -41,6 +62,8 @@ def save_memory_value(memory_cls, *, organization, workspace, key, value, source
         )
         return replacement, True
 
+    if expected is not ANY_TEXT and memory.value not in (expected, value):
+        raise MemoryChangedError
     for field, new_value in fields.items():
         setattr(memory, field, new_value)
     memory.save(update_fields=[*fields, "updated_at"])

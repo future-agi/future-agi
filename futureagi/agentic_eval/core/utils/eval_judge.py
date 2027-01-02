@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
+
+from agentic_eval.core.llm.judge_text_sanitizer import WITHHELD_REFERENCE_PLACEHOLDER
 
 SUPPORTED_OUTPUT_TYPES: tuple[str, ...] = ("Pass/Fail", "score", "numeric", "choices")
 
@@ -18,6 +21,35 @@ SCORE_JUDGE_INSTRUCTIONS = (
     "Do NOT return text labels.\n"
     "- explanation: An explanation of the score.\n"
 )
+
+# A link to a picture or a film is only an address. Without a word about it, judges
+# told what the film shows, and passed a caption for the "ff0000" in the address. The
+# link itself may be what is judged: "gives the link to the size guide".
+LINKED_FILES_NOTE = (
+    "Note: for a link in {names} you are given only the address{or_hidden}, not what "
+    "is behind it{beside}. {as_text} can be judged as text. Do not claim to know "
+    "what stands behind it, unless a tool or another input tells you. If the criteria "
+    "depend on that, say that it could not be checked."
+)
+
+
+def linked_files_note(
+    names: Iterable[str], *, beside_attached: bool = False, hidden: bool = False
+) -> str:
+    """What a judge is told of the links in the inputs ``names`` that nobody opened
+    for it. ``beside_attached``: one of these inputs also holds a file it does get.
+    ``hidden``: the address of one of the links leads to the storage of the platform,
+    which takes it out of the text."""
+    return LINKED_FILES_NOTE.format(
+        names=", ".join(f'"{name}"' for name in names),
+        beside=" (other files of these inputs are attached)" if beside_attached else "",
+        or_hidden=(
+            f", or {WITHHELD_REFERENCE_PLACEHOLDER} where the platform hides the address"
+            if hidden
+            else ""
+        ),
+        as_text="An address that you can read" if hidden else "The link itself",
+    )
 
 
 def response_format_schema(

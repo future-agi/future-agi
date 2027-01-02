@@ -1,8 +1,8 @@
 import { runDocker } from './docker-command';
 import { resolveBackendContainer } from './simulate-seed';
 
-// Exact answers of the mock model (stack/mock-llm/server.mjs, /__replies and
-// /__requests). The mock has no host port, so the calls leave from the backend
+// Exact answers of the mock model (stack/mock-llm/server.mjs, /__replies, /__scripts
+// and /__requests). The mock has no host port, so the calls leave from the backend
 // container. A rule matches on text of the user message, which must be unique
 // to the test: rules of every scenario apply to every unscoped model call.
 
@@ -28,7 +28,7 @@ function callMock(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknow
   const stdout = runDocker(`Mock model ${method}`, [
     'exec', '-i', '-e', `MOCK_METHOD=${method}`, '-e', `MOCK_PATH=${path}`,
     resolveBackendContainer(), 'python', '-c', CALL_MOCK,
-  ], { input: body === undefined ? '' : JSON.stringify(body) });
+  ], { input: body === undefined ? '' : JSON.stringify(body), maxBuffer: 256 * 1024 * 1024 });
   return JSON.parse(stdout.trim());
 }
 
@@ -45,4 +45,43 @@ export function clearMockReplies(scenario: string): void {
 export function mockCalls(scenario: string): string[] {
   const { requests } = callMock('GET', `/__requests/${scenario}`) as { requests: unknown[] };
   return requests.map((call) => JSON.stringify(call));
+}
+
+/** One reply of a scripted chat: text, tool calls, or both. */
+export interface ScriptTurn {
+  text?: string;
+  calls?: { name: string; arguments: Record<string, unknown> }[];
+  /** Milliseconds before each word, and after the last one. */
+  delay?: number;
+  hold?: number;
+}
+
+/** What the model answers to one message of a chat, turn by turn. */
+export interface ChatScript {
+  /** Unique to the test, at least 12 characters, in some message of the user. */
+  chat: string;
+  /** Text of the message that is answered; without it the one that holds `chat`. */
+  user?: string;
+  title?: string;
+  turns: ScriptTurn[];
+}
+
+export interface ScriptedCall {
+  /** Index of the turn that answered, or "title". */
+  turn: number | 'title';
+  /** The client hung up before the reply was complete. */
+  aborted?: boolean;
+  body: { messages: { role: string; content: unknown }[]; tools?: unknown[]; tool_choice?: string };
+}
+
+export function setChatScript(scenario: string, scripts: ChatScript[]): void {
+  callMock('POST', `/__scripts/${scenario}`, scripts);
+}
+
+export function clearChatScript(scenario: string): void {
+  callMock('DELETE', `/__scripts/${scenario}`);
+}
+
+export function scriptedCalls(scenario: string): ScriptedCall[] {
+  return (callMock('GET', `/__requests/${scenario}`) as { requests: ScriptedCall[] }).requests;
 }

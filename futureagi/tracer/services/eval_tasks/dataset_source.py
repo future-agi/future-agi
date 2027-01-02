@@ -651,6 +651,12 @@ def _default_persist_task(task: Any) -> None:
             task.save()
 
 
+DATASET_TASK_UNAVAILABLE = (
+    "Eval tasks cannot score dataset rows. Open the dataset and add an "
+    "evaluation column to run this evaluation."
+)
+
+
 def score_dataset_for_task(
     task: Any,
     *,
@@ -681,6 +687,9 @@ def score_dataset_for_task(
         dataset_lookup=dataset_lookup,
     )
 
+    if scorer is None:
+        raise DatasetSourceError(DATASET_TASK_UNAVAILABLE)
+
     scoped_row_ids = list(row_ids) if row_ids is not None else config.row_ids
     rows = enumerate_dataset_rows(
         dataset,
@@ -688,16 +697,6 @@ def score_dataset_for_task(
         row_ids=scoped_row_ids,
         row_loader=row_loader,
     )
-
-    if scorer is None:
-        # TODO: wire the task's eval configs into a row scorer.
-        return {
-            **dataset_task_progress(task, rows=rows),
-            "newly_scored_rows": 0,
-            "newly_failed_rows": 0,
-            "skipped_existing_rows": 0,
-            "dispatched_rows": 0,
-        }
 
     filters = _filters_of(task)
     ledger = _read_ledger(filters)

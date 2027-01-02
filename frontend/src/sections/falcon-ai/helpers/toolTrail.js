@@ -1,5 +1,63 @@
+import isEqual from "lodash/isEqual";
+
 // An error the loop recovered from is a retry, not a failure.
 export const RETRIED = "retried";
+
+// A step that Falcon asked about first. It did not run in this reply.
+export const HELD = {
+  WAITING: "waiting",
+  CANCELLED: "cancelled",
+  // Not known what the answer was, or that nothing came of it.
+  ASKED: "asked",
+};
+
+const HELD_TEXT = {
+  [HELD.WAITING]: "This waits for your answer. It has not run yet.",
+  [HELD.CANCELLED]: "You cancelled this. It did not run.",
+  [HELD.ASKED]: "This needed your OK first, so it did not run here.",
+  completed: "You confirmed this.",
+};
+
+// The server keeps such a step as an error that begins with these words.
+export const isHeld = ({ requires_confirmation, ...call }) =>
+  requires_confirmation === true ||
+  (call.status === "error" &&
+    (call.result_summary || call.result_full || "").startsWith(
+      `Confirmation required before running '${call.tool_name}' with parameters `,
+    ));
+
+/**
+ * The steps of a reply, the held ones with what became of them: `confirmation`
+ * is the question in the reply, `isAsking` whether a question that has no card
+ * (an older server) still waits, `nextCalls` the steps of the next reply.
+ */
+export function settleHeld(
+  toolCalls = [],
+  { confirmation = null, isAsking = false, nextCalls = [] } = {},
+) {
+  const isMade = (call) =>
+    (nextCalls || []).some(
+      (next) =>
+        next.status === "completed" &&
+        next.tool_name === call.tool_name &&
+        isEqual(next.params || {}, call.params || {}),
+    );
+  const outcomeOf = (call) => {
+    if (confirmation ? confirmation.status !== "closed" : isAsking)
+      return HELD.WAITING;
+    if (confirmation?.answer === "cancel") return HELD.CANCELLED;
+    // A typed yes is not told apart from a typed no: the next reply shows it.
+    return confirmation?.answer === "confirm" || isMade(call)
+      ? "completed"
+      : HELD.ASKED;
+  };
+  return toolCalls.map((call) => {
+    if (!isHeld(call)) return call;
+    const status = outcomeOf(call);
+    const result_summary = HELD_TEXT[status];
+    return { ...call, status, result_summary, result_full: null };
+  });
+}
 
 // How a call read against the declared flow.
 export const STEP = { PLAN: "plan", REVISIT: "revisit", EXTRA: "extra" };
@@ -58,11 +116,15 @@ export function trailSummary(steps = []) {
   const running = steps.filter((s) => s.outcome === "running");
   const failed = steps.filter((s) => s.outcome === "error");
   const retried = steps.filter((s) => s.outcome === RETRIED);
+  const count = (outcome) => steps.filter((s) => s.outcome === outcome).length;
   return {
     total: steps.length,
     running: running.length,
     failed: failed.length,
     retried: retried.length,
+    waiting: count(HELD.WAITING),
+    cancelled: count(HELD.CANCELLED),
+    asked: count(HELD.ASKED),
     current: running.length ? running[running.length - 1] : null,
   };
 }

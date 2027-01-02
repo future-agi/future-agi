@@ -382,6 +382,7 @@ from model_hub.utils.dataset_column_names import (
     items_with_column_ids,
     mapping_with_column_ids,
 )
+from model_hub.utils.eval_cell_status import start_eval_rerun
 from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
@@ -5472,7 +5473,7 @@ class AddColumnsView(APIView):
                     )
                 col_type = column.get("data_type", "")
                 if col_type and col_type not in valid_data_types:
-                    return self._gm.bad_request(get_error_message("INVALID_DATA_TYPE"))
+                    return self._gm.bad_request(_invalid_data_type())
 
             col_names = [col.get("name", "") for col in columns_data]
             if len(col_names) != len(set(col_names)):
@@ -5700,6 +5701,11 @@ class GetCellDataView(APIView):
             )
 
 
+def _invalid_data_type() -> str:
+    known = ", ".join(choice.value for choice in DataTypeChoices)
+    return f"{get_error_message('INVALID_DATA_TYPE')} Use one of: {known}."
+
+
 @row_activity_requests
 class AddStaticColumnView(APIView):
     _gm = GeneralMethods()
@@ -5728,7 +5734,7 @@ class AddStaticColumnView(APIView):
 
                 valid_data_types = {choice.value for choice in DataTypeChoices}
                 if column_type not in valid_data_types:
-                    return self._gm.bad_request(get_error_message("INVALID_DATA_TYPE"))
+                    return self._gm.bad_request(_invalid_data_type())
 
                 column_source = (
                     _resolve_source_choice(source) or SourceChoices.OTHERS.value
@@ -7852,7 +7858,7 @@ class UpdateColumnTypeView(APIView):
                     get_error_message("INVALID_COLUMN_TYPE_CHANGE")
                 )
             if new_data_type not in [choice.value for choice in DataTypeChoices]:
-                return self._gm.bad_request(get_error_message("INVALID_DATA_TYPE"))
+                return self._gm.bad_request(_invalid_data_type())
 
             # If preview mode, run validation synchronously
             if preview:
@@ -9809,12 +9815,14 @@ class StartEvalsProcess(APIView):
                 return self._gm.bad_request(get_error_message("EVALS_NOT_FOUND"))
 
             source_ids = [str(metric.id) for metric in eval_metrics]
-            Cell.objects.filter(
-                column__dataset=dataset,
-                column__source_id__in=source_ids,
-                deleted=False,
-                row__deleted=False,
-            ).update(status=CellStatus.RUNNING.value)
+            start_eval_rerun(
+                Cell.objects.filter(
+                    column__dataset=dataset,
+                    column__source_id__in=source_ids,
+                    deleted=False,
+                    row__deleted=False,
+                )
+            )
             existing_columns = {
                 str(col.source_id): col
                 for col in list(
@@ -9885,12 +9893,14 @@ class StartEvalsProcess(APIView):
                             column_order.extend([str(column.id), str(reason_col.id)])
                         column_order_changed = True
 
-                Cell.objects.filter(
-                    column__dataset=dataset,
-                    column__source_id=source_id,
-                    deleted=False,
-                    row__deleted=False,
-                ).update(status=CellStatus.RUNNING.value)
+                start_eval_rerun(
+                    Cell.objects.filter(
+                        column__dataset=dataset,
+                        column__source_id=source_id,
+                        deleted=False,
+                        row__deleted=False,
+                    )
+                )
 
             if column_order_changed:
                 dataset.column_order = column_order
@@ -10637,12 +10647,14 @@ class EditAndRunUserEvalView(APIView):
                     # Reset eval cells + their reason cells across all matching
                     # columns (one per EDT for experiments, one for datasets).
                     if corresponding_column_ids:
-                        Cell.objects.filter(
-                            column_id__in=corresponding_column_ids,
-                            column__dataset=eval_metric.dataset,
-                            deleted=False,
-                            row__deleted=False,
-                        ).update(status=CellStatus.RUNNING.value)
+                        start_eval_rerun(
+                            Cell.objects.filter(
+                                column_id__in=corresponding_column_ids,
+                                column__dataset=eval_metric.dataset,
+                                deleted=False,
+                                row__deleted=False,
+                            )
+                        )
                         reason_source_ids = [
                             f"{cid}-sourceid-{eval_metric.id}"
                             for cid in corresponding_column_ids
@@ -10655,12 +10667,14 @@ class EditAndRunUserEvalView(APIView):
                         ).update(status=CellStatus.RUNNING.value)
                     else:
                         # Dataset fallback: reset cells under the base source_id
-                        Cell.objects.filter(
-                            column__source_id=str(eval_id),
-                            column__dataset=eval_metric.dataset,
-                            deleted=False,
-                            row__deleted=False,
-                        ).update(status=CellStatus.RUNNING.value)
+                        start_eval_rerun(
+                            Cell.objects.filter(
+                                column__source_id=str(eval_id),
+                                column__dataset=eval_metric.dataset,
+                                deleted=False,
+                                row__deleted=False,
+                            )
+                        )
 
                 if new_name:
                     old_name = eval_metric.name
@@ -14678,12 +14692,14 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     _request_user_eval_metric_queryset(request).filter(
                         id=user_eval_metric_id,
                     ).update(status=StatusType.OPTIMIZATION_EVALUATION.value)
-                    Cell.objects.filter(
-                        dataset=dataset,
-                        column__dataset=dataset,
-                        column__source_id=eval_column.source_id,
-                        deleted=False,
-                    ).update(status=CellStatus.RUNNING.value)
+                    start_eval_rerun(
+                        Cell.objects.filter(
+                            dataset=dataset,
+                            column__dataset=dataset,
+                            column__source_id=eval_column.source_id,
+                            deleted=False,
+                        )
+                    )
 
                 else:
                     _request_user_eval_metric_queryset(request).filter(
@@ -14696,15 +14712,17 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     )
                     if column is None:
                         return self._gm.not_found("Evaluation column not found")
-                    Cell.objects.filter(
-                        dataset=column.dataset,
-                        column__dataset=column.dataset,
-                        column__source_id__in=[
-                            user_eval_metric_id,
-                            f"{column.id}-sourceid-{user_eval_metric_id}",
-                        ],
-                        deleted=False,
-                    ).update(status=CellStatus.RUNNING.value)
+                    start_eval_rerun(
+                        Cell.objects.filter(
+                            dataset=column.dataset,
+                            column__dataset=column.dataset,
+                            column__source_id__in=[
+                                user_eval_metric_id,
+                                f"{column.id}-sourceid-{user_eval_metric_id}",
+                            ],
+                            deleted=False,
+                        )
+                    )
 
                 message = "Dataset queued for recalculation"
 
@@ -14963,16 +14981,18 @@ class SingleRowEvaluationView(APIView):
                 evaluation_data["actor_user_id"] = str(actor_id)
 
             # One unit: a job that cannot be started leaves the results in place.
-            # A job that starts before the commit waits for it, as it clears the
-            # same cells first.
+            # A job that starts before the commit waits on the same cells.
+            # Keep the last verdict until a replacement has been scored.
             with transaction.atomic():
-                Cell.objects.filter(
-                    dataset=dataset,
-                    row_id__in=row_ids,
-                    column__dataset=dataset,
-                    column__source_id__in=user_eval_metric_ids,
-                    deleted=False,
-                ).update(status=CellStatus.RUNNING.value, value=None, value_infos={})
+                start_eval_rerun(
+                    Cell.objects.filter(
+                        dataset=dataset,
+                        row_id__in=row_ids,
+                        column__dataset=dataset,
+                        column__source_id__in=user_eval_metric_ids,
+                        deleted=False,
+                    )
+                )
 
                 # Run all evaluations in a single async task
                 run_evaluation_task.apply_async(args=(evaluation_data,))
@@ -15099,11 +15119,13 @@ def run_evaluation_task(evaluation_data):
             evaluation_data.get("column_source", "")
             == SourceChoices.OPTIMISATION_EVALUATION.value
         ):
-            Cell.objects.filter(
-                row_id__in=row_ids,
-                column_id=evaluation_data.get("column"),
-                deleted=False,
-            ).update(status=CellStatus.RUNNING.value)
+            start_eval_rerun(
+                Cell.objects.filter(
+                    row_id__in=row_ids,
+                    column_id=evaluation_data.get("column"),
+                    deleted=False,
+                )
+            )
             optimize = OptimizationDataset.objects.filter(
                 id=evaluation_data.get("column_source_id").split("-sourceid-")[0]
             ).first()
@@ -15116,10 +15138,10 @@ def run_evaluation_task(evaluation_data):
             }
         else:
             # Mark existing cells as running
-            Cell.objects.filter(
-                row_id__in=row_ids, column__source_id__in=metric_ids, deleted=False
-            ).update(
-                status=CellStatus.RUNNING.value, value=None, value_infos=json.dumps({})
+            start_eval_rerun(
+                Cell.objects.filter(
+                    row_id__in=row_ids, column__source_id__in=metric_ids, deleted=False
+                )
             )
             args = {
                 "is_only_eval": True,
@@ -15401,7 +15423,9 @@ def run_evaluation_task(evaluation_data):
         UserEvalMetric.objects.filter(id__in=metric_ids).update(
             status=StatusType.FAILED.value
         )
-        logger.error("Error in evaluation task", error=str(e))
+        for metric_id in metric_ids:
+            _finish_failed_rerun_rows(metric_id, row_ids, target_column_id)
+        logger.error("dataset_rerun_failed", error_type=type(e).__name__)
 
 
 @row_activity_requests
@@ -19318,21 +19342,17 @@ class GetKnowledgeBaseDetailsView(APIView):
     permission_classes = [IsAuthenticated]
 
     # List knowledge base table data
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=LegacyKnowledgeBaseTableQuerySerializer,
         responses={
             200: LegacyKnowledgeBaseTableResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
     )
     def get(self, request, *args, **kwargs):
         try:
             org = _request_organization(request)
-            query_serializer = LegacyKnowledgeBaseTableQuerySerializer(
-                data=request.query_params
-            )
-            if not query_serializer.is_valid():
-                return self._gm.bad_request(query_serializer.errors)
-            query_data = query_serializer.validated_data
+            query_data = request.validated_query_data
 
             search = query_data.get("search", None)
             sort_config = query_data.get("sort", [])

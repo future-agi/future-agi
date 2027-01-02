@@ -8,6 +8,7 @@ These functions take explicit parameters instead of reading from `self`.
 """
 
 import functools
+import hashlib
 import threading
 from typing import Any
 
@@ -489,10 +490,10 @@ def _normalize_code_source(code: str) -> str:
 # definitions instead of each parsing every file. `lru_cache` does not do that:
 # it runs the function once per concurrent caller.
 _system_yaml_code_sources_lock = threading.Lock()
-_system_yaml_code_sources_cache: frozenset[str] | None = None
+_system_yaml_code_sources_cache: dict[str, str] | None = None
 
 
-def _system_yaml_code_sources() -> frozenset[str]:
+def _system_yaml_code_sources() -> dict[str, str]:
     """Normalized code bodies shipped under model_hub/system_evals/, and the
     earlier ones a user's unchanged copy may still hold.
 
@@ -512,14 +513,16 @@ def _system_yaml_code_sources() -> frozenset[str]:
         sources = _system_yaml_code_sources_cache
         if sources is not None:
             return sources
-        codes = {_normalize_code_source(body) for body in EARLIER_BUILTIN_CODE}
+        sources = {
+            _normalize_code_source(body): "embedding_similarity"
+            for body in EARLIER_BUILTIN_CODE
+        }
         for item in load_yaml_evals():
             cfg = item.get("config")
             if isinstance(cfg, dict):
                 body = cfg.get("code")
                 if isinstance(body, str) and body.strip():
-                    codes.add(_normalize_code_source(body))
-        sources = frozenset(codes)
+                    sources[_normalize_code_source(body)] = item["name"]
         _system_yaml_code_sources_cache = sources
         return sources
 
@@ -531,6 +534,35 @@ def _clear_system_yaml_code_sources() -> None:
 
 
 _system_yaml_code_sources.cache_clear = _clear_system_yaml_code_sources  # type: ignore[attr-defined]
+
+
+# A copied template keeps its code when seeding updates the original. These
+# are the normalized bodies from seed 62 and image_properties from seed 63.
+# This lookup only chooses preprocessing; it never grants system provenance.
+_EARLIER_PREPROCESSORS = {
+    "4d762084d077780732a5832d724a6ee2a8f43a58d90b565fe0dad72a07202371": "psnr",
+    "92a94816e19eaa95ea5908e08c300125b3765388a138ad6b92ce36a947199dc7": "ssim",
+    "62f9961c7a8618714f363d8f8d24fc54d02dde80c83337bc4d7d781ddac4f4e9": "image_properties",
+    "50709f68c7ff8268379f34d758a4db60cf6fec59a2721623d32316d447140667": "dead_air_detection",
+    "d838c5110f92c43fe292e22bda1762bf01b121ad9cb763541d6415a3589151d9": "audio_signal_metrics",
+    "d55d26631b0282c8445fc3d822f3d5ccea6036034369e3ab0ef7580bb500a335": "meteor_score",
+    "cd36f03b22b7326ca356e71538cd862059cc4f76e6aa370388c255c72b73d2eb": "image_properties",
+}
+
+
+def copied_builtin_name(evaluator) -> str | None:
+    """Identify an unchanged copy by the code actually selected for this run."""
+    from agentic_eval.core_evals.fi_evals.function.wrapper import CustomCodeEval
+
+    if not isinstance(evaluator, CustomCodeEval):
+        return None
+    code = (evaluator.to_config() or {}).get("code")
+    if not isinstance(code, str) or not code:
+        return None
+    source = _normalize_code_source(code)
+    return _system_yaml_code_sources().get(source) or _EARLIER_PREPROCESSORS.get(
+        hashlib.sha256(source.encode()).hexdigest()
+    )
 
 
 def _matches_db_system_code(eval_template: Any, normalized_code: str) -> bool | None:
@@ -1597,6 +1629,20 @@ def create_eval_instance(
     elif config:
         config.pop("template_format", None)
 
+    if eval_type_id == "CustomPromptEvaluator":
+        from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+        from model_hub.services.eval_criteria_prompt import llm_context_error
+
+        if error := llm_context_error(
+            {
+                **config,
+                "eval_type_id": eval_type_id,
+                "required_keys": _template_config.get("required_keys"),
+                "optional_keys": _template_config.get("optional_keys"),
+            }
+        ):
+            raise EvalConfigError(error)
+
     if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
         _attach_agent_kb_binding(
             config,
@@ -1626,6 +1672,19 @@ def create_eval_instance(
                     code=code,
                     language=code_language,
                     code_provenance=code_provenance,
+                    multi_choice=bool(
+                        getattr(effective_template, "multi_choice", False)
+                    ),
+                    choices=(
+                        list(
+                            effective_template.choice_scores
+                            or effective_template.choices
+                            or _template_config.get("choices")
+                            or []
+                        )
+                        if _template_config.get("output") == "choices"
+                        else None
+                    ),
                     # A score evaluation reports its number, not a verdict.
                     pass_threshold=(
                         resolve_pass_threshold(effective_template, runtime_config)

@@ -284,5 +284,47 @@
     "issue": "TH-13800",
     "owner": "ee licensing",
     "expires": "2027-02-05"
+  },
+  {
+    "files": {
+      "ee/agent_bench/chat/tests/test_runs.py": 1,
+      "ee/agent_bench/tests/test_judge.py": 4,
+      "ee/agent_runtime/tests/test_same_requests.py": 10
+    },
+    "reason": "^Skipped: needs Node and the engine bundle: set OMEGA_ENGINE_REAL=1$",
+    "why": "Opt-in by design: they start the real Omega engine, which needs Node 26 and the built bundle. No backend shard has either; .github/workflows/omega-engine-gates.yml runs them on every change of the agent loop. 15 tests.",
+    "issue": "TH-10618",
+    "owner": "agent runtime",
+    "expires": "2027-02-05"
+  },
+  {
+    "files": {
+      "ee/falcon_ai/memory/tests/test_recall.py": 1
+    },
+    "reason": "^Skipped: needs OMEGA_ENGINE_NODE and OMEGA_ENGINE_BUNDLE$",
+    "why": "Opt-in by design: it ranks memories with the real Omega engine. .github/workflows/omega-engine-gates.yml runs it. 1 test.",
+    "issue": "TH-10618",
+    "owner": "falcon ai",
+    "expires": "2027-02-05"
+  },
+  {
+    "files": {
+      "ee/agent_bench/chat/tests/test_grader.py": 6
+    },
+    "reason": "^Skipped: no sentences$",
+    "why": "Not applicable by design: the test turns the sentences of an answer round, and 6 of its answers are tables or lists. 6 tests.",
+    "issue": "TH-10618",
+    "owner": "agent benchmark",
+    "expires": "2027-02-05"
+  },
+  {
+    "files": {
+      "ee/evals/llm/agent_evaluator/tests/test_media_in_inputs_v2.py": 1
+    },
+    "reason": "^Skipped: looks exactly like the second line of such a file$",
+    "why": "Not applicable by design: for one pair of file and next line, that line cannot be told from the file's own second line. 1 test.",
+    "issue": "TH-10618",
+    "owner": "evals",
+    "expires": "2027-02-05"
   }
 ]

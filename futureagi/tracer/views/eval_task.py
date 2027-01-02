@@ -111,7 +111,10 @@ from tracer.serializers.eval_task_conditions import (
 from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
-from tracer.services.eval_tasks.dataset_source import SOURCE_TYPE_DATASET
+from tracer.services.eval_tasks.dataset_source import (
+    DATASET_TASK_UNAVAILABLE,
+    SOURCE_TYPE_DATASET,
+)
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
@@ -1888,47 +1891,8 @@ def create_eval_task(view, data):
             filters["project_id"] = project_id
 
         source_type = data.pop("source_type", None) or filters.get("source_type")
-        is_dataset_source = source_type == "dataset"
-        if is_dataset_source:
-            from tracer.services.eval_tasks.dataset_source import (
-                SOURCE_TYPE_DATASET,
-                DatasetSourceError,
-                attach_dataset_source_to_filters,
-                resolve_tenant_scoped_dataset,
-                score_dataset_for_task,
-                validate_dataset_source_config,
-            )
-
-            raw_dataset_source = {
-                "source_type": SOURCE_TYPE_DATASET,
-                "dataset_id": data.pop("dataset_id", None) or filters.get("dataset_id"),
-                "dataset_name": data.pop("dataset_name", None)
-                or filters.get("dataset_name"),
-                "dataset_version_id": data.pop("dataset_version_id", None)
-                or filters.get("dataset_version_id"),
-                "row_ids": data.pop("row_ids", None)
-                if "row_ids" in data
-                else filters.get("row_ids"),
-                "column_mapping": data.pop("column_mapping", None)
-                or filters.get("column_mapping"),
-            }
-            organization = view._get_request_organization()
-            workspace = getattr(view.request, "workspace", None)
-            try:
-                config = validate_dataset_source_config(raw_dataset_source)
-                dataset = resolve_tenant_scoped_dataset(
-                    config.dataset_id,
-                    organization_id=getattr(organization, "id", None),
-                    workspace_id=getattr(workspace, "id", None),
-                    workspace_is_default=bool(getattr(workspace, "is_default", False)),
-                )
-                if not config.dataset_name and getattr(dataset, "name", None):
-                    config = validate_dataset_source_config(
-                        {**config.to_dict(), "dataset_name": dataset.name}
-                    )
-            except DatasetSourceError as exc:
-                raise EvalTaskCreateRefused(str(exc)) from exc
-            filters = attach_dataset_source_to_filters(filters, config)
+        if SOURCE_TYPE_DATASET in (source_type, filters.get("source_type")):
+            raise EvalTaskCreateRefused(DATASET_TASK_UNAVAILABLE)
         data["filters"] = filters
 
         data["last_run"] = timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -1960,17 +1924,7 @@ def create_eval_task(view, data):
             raise EvalTaskCreateRefused(refusal)
         eval_task = serializer.save()
 
-        if is_dataset_source:
-            organization = view._get_request_organization()
-            workspace = getattr(view.request, "workspace", None)
-            score_dataset_for_task(
-                eval_task,
-                organization_id=getattr(organization, "id", None),
-                workspace_id=getattr(workspace, "id", None),
-                workspace_is_default=bool(getattr(workspace, "is_default", False)),
-            )
-        else:
-            start_eval_task_workflow_sync(eval_task)
+        start_eval_task_workflow_sync(eval_task)
 
         return eval_task
 

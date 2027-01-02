@@ -177,3 +177,32 @@ def test_deterministic_choice_is_the_verdict(choice):
     assert (
         format_eval_value({"data": [choice], "output": "Pass/Fail"}, template) == choice
     )
+
+
+@pytest.mark.parametrize("label", ["good", {"result": "good", "reason": "matched"}])
+def test_code_choice_label(returns, label):
+    template = _template(output="choices")
+    template.choice_scores = {"good": 1, "bad": 0}
+    template.choices = list(template.choice_scores)
+    returns(label)
+    result = _run(template)
+    assert result.value == {"choice": "good", "score": 1}
+    returns("unknown")
+    with pytest.raises(CodeEvalResultError):
+        _run(template)
+
+
+@pytest.mark.parametrize("skip", [True, False])
+def test_code_choices_and_skip(returns, skip):
+    template = _template(output="choices")
+    template.choice_scores = {"good": 1, "bad": 0}
+    template.choices = list(template.choice_scores)
+    template.multi_choice = True
+    returns({"result": None, "status": "skipped"} if skip else ["good", "bad"])
+    expected = "N/A" if skip else {"choices": ["good", "bad"], "score": 0.5}
+    result = _run(template)
+    assert result.value == expected
+    assert _dataset_row_value(result, template) == expected
+    returns(["good", "unknown"])
+    with pytest.raises(CodeEvalResultError):
+        _run(template)

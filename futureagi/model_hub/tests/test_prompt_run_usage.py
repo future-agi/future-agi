@@ -19,6 +19,9 @@ def run_prompt_with_usage(monkeypatch, organization, workspace, prompt_version):
     provider_response = Mock(return_value=("Hello back", {"metadata": metadata}))
     monkeypatch.setattr(prompt_views.RunPrompt, "litellm_response", provider_response)
     legacy_charge = Mock()
+    legacy_charge.return_value.status = (
+        prompt_views.APICallStatusChoices.PROCESSING.value
+    )
     monkeypatch.setattr(
         prompt_views, "log_and_deduct_cost_for_api_request", legacy_charge
     )
@@ -49,6 +52,11 @@ def run_prompt_with_usage(monkeypatch, organization, workspace, prompt_version):
             source="run_prompt_gen",
             workspace=workspace,
         )
+        assert (
+            legacy_charge.return_value.status
+            == prompt_views.APICallStatusChoices.SUCCESS.value
+        )
+        legacy_charge.return_value.save.assert_called_once()
         ws_manager.send_error_message.assert_not_called()
         ws_manager.send_all_completed_message.assert_called_once_with(
             template_id=str(prompt_version.original_template_id), version="v1"

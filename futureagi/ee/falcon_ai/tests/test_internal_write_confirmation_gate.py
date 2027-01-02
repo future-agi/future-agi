@@ -304,21 +304,53 @@ async def test_yes_saves_the_typed_key_and_never_its_hidden_copy(
 async def test_refused_hidden_copy_does_not_make_the_next_call_ask_again(
     falcon_context, conversation, update_agent_run
 ) -> None:
-    held = await _hold_key_change(falcon_context, conversation)
-    # Not the confirmed call to the letter, so only its own turn decides.
+    """Nothing is read and no question is open, so only the refusal could hold it."""
     retry = {**KEY_CHANGE, "agent_name": "Support"}
-
-    reply, _ = await _say_yes(
-        falcon_context,
-        conversation,
-        held,
+    agent = AgentLoop(falcon_context, conversation)
+    agent._maybe_generate_title = AsyncMock(return_value=None)
+    agent.llm_client.stream_completion = _model_that_plays(
         ("", [("update_agent", HIDDEN_COPY)]),
         ("", [("update_agent", retry)]),
         ("The key is saved.", []),
     )
 
+    reply = await agent.run(KEY_REQUEST, [], AsyncMock(), context_page="agents")
+
     assert [c.args[0] for c in update_agent_run.call_args_list] == [retry]
     assert reply["finish_reason"] == "stop"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_a_call_unlike_the_agreed_one_is_asked_about_and_then_runs_once(
+    falcon_context, conversation, update_agent_run
+) -> None:
+    """The user agreed to a new key, after a lookup. The new name is news to them."""
+    held = await _hold_key_change(falcon_context, conversation)
+    renamed = {**KEY_CHANGE, "agent_name": "Support"}
+
+    asked, _ = await _say_yes(
+        falcon_context,
+        conversation,
+        held,
+        ("", [("update_agent", HIDDEN_COPY)]),
+        ("", [("update_agent", renamed)]),
+    )
+    update_agent_run.assert_not_called()
+    assert asked["finish_reason"] == "confirmation_required"
+    assert '"agent_name":"Support"' in asked["content"]
+
+    # The second yes is the last one, whatever the model tries first.
+    done, _ = await _say_yes(
+        falcon_context,
+        conversation,
+        asked,
+        ("", [("update_agent", HIDDEN_COPY)]),
+        ("", [("update_agent", renamed), ("update_agent", renamed)]),
+        ("The key is saved.", []),
+    )
+    assert [c.args[0] for c in update_agent_run.call_args_list] == [renamed]
+    assert done["finish_reason"] == "stop"
 
 
 @pytest.mark.django_db(transaction=True)

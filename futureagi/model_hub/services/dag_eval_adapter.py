@@ -52,8 +52,10 @@ class DecisionTreeEvaluator:
         return org, workspace
 
     def run(self, **inputs):
+        from model_hub.services.agent_engine_groups import settle_group_inside
         from model_hub.services.dag_eval_runs import TreeCalls
 
+        profile = settle_group_inside(self.organization_id, [{"dag": self.dag}])
         org, workspace = self._scope()
         output = inputs.pop("output", "")
         calls = TreeCalls(org, workspace, self.tree_name, self.tree_model)
@@ -76,6 +78,10 @@ class DecisionTreeEvaluator:
         }
         if skipped:
             metadata["status"] = "skipped"
+        if profile:
+            # Where a single agent judge has it, so that a copy of the result still
+            # says how it was graded (``agent_engine_groups``).
+            metadata["agent_metadata"] = {"profile": profile}
         score = result.get("score")
         metrics = [{"id": "score", "value": score}] if score is not None else []
         value = result.get("value")

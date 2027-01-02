@@ -41,7 +41,7 @@ from evaluations.usage_step import (
 )
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
-from model_hub.utils.eval_input_validation import is_empty_value
+from model_hub.utils.eval_input_validation import NOT_GIVEN, is_empty_value
 from model_hub.utils.eval_mapping import require_mapping_paths
 from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
@@ -913,7 +913,11 @@ def _effective_data_injection(custom_eval_config, eval_template) -> dict:
 
 
 def build_span_context(
-    span, *, anchor_span_id: str | None = None, include_io: bool = False
+    span,
+    *,
+    anchor_span_id: str | None = None,
+    include_io: bool = False,
+    whole_io: bool = False,
 ) -> dict:
     """Build the ``span_context`` payload that AgentEvaluator receives.
 
@@ -922,7 +926,9 @@ def build_span_context(
     ``cost`` is float-coerced because the ORM returns a Decimal — JSON
     serialization would otherwise fail. With ``include_io`` (the context
     digest is on), ``input`` / ``output`` carry the span's own content,
-    clipped to SPAN_CONTEXT_IO_MAX_CHARS with an explicit marker.
+    clipped to SPAN_CONTEXT_IO_MAX_CHARS with an explicit marker. A v2 judge
+    gets them whole (``whole_io``): it reads long values in parts, and this copy
+    is the only one it can read of the span it judges.
     """
     payload = {
         "id": str(getattr(span, "id", "") or ""),
@@ -936,12 +942,11 @@ def build_span_context(
         "cost": (float(span.cost) if getattr(span, "cost", None) is not None else None),
     }
     if include_io:
-        span_input, _ = _clip_span_io(
-            _span_io_text(getattr(span, "input", None)), SPAN_CONTEXT_IO_MAX_CHARS
-        )
-        span_output, _ = _clip_span_io(
-            _span_io_text(getattr(span, "output", None)), SPAN_CONTEXT_IO_MAX_CHARS
-        )
+        span_input = _span_io_text(getattr(span, "input", None))
+        span_output = _span_io_text(getattr(span, "output", None))
+        if not whole_io:
+            span_input, _ = _clip_span_io(span_input, SPAN_CONTEXT_IO_MAX_CHARS)
+            span_output, _ = _clip_span_io(span_output, SPAN_CONTEXT_IO_MAX_CHARS)
         payload["input"] = span_input or None
         payload["output"] = span_output or None
     return payload
@@ -1801,11 +1806,62 @@ def playground_context_digest_enabled() -> bool:
     return bool(getattr(settings, "AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND", True))
 
 
-def task_context_digest_enabled() -> bool:
-    """AGENT_EVAL_CONTEXT_DIGEST_TASKS, read at call time."""
+def task_context_digest_enabled(organization_id=None) -> bool:
+    """AGENT_EVAL_CONTEXT_DIGEST_TASKS, read at call time, or a v2 judge.
+
+    A v2 judge reads the same evidence in a task as in Test Evaluation. With the
+    organization given, it is asked in the same group of evals as the evaluator
+    asks, so the contexts built here and the run that reads them agree.
+    """
     from django.conf import settings
 
-    return bool(getattr(settings, "AGENT_EVAL_CONTEXT_DIGEST_TASKS", False))
+    return bool(
+        getattr(settings, "AGENT_EVAL_CONTEXT_DIGEST_TASKS", False)
+    ) or _agent_judge_is_v2(organization_id)
+
+
+def _judge_org_id(eval_template, obj):
+    """The organization to ask an engine for, or None: only agent evals have one,
+    and every other evaluator must get what it always got."""
+    config = getattr(eval_template, "config", None) or {}
+    return _org_id_of(obj) if config.get("eval_type_id") == "AgentEvaluator" else None
+
+
+def _agent_judge_is_v2(organization_id) -> bool:
+    """Whether agent evals of this organization run on a v2 engine."""
+    if organization_id is None:
+        return False
+    try:
+        import ee.agent_runtime.selection  # noqa: F401
+    except ImportError:
+        return False
+    from model_hub.services.agent_engine_groups import engine_for_eval
+
+    return engine_for_eval(organization_id).v2
+
+
+def _engine_failure_metadata(error: BaseException | str | None) -> dict:
+    """The ``output_metadata`` entry saying which engine judged a failed run, or {}.
+
+    Where a stored verdict has it: under ``agent_metadata``. Names, counts and
+    codes only; the error's own text is not touched. A legacy run has none.
+    """
+    seen: set[int] = set()
+    while isinstance(error, BaseException) and id(error) not in seen:
+        seen.add(id(error))
+        diagnostics = getattr(error, "diagnostics", None)
+        if isinstance(diagnostics, dict) and "profile" in diagnostics:
+            from ee.evals.llm.agent_evaluator.engine_record import ENGINE_RECORD_KEYS
+
+            return {
+                "agent_metadata": {
+                    key: diagnostics[key]
+                    for key in ENGINE_RECORD_KEYS
+                    if key in diagnostics
+                }
+            }
+        error = error.__cause__
+    return {}
 
 
 # Contexts built in one eval run, keyed by (kind, id, project_id, org_id) with
@@ -2014,7 +2070,8 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
         call_context = build_call_context(observation_span)
         if call_context is not None:
             contexts["call_context"] = call_context
-    if not task_context_digest_enabled():
+    judge_org_id = _judge_org_id(eval_template, observation_span)
+    if not task_context_digest_enabled(judge_org_id):
         _di = _binding_context_flags(binding_config, eval_template)
         if _di["span_context"]:
             contexts["span_context"] = build_span_context(observation_span)
@@ -2050,7 +2107,11 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
         else None
     )
     if _di["span_context"]:
-        contexts["span_context"] = build_span_context(observation_span, include_io=True)
+        contexts["span_context"] = build_span_context(
+            observation_span,
+            include_io=True,
+            whole_io=_agent_judge_is_v2(judge_org_id),
+        )
     if _di["trace_context"]:
         # The originating span's trace, read from ClickHouse in the span's
         # project: span list plus the clipped span input/output digest, with
@@ -2112,7 +2173,8 @@ def trace_eval_contexts(trace, anchor_span, eval_template, binding_config) -> di
                         handler.
     """
     contexts: dict = {}
-    if not task_context_digest_enabled():
+    judge_org_id = _judge_org_id(eval_template, trace)
+    if not task_context_digest_enabled(judge_org_id):
         _di = _binding_context_flags(binding_config, eval_template)
         if _di["trace_context"]:
             contexts["trace_context"] = build_trace_context(trace)
@@ -2170,7 +2232,11 @@ def trace_eval_contexts(trace, anchor_span, eval_template, binding_config) -> di
         if _session_ctx is not None:
             contexts["session_context"] = _session_ctx
     if _di["span_context"]:
-        contexts["span_context"] = build_span_context(anchor_span, include_io=True)
+        contexts["span_context"] = build_span_context(
+            anchor_span,
+            include_io=True,
+            whole_io=_agent_judge_is_v2(judge_org_id),
+        )
     return contexts
 
 
@@ -2188,7 +2254,7 @@ def session_eval_contexts(trace_session, eval_template, binding_config) -> dict:
       span_context    → not applicable at session-level.
     """
     contexts: dict = {}
-    if not task_context_digest_enabled():
+    if not task_context_digest_enabled(_judge_org_id(eval_template, trace_session)):
         _di = _binding_context_flags(binding_config, eval_template)
         if _di["session_context"]:
             _session_ctx = build_session_context(trace_session)
@@ -2380,8 +2446,9 @@ def _process_mapping(
             # Custom eval: missing span attribute is treated as empty so
             # the shared validator can decide whether to fail (all empty)
             # or run with a partial_input warning. Span path mirrors
-            # what dataset/playground do when a column cell is empty.
-            parsed_mapping[key] = ""
+            # what dataset/playground do when a column cell is empty. A key
+            # mapped to nothing was never given.
+            parsed_mapping[key] = "" if attribute else NOT_GIVEN
         else:
             # Expected: the user's eval references an attribute absent on this
             # span. Raw emitter before the ValueError that the outer
@@ -2454,10 +2521,25 @@ def _dual_write_eval_value(value, config_output, logger_kwargs):
     comes from ``evaluations/engine/formatting.py``'s choices branch; we serialize
     it as JSON into ``output_str`` for the new format.
     """
+    from evaluations.result_status import SkippedValue, is_skipped
+    from tracer.models.observation_span import EvalEntryStatus
+
+    if isinstance(value, SkippedValue) or is_skipped(
+        logger_kwargs.get("output_metadata")
+    ):
+        logger_kwargs.update(
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason="not_applicable",
+            output_bool=None,
+            output_float=None,
+            output_str=None,
+            output_str_list=[],
+        )
+        return
     if isinstance(value, bool):
         logger_kwargs["output_bool"] = value
         return
-    if value in ("Passed", "Failed"):
+    if config_output != "choices" and value in ("Passed", "Failed"):
         logger_kwargs["output_bool"] = value == "Passed"
         return
 
@@ -2655,6 +2737,17 @@ def _run_eval_with_task_cost(run_eval, request, *, custom_eval_config):
         run=run,
     )
     return result
+
+
+def _judging(project, workspace=None):
+    """Names the evaluated project to the tools of an agent judge, while it runs.
+
+    An eval task has no user, so this project is all that its judge may read of
+    what is stored. The evaluated text cannot widen it.
+    """
+    from ai_tools.tools.web.trace_explorer import judging_project
+
+    return judging_project(project, workspace)
 
 
 def _emit_eval_billing(
@@ -2899,6 +2992,23 @@ def _failure_reason(error: BaseException, event: str) -> str:
     return _run_failure_text(error)
 
 
+def _settle_group_before_children(organization, child_links) -> dict:
+    """Fail a composite whose group of evals cannot be read, before a child runs.
+
+    Returns what its metadata says about the grading of its agent judges, on a v2
+    engine only. Asks nothing with the setting off.
+    """
+    from model_hub.services.agent_engine_groups import (
+        settings_of_children,
+        settle_group_inside,
+    )
+
+    profile = settle_group_inside(
+        getattr(organization, "id", None), settings_of_children(child_links)
+    )
+    return {"agent_metadata": {"profile": profile}} if profile else {}
+
+
 def _composite_failure_reason(error: BaseException) -> str:
     """The fixed reason a failed composite run records."""
     return _failure_reason(error, "composite_evaluation_failed")
@@ -3099,23 +3209,25 @@ def _execute_composite_on_span(
         raise ValueError(f"Composite {parent.id} has no children — cannot run on span.")
 
     try:
-        outcome = execute_composite_children_sync(
-            parent=parent,
-            child_links=child_links,
-            mapping=run_params or {},
-            config=custom_eval_config.config or {},
-            org=org,
-            workspace=workspace,
-            model=custom_eval_config.model,
-            source="tracer_composite",
-            agent_context_evidence=task_context_digest_enabled(),
-            usage_step=_composite_usage_step(
-                EvalTargetType.SPAN.value,
-                observation_span_id,
-                custom_eval_config,
-                feedback_id,
-            ),
-        )
+        with _judging(observation_span.project, workspace):
+            graded = _settle_group_before_children(org, child_links)
+            outcome = execute_composite_children_sync(
+                parent=parent,
+                child_links=child_links,
+                mapping=run_params or {},
+                config=custom_eval_config.config or {},
+                org=org,
+                workspace=workspace,
+                model=custom_eval_config.model,
+                source="tracer_composite",
+                agent_context_evidence=task_context_digest_enabled(),
+                usage_step=_composite_usage_step(
+                    EvalTargetType.SPAN.value,
+                    observation_span_id,
+                    custom_eval_config,
+                    feedback_id,
+                ),
+            )
 
         value = (
             outcome.aggregate_score
@@ -3135,6 +3247,7 @@ def _execute_composite_on_span(
                 "aggregation_function": parent.aggregation_function,
                 "aggregate_pass": outcome.aggregate_pass,
                 "children": [cr.model_dump() for cr in outcome.child_results],
+                **graded,
             },
             "output": "score" if parent.aggregation_enabled else "text",
         }
@@ -3240,27 +3353,29 @@ def _execute_composite_on_trace(
         )
 
     try:
-        outcome = execute_composite_children_sync(
-            parent=parent,
-            child_links=child_links,
-            mapping=run_params or {},
-            config=custom_eval_config.config or {},
-            org=org,
-            workspace=workspace,
-            model=custom_eval_config.model,
-            trace_context={
-                "trace_id": str(trace.id),
-                "anchor_span_id": str(anchor_span.id),
-            },
-            source="tracer_composite",
-            agent_context_evidence=task_context_digest_enabled(),
-            usage_step=_composite_usage_step(
-                EvalTargetType.TRACE.value,
-                trace.id,
-                custom_eval_config,
-                feedback_id,
-            ),
-        )
+        with _judging(trace.project, workspace):
+            graded = _settle_group_before_children(org, child_links)
+            outcome = execute_composite_children_sync(
+                parent=parent,
+                child_links=child_links,
+                mapping=run_params or {},
+                config=custom_eval_config.config or {},
+                org=org,
+                workspace=workspace,
+                model=custom_eval_config.model,
+                trace_context={
+                    "trace_id": str(trace.id),
+                    "anchor_span_id": str(anchor_span.id),
+                },
+                source="tracer_composite",
+                agent_context_evidence=task_context_digest_enabled(),
+                usage_step=_composite_usage_step(
+                    EvalTargetType.TRACE.value,
+                    trace.id,
+                    custom_eval_config,
+                    feedback_id,
+                ),
+            )
 
         value = (
             outcome.aggregate_score
@@ -3280,6 +3395,7 @@ def _execute_composite_on_trace(
                 "aggregation_function": parent.aggregation_function,
                 "aggregate_pass": outcome.aggregate_pass,
                 "children": [cr.model_dump() for cr in outcome.child_results],
+                **graded,
             },
             "output": "score" if parent.aggregation_enabled else "text",
         }
@@ -3389,24 +3505,26 @@ def _execute_composite_on_session(
         )
 
     try:
-        outcome = execute_composite_children_sync(
-            parent=parent,
-            child_links=child_links,
-            mapping=run_params or {},
-            config=custom_eval_config.config or {},
-            org=org,
-            workspace=workspace,
-            model=custom_eval_config.model,
-            session_context={"session_id": str(trace_session.id)},
-            source="tracer_composite",
-            agent_context_evidence=task_context_digest_enabled(),
-            usage_step=_composite_usage_step(
-                EvalTargetType.SESSION.value,
-                trace_session.id,
-                custom_eval_config,
-                feedback_id,
-            ),
-        )
+        with _judging(trace_session.project, workspace):
+            graded = _settle_group_before_children(org, child_links)
+            outcome = execute_composite_children_sync(
+                parent=parent,
+                child_links=child_links,
+                mapping=run_params or {},
+                config=custom_eval_config.config or {},
+                org=org,
+                workspace=workspace,
+                model=custom_eval_config.model,
+                session_context={"session_id": str(trace_session.id)},
+                source="tracer_composite",
+                agent_context_evidence=task_context_digest_enabled(),
+                usage_step=_composite_usage_step(
+                    EvalTargetType.SESSION.value,
+                    trace_session.id,
+                    custom_eval_config,
+                    feedback_id,
+                ),
+            )
 
         value = (
             outcome.aggregate_score
@@ -3426,6 +3544,7 @@ def _execute_composite_on_session(
                 "aggregation_function": parent.aggregation_function,
                 "aggregate_pass": outcome.aggregate_pass,
                 "children": [cr.model_dump() for cr in outcome.child_results],
+                **graded,
             },
             "output": "score" if parent.aggregation_enabled else "text",
         }
@@ -3683,25 +3802,28 @@ def _execute_evaluation(
         )
 
         # --- Run eval via unified engine ---
-        result = _run_eval_with_task_cost(
-            run_eval,
-            EvalRequest(
-                eval_template=eval_model,
-                inputs=_eval_inputs,
-                model=custom_eval_config.model,
-                kb_id=(
-                    getattr(custom_eval_config.kb_id, "id", custom_eval_config.kb_id)
-                    if custom_eval_config.kb_id
-                    else None
+        with _judging(observation_span.project, workspace):
+            result = _run_eval_with_task_cost(
+                run_eval,
+                EvalRequest(
+                    eval_template=eval_model,
+                    inputs=_eval_inputs,
+                    model=custom_eval_config.model,
+                    kb_id=(
+                        getattr(
+                            custom_eval_config.kb_id, "id", custom_eval_config.kb_id
+                        )
+                        if custom_eval_config.kb_id
+                        else None
+                    ),
+                    runtime_config=custom_eval_config.config,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                    pinned_version=run_version,
+                    agent_context_evidence=task_context_digest_enabled(),
                 ),
-                runtime_config=custom_eval_config.config,
-                organization_id=org_id,
-                workspace_id=ws_id,
-                pinned_version=run_version,
-                agent_context_evidence=task_context_digest_enabled(),
-            ),
-            custom_eval_config=custom_eval_config,
-        )
+                custom_eval_config=custom_eval_config,
+            )
         run_warnings = _with_fit_warnings(run_warnings, result)
 
         # Build the output payload up front so the run warnings ride on the
@@ -3791,6 +3913,7 @@ def _execute_evaluation(
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_model.name,
                 **_denial_metadata(e),
+                **_engine_failure_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -3939,7 +4062,11 @@ def _execute_evaluation(
             error_localizer_enabled,
         )
 
-        if eval_log is not None and error_localizer_enabled(custom_eval_config):
+        if (
+            eval_log is not None
+            and not eval_log.skipped_reason
+            and error_localizer_enabled(custom_eval_config)
+        ):
             from model_hub.tasks.user_evaluation import (
                 trigger_error_localization_for_span,
             )
@@ -3990,7 +4117,11 @@ def _create_error_eval_logger(
             "output_metadata": (
                 None
                 if skipped_reason
-                else {"error": message, **_denial_metadata(error)}
+                else {
+                    "error": message,
+                    **_denial_metadata(error),
+                    **_engine_failure_metadata(error),
+                }
             ),
             "eval_explanation": (
                 None if skipped_reason else f"Error during evaluation: {message}"
@@ -5704,7 +5835,7 @@ def _process_trace_mapping(
                 # Custom eval: treat missing trace attribute as empty so
                 # the shared validator can fail (all empty) or warn
                 # (partial). Mirrors the span / dataset behaviour.
-                parsed[key] = ""
+                parsed[key] = "" if attribute else NOT_GIVEN
                 continue
             # Expected: the user's eval references an attribute absent on this
             # trace. Raw emitter before the ValueError that the outer
@@ -6032,7 +6163,7 @@ def _process_session_mapping(
                 # Custom eval: treat missing session attribute as empty
                 # so the shared validator can fail (all empty) or warn
                 # (partial), matching dataset/span behaviour.
-                parsed[key] = ""
+                parsed[key] = "" if attribute else NOT_GIVEN
                 continue
             # Expected: the user's eval references an attribute absent on this
             # session. Raw emitter before the ValueError that the outer
@@ -6226,25 +6357,28 @@ def _execute_evaluation_for_trace(
             )
         )
 
-        result = _run_eval_with_task_cost(
-            run_eval,
-            EvalRequest(
-                eval_template=eval_template,
-                inputs=_eval_inputs,
-                model=custom_eval_config.model,
-                kb_id=(
-                    getattr(custom_eval_config.kb_id, "id", custom_eval_config.kb_id)
-                    if custom_eval_config.kb_id
-                    else None
+        with _judging(trace.project, workspace):
+            result = _run_eval_with_task_cost(
+                run_eval,
+                EvalRequest(
+                    eval_template=eval_template,
+                    inputs=_eval_inputs,
+                    model=custom_eval_config.model,
+                    kb_id=(
+                        getattr(
+                            custom_eval_config.kb_id, "id", custom_eval_config.kb_id
+                        )
+                        if custom_eval_config.kb_id
+                        else None
+                    ),
+                    runtime_config=custom_eval_config.config,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                    pinned_version=run_version,
+                    agent_context_evidence=task_context_digest_enabled(),
                 ),
-                runtime_config=custom_eval_config.config,
-                organization_id=org_id,
-                workspace_id=ws_id,
-                pinned_version=run_version,
-                agent_context_evidence=task_context_digest_enabled(),
-            ),
-            custom_eval_config=custom_eval_config,
-        )
+                custom_eval_config=custom_eval_config,
+            )
         run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
@@ -6330,6 +6464,7 @@ def _execute_evaluation_for_trace(
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
                 **_denial_metadata(e),
+                **_engine_failure_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -6514,25 +6649,28 @@ def _execute_evaluation_for_session(
             )
         )
 
-        result = _run_eval_with_task_cost(
-            run_eval,
-            EvalRequest(
-                eval_template=eval_template,
-                inputs=_eval_inputs,
-                model=custom_eval_config.model,
-                kb_id=(
-                    getattr(custom_eval_config.kb_id, "id", custom_eval_config.kb_id)
-                    if custom_eval_config.kb_id
-                    else None
+        with _judging(trace_session.project, workspace):
+            result = _run_eval_with_task_cost(
+                run_eval,
+                EvalRequest(
+                    eval_template=eval_template,
+                    inputs=_eval_inputs,
+                    model=custom_eval_config.model,
+                    kb_id=(
+                        getattr(
+                            custom_eval_config.kb_id, "id", custom_eval_config.kb_id
+                        )
+                        if custom_eval_config.kb_id
+                        else None
+                    ),
+                    runtime_config=custom_eval_config.config,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                    pinned_version=run_version,
+                    agent_context_evidence=task_context_digest_enabled(),
                 ),
-                runtime_config=custom_eval_config.config,
-                organization_id=org_id,
-                workspace_id=ws_id,
-                pinned_version=run_version,
-                agent_context_evidence=task_context_digest_enabled(),
-            ),
-            custom_eval_config=custom_eval_config,
-        )
+                custom_eval_config=custom_eval_config,
+            )
         run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
@@ -6624,6 +6762,7 @@ def _execute_evaluation_for_session(
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
                 **_denial_metadata(e),
+                **_engine_failure_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -6666,7 +6805,11 @@ def _create_error_eval_logger_for_trace(
             "trace": trace,
             "observation_span": anchor_span,
             "trace_session": None,
-            "output_metadata": {"error": error_message, **_denial_metadata(error)},
+            "output_metadata": {
+                "error": error_message,
+                **_denial_metadata(error),
+                **_engine_failure_metadata(error),
+            },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "eval_task_id": eval_task_id,
@@ -6696,7 +6839,11 @@ def _create_error_eval_logger_for_session(
             # write the FK by its id column (db_constraint=False), never the
             # relation. See ``_execute_evaluation_for_session``.
             "trace_session_id": str(trace_session.id),
-            "output_metadata": {"error": error_message, **_denial_metadata(error)},
+            "output_metadata": {
+                "error": error_message,
+                **_denial_metadata(error),
+                **_engine_failure_metadata(error),
+            },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "eval_task_id": eval_task_id,

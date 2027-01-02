@@ -474,3 +474,108 @@ describe("account-switched 4001 close", () => {
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });
+
+describe("the answer to a follow-up question", () => {
+  const sockets = [];
+  class Socket {
+    static CONNECTING = 0;
+
+    static OPEN = 1;
+
+    readyState = 1;
+
+    constructor() {
+      sockets.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+
+    send() {}
+
+    close() {
+      this.readyState = 3;
+      this.onclose?.({ code: 1000 });
+    }
+  }
+  const clusterId = "cluster-restart";
+  const thread = () =>
+    useErrorFeedStore.getState().analyzeThreadsByCluster[clusterId];
+  const card = () =>
+    thread().messages.find((m) => m.type === MESSAGE_TYPE.SUBAGENT);
+  const frame = (type, data) =>
+    sockets.at(-1).onmessage({
+      data: JSON.stringify({ type, data: { conversation_id: "c9", ...data } }),
+    });
+
+  beforeEach(async () => {
+    stubTicketFetch();
+    vi.stubGlobal("WebSocket", Socket);
+    useErrorFeedStore.getState().setAnalyzeThread(clusterId, {
+      messages: [],
+      runState: RUN_STATE.DONE,
+      conversationId: "c9",
+    });
+    // A connection of this test, whatever an earlier one left open.
+    await runFollowUp({ clusterId, question: "Why?", token: "t" });
+  });
+  afterEach(() => sockets.splice(0).forEach((socket) => socket.close()));
+
+  it("takes back the start of an answer that the model began anew", () => {
+    frame("text_delta", { delta: "Looking. " });
+    frame("text_delta", { delta: "The cause is a tim" });
+    frame("reply_restarted", { content: "Looking. " });
+    expect(card().answer).toBe("Looking. ");
+    frame("text_delta", { delta: "The cause is a timeout." });
+    expect(card().answer).toBe("Looking. The cause is a timeout.");
+  });
+
+  it.each(["error", "message"])("shows an error that comes as %s", (field) => {
+    frame("error", { [field]: "The AI model is busy right now." });
+    expect(card().answer).toBe("The AI model is busy right now.");
+    expect(card().error).toBeNull();
+    expect(thread().followUpRunState).toBe(RUN_STATE.DONE);
+  });
+
+  it("is not ended by the turn before it", async () => {
+    const turns = [];
+    sockets.at(-1).send = (raw) => turns.push(JSON.parse(raw).turn_id);
+    frame("error", { error: "The AI model is busy right now." });
+    await runFollowUp({ clusterId, question: "And now?", token: "t" });
+    expect(turns).toEqual([expect.any(String)]);
+    frame("done", { turn_id: "turn-before" });
+    expect(thread().followUpRunState).toBe(RUN_STATE.STREAMING);
+    frame("text_delta", { turn_id: turns[0], delta: "Second." });
+    frame("done", { turn_id: turns[0] });
+    expect(thread().messages.at(-1)).toMatchObject({
+      answer: "Second.",
+      status: STREAM_STATUS.DONE,
+    });
+  });
+
+  // The fragment stood there as the finished answer.
+  it.each([
+    [
+      "an error",
+      () => frame("error", { error: "The connection failed." }),
+      "The connection failed.",
+    ],
+    [
+      "a cancelled run",
+      () => frame("cancelled", {}),
+      "The answer was cancelled before it finished. Ask again.",
+    ],
+    [
+      "a lost connection",
+      () => sockets.at(-1).close(),
+      "The connection dropped before the answer was finished. Ask again.",
+    ],
+  ])("keeps the text and says beside it that %s ended it", (_, end, why) => {
+    frame("text_delta", { delta: "The charge will be" });
+    end();
+    expect(card()).toMatchObject({
+      answer: "The charge will be",
+      error: why,
+      status: STREAM_STATUS.DONE,
+    });
+    expect(thread().followUpRunState).toBe(RUN_STATE.DONE);
+  });
+});

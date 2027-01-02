@@ -303,7 +303,7 @@ export default function ChatInput({
           ref={fileInputRef}
           type="file"
           hidden
-          accept=".txt,.csv,.html,.md,.json,.pdf,.xlsx,.docx,.png,.jpg,.jpeg,.gif,.webp"
+          accept=".txt,.csv,.md,.json,.pdf,.xlsx,.docx,.png,.jpg,.jpeg,.gif,.webp"
           onChange={handleFileSelect}
         />
 

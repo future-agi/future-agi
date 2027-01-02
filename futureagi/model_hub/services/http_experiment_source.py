@@ -2735,12 +2735,16 @@ def _reset_http_subset_evals(experiment, plan):
         ).exclude(source=SourceChoices.EXPERIMENT.value)
         ids = list(columns.values_list("id", flat=True))
         columns.update(status=StatusType.RUNNING.value)
-        for cell in Cell.no_workspace_objects.filter(
+        from model_hub.services.agent_engine_groups import settle_before_reset
+
+        cells = Cell.no_workspace_objects.filter(
             dataset_id=experiment.snapshot_dataset_id,
             column_id__in=ids,
             row_id__in=target["row_ids"],
             deleted=False,
-        ):
+        )
+        settle_before_reset(cells)
+        for cell in cells:
             info = deepcopy(_cell_info(cell))
             history = info.pop("http_eval_history", [])
             history.append(

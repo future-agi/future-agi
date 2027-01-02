@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
@@ -69,7 +70,70 @@ RenderContent.propTypes = {
   theme: PropTypes.object.isRequired,
 };
 
-export default function UserMessage({ message }) {
+// Stands below a message that has not gone out.
+function Delivery({ message, busy, onSendAgain }) {
+  if (message.delivery === "sending")
+    return (
+      <Typography
+        variant="caption"
+        role="status"
+        sx={{
+          display: "block",
+          textAlign: "right",
+          mt: 0.5,
+          mr: 0.5,
+          fontSize: 11,
+          color: "text.secondary",
+        }}
+      >
+        Sending…
+      </Typography>
+    );
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        gap: 0.5,
+        mt: 0.5,
+      }}
+    >
+      <Typography
+        variant="caption"
+        role="alert"
+        sx={{ fontSize: 11, color: "error.main" }}
+      >
+        Not sent
+      </Typography>
+      <Button
+        size="small"
+        color="inherit"
+        disabled={busy}
+        onClick={() => onSendAgain?.(message.id)}
+        startIcon={<Iconify icon="solar:restart-linear" width={13} />}
+        sx={{
+          px: 1,
+          color: "text.secondary",
+          "&:hover": { color: "text.primary" },
+        }}
+      >
+        Send again
+      </Button>
+    </Box>
+  );
+}
+
+Delivery.propTypes = {
+  message: PropTypes.shape({
+    id: PropTypes.string,
+    delivery: PropTypes.oneOf(["sending", "failed"]),
+  }).isRequired,
+  busy: PropTypes.bool,
+  onSendAgain: PropTypes.func,
+};
+
+export default function UserMessage({ message, busy, onSendAgain }) {
   const theme = useTheme();
   const [hovered, setHovered] = useState(false);
 
@@ -127,22 +191,26 @@ export default function UserMessage({ message }) {
         </Box>
 
         {/* Timestamp on hover */}
-        <Typography
-          variant="caption"
-          sx={{
-            display: "block",
-            textAlign: "right",
-            mt: 0.5,
-            mr: 0.5,
-            fontSize: 11,
-            color: "text.disabled",
-            opacity: hovered ? 1 : 0,
-            transition: "opacity 0.15s ease",
-            userSelect: "none",
-          }}
-        >
-          {formatTime(message.created_at)}
-        </Typography>
+        {message.delivery ? (
+          <Delivery message={message} busy={busy} onSendAgain={onSendAgain} />
+        ) : (
+          <Typography
+            variant="caption"
+            sx={{
+              display: "block",
+              textAlign: "right",
+              mt: 0.5,
+              mr: 0.5,
+              fontSize: 11,
+              color: "text.disabled",
+              opacity: hovered ? 1 : 0,
+              transition: "opacity 0.15s ease",
+              userSelect: "none",
+            }}
+          >
+            {formatTime(message.created_at)}
+          </Typography>
+        )}
       </Box>
     </Box>
   );
@@ -153,6 +221,7 @@ UserMessage.propTypes = {
     id: PropTypes.string,
     content: PropTypes.string,
     created_at: PropTypes.string,
+    delivery: PropTypes.oneOf(["sending", "failed"]),
     files: PropTypes.arrayOf(
       PropTypes.shape({
         id: PropTypes.string,
@@ -164,4 +233,6 @@ UserMessage.propTypes = {
       }),
     ),
   }).isRequired,
+  busy: PropTypes.bool,
+  onSendAgain: PropTypes.func,
 };

@@ -361,18 +361,35 @@ describe("existing Evals and Tasks routes", () => {
   });
 });
 
-// Every dashboard link Falcon's system prompt
-// (futureagi/ee/falcon_ai/prompt_builder.py) asks the model to write, <id>
-// standing for a dataset id; its dataset completion card links to
-// /dashboard/develop/{id} too. test_prompt_builder.py checks that the prompt
-// writes exactly these links and that each one is listed here.
-const FALCON_PROMPT_LINKS = ["/dashboard/develop/<id>", "/dashboard/observe"];
+// Every dashboard link Falcon's system prompts (PAGE_LINKS in
+// futureagi/ee/falcon_ai/prompt_builder.py) ask the model to write, <..._id>
+// standing for an id. test_prompt_builder.py checks that the prompts write
+// exactly these links and that each one is listed here.
+const FALCON_PROMPT_LINKS = [
+  "/dashboard/develop/<dataset_id>",
+  "/dashboard/develop/experiment/<experiment_id>",
+  "/dashboard/workbench/create/<prompt_id>",
+  "/dashboard/evaluations/<template_id>",
+  "/dashboard/tasks/<task_id>",
+  "/dashboard/observe/<project_id>",
+  "/dashboard/observe/<project_id>/trace/<trace_id>",
+  "/dashboard/observe/<project_id>/session/<session_id>",
+  "/dashboard/error-feed/<cluster_id>",
+  "/dashboard/dashboards/<dashboard_id>",
+  "/dashboard/simulate/agent-definitions/<agent_id>",
+  "/dashboard/simulate/environments/<environment_id>",
+  "/dashboard/annotations/queues/<queue_id>",
+  "/dashboard/knowledge/<knowledge_base_id>",
+];
 
 describe("Falcon-recommended dashboard links", () => {
   const DATASET_ID = "55555555-5555-4555-8555-555555555555";
 
   it.each(FALCON_PROMPT_LINKS)("serves %s", (link) => {
-    const route = leafRoute(WITHOUT_FLAG, link.replace("<id>", DATASET_ID));
+    const route = leafRoute(
+      WITHOUT_FLAG,
+      link.replaceAll(/<[a-z_]+>/g, DATASET_ID),
+    );
     expect(route).toBeTruthy();
     expect(route).not.toBe(CATCH_ALL);
   });
@@ -740,7 +757,9 @@ describe("Gateway billing redirect route", () => {
       cloudAdminRoutes,
       "/dashboard/gateway/billing",
     )?.at(-1)?.route;
-    expect(cloudAdminLeaf?.element?.props?.to).toBe("/dashboard/settings/billing");
+    expect(cloudAdminLeaf?.element?.props?.to).toBe(
+      "/dashboard/settings/billing",
+    );
 
     const standaloneRoutes = dashboardRoutes(null, null, { isCloud: false });
     const standaloneLeaf = matchRoutes(
@@ -750,7 +769,10 @@ describe("Gateway billing redirect route", () => {
     expect(standaloneLeaf?.element?.props?.to).toBe("/dashboard/gateway");
 
     const cloudMemberRoutes = dashboardRoutes(
-      { organization_role: "Member", default_workspace_role: "workspace_member" },
+      {
+        organization_role: "Member",
+        default_workspace_role: "workspace_member",
+      },
       "workspace_member",
       { isCloud: true },
     );
@@ -799,7 +821,9 @@ describe("Billing pages for a member without a billing role", () => {
 
 function LegacyMcpRedirectProbe() {
   const { pathname, search } = useLocation();
-  return <div data-testid="legacy-mcp-redirect-target">{`${pathname}${search}`}</div>;
+  return (
+    <div data-testid="legacy-mcp-redirect-target">{`${pathname}${search}`}</div>
+  );
 }
 
 function renderLegacyMcpRedirect(initialEntry) {
@@ -809,7 +833,10 @@ function renderLegacyMcpRedirect(initialEntry) {
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/dashboard/gateway/mcp" element={mcpRoute.element} />
-        <Route path="/dashboard/gateway/mcp/:tab" element={mcpTabRoute.element} />
+        <Route
+          path="/dashboard/gateway/mcp/:tab"
+          element={mcpTabRoute.element}
+        />
         <Route
           path={paths.dashboard.gateway.integrations}
           element={<LegacyMcpRedirectProbe />}
@@ -823,7 +850,9 @@ function renderLegacyMcpRedirect(initialEntry) {
 
 describe("Legacy MCP ?tab=calls redirect route", () => {
   it("redirects ?tab=calls&call=123 to ?hub=calls&sub=log&call=123", () => {
-    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls&call=123");
+    const dest = renderLegacyMcpRedirect(
+      "/dashboard/gateway/mcp?tab=calls&call=123",
+    );
     expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
     expect(dest.searchParams.get("hub")).toBe("calls");
     expect(dest.searchParams.get("sub")).toBe("log");
@@ -832,7 +861,9 @@ describe("Legacy MCP ?tab=calls redirect route", () => {
   });
 
   it("redirects ?tab=calls&server=s1 to ?hub=calls&sub=log&server=s1", () => {
-    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls&server=s1");
+    const dest = renderLegacyMcpRedirect(
+      "/dashboard/gateway/mcp?tab=calls&server=s1",
+    );
     expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
     expect(dest.searchParams.get("hub")).toBe("calls");
     expect(dest.searchParams.get("sub")).toBe("log");
@@ -841,7 +872,9 @@ describe("Legacy MCP ?tab=calls redirect route", () => {
   });
 
   it("redirects ?tab=calls&run=r1 to ?hub=calls&sub=log&run=r1", () => {
-    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls&run=r1");
+    const dest = renderLegacyMcpRedirect(
+      "/dashboard/gateway/mcp?tab=calls&run=r1",
+    );
     expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
     expect(dest.searchParams.get("hub")).toBe("calls");
     expect(dest.searchParams.get("sub")).toBe("log");
@@ -850,7 +883,9 @@ describe("Legacy MCP ?tab=calls redirect route", () => {
   });
 
   it("redirects path tab /mcp/calls?call=123 to ?hub=calls&sub=log&call=123", () => {
-    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp/calls?call=123");
+    const dest = renderLegacyMcpRedirect(
+      "/dashboard/gateway/mcp/calls?call=123",
+    );
     expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
     expect(dest.searchParams.get("hub")).toBe("calls");
     expect(dest.searchParams.get("sub")).toBe("log");

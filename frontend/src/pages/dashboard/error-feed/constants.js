@@ -30,6 +30,7 @@ export const CHAT_FRAME = Object.freeze({
   TOOL_CALL_START: "tool_call_start",
   TOOL_CALL_RESULT: "tool_call_result",
   TEXT_DELTA: "text_delta",
+  REPLY_RESTARTED: "reply_restarted",
   DONE: "done",
   ERROR: "error",
   CANCELLED: "cancelled",

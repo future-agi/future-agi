@@ -29,7 +29,7 @@ config:
         min_length = kwargs.get("min_length")
         text = str(text)
         if min_length is None:
-            return {"score": 0.0, "reason": "No min_length provided"}
+            return {"status": "error", "error_code": "min_length_missing"}
         min_length = int(min_length)
         text_len = len(text)
         if text_len > min_length:

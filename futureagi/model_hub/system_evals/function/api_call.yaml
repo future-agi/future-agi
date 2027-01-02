@@ -34,6 +34,7 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         import json
+        import urllib.error
         import urllib.request
         response = kwargs.get("response", output or "")
         url = kwargs.get("url", "")
@@ -68,5 +69,9 @@ config:
                 return {"score": 1.0, "reason": f"API call successful (status 200), response: {resp_body[:200]}"}
             else:
                 return {"score": 0.0, "reason": f"API call returned status {resp.status}"}
-        except Exception as e:
-            return {"score": 0.0, "reason": f"API call failed: {str(e)}"}
+        except urllib.error.HTTPError as exc:
+            if 400 <= exc.code < 500:
+                return {"score": 0.0, "reason": f"API call returned status {exc.code}"}
+            return {"status": "error", "error_code": "api_unavailable"}
+        except Exception:
+            return {"status": "error", "error_code": "api_unavailable"}

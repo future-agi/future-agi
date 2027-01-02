@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import structlog
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
@@ -17,10 +15,10 @@ except ImportError:
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
+from tracer.models.eval_task import EvalTask
 from tracer.selectors.eval_tasks.scope import eval_tasks_in_scope
 from tracer.services.eval_tasks.dataset_source import (
+    DATASET_TASK_UNAVAILABLE,
     SOURCE_TYPE_DATASET,
     DatasetAccessDeniedError,
     DatasetSourceError,
@@ -31,10 +29,6 @@ from tracer.services.eval_tasks.dataset_source import (
     resolve_tenant_scoped_dataset,
     score_dataset_for_task,
     validate_dataset_source_config,
-)
-from tracer.utils.workspace_scope import (
-    request_project_queryset,
-    request_project_scope_q,
 )
 
 logger = structlog.get_logger(__name__)
@@ -103,7 +97,7 @@ def _resolve_task_in_scope(request, task_id):
 
 
 class EvalTaskDatasetSourceCreateView(APIView):
-    """Create a dataset-sourced EvalTask or attach a dataset to an existing task."""
+    """Only allow updating the dataset on an existing task without running it."""
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -159,97 +153,19 @@ class EvalTaskDatasetSourceCreateView(APIView):
                     "Only a dataset eval task can be attached to a dataset. "
                     "This task was not changed."
                 )
+            if data.get("run_immediately", True):
+                return self._gm.bad_request(DATASET_TASK_UNAVAILABLE)
             task.filters = attach_dataset_source_to_filters(task.filters, config)
             task.save(update_fields=["filters"])
         else:
-            missing_project_msg = (
-                "A project in your workspace is required to create an eval task."
-            )
-            project_qs = request_project_queryset(request, organization=organization)
-            eval_ids = [str(eid) for eid in (data.get("evals") or [])]
-            unique_eval_ids = set(eval_ids)
-            eval_scope_q = request_project_scope_q(
-                request, project_prefix="project__", organization=organization
-            )
-            explicit_project_id = data.get("project")
+            return self._gm.bad_request(DATASET_TASK_UNAVAILABLE)
 
-            if explicit_project_id:
-                project = project_qs.filter(id=explicit_project_id).first()
-                if project is None:
-                    return self._gm.bad_request(missing_project_msg)
-                eval_configs = (
-                    list(
-                        CustomEvalConfig.no_workspace_objects.filter(
-                            eval_scope_q,
-                            id__in=unique_eval_ids,
-                            deleted=False,
-                            project_id=project.id,
-                            project__deleted=False,
-                        )
-                    )
-                    if unique_eval_ids
-                    else []
-                )
-                if unique_eval_ids and len(eval_configs) != len(unique_eval_ids):
-                    return self._gm.bad_request(
-                        "One or more eval configs were not found for project."
-                    )
-            elif unique_eval_ids:
-                eval_configs = list(
-                    CustomEvalConfig.no_workspace_objects.select_related(
-                        "project"
-                    ).filter(
-                        eval_scope_q,
-                        id__in=unique_eval_ids,
-                        deleted=False,
-                        project__deleted=False,
-                    )
-                )
-                if len(eval_configs) != len(unique_eval_ids):
-                    return self._gm.bad_request(
-                        "One or more eval configs were not found in your workspace."
-                    )
-                eval_project_ids = {ec.project_id for ec in eval_configs}
-                if len(eval_project_ids) != 1:
-                    return self._gm.bad_request(
-                        "All eval configs must belong to the same project."
-                    )
-                project = eval_configs[0].project
-            else:
-                project = project_qs.order_by("created_at").first()
-                if project is None:
-                    return self._gm.bad_request(missing_project_msg)
-                eval_configs = []
-
-            task_name = (data.get("name") or f"Dataset eval: {dataset.name}")[:255]
-            task = EvalTask.objects.create(
-                project=project,
-                name=task_name,
-                filters=attach_dataset_source_to_filters(
-                    {"project_id": str(project.id)}, config
-                ),
-                run_type=RunType.HISTORICAL,
-                row_type=RowType.SPANS,
-                status=EvalTaskStatus.PENDING,
-                last_run=datetime.now(UTC),
-            )
-            if eval_configs:
-                task.evals.set(eval_configs)
-
-        if data.get("run_immediately", True):
-            progress = score_dataset_for_task(
-                task,
-                organization_id=org_id,
-                workspace_id=ws_id,
-                workspace_is_default=ws_is_default,
-            )
-        else:
-            progress = dataset_task_progress(
-                task,
-                organization_id=org_id,
-                workspace_id=ws_id,
-                workspace_is_default=ws_is_default,
-            )
+        progress = dataset_task_progress(
+            task,
+            organization_id=org_id,
+            workspace_id=ws_id,
+            workspace_is_default=ws_is_default,
+        )
 
         return self._gm.success_response(
             {

@@ -59,13 +59,11 @@ config:
         mh = kwargs.get("min_height")
         mfs = kwargs.get("max_file_size_kb")
         ef = kwargs.get("expected_format")
-        if all(value is None for value in (ew, eh, mw, mh, mfs, ef)):
-            return {"score": 0.0, "reason": "At least one image constraint must be provided"}
         import os, io, base64
         try:
             from PIL import Image
         except ImportError:
-            return {"score": 0.0, "reason": "Requires PIL"}
+            return {"status": "error", "error_code": "image_library"}
         text = kwargs.get("text", output or "")
         try:
             if isinstance(text, str) and os.path.isfile(text):
@@ -75,8 +73,10 @@ config:
                 data = base64.b64decode(str(text))
                 fsize = len(data)
                 img = Image.open(io.BytesIO(data))
-        except Exception as e:
-            return {"score": 0.0, "reason": f"Cannot load image: {e}"}
+        except Exception:
+            return {"status": "error", "error_code": "image_unreadable"}
+        if all(value is None for value in (ew, eh, mw, mh, mfs, ef)):
+            return {"status": "error", "error_code": "image_constraint"}
         w, h = img.size
         fmt = img.format or "unknown"
         issues = []

@@ -24,6 +24,20 @@ PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
 ]
 
+# Falcon AI is an app of licensed installs (tfc/ee_loader.py), so this stack has only the
+# page that answers 402. E2E_FALCON=1 installs the app without a licence, on the job that
+# migrates as well as on the API and the workers. Who may use it is still decided by the
+# licensed customer below. Off by default: no CI profile runs it yet.
+if os.environ.get("E2E_FALCON") == "1":
+    from tfc import ee_loader as _ee_loader
+
+    _product_ee_feature_enabled = _ee_loader.ee_feature_enabled
+    INSTALLED_APPS.append("ee.falcon_ai.apps.FalconAIConfig")
+    # sockets/routing.py asks this when it is imported, after the settings.
+    _ee_loader.ee_feature_enabled = lambda module: (
+        module == "ee.falcon_ai" or _product_ee_feature_enabled(module)
+    )
+
 # This switch is intentionally unknown to production settings. The fake does not
 # qualify a real provider or add a production allowlist entry.
 if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
@@ -99,6 +113,28 @@ def _e2e_check_self_hosted_ee(feature, org_id):
 
 
 _capability_service._check_self_hosted_ee = _e2e_check_self_hosted_ee
+
+
+class _E2EAgentEngineOrgs:
+    """AGENT_ENGINE_ORGS that a test can write while the stack runs.
+
+    A product install reads it at its start. Here the text comes from Redis
+    (e2e/lib/agent-engine.ts), so one stack runs an organization on each engine.
+    ee.agent_runtime.selection turns the setting into text and parses it as usual.
+    """
+
+    KEY = "e2e:agent_engine_orgs"
+
+    def __str__(self) -> str:
+        import redis
+
+        url = production_settings.REDIS_URL
+        with redis.Redis.from_url(url, socket_timeout=5) as connection:
+            entries = connection.hgetall(self.KEY)
+        return ",".join(f"{o.decode()}={e.decode()}" for o, e in entries.items())
+
+
+AGENT_ENGINE_ORGS = _E2EAgentEngineOrgs()
 
 # The Topics fault switch (tracer/services/topics/faults.py): a recording arms
 # `manage.py topics_fault` to make the overview, changes or an Explore view
@@ -486,7 +522,26 @@ class E2ECloudBillingMiddleware:
             _e2e_cloud_billing_active.reset(token)
 
 
+class E2EFalconPathMiddleware:
+    """Leave /falcon-ai/ to the per-organization licence check of its views and socket.
+
+    EEFeatureMiddleware gates that prefix before authentication, so it checks the
+    licence with no organization, which the per-organization licence above cannot answer.
+    """
+
+    def __init__(self, get_response):
+        if os.environ.get("E2E_FALCON") == "1":
+            from ee.usage.middleware import ee as _ee_middleware
+
+            _ee_middleware.EE_FEATURE_PATHS.pop("/falcon-ai/", None)
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+
 MIDDLEWARE = [
     "tfc.settings.e2e.E2ECloudBillingMiddleware",
+    "tfc.settings.e2e.E2EFalconPathMiddleware",
     *production_settings.MIDDLEWARE,
 ]

@@ -509,8 +509,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. Re-pinned again for the main release merge, which adds the WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED launch-waitlist messages; they are display text and do not execute SQL. Re-pinned again after updating the paused-run recovery navigation text in MANAGED_REFUSAL_ERROR_CODES, which is display text and executes no SQL. Re-pinned again after rewording what to do for OMEGA_HUB_BUNDLE_TOO_LARGE and OMEGA_HUB_BUNDLE_TYPE, two display texts that execute no SQL. Re-pinned again after adding _with_held_credit_reason, which compares the status, code and headers of a refusal and executes no SQL. Re-pinned again after the recovery text in MANAGED_RUN_STOPPED names AI Gateway > Runs first, which is display text and executes no SQL. Re-pinned again after adding the ATTRIBUTE_KEYS_OVER_BUDGET display message, which executes no SQL. Re-pinned again after adding prompt template name length error display text, which executes no SQL. No removed ClickHouse operation.",
-      "sha256": "42760910286e8dbf9d58fd32ab871d419177861a2e2f987797fff9a9d89feff1"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. Re-pinned again for the main release merge, which adds the WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED launch-waitlist messages; they are display text and do not execute SQL. Re-pinned again after updating the paused-run recovery navigation text in MANAGED_REFUSAL_ERROR_CODES, which is display text and executes no SQL. Re-pinned again after rewording what to do for OMEGA_HUB_BUNDLE_TOO_LARGE and OMEGA_HUB_BUNDLE_TYPE, two display texts that execute no SQL. Re-pinned again after adding _with_held_credit_reason, which compares the status, code and headers of a refusal and executes no SQL. Re-pinned again after the recovery text in MANAGED_RUN_STOPPED names AI Gateway > Runs first, which is display text and executes no SQL. Re-pinned again after adding the ATTRIBUTE_KEYS_OVER_BUDGET display message, which executes no SQL. Re-pinned again after adding prompt template name length error display text, which executes no SQL. Re-pinned again after the TRACE_NOT_FOUND and TRACE_NOT_FOUND_HERE messages replaced ERROR_GETTING_TRACE, which are display texts that execute no SQL. No removed ClickHouse operation.",
+      "sha256": "950f778633689a45d194da0325b07c22dbe9f10b3121f223205bfde51ba98a77"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -601,6 +601,26 @@
       "pattern": "futureagi/tracer/management/commands/backfill_topic_hour_counts.py",
       "reason": "Inspected added blob: PostgreSQL only. The one matched text, ALTER TABLE ... ENABLE TRIGGER, is a line the command prints for the operator to run in PostgreSQL; the command does not run it. Everything it runs goes through django.db.connection on the default alias (tracer.services.topics.hour_counts), whose ENGINE tfc.settings.settings._pg_config fixes to django.db.backends.postgresql. No ClickHouse client is imported or called.",
       "sha256": "17b7ca02f3b62ef17f4e9448fdec493ca7a8d2c87bb6ab79d4029a827ac6b00c"
+    },
+    {
+      "pattern": "futureagi/ee/agent_bench/chat/changes.py",
+      "reason": "Inspected added blob: CREATE TABLE, CREATE OR REPLACE FUNCTION and DELETE FROM run on Django's PostgreSQL connection, to note and take back what a benchmark case changed; no ClickHouse statement. It is a benchmark tool that no product code imports: ee/agent_bench/chat/database.py starts it only with the test settings and only on databases whose names start with test_.",
+      "sha256": "1ab1b3515e5ed6f1a55b036a4601ac2ccbc663b4931134d95fe340d9e4206319"
+    },
+    {
+      "pattern": "futureagi/ee/agent_bench/chat/database.py",
+      "reason": "Inspected added blob: DROP VIEW removes two materialized views from the benchmark's own ClickHouse test database after the shipped schema was applied there. It is a benchmark tool that no product code imports: ee/agent_bench/chat/database.py starts it only with the test settings and only on databases whose names start with test_.",
+      "sha256": "2228edfb5eacb2ce739dcc947e8faca31b4caa221f9012381aca1a0a6fbde990"
+    },
+    {
+      "pattern": "futureagi/ee/agent_bench/chat/store.py",
+      "reason": "Inspected added blob: ALTER TABLE ... DELETE and TRUNCATE TABLE take the made-up rows of a benchmark out of its own ClickHouse test database. It is a benchmark tool that no product code imports: ee/agent_bench/chat/database.py starts it only with the test settings and only on databases whose names start with test_.",
+      "sha256": "928bdd2739fb0acc2e6cda5e5c6a5ccf03598dd4af368983e5416e23887238d1"
+    },
+    {
+      "pattern": "futureagi/ee/agent_bench/chat/tests/**",
+      "reason": "Verified test functions and fixtures of the chat benchmark, which run on its own test databases; not product execution code.",
+      "sha256": null
     }
   ]
 }

@@ -96,6 +96,32 @@ const getLinkedTraceSource = (taskDetails) => {
   };
 };
 
+// The two dates of the window and their preset are one choice.
+const TIME_WINDOW = ["startDate", "endDate", "datePreset"];
+
+const editedFields = (dirtyFields) => {
+  const names = Object.keys(dirtyFields).filter((name) => dirtyFields[name]);
+  return names.some((name) => TIME_WINDOW.includes(name))
+    ? [...new Set([...names, ...TIME_WINDOW])]
+    : names;
+};
+
+// The server's evaluations with what was changed here, by id and never by place:
+// edits win, what was removed here stays removed, what was added here stays.
+// `savedIds` are the ones of the server's list before.
+const joinEvals = (server, shown, savedIds) => {
+  const shownById = new Map(shown.map((item) => [item.id, item]));
+  const known = new Set([...savedIds, ...server.map(({ id }) => id)]);
+  return [
+    ...server
+      .filter(({ id }) => shownById.has(id) || !savedIds.includes(id))
+      .map((item) =>
+        shownById.get(item.id)?.pendingUpdate ? shownById.get(item.id) : item,
+      ),
+    ...shown.filter(({ id }) => !known.has(id)),
+  ];
+};
+
 const TaskDetailPage = () => {
   const { taskId } = useParams();
   const navigate = useNavigate();
@@ -150,6 +176,7 @@ const TaskDetailPage = () => {
 
   const hydratedConfigRef = useRef(null);
   const hydratedTaskIdRef = useRef(null);
+  const savedEvalIdsRef = useRef([]);
 
   // Populate the form when the task's settings arrive or change. A poll that
   // brings only a new status must not empty what someone is typing.
@@ -158,27 +185,33 @@ const TaskDetailPage = () => {
     const key = JSON.stringify([taskId, getTaskConfigSignature(taskDetails)]);
     if (hydratedConfigRef.current === key) return;
     const sameTask = hydratedTaskIdRef.current === taskId;
+    // Changed elsewhere, by Falcon perhaps: what was edited here stays.
+    const isChangedElsewhere = sameTask && hydratedConfigRef.current !== null;
     hydratedConfigRef.current = key;
     hydratedTaskIdRef.current = taskId;
     const defaults = getDefaultTaskValues(taskDetails, null);
-    const currentEvals = sameTask ? getValues("evalsDetails") || [] : [];
-    const draftsById = new Map(
-      currentEvals
-        .filter((item) => item?.pendingUpdate && item?.id)
-        .map((item) => [item.id, item]),
+    const server = defaults.evalsDetails || [];
+    const shown = sameTask ? getValues("evalsDetails") || [] : [];
+    const evalsDetails = isChangedElsewhere
+      ? joinEvals(server, shown, savedEvalIdsRef.current)
+      : joinEvals(
+          server,
+          shown.filter((item) => item.pendingUpdate),
+          [],
+        );
+    savedEvalIdsRef.current = server.map(({ id }) => id);
+    // Each field as a whole. reset() with keepDirtyValues joins the lists in it
+    // place by place.
+    const edited = (isChangedElsewhere ? editedFields(dirtyFields) : [])
+      .filter((name) => name !== "evalsDetails")
+      .map((name) => [name, getValues(name)]);
+    reset({ ...defaults, evalsDetails, samplingTaskId: taskId });
+    edited.forEach(([name, value]) =>
+      setValue(name, value, { shouldDirty: true }),
     );
-    const mergedEvals =
-      draftsById.size > 0
-        ? (defaults.evalsDetails || []).map(
-            (item) => draftsById.get(item?.id) || item,
-          )
-        : defaults.evalsDetails;
-    reset({
-      ...defaults,
-      evalsDetails: mergedEvals,
-      samplingTaskId: taskId,
-    });
-  }, [taskDetails, taskId, reset, getValues]);
+    // dirtyFields is only read here: an edit alone must not run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskDetails, taskId, reset, getValues, setValue]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({

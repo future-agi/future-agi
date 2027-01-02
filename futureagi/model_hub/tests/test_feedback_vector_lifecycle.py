@@ -603,3 +603,56 @@ def test_feedback_identity_filter_runs_before_ranking(
     )
     assert "selected correction" in context
     assert "other correction" not in context
+
+
+SIGNS = (
+    "Fail > 5% & \"rude\"; see https://a.example/x?y=1 (3/4), it's 'so' -- not #2!\n"
+    "Zeile 2: größer = ärger \\ 🙅"
+)
+
+
+@pytest.mark.integration
+def test_a_correction_reaches_the_judge_with_all_its_signs(
+    feedback_factory, vector_manager
+):
+    """ "Fail > 5%" reached it as "Fail 5", and "3/4" as "34"."""
+    feedback = feedback_factory(explanation=SIGNS, value="Too short / wrong?")
+    vector_manager.data_formatter(
+        row_dict={
+            "feedback_id": str(feedback.id),
+            "prompt": "Is 3/4 > 0.5?",
+            "response": "It's 100%; yes.",
+            "feedback_comment": feedback.explanation,
+            "feedback_value": feedback.value,
+        },
+        inputs_formater=["prompt", "response"],
+        insert=True,
+        eval_id=str(feedback.eval_template_id),
+        organization_id=str(feedback.organization_id),
+    )
+
+    rows = active_metadata(vector_manager)
+
+    assert len(rows) == 2
+    for row in rows:
+        assert row["feedback_comment"] == SIGNS
+        assert row["feedback_value"] == "Too short / wrong?"
+        assert row["prompt"] == "Is 3/4 > 0.5?"
+        assert row["response"] == "It's 100%; yes."
+    shown = formatted_context(vector_manager, feedback)
+    assert "3/4" in shown and "https://a.example/x?y=1" in shown
+
+
+@pytest.mark.integration
+def test_a_changed_correction_with_signs_still_replaces_the_old_one(
+    feedback_factory, vector_manager
+):
+    feedback = feedback_factory(explanation=SIGNS)
+    embed_feedback(vector_manager, feedback)
+    feedback.explanation = f"{SIGNS} (new)"
+    feedback.save()
+    embed_feedback(vector_manager, feedback)
+
+    rows = active_metadata(vector_manager)
+
+    assert {row["feedback_comment"] for row in rows} == {f"{SIGNS} (new)"}

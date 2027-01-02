@@ -602,7 +602,7 @@ def test_an_id_with_a_path_that_the_runner_cannot_read_is_refused(
     assert not UserEvalMetric.objects.filter(name="judge").exists()
 
 
-@pytest.mark.parametrize("value", ["qestion", "output", NO_COLUMN])
+@pytest.mark.parametrize("value", ["qestion", "Question", "output", NO_COLUMN])
 def test_a_mapping_to_no_column_is_refused_with_the_columns(
     call, world, template, value
 ):

@@ -33,7 +33,7 @@ config:
         substring = kwargs.get("substring", "")
         case_sensitive = kwargs.get("case_sensitive", True)
         if not substring:
-            return {"score": 0.0, "reason": "No substring provided"}
+            return {"status": "error", "error_code": "substring_missing"}
         text = str(text)
         substring = str(substring)
         if not case_sensitive:

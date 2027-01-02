@@ -22746,10 +22746,46 @@ export const FalconAiConversationsReadResponse = zod.object({
               falconAiConversationsReadResponseResultMessagesItemLatencyMsMax,
             )
             .optional(),
+          confirmation_result: zod
+            .enum([
+              "confirmed",
+              "cancelled",
+              "answered in the chat",
+              "not carried out",
+              "carried out in part",
+              "asked again",
+              "not known",
+            ])
+            .optional(),
+          stopped: zod
+            .boolean()
+            .optional()
+            .describe("Whether the reply was stopped before it was finished."),
+          error: zod
+            .string()
+            .min(1)
+            .optional()
+            .describe("Why the reply failed, as the person was told."),
           created_at: zod.iso.datetime({ offset: true }).optional(),
           updated_at: zod.iso.datetime({ offset: true }).optional(),
         }),
       )
+      .optional(),
+    open_confirmation: zod
+      .object({
+        question_id: zod.string().min(1),
+        message_id: zod.string().min(1),
+        calls: zod.array(
+          zod.object({
+            tool_name: zod.string().min(1),
+            text: zod.string(),
+            details: zod.string(),
+            details_open: zod.boolean(),
+          }),
+        ),
+        also_covers: zod.array(zod.string().min(1)),
+        destructive: zod.boolean(),
+      })
       .optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -22856,10 +22892,46 @@ export const FalconAiConversationsPartialUpdateResponse = zod.object({
               falconAiConversationsPartialUpdateResponseResultMessagesItemLatencyMsMax,
             )
             .optional(),
+          confirmation_result: zod
+            .enum([
+              "confirmed",
+              "cancelled",
+              "answered in the chat",
+              "not carried out",
+              "carried out in part",
+              "asked again",
+              "not known",
+            ])
+            .optional(),
+          stopped: zod
+            .boolean()
+            .optional()
+            .describe("Whether the reply was stopped before it was finished."),
+          error: zod
+            .string()
+            .min(1)
+            .optional()
+            .describe("Why the reply failed, as the person was told."),
           created_at: zod.iso.datetime({ offset: true }).optional(),
           updated_at: zod.iso.datetime({ offset: true }).optional(),
         }),
       )
+      .optional(),
+    open_confirmation: zod
+      .object({
+        question_id: zod.string().min(1),
+        message_id: zod.string().min(1),
+        calls: zod.array(
+          zod.object({
+            tool_name: zod.string().min(1),
+            text: zod.string(),
+            details: zod.string(),
+            details_open: zod.boolean(),
+          }),
+        ),
+        also_covers: zod.array(zod.string().min(1)),
+        destructive: zod.boolean(),
+      })
       .optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -22920,6 +22992,7 @@ export const FalconAiMcpConnectorsListResponse = zod.object({
       is_verified: zod.boolean().optional(),
       tool_count: zod.string().optional(),
       last_discovery_at: zod.iso.datetime({ offset: true }).optional(),
+      discovery_warning: zod.string().optional(),
       last_error: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -23010,6 +23083,7 @@ export const FalconAiMcpConnectorsReadResponse = zod.object({
     discovered_tools: zod.looseObject({}).optional(),
     enabled_tool_names: zod.looseObject({}).optional(),
     last_discovery_at: zod.iso.datetime({ offset: true }).optional(),
+    discovery_warning: zod.string().optional(),
     last_error: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -23086,6 +23160,7 @@ export const FalconAiMcpConnectorsPartialUpdateResponse = zod.object({
     discovered_tools: zod.looseObject({}).optional(),
     enabled_tool_names: zod.looseObject({}).optional(),
     last_discovery_at: zod.iso.datetime({ offset: true }).optional(),
+    discovery_warning: zod.string().optional(),
     last_error: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -23151,6 +23226,7 @@ export const FalconAiMcpConnectorsAuthenticateCreateResponse = zod.object({
       discovered_tools: zod.looseObject({}).optional(),
       enabled_tool_names: zod.looseObject({}).optional(),
       last_discovery_at: zod.iso.datetime({ offset: true }).optional(),
+      discovery_warning: zod.string().optional(),
       last_error: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -23206,6 +23282,7 @@ export const FalconAiMcpConnectorsDiscoverCreateResponse = zod.object({
     discovered_tools: zod.looseObject({}).optional(),
     enabled_tool_names: zod.looseObject({}).optional(),
     last_discovery_at: zod.iso.datetime({ offset: true }).optional(),
+    discovery_warning: zod.string().optional(),
     last_error: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -23307,6 +23384,7 @@ export const FalconAiMcpConnectorsToolsPartialUpdateResponse = zod.object({
     discovered_tools: zod.looseObject({}).optional(),
     enabled_tool_names: zod.looseObject({}).optional(),
     last_discovery_at: zod.iso.datetime({ offset: true }).optional(),
+    discovery_warning: zod.string().optional(),
     last_error: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -55215,6 +55293,24 @@ export const ModelHubKnowledgeBaseFilesRetryCreateResponse = zod.object({
   }),
 });
 
+export const modelHubKnowledgeBaseGetListQueryPageNumberDefault = 0;
+export const modelHubKnowledgeBaseGetListQueryPageNumberMin = 0;
+
+export const modelHubKnowledgeBaseGetListQueryPageSizeDefault = 10;
+
+export const ModelHubKnowledgeBaseGetListQueryParams = zod.object({
+  search: zod.string().optional(),
+  sort: zod.string().optional(),
+  page_number: zod
+    .number()
+    .min(modelHubKnowledgeBaseGetListQueryPageNumberMin)
+    .default(modelHubKnowledgeBaseGetListQueryPageNumberDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .default(modelHubKnowledgeBaseGetListQueryPageSizeDefault),
+});
+
 export const ModelHubKnowledgeBaseGetListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -86766,7 +86862,6 @@ export const ModelHubTagsDeleteResponse = zod.object({
   }),
 });
 
-export const modelHubTestEvaluationCreateBodyModelDefault = `turing_large`;
 export const modelHubTestEvaluationCreateBodyModelMax = 100;
 
 export const modelHubTestEvaluationCreateBodyEvalTagsDefault = [];
@@ -86796,11 +86891,14 @@ export const modelHubTestEvaluationCreateBodyConfigParamsDescDefault = {};
 export const modelHubTestEvaluationCreateBodyConfigParamsOptionDefault = {};
 
 export const ModelHubTestEvaluationCreateBody = zod.object({
-  config: zod.looseObject({}),
+  config: zod.looseObject({}).optional(),
   model: zod
     .string()
     .max(modelHubTestEvaluationCreateBodyModelMax)
-    .default(modelHubTestEvaluationCreateBodyModelDefault),
+    .optional()
+    .describe(
+      "The judge. Left out: the model saved on the template, or turing_large for criteria that are not saved.",
+    ),
   eval_tags: zod
     .array(zod.string().min(1))
     .default(modelHubTestEvaluationCreateBodyEvalTagsDefault),
@@ -86814,7 +86912,11 @@ export const ModelHubTestEvaluationCreateBody = zod.object({
   input_data_types: zod
     .looseObject({})
     .default(modelHubTestEvaluationCreateBodyInputDataTypesDefault),
-  name: zod.string().min(1).max(modelHubTestEvaluationCreateBodyNameMax),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubTestEvaluationCreateBodyNameMax)
+    .optional(),
   description: zod
     .string()
     .max(modelHubTestEvaluationCreateBodyDescriptionMax)
@@ -86822,7 +86924,8 @@ export const ModelHubTestEvaluationCreateBody = zod.object({
   output_type: zod
     .string()
     .min(1)
-    .max(modelHubTestEvaluationCreateBodyOutputTypeMax),
+    .max(modelHubTestEvaluationCreateBodyOutputTypeMax)
+    .optional(),
   check_internet: zod
     .boolean()
     .default(modelHubTestEvaluationCreateBodyCheckInternetDefault),
@@ -178174,7 +178277,7 @@ export const TracerEvalTaskCreateResponse = zod.object({
 });
 
 /**
- * Create a dataset-sourced EvalTask or attach a dataset to an existing task.
+ * Only allow updating the dataset on an existing task without running it.
  */
 export const tracerEvalTaskDatasetSourceCreateBodyNameMax = 255;
 
@@ -213448,6 +213551,11 @@ export const TracerUserAlertsListMonitorsResponse = zod.object({
           "anomaly_detection",
         ]),
         threshold_rule: zod.enum(["earlier", "current"]),
+        threshold_operator: zod.string().min(1).optional(),
+        critical_threshold_value: zod.number().optional(),
+        warning_threshold_value: zod.number().optional(),
+        project_id: zod.guid().optional(),
+        project_name: zod.string().min(1).optional(),
         trends: zod.array(
           zod.object({
             timestamp: zod.iso.datetime({ offset: true }),

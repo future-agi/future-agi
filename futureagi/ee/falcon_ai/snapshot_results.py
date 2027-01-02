@@ -105,7 +105,15 @@ def scrub_tool_result(call):
 def scrub_message_tool_calls(calls):
     if not isinstance(calls, list):
         return calls
-    return [scrub_tool_result(call) for call in calls]
+    return [
+        scrub_tool_result(
+            # Kept for the model alone (``toolkit/read_before.py``).
+            {key: value for key, value in call.items() if key != "read"}
+            if isinstance(call, dict) and "read" in call
+            else call
+        )
+        for call in calls
+    ]
 
 
 def scrub_snapshot_result_event(event):

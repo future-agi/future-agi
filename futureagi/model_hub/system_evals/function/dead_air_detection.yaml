@@ -45,11 +45,11 @@ config:
     def evaluate(input, output, expected, context, **kwargs):
         err = kwargs.get("_dead_air_error")
         if err:
-            return {"score": 0.0, "reason": f"Dead air analysis unavailable: {err}"}
+            return {"status": "error", "error_code": "audio_unreadable"}
         dead_air_pct = kwargs.get("_dead_air_percentage")
         max_gap_ms = kwargs.get("_dead_air_max_gap_ms")
         if dead_air_pct is None or max_gap_ms is None:
-            return {"score": 0.0, "reason": "Dead air analysis unavailable: preprocessing did not run"}
+            return {"status": "error", "error_code": "audio_unreadable"}
         try:
             dead_air_threshold = float(kwargs.get("dead_air_threshold", 20.0))
         except (TypeError, ValueError):

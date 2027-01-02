@@ -12,6 +12,8 @@ Extracted from EvaluationRunner.map_fields() (eval_runner.py:981).
 
 import structlog
 
+from evaluations.constants import AGENT_EVALUATOR_TYPE_ID
+
 logger = structlog.get_logger(__name__)
 
 # Added after input mapping by tracing and ground-truth injection, not stored
@@ -99,6 +101,31 @@ def prepare_run_params(
     return run_params
 
 
+def _may_be_a_v2_judge(eval_template, organization_id):
+    """The setting is asked first: with it off, nothing here reads the template."""
+    from model_hub.services.agent_engine_groups import v2_is_on
+
+    return (
+        v2_is_on(organization_id)
+        and eval_template.config.get("eval_type_id") == AGENT_EVALUATOR_TYPE_ID
+    )
+
+
+def _feedback_inputs(eval_template, inputs):
+    """The inputs that stored feedback is matched on."""
+    optional_keys = set(eval_template.config.get("optional_keys") or [])
+    declared_keys = set(eval_template.config.get("required_keys") or [])
+    declared_keys.update(optional_keys)
+    # Inputs are already mapped. Keep keys from older/versioned mappings
+    # even when they no longer appear in today's template, and filter
+    # names and values together to keep input_types positionally aligned.
+    return {
+        key: value
+        for key, value in inputs.items()
+        if key not in _RUNTIME_CONTEXT_KEYS or key in declared_keys
+    }
+
+
 def _get_few_shot_examples(
     eval_template,
     inputs,
@@ -115,23 +142,29 @@ def _get_few_shot_examples(
         # print(f"[FEEDBACK RETRIEVAL] Skipped — no organization_id for eval_template={eval_template.id}", flush=True)
         return []
 
+    may_be_v2 = _may_be_a_v2_judge(eval_template, organization_id)
+    if may_be_v2:
+        from model_hub.services.eval_calibration import frozen_few_shots
+
+        feedback_inputs = _feedback_inputs(eval_template, inputs)
+        frozen = frozen_few_shots(
+            eval_template_id=eval_template.id,
+            organization_id=organization_id,
+            # The whole organization, as in the live search below.
+            workspace_id=None,
+            inputs=list(feedback_inputs.values()),
+            input_cols=list(feedback_inputs),
+        )
+        if frozen is not None:
+            return frozen
+
     try:
         from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
         embedding_manager = EmbeddingManager()
 
         try:
-            optional_keys = set(eval_template.config.get("optional_keys") or [])
-            declared_keys = set(eval_template.config.get("required_keys") or [])
-            declared_keys.update(optional_keys)
-            # Inputs are already mapped. Keep keys from older/versioned mappings
-            # even when they no longer appear in today's template, and filter
-            # names and values together to keep input_types positionally aligned.
-            feedback_inputs = {
-                key: value
-                for key, value in inputs.items()
-                if key not in _RUNTIME_CONTEXT_KEYS or key in declared_keys
-            }
+            feedback_inputs = _feedback_inputs(eval_template, inputs)
             if not feedback_inputs:
                 return []
             input_keys = list(feedback_inputs)
@@ -167,6 +200,10 @@ def _get_few_shot_examples(
                 else (1 if few_shots else 0)
             )
             # print(f"[FEEDBACK RETRIEVAL] Processed {shot_count} few-shot content blocks for eval_template={eval_template.id}", flush=True)
+            if may_be_v2:
+                from model_hub.services.eval_calibration import live_few_shots
+
+                return live_few_shots(few_shots, examples, organization_id)
             return few_shots
         finally:
             embedding_manager.close()

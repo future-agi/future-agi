@@ -85,7 +85,9 @@ def _patch_runner(monkeypatch, raw_result):
     )
     import evaluations.engine.preprocessing as preprocessing
 
-    monkeypatch.setattr(preprocessing, "preprocess_inputs", lambda name, params: params)
+    monkeypatch.setattr(
+        preprocessing, "preprocess_inputs", lambda name, params, **_: params
+    )
 
 
 def test_eval_result_cost_fields_are_optional_and_shaped():

@@ -410,7 +410,14 @@ def test_catalog_exposes_actual_pagination_and_typed_dataset_rows():
         ("list_optimization_runs", "limit"),
     ]:
         assert tools[name]["inputSchema"]["properties"][field]["maximum"] == 100
-    assert tools["get_knowledge_base"]["request"]["path"] == "/model-hub/kb/{id}/"
+    # The app keeps its knowledge bases there; /model-hub/kb/ is an older table.
+    assert {
+        name: tools[name]["request"]["path"]
+        for name in ("list_knowledge_bases", "get_knowledge_base")
+    } == {
+        "list_knowledge_bases": "/model-hub/knowledge-base/get/",
+        "get_knowledge_base": "/model-hub/knowledge-base/files/",
+    }
     rows = Draft7Validator(tools["add_dataset_rows"]["inputSchema"])
     tool_id = "00000000-0000-0000-0000-000000000001"
     assert rows.is_valid(
@@ -523,6 +530,61 @@ def test_a_list_query_filter_takes_one_value_a_list_or_null():
     assert not agents.is_valid({"agent_type": "fax"})
     assert not agents.is_valid({"agent_type": ["voice", "fax"]})
     assert not agents.is_valid({"source": "not-a-source"})
+
+
+def test_a_new_chart_tells_the_fields_of_its_query():
+    """The contract calls query_config an object and nothing more, so every model had
+    to guess its fields."""
+    manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
+    tools = {tool["name"]: tool for tool in manifest["tools"]}
+    schema = tools["create_dashboard_widget"]["inputSchema"]
+    # Both stand in every model call on the tracing page: one form is enough.
+    sent = ("name", "description", "inputSchema")
+    for name, most in (("create", 8_000), ("update", 2_500)):
+        chart = tools[f"{name}_dashboard_widget"]
+        assert len(json.dumps({key: chart[key] for key in sent})) < most
+    assert "title" not in schema["definitions"]["DashboardMetric"]["properties"]["name"]
+    assert "name" in schema["definitions"]["DashboardMetric"]["required"]
+    # With another word than this one, the chart is saved and its filter is not used.
+    assert "SPAN_ATTRIBUTE" in schema["properties"]["query_config"]["description"]
+    query = schema["properties"]["query_config"]
+    assert query["description"]
+    assert query["anyOf"][0] == {"$ref": "#/definitions/DashboardQuery"}
+    assert {"time_range", "metrics", "breakdowns"} <= schema["definitions"][
+        "DashboardQuery"
+    ]["properties"].keys()
+    assert "aggregation" in schema["definitions"]["DashboardMetric"]["properties"]
+    # What the view takes beside it stays possible.
+    validator = Draft7Validator(schema)
+    assert validator.is_valid(
+        {"dashboard_pk": "d", "query_config": {"source": "topics"}}
+    )
+    assert not validator.is_valid({"dashboard_pk": "d", "query_config": "7D"})
+
+
+@pytest.mark.parametrize(
+    ("schemas", "message"),
+    [
+        ({"query_config": "NoSuchThing"}, "Missing schema definition"),
+        ({"name": "DashboardQuery"}, "Only a bare object"),
+        ({"no_such_field": "DashboardQuery"}, "Unknown body fields"),
+    ],
+)
+def test_a_wrong_body_schema_fails_generation(tmp_path, schemas, message):
+    catalog = tmp_path / "tools.json"
+    entry = {
+        "name": "create_dashboard_widget",
+        "group": "dashboards",
+        "description": "Add a widget",
+        "operation": {
+            "method": "POST",
+            "path": "/tracer/dashboard/{dashboard_pk}/widgets/",
+        },
+        "body_schemas": schemas,
+    }
+    catalog.write_text(json.dumps({"tools": [entry]}))
+    with pytest.raises(ToolGenerationError, match=message):
+        generate_tool_manifest(CONTRACT_PATH, catalog)
 
 
 def test_guide_takes_a_harmful_default_out_of_the_schema():

@@ -52,6 +52,9 @@ def _retype(column, data_type, kept_row_ids=(), row_ids=None):
         cells = cells.filter(row_id__in=row_ids)
     if kept_row_ids:
         cells = cells.exclude(row_id__in=kept_row_ids)
+    from model_hub.services.agent_engine_groups import settle_before_reset
+
+    settle_before_reset(cells)
     cells.update(
         value="",
         value_infos=json.dumps({}),

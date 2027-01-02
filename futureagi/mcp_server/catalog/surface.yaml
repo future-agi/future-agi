@@ -69,9 +69,6 @@ short:
 
 hidden:
   get_workspace: The same view and answer as list_workspaces, cut to one item.
-  get_knowledge_base: >-
-    Reads the old table of knowledge bases. An ID from list_knowledge_bases gives 404, and
-    it would add nothing to that list.
   get_annotation_queue: The fields of a list_annotation_queues row, without the counts.
   list_gateway_session_requests: >-
     list_gateway_request_logs with session_id returns the same requests with pages and

@@ -64,7 +64,7 @@ class OpenAiService(AbstractLlmService):
             start_time = time.time()
             response = self.openai.chat.completions.create(
                 model=model,
-                messages=sanitize_judge_messages(messages),
+                messages=sanitize_judge_messages(messages, say_what=True),
                 **kwargs,
             )
             require_choice(response, allow_tools=bool(kwargs.get("tools")))
@@ -135,7 +135,7 @@ class OpenAiService(AbstractLlmService):
     ) -> str:
         params = {
             "model": model,
-            "messages": sanitize_judge_messages(messages),
+            "messages": sanitize_judge_messages(messages, say_what=True),
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stop": stop,
@@ -168,7 +168,7 @@ class OpenAiService(AbstractLlmService):
         try:
             response = self.openai.chat.completions.create(
                 model=model,
-                messages=sanitize_judge_messages(messages),
+                messages=sanitize_judge_messages(messages, say_what=True),
                 response_format={"type": "json_object"},
                 **kwargs,
             )

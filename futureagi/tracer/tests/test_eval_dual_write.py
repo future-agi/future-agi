@@ -332,3 +332,14 @@ def test_typed_columns_only_assigned_inside_helper():
     assert re.search(r'logger_kwargs\["output_str_list"\]\s*=', helper_body), (
         "helper should assign output_str_list internally"
     )
+
+
+def test_skipped_choice_is_not_a_trace_label():
+    kw = {"output_metadata": {"status": "skipped", "skipped": True}}
+    _dual_write_eval_value("N/A", "choices", kw)
+    assert kw["status"] == "skipped"
+    assert kw["skipped_reason"]
+    assert not kw.get("output_str_list")
+    real = {}
+    _dual_write_eval_value("N/A", "choices", real)
+    assert real["output_str_list"] == ["N/A"]

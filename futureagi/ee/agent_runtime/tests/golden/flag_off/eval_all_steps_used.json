@@ -1,0 +1,1404 @@
+{
+ "requests": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "abbdb5b088b346de"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "user",
+     "content": "NOTE: You have called 'explore_trace' 3 times. Avoid calling the same tool repeatedly — summarize the data you already have and move on. If you need more details, explain what you found so far and ask the user if they want you to continue."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "user",
+     "content": "NOTE: You have called 'explore_trace' 3 times. Avoid calling the same tool repeatedly — summarize the data you already have and move on. If you need more details, explain what you found so far and ask the user if they want you to continue."
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "user",
+     "content": "NOTE: You have called 'explore_trace' 3 times. Avoid calling the same tool repeatedly — summarize the data you already have and move on. If you need more details, explain what you found so far and ask the user if they want you to continue."
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "user",
+     "content": "You have 2 tool-call step(s) remaining out of 7. Start consolidating what you have learned and prepare a final response. Make any last tool calls you truly need, then commit to your final answer in text."
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "c0f141d84a734982"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "user",
+     "content": "NOTE: You have called 'explore_trace' 3 times. Avoid calling the same tool repeatedly — summarize the data you already have and move on. If you need more details, explain what you found so far and ask the user if they want you to continue."
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "toolu_explore_trace",
+       "type": "function",
+       "function": {
+        "name": "explore_trace",
+        "arguments": "{\"item\": \"span-1\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_explore_trace",
+     "content": {
+      "$text": "9250ea28563d7b4e"
+     }
+    }
+   ],
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "explore_trace",
+      "description": "Test tool explore_trace.",
+      "parameters": {
+       "properties": {
+        "item": {
+         "default": "one",
+         "title": "Item",
+         "type": "string"
+        },
+        "limit": {
+         "default": 10,
+         "title": "Limit",
+         "type": "integer"
+        }
+       },
+       "title": "ItemInput",
+       "type": "object"
+      }
+     }
+    }
+   ],
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "abbdb5b088b346de"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    },
+    {
+     "role": "assistant",
+     "content": {
+      "$text": "8d8135cbcd385927"
+     }
+    },
+    {
+     "role": "user",
+     "content": {
+      "$text": "0371c462abfb42b0"
+     }
+    },
+    {
+     "role": "user",
+     "content": "This is your final step. Do NOT call any more tools. Based on everything you have already learned, write your final answer now in plain text. Your final answer must be exactly one of: 'Pass' or 'Fail'."
+    }
+   ],
+   "tools": null,
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string",
+        "enum": [
+         "Pass",
+         "Fail"
+        ]
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  }
+ ],
+ "events": [
+  {
+   "type": "mode_detected",
+   "data": {
+    "mode": "datasets",
+    "tool_count": 1,
+    "total_tools_available": 1
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 1,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_1",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 1
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_1",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 1
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 2,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_2",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 2
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_2",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 2
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 3,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_3",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 3
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_3",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 3
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 4,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_4",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 4
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_4",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 4
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 5,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_5",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 5
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_5",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 5
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 6,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_6",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 6
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_6",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 6
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-2>",
+    "iteration": 7,
+    "max_iterations": 7
+   }
+  },
+  {
+   "type": "tool_call_start",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_7",
+    "tool_name": "explore_trace",
+    "tool_description": "Test tool explore_trace.",
+    "params": {
+     "item": "span-1"
+    },
+    "step": 7
+   }
+  },
+  {
+   "type": "tool_call_result",
+   "data": {
+    "message_id": "<id-2>",
+    "call_id": "tc_7",
+    "tool_name": "explore_trace",
+    "status": "completed",
+    "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+    "result_full": {
+     "$text": "b43210f0de2e6274"
+    },
+    "step": 7
+   }
+  }
+ ],
+ "loop_results": [
+  {
+   "id": "<id-2>",
+   "content": "",
+   "tool_calls": [
+    {
+     "call_id": "tc_1",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 1
+    },
+    {
+     "call_id": "tc_2",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 2
+    },
+    {
+     "call_id": "tc_3",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 3
+    },
+    {
+     "call_id": "tc_4",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 4
+    },
+    {
+     "call_id": "tc_5",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 5
+    },
+    {
+     "call_id": "tc_6",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 6
+    },
+    {
+     "call_id": "tc_7",
+     "tool_name": "explore_trace",
+     "tool_description": "Test tool explore_trace.",
+     "params": {
+      "item": "span-1"
+     },
+     "status": "completed",
+     "result_summary": "span text span text span text span text span text span text span text span text span text span text span text span text span text span text span te...",
+     "result_full": {
+      "$text": "b43210f0de2e6274"
+     },
+     "step": 7
+    }
+   ],
+   "completion_card": null,
+   "model_used": "served-model",
+   "mode": "datasets",
+   "input_tokens": 700,
+   "output_tokens": 70,
+   "title": null,
+   "finish_reason": "tool_calls"
+  }
+ ],
+ "outcome": {
+  "name": "AgentEvaluator",
+  "display_name": "Agent Evaluation",
+  "data": {
+   "result": "Fail"
+  },
+  "failure": true,
+  "metadata": {
+   "$text": "79629af88e43638e"
+  },
+  "reason": "The refund was not made.",
+  "runtime": "<ms>",
+  "model": "turing_large",
+  "metrics": [
+   {
+    "id": "agent_eval_score",
+    "value": "Fail"
+   }
+  ],
+  "datapoint_field_annotations": null
+ },
+ "tokens": {
+  "total_tokens": 880,
+  "prompt_tokens": 800,
+  "completion_tokens": 80
+ },
+ "unused_replies": 0
+}

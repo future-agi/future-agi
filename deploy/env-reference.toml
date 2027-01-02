@@ -1789,6 +1789,43 @@ matters in an image built with a PostHog key.
     setups = ["S", "D", "H"]
     text = "`true` asks every staff account for a code from its authenticator app after the password; the admin signs the session in only once the code is accepted. Sessions signed in before it was turned on are signed out on their next admin page, but until then they stay signed in on staff pages outside the admin. So when switching it on, end the existing sessions: `python manage.py clearsessions` removes only expired ones, so also empty the session store (the `django_session` table with the default database sessions). Set up the authenticator app for the account in the product first: staff without one are refused. Turn it on in a deployment only when `python manage.py admin_staff_without_authenticator` shows 0: the command lists the active staff accounts without a confirmed authenticator app, then their count, and with this setting on the app logs that count at start. Until the command shows 0, keep `ADMIN_ENABLED=false` in that deployment. Once it is on, make an account staff only if it already has a confirmed authenticator app. Passkeys are not accepted for the admin. Repeated wrong codes count against the same attempt limits as the product's own two-factor login. Blank means the default; any value other than true/false (or 1/0, yes/no, on/off) refuses to start."
 
+
+    [[part.section.row]]
+    keys = ["AGENT_ENGINE_CHAT"]
+    default = "`python`"
+    setups = ["S", "D", "H"]
+    text = "Chat agent loop profile. `python` preserves today's behavior; `python_v2` enables the fixed Python host and `omega` selects the Omega driver when its paths are supplied. Changes require a rolling restart. Set it back to `python` to return to the earlier loop. Helm: `config.agentEngineChat`."
+
+    [[part.section.row]]
+    keys = ["AGENT_ENGINE_EVAL"]
+    default = "`python`"
+    setups = ["S", "D", "H"]
+    text = "Evaluation agent loop profile. `python` preserves today's behavior; `python_v2` enables the fixed Python host and `omega` selects the Omega driver when its paths are supplied. Changes require a rolling restart. Set it back to `python` to return to the earlier loop. Helm: `config.agentEngineEval`."
+
+    [[part.section.row]]
+    keys = ["AGENT_ENGINE_ORGS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional per-organization profiles, for example `<org uuid>=omega,<org uuid>:eval=python_v2`. A surface-specific entry wins over an organization-wide entry; a typing error behind an organization ID puts that organization on `python`, and an entry without a valid ID is ignored. Changes require a rolling restart. Helm: `config.agentEngineOrgs`."
+
+    [[part.section.row]]
+    keys = ["AGENT_ENGINE_SECOND_LOOK"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Enable the optional second look for Omega judges. It is off by default and does not apply to Python profiles. Changes require a rolling restart. Helm: `config.agentEngineSecondLook`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_ENGINE_NODE", "OMEGA_ENGINE_BUNDLE"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Paths to the Node executable and Omega engine bundle used by the `omega` profile. While they are empty, `omega` runs as `python_v2`. Changes require a rolling restart; set the profiles back to `python` to return to the earlier loop. Helm: `config.omegaEngineNode` and `config.omegaEngineBundle`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_ENGINE_MEMORY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Let Omega rank the memories of a chat in a second Node process, for organizations on the `omega` profile. It is off by default: memories are then ranked by their words in Python, which finds more of them. It needs both engine paths and a rolling restart. Helm: `config.omegaEngineMemory`."
+
   [[part.section]]
   heading = "SAML sign-in boundaries"
   body = '''

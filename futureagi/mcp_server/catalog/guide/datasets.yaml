@@ -90,7 +90,8 @@ run_dataset_evals:
     earlier scores. Every row is billed. The IDs are those of list_dataset_evaluations,
     not of list_eval_templates; to attach a new one use configure_dataset_evaluation.
     Retrying only the failed cells works for an experiment, not for a plain dataset. It
-    answers at once: follow the scores in get_dataset.
+    answers at once: follow the scores in get_dataset, where a cell with the status error
+    holds the reason and no score.
   keywords:
     [re run, rescore, regrade, start check, evaluate again, retry failed scores, error cells,
      broken, judge column]
@@ -284,19 +285,29 @@ delete_datasets:
 list_knowledge_bases:
   title: List knowledge bases
   description: >
-    List the knowledge bases of the workspace, the ones made from uploaded files: ID and
-    name of each. The ID goes wherever a tool asks for a knowledge base, such as kb_id in
-    configure_dataset_evaluation. It shows no files.
+    List the knowledge bases of the workspace, the ones made from uploaded files: ID, name,
+    status and number of files of each; metadata.total_rows counts all of them. The ID goes
+    wherever a tool asks for a knowledge base, such as kb_id in configure_dataset_evaluation.
+    The files of one are in get_knowledge_base.
   keywords: [documents, RAG, embeddings, chunks, docs, product manual]
+  drop: [sort]
+  params:
+    search: 'Part of the name.'
+    page_number: 'Page to return; the first page is 0.'
+    page_size: 'Knowledge bases per page.'
 
 get_knowledge_base:
-  title: Show a knowledge base
+  title: Show the files of a knowledge base
   description: >
-    Return one knowledge base from list_knowledge_bases, with the same fields: id, name,
-    embedding model, chunk size and dates. It returns no files.
-  keywords: [documents, RAG, embeddings, chunks]
+    List the files of one knowledge base with the status of each. Name and status of the
+    knowledge base itself are in list_knowledge_bases.
+  keywords: [documents, RAG, embeddings, chunks, uploaded files, failed file, processing]
+  drop: [sort]
   params:
-    id: 'ID from list_knowledge_bases.'
+    kb_id: 'ID from list_knowledge_bases.'
+    search: 'Part of a file name.'
+    page_number: 'Page to return; the first page is 0.'
+    page_size: 'Files per page.'
 
 create_dataset_with_columns:
   title: Create a dataset with columns

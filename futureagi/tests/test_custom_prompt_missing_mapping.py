@@ -7,6 +7,7 @@ run's reason, and the reason cell shows it too (OME-2648). The judge is never
 called. Synthetic data only.
 """
 
+import pickle
 from unittest.mock import Mock
 
 import pytest
@@ -15,10 +16,9 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
     CustomPromptEvaluator,
 )
+from agentic_eval.core_evals.fi_utils.exceptions import MissingRequiredInputError
 from model_hub.views.eval_runner import _failed_reason_cell_text
 from model_hub.views.utils.evals import (
-    EVALUATION_FAILED_REASON,
-    MISSING_INPUT_MESSAGE,
     failed_evaluation_reason,
 )
 
@@ -55,7 +55,7 @@ def test_a_missing_key_is_named_in_the_recorded_reason(judge):
         )
 
     assert str(raised.value) == MISSING_CONTEXT
-    assert MISSING_INPUT_MESSAGE.fullmatch(str(raised.value))
+    assert raised.value.missing == ("context",)
     assert failed_evaluation_reason(raised.value) == MISSING_CONTEXT
     provider_call.assert_not_called()
 
@@ -85,23 +85,38 @@ def test_the_values_of_mapped_inputs_are_never_quoted(judge):
     assert secret not in str(raised.value)
 
 
-def test_a_key_that_is_not_an_identifier_gets_the_fixed_reason(judge):
+@pytest.mark.parametrize(
+    "name", ["user context", "user.name", "agent-answer", "größe", "回答", "answer?"]
+)
+def test_a_missing_key_is_named_whatever_it_is_called(judge, name):
+    """Such a name got "Please retry", which never helped."""
     evaluator, _ = judge
 
     with pytest.raises(ValueError) as raised:
-        evaluator._evaluate(required_keys=["output", "user context"], output="x")
+        evaluator._evaluate(required_keys=["output", name], output="x")
 
-    assert failed_evaluation_reason(raised.value) == EVALUATION_FAILED_REASON
+    assert raised.value.missing == (name,)
+    for said in (failed_evaluation_reason, _failed_reason_cell_text):
+        assert f"Missing required input(s) for eval: {name}." in said(raised.value)
+
+
+def test_the_error_survives_the_way_to_another_process():
+    error = MissingRequiredInputError.of(["größe"], required=["größe"])
+    other = pickle.loads(pickle.dumps(error))
+
+    assert (str(other), other.missing) == (str(error), ("größe",))
 
 
 def test_the_reason_cell_shows_the_missing_mapping():
-    assert _failed_reason_cell_text(ValueError(MISSING_CONTEXT)) == MISSING_CONTEXT
+    error = MissingRequiredInputError(MISSING_CONTEXT)
+
+    assert _failed_reason_cell_text(error) == MISSING_CONTEXT
 
 
 @pytest.mark.parametrize(
     "error",
-    [ValueError("judge said no"), RuntimeError(MISSING_CONTEXT)],
-    ids=["other-value-error", "not-a-value-error"],
+    [ValueError("judge said no"), ValueError(MISSING_CONTEXT)],
+    ids=["other-value-error", "only-the-same-text"],
 )
 def test_any_other_failure_asks_for_a_rerun_in_the_reason_cell(error):
     assert (
@@ -151,4 +166,4 @@ def test_a_non_string_key_still_raises_a_value_error(judge):
     with pytest.raises(ValueError) as raised:
         evaluator._evaluate(required_keys=["output", 7], output="Synthetic.")
 
-    assert failed_evaluation_reason(raised.value) == EVALUATION_FAILED_REASON
+    assert "for eval: 7." in failed_evaluation_reason(raised.value)

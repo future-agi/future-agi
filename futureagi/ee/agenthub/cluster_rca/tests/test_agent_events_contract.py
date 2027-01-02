@@ -28,7 +28,7 @@ from unittest.mock import patch
 import pytest
 
 from ee.agenthub.cluster_rca import falcon_bridge
-from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
+from ee.agenthub.cluster_rca.agent import MODEL_FAILED, ClusterAnalysisAgent
 from ee.agenthub.cluster_rca.constants import Confidence, FindingType
 from ee.agenthub.cluster_rca.types import (
     AGENT_EVENT_TYPES,
@@ -658,6 +658,17 @@ class TestRealClusterAnalysisAgentEmitsContract:
                 project_id=PROJECT_UUID,
                 on_event=lambda kind, payload: callbacks.append((kind, payload)),
             )
+            # An earlier turn answered and found something. Without that a failed run
+            # concludes nothing (test_persist_gate.py).
+            agent._model_replied = True
+            agent.findings = [
+                ClusterFinding(
+                    finding_type=FindingType.FAILURE_MODE,
+                    title="Lookups fail with 410",
+                    description="",
+                    confidence=Confidence.MEDIUM,
+                )
+            ]
             result = agent.run()
 
         assert result.terminated_reason == "error"
@@ -671,7 +682,7 @@ class TestRealClusterAnalysisAgentEmitsContract:
             assert set(payload) == EXPECTED_AGENT_KEYS[kind]
 
         error_evts = [e for e in emitted_events if isinstance(e, AgentErrorEvent)]
-        assert error_evts == [AgentErrorEvent(message="gateway timeout", turn=1)]
+        assert error_evts == [AgentErrorEvent(message=MODEL_FAILED, turn=1)]
         reasoning_evts = [
             e for e in emitted_events if isinstance(e, AgentReasoningEvent)
         ]
@@ -687,7 +698,7 @@ class TestRealClusterAnalysisAgentEmitsContract:
                 turn_count=1,
                 terminated_reason="error",
                 error="gateway timeout",
-                finding_count=0,
+                finding_count=1,
                 has_synthesis=True,
             )
         ]

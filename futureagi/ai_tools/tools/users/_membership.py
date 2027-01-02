@@ -1,16 +1,24 @@
 """Who the user tools count as a member of an organization."""
 
-from typing import Any
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import UUID
 
 from django.db.models import F, OuterRef, Subquery
 from django.db.models.functions import Coalesce
 
 from accounts.services.workspace_members import org_member_user_ids
-from ai_tools.base import ToolContext, ToolResult
+from ai_tools.base import BaseTool, ToolContext, ToolResult
+
+if TYPE_CHECKING:
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
 
 __all__ = [
     "SUPPORT_SESSION_MESSAGE",
+    "ids_in_another_organization",
     "org_member_user_ids",
     "org_role_expression",
     "refuse_support_session",
@@ -40,6 +48,34 @@ def refuse_support_session(context: ToolContext) -> ToolResult | None:
     if context.support_session is not False:
         return ToolResult.error(SUPPORT_SESSION_MESSAGE, error_code="PERMISSION_DENIED")
     return None
+
+
+class ForOrganizationAdmins(BaseTool):
+    """A tool that only an Owner or Admin of the organization may use.
+
+    The same check stands before the question to the person and in the call itself, so
+    nobody is asked to agree to what they may not do.
+    """
+
+    refused_to_others: ClassVar[str]
+
+    def refusal_to(self, context: ToolContext) -> ToolResult | None:
+        from accounts.services.organization_access import is_organization_admin
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
+        if not is_organization_admin(context.user, context.organization):
+            return ToolResult.error(
+                self.refused_to_others, error_code="PERMISSION_DENIED"
+            )
+        return None
+
+    def refusal_before_run(
+        self, raw_params: dict | None, context: ToolContext
+    ) -> ToolResult | None:
+        refused = super().refusal_before_run(raw_params, context)
+        return refused if refused is not None else self.refusal_to(context)
 
 
 def roster_access_denied() -> ToolResult:
@@ -161,6 +197,31 @@ def require_workspace_roster_access(
 
 def _organization_id(organization):
     return getattr(organization, "pk", organization)
+
+
+# An older account can belong to an organization through the link on the account alone.
+_COUNTS_THE_LINK = frozenset({"remove_user"})
+
+
+def ids_in_another_organization(
+    tool_name: str, users: Iterable[User], organization: Organization
+) -> set[UUID]:
+    """Those of ``users`` whose account stays on when ``tool_name`` takes them out of
+    ``organization``. Anybody else can no longer sign in afterwards.
+
+    The tools decide by this, and Falcon's question before them says it.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+
+    users = list(users)
+    members = OrganizationMembership.no_workspace_objects.filter(
+        user__in=users, is_active=True
+    ).exclude(organization=organization)
+    found = set(members.values_list("user_id", flat=True))
+    if tool_name in _COUNTS_THE_LINK:
+        here = (None, organization.id)
+        found |= {user.pk for user in users if user.organization_id not in here}
+    return found
 
 
 def org_role_expression(organization):

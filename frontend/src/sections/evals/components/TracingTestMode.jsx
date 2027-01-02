@@ -2446,7 +2446,7 @@ const TracingTestMode = React.forwardRef(
                                 sx={{
                                   display: "block",
                                   whiteSpace: "pre-wrap",
-                                  wordBreak: "break-all",
+                                  overflowWrap: "anywhere",
                                   fontFamily: "monospace",
                                   fontSize: 11,
                                   maxWidth: 520,
@@ -2464,7 +2464,7 @@ const TracingTestMode = React.forwardRef(
                               color="primary.main"
                               sx={{
                                 fontSize: "11px",
-                                wordBreak: "break-all",
+                                overflowWrap: "anywhere",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                                 display: "-webkit-box",

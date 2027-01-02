@@ -138,3 +138,15 @@ def test_output_format_all_branches_return_nonempty_strings():
     ]:
         out = output_format_instruction(ot, ch)
         assert isinstance(out, str) and out.strip()
+
+
+def test_a_v2_judge_is_told_what_pass_means_for_a_yes_no_question():
+    """ "Is {{output}} a city in Norway?" was passed for Rome, because the model "had
+    correctly said" that it is none. With this sentence 89 of 90 such verdicts were
+    right, without it 63 of 90."""
+    from ee.evals.llm.agent_evaluator.prompts_v2 import verdict_rule
+
+    rule = verdict_rule("Pass/Fail", None, False)
+
+    assert '"Pass" means the answer is yes and "Fail" means it is no' in rule
+    assert "yes/no" not in verdict_rule("choices", ["Yes", "No"], False)

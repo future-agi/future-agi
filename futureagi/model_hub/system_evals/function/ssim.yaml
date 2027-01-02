@@ -30,18 +30,18 @@ config:
             from PIL import Image
             import numpy as np
         except ImportError:
-            return {"score": 0.0, "reason": "Requires PIL and numpy"}
+            return {"status": "error", "error_code": "image_library"}
         def _load(img):
-            if isinstance(img, str) and os.path.isfile(img):
-                return Image.open(img).convert("L")
             try:
+                if isinstance(img, str) and os.path.isfile(img):
+                    return Image.open(img).convert("L")
                 return Image.open(io.BytesIO(base64.b64decode(str(img)))).convert("L")
             except Exception:
                 return None
         img1 = _load(kwargs.get("output", output))
         img2 = _load(kwargs.get("expected", expected))
         if img1 is None or img2 is None:
-            return {"score": 0.0, "reason": "Cannot load one or both images"}
+            return {"status": "error", "error_code": "image_unreadable"}
         if img1.size != img2.size:
             img2 = img2.resize(img1.size)
         a1 = np.array(img1, dtype=np.float64)

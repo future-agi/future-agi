@@ -368,6 +368,10 @@ def score_eval_output(
             return default_score
         value_or_result = format_eval_value(raw, eval_template)
 
+    from evaluations.result_status import SkippedValue
+
+    if isinstance(value_or_result, SkippedValue):
+        return default_score
     scalar = extract_eval_value(value_or_result)
     output_type = getattr(eval_template, "output_type_normalized", None) or "percentage"
     choice_scores = getattr(eval_template, "choice_scores", None) or {}

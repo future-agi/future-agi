@@ -1,32 +1,31 @@
-"""Falcon asks before it takes a member out, and says from where: the whole organization."""
+"""Falcon asks before it takes a member out, says from where, and takes only a plain yes."""
 
 import pytest
 from asgiref.sync import sync_to_async
+from django.db import DatabaseError, connection
+from django.test.utils import CaptureQueriesContext
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from ai_tools.registry import registry
-from ee.falcon_ai.access_change_gate import (
-    build_access_change_effects,
-    describe_member_removal,
-)
-from ee.falcon_ai.change_confirmation import is_plain_yes_to_removal
+from ai_tools.tools.users import _membership
+from ee.falcon_ai.access_change_gate import build_access_change_effects
+from ee.falcon_ai.question_text import SIGN_IN, HeldCall, write_sentences
+from ee.falcon_ai.tests.test_access_change_reach import loop  # noqa: F401
 from ee.falcon_ai.tests.test_one_question_per_request import _turn, calls  # noqa: F401
 from tfc.constants.levels import Level
 
 LOOK = ("", [("list_users", {})])
 SAYS = {
     "remove_user": (
-        "- Remove `bob@example.com` from the whole organization, "
-        "not only from this workspace. "
-        "This can also turn off their account, and then they can no longer sign in."
+        "- Remove bob@example.com from the organization. This can also turn off their "
+        "account, and then they can no longer sign in\n"
     ),
     "deactivate_user": (
-        "- Deactivate `bob@example.com` in the whole organization, not only in this "
-        "workspace. They lose access to all of its workspaces, and their data is kept. "
-        "This can also turn off their account, and then they can no longer sign in."
+        "- Deactivate bob@example.com in the organization. This can also turn off their "
+        "account, and then they can no longer sign in\n"
     ),
 }
 
@@ -73,6 +72,12 @@ async def _play(context, conversation, message, history, *script, **options):
     return reply, history
 
 
+def _question(tool, args, context):
+    effects = build_access_change_effects(tool, args, context)
+    call = HeldCall(None, tool, args, effects=effects)
+    return write_sentences([call], context)[0].text
+
+
 chat = pytest.mark.django_db(transaction=True)
 
 
@@ -82,7 +87,13 @@ chat = pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("names_the_workspace", [False, True])
 @pytest.mark.parametrize("tool", SAYS)
 async def test_a_member_goes_only_after_a_yes_to_who_and_from_where(
-    falcon_context, conversation, bob, tool, names_the_workspace, looks_again
+    falcon_context,
+    conversation,
+    bob,
+    loop,  # noqa: F811
+    tool,
+    names_the_workspace,
+    looks_again,
 ):
     args = {"user_id": str(bob.pk)}
     if names_the_workspace:
@@ -131,15 +142,15 @@ async def test_a_yes_to_one_member_removes_no_other(falcon_context, conversation
         [],
         ("", [("remove_user", {"user_id": str(bob.pk)})]),
     )
-    asked, _ = await _play(
+    reply, _ = await _play(
         falcon_context,
         conversation,
         "yes",
         history,
         ("", [("remove_user", {"user_id": str(eve.pk)})]),
+        ("I did not do that.", []),
     )
-    assert asked["finish_reason"] == "confirmation_required"
-    assert "Remove `eve@example.com` from the whole organization" in asked["content"]
+    assert "was not run" in reply["tool_calls"][-1]["result_full"]
     assert await _is_member(bob) and await _is_member(eve)
 
 
@@ -160,54 +171,122 @@ async def test_after_something_was_read_the_change_is_refused_and_not_asked_abou
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("tool", SAYS)
-def test_of_somebody_outside_the_organization_only_the_id_is_shown(
-    falcon_context, tool
-):
+def test_of_somebody_outside_the_organization_no_address_is_shown(falcon_context, tool):
     elsewhere = Organization.objects.create(name="Elsewhere")
     stranger = _member("stranger@example.org", elsewhere)
-    said = describe_member_removal(tool, {"user_id": str(stranger.pk)}, falcon_context)
-    assert f"user `{stranger.pk}`" in said
-    assert "stranger@" not in said
-
     former = _member("former@example.org", falcon_context.organization)
     OrganizationMembership.no_workspace_objects.filter(user=former).update(
         is_active=False
     )
-    said = describe_member_removal(tool, {"user_id": str(former.pk)}, falcon_context)
-    assert "former@" not in said
+    for person in (stranger, former):
+        said = _question(tool, {"user_id": str(person.pk)}, falcon_context)
+        assert "a person (name not found)" in said
+        assert "@" not in said
 
 
 @pytest.mark.django_db
-def test_an_address_is_shown_unchanged_or_not_at_all(falcon_context):
-    plain = _member("o'neil+eu@example.com", falcon_context.organization)
-    said = describe_member_removal(
-        "remove_user", {"user_id": str(plain.pk)}, falcon_context
-    )
-    assert "`o'neil+eu@example.com`" in said
-
-    odd = _member("o`neil@example.com", falcon_context.organization)
-    said = describe_member_removal(
-        "remove_user", {"user_id": str(odd.pk)}, falcon_context
-    )
-    assert f"user `{odd.pk}`" in said
-    assert "neil" not in said
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("args", [None, {}, {"user_id": "`nobody`"}, {"user_id": 7}])
+@pytest.mark.parametrize("args", [{}, {"user_id": "`nobody`"}, {"user_id": 7}])
 def test_what_is_no_id_is_not_repeated_in_the_sentence(falcon_context, args):
-    said = describe_member_removal("remove_user", args, falcon_context)
-    assert said.startswith("Remove a user who cannot be identified from the whole")
+    said = _question("remove_user", args, falcon_context)
+    assert said == "Remove a person (name not found) from the organization"
 
 
+# ── Whether they can still sign in ──────────────────────────────────────────────
+
+
+def _only_here(person, elsewhere):
+    pass
+
+
+def _also_elsewhere(person, elsewhere):
+    OrganizationMembership.no_workspace_objects.create(
+        user=person,
+        organization=elsewhere,
+        role="Member",
+        level=Level.MEMBER,
+        is_active=True,
+    )
+
+
+def _no_longer_elsewhere(person, elsewhere):
+    _also_elsewhere(person, elsewhere)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=person, organization=elsewhere
+    ).update(is_active=False)
+
+
+def _linked_elsewhere(person, elsewhere):
+    """An older account, from before there were memberships."""
+    User.objects.filter(pk=person.pk).update(organization=elsewhere)
+
+
+def _turned_off_before(person, elsewhere):
+    User.objects.filter(pk=person.pk).update(is_active=False)
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("tool", SAYS)
-def test_a_workspace_in_the_arguments_makes_no_removal_smaller(
-    db, falcon_context, tool
+@pytest.mark.parametrize(
+    ("standing", "warned"),
+    [
+        (_only_here, {"remove_user", "deactivate_user"}),
+        (_also_elsewhere, set()),
+        (_no_longer_elsewhere, {"remove_user", "deactivate_user"}),
+        # Of the two tools only the first counts such a link.
+        (_linked_elsewhere, {"deactivate_user"}),
+        (_turned_off_before, set()),
+    ],
+)
+def test_the_question_warns_exactly_where_the_tool_turns_the_account_off(
+    falcon_context, bob, tool, standing, warned
 ):
-    workspace_id = str(falcon_context.workspace.pk)
-    args = {"user_id": str(falcon_context.user.pk), "workspace_id": workspace_id}
-    [effect] = build_access_change_effects(tool, args, falcon_context)
-    assert (effect["scope"], effect["workspace_id"]) == ("org", "")
+    standing(bob, Organization.objects.create(name="Elsewhere"))
+    args = {"user_id": str(bob.pk)}
+    said = _question(tool, args, falcon_context)
+    assert (SIGN_IN in said) == (tool in warned)
+
+    bob.refresh_from_db()
+    before = bob.is_active
+    result = registry.get(tool).run(args, falcon_context)
+    bob.refresh_from_db()
+    assert result.is_error == (tool == "deactivate_user" and not before)
+    assert (before and not bob.is_active) == (tool in warned)
+
+
+@pytest.mark.django_db
+def test_where_nobody_could_look_the_question_warns(falcon_context, bob, monkeypatch):
+    def broken(*_args):
+        raise DatabaseError("gone")
+
+    monkeypatch.setattr(_membership, "ids_in_another_organization", broken)
+    said = _question("remove_user", {"user_id": str(bob.pk)}, falcon_context)
+    assert said.endswith(SIGN_IN)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("tool", SAYS)
+def test_without_an_organization_there_is_a_question_all_the_same(bob, tool):
+    """The tool refuses such a call itself."""
+    said = _question(tool, {"user_id": str(bob.pk)}, None)
+    assert "the organization" in said and SIGN_IN not in said
+
+
+@pytest.mark.django_db
+def test_many_removals_ask_the_database_as_often_as_one(falcon_context):
+    organization = falcon_context.organization
+    people = [_member(f"person-{n}@example.com", organization) for n in range(10)]
+    held = []
+    for person in people:
+        args = {"user_id": str(person.pk)}
+        effects = build_access_change_effects("remove_user", args, falcon_context)
+        held.append(HeldCall(None, "remove_user", args, effects=effects))
+    asked = []
+    for calls_held in (held[:1], held):
+        with CaptureQueriesContext(connection) as queries:
+            said = write_sentences(calls_held, falcon_context)
+        assert all(SIGN_IN in one.text for one in said)
+        asked.append(len(queries))
+    assert asked[0] == asked[1]
 
 
 # ── Only a plain yes ────────────────────────────────────────────────────────────
@@ -222,10 +301,8 @@ PLAIN = [
     "Confirmed, thanks",
     "go ahead, please",
     "Yes \U0001f44d\U0001f3fd",
-    "Yes, remove him from the whole organization.",
-    "Yes, please remove the member from the entire organisation",
-    "yes - remove BOB@Example.com from the org",
-    "Yes, remove <bob@example.com>.",
+    "S\u00ed, elim\u00ednalo",
+    "\u306f\u3044",
 ]
 SAYS_MORE = [
     "Yes, but only from this workspace",
@@ -236,40 +313,30 @@ SAYS_MORE = [
     "yes, remove me",
     "yes for now",
     "yes, deactivate him",
-    "yes, remove eve@example.com",
     "yes, remove bob@example.com and eve@example.com",
-    "yes, remove bob@example.com.au",
-    "yes, remove not.bob@example.com",
-    "yes, remove +bob@example.com",
     "Yes \U0001f44e",
     "Yes, aber nur aus diesem Arbeitsbereich",
     "yes, solo de este espacio",
     "yes \u4ec5\u9650\u6b64\u5de5\u4f5c\u533a",
 ]
-# Dev reads these as no answer at all.
-OTHER_LANGUAGE = ["Ja, entferne ihn", "S\u00ed, elim\u00ednalo", "\u306f\u3044"]
-
-
-@pytest.mark.parametrize("reply", PLAIN)
-def test_a_plain_yes(reply):
-    assert is_plain_yes_to_removal(reply, "remove_user", "bob@example.com")
-
-
-@pytest.mark.parametrize("reply", [*SAYS_MORE, *OTHER_LANGUAGE, "", "yes " * 99])
-def test_what_says_more_is_no_plain_yes(reply):
-    assert not is_plain_yes_to_removal(reply, "remove_user", "bob@example.com")
-
-
-def test_the_word_has_to_be_that_of_the_question():
-    for tool, said in (("remove_user", "remove"), ("deactivate_user", "deactivate")):
-        for word in ("remove", "deactivate"):
-            reply = f"yes, {word} them"
-            assert is_plain_yes_to_removal(reply, tool, "") == (word == said)
+# Agreement too, in words the question does not use: one more question is no harm.
+NOT_SURE = [
+    "Yes, remove him from the whole organization.",
+    "yes - remove BOB@Example.com from the org",
+    "Yes, remove <bob@example.com>.",
+    "Ja, entferne ihn",
+]
+SOMEBODY_ELSE = [
+    "yes, remove eve@example.com",
+    "yes, remove bob@example.com.au",
+    "yes, remove not.bob@example.com",
+    "yes, remove +bob@example.com",
+]
 
 
 @chat
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reply", [*SAYS_MORE, *OTHER_LANGUAGE])
+@pytest.mark.parametrize("reply", [*SAYS_MORE, *NOT_SURE])
 async def test_a_reply_that_says_more_is_asked_about_again(
     falcon_context, conversation, bob, reply
 ):
@@ -282,6 +349,19 @@ async def test_a_reply_that_says_more_is_asked_about_again(
     assert await _is_member(bob)
     await _play(falcon_context, conversation, "yes", history, change, ("Done.", []))
     assert not await _is_member(bob)
+
+
+@chat
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", SOMEBODY_ELSE)
+async def test_a_yes_that_names_somebody_else_removes_nobody(
+    falcon_context, conversation, bob, reply
+):
+    change = ("", [("remove_user", {"user_id": str(bob.pk)})])
+    order = "Remove bob@example.com"
+    _, history = await _play(falcon_context, conversation, order, [], change)
+    await _play(falcon_context, conversation, reply, history, change, ("Ok.", []))
+    assert await _is_member(bob)
 
 
 @chat
@@ -331,24 +411,7 @@ async def test_one_reply_to_a_removal_and_something_else(
 
 @chat
 @pytest.mark.asyncio
-async def test_a_yes_to_another_change_is_read_as_before(
-    falcon_context,
-    conversation,
-    calls,  # noqa: F811
-):
-    delete = ("delete_datasets", {"dataset_ids": [str(falcon_context.user.pk)]})
-    order = "Delete the dataset"
-    _, history = await _play(falcon_context, conversation, order, [], ("", [delete]))
-    reply = "Yes, and tell me when it is done"
-    await _play(
-        falcon_context, conversation, reply, history, ("", [delete]), ("Done.", [])
-    )
-    assert calls.ran == [delete]
-
-
-@chat
-@pytest.mark.asyncio
-async def test_a_yes_that_names_one_of_two_members_removes_neither(
+async def test_a_yes_that_names_one_of_two_members_asks_about_that_one(
     falcon_context, conversation, bob
 ):
     eve = await sync_to_async(_member)("eve@example.com", falcon_context.organization)
@@ -356,7 +419,9 @@ async def test_a_yes_that_names_one_of_two_members_removes_neither(
     order = "Remove bob@example.com and eve@example.com"
     _, history = await _play(falcon_context, conversation, order, [], both)
     reply = "yes, remove bob@example.com"
-    _, history = await _play(falcon_context, conversation, reply, history, both)
+    asked, history = await _play(falcon_context, conversation, reply, history, both)
+    assert asked["finish_reason"] == "confirmation_required"
+    assert "eve@example.com" not in asked["content"]
     assert await _is_member(bob) and await _is_member(eve)
     await _play(falcon_context, conversation, "yes", history, both, ("Done.", []))
-    assert not await _is_member(bob) and not await _is_member(eve)
+    assert not await _is_member(bob) and await _is_member(eve)

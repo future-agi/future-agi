@@ -115,6 +115,15 @@ class FunctionEvaluator(BaseEvaluator):
                     raise ValueError(
                         f"Evaluation failed for '{self._function_name}': {reason}"
                     )
+            elif (
+                isinstance(result_value, (str, list))
+                and getattr(self, "_choices", None) is not None
+            ):
+                # The shared choice formatter reads the selected label from
+                # data and applies the binding's scores, including version pins.
+                kwargs = {"result": result_value}
+                explanation = eval_response["reason"]
+                failure = None
             else:
                 metrics.append(
                     EvalResultMetric(

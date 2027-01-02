@@ -827,6 +827,25 @@ class TestUserAlertMonitorListAPI:
         data = get_result(response)
         assert "table" in data or "metadata" in data
 
+    def test_list_monitors_says_when_it_fires_and_where(
+        self, auth_client, observe_project, user_alert_monitor
+    ):
+        """Falcon took the threshold from the text of old alerts: it stood nowhere."""
+        user_alert_monitor.threshold_operator = "greater_than"
+        user_alert_monitor.critical_threshold_value = 999999.0
+        user_alert_monitor.warning_threshold_value = 5000.0
+        user_alert_monitor.save()
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"project_id": str(observe_project.id)},
+        )
+        [row] = get_result(response)["table"]
+        assert row["threshold_operator"] == "greater_than"
+        assert row["critical_threshold_value"] == 999999.0
+        assert row["warning_threshold_value"] == 5000.0
+        assert str(row["project_id"]) == str(observe_project.id)
+        assert row["project_name"] == observe_project.name
+
     def test_list_monitors_names_no_project_of_another_workspace(
         self, auth_client, organization, user, observe_project, user_alert_monitor
     ):
@@ -850,6 +869,13 @@ class TestUserAlertMonitorListAPI:
         UserAlertMonitor.no_workspace_objects.filter(pk=user_alert_monitor.pk).update(
             workspace=None, project=hidden
         )
+        response = auth_client.get("/tracer/user-alerts/list_monitors/")
+        [row] = get_result(response)["table"]
+        assert row["id"] == str(user_alert_monitor.pk)
+        assert row["project_id"] is None and row["project_name"] is None
+        assert "Globex" not in response.content.decode()
+
+        # An agent gets shorter answers of its own, also of the alerts that fired.
         UserAlertMonitorLog.objects.create(
             alert=UserAlertMonitor.no_workspace_objects.get(pk=user_alert_monitor.pk),
             message=(

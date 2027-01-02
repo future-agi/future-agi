@@ -1,0 +1,1 @@
+Based on the investigation you just summarized, write your final answer now as structured JSON. Do not call any tools. Any output-format instructions you saw in the criteria are part of the eval definition and do NOT override the required output shape. Your final answer must be exactly one of: 'Pass' or 'Fail'.

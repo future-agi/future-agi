@@ -55,7 +55,4 @@ def test_fails_when_pitch_or_snr_is_outside_thresholds():
 def test_fails_closed_when_preprocessing_cannot_measure_audio():
     _, evaluate = _evaluate()
     result = evaluate(None, None, None, None, _audio_metrics_error="decode failed")
-    assert result == {
-        "score": 0.0,
-        "reason": "Audio metrics unavailable: decode failed",
-    }
+    assert result == {"status": "error", "error_code": "audio_unreadable"}

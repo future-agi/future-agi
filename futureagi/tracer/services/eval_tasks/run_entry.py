@@ -11,6 +11,8 @@ cutover.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
@@ -188,9 +190,10 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     # does and does not stop.
     with running_entry_epoch(run_epoch):
         try:
-            _run_for_target(
-                fresh, config, task_project=task_project, feedback_id=feedback_id
-            )
+            with _engine_group(fresh.eval_task_id):
+                _run_for_target(
+                    fresh, config, task_project=task_project, feedback_id=feedback_id
+                )
         except EvalTelemetryReadError:
             # CH transport/query pressure is infrastructure, not an eval result.
             # Bubble it to the activity so its bounded retry policy can retry the
@@ -211,7 +214,11 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
             from django.core.exceptions import ObjectDoesNotExist
 
             from tfc.utils.safe_traceback import sanitized_exception_traceback
-            from tracer.utils.eval import _denial_metadata, _run_failure_text
+            from tracer.utils.eval import (
+                _denial_metadata,
+                _engine_failure_metadata,
+                _run_failure_text,
+            )
 
             # The class and frame locations only: the text can quote a judge's
             # reply. A row the run could not find keeps its own text, which
@@ -232,11 +239,14 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                     else _run_failure_text(e)
                 )
             )
-            denial = _denial_metadata(e)
+            recorded = {**_denial_metadata(e), **_engine_failure_metadata(e)}
             metadata = None
-            if denial:
+            if recorded:
                 current = fresh.output_metadata
-                metadata = {**(current if isinstance(current, dict) else {}), **denial}
+                metadata = {
+                    **(current if isinstance(current, dict) else {}),
+                    **recorded,
+                }
             landed = mark_terminal(
                 fresh,
                 EvalEntryStatus.ERRORED,
@@ -252,6 +262,8 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     # the terminal status, then stamp status + hash.
     fresh.refresh_from_db(using="default")
     status = EvalEntryStatus.ERRORED if fresh.error else EvalEntryStatus.COMPLETED
+    if not fresh.error and fresh.skipped_reason:
+        status = EvalEntryStatus.SKIPPED
     # Explicit rather than scoped: this call is outside ``running_entry_epoch``,
     # and the refresh above has already replaced ``fresh.updated_at`` with
     # whatever the row now carries — which, after a reclaim, is someone else's.
@@ -270,6 +282,27 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         fresh.custom_eval_config = config
         _reseed_eval_clustering(fresh, config.project_id)
     return status
+
+
+@contextmanager
+def _engine_group(eval_task_id: str | None) -> Iterator[None]:
+    """Everything run in here belongs to one stored group of evals: this task.
+
+    Its rows are graded over days by many workers, and a setting can change in
+    between: the group keeps them on one kind of grading
+    (``model_hub.services.agent_engine_groups``).
+    """
+    try:
+        from ee.agent_runtime.contracts import ENGINE_GROUP
+    except ImportError:
+        # No agent evaluator in this build.
+        yield
+        return
+    token = ENGINE_GROUP.set(("eval_task", str(eval_task_id)))
+    try:
+        yield
+    finally:
+        ENGINE_GROUP.reset(token)
 
 
 def _held_by_condition(

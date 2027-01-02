@@ -6,8 +6,10 @@ import {
   formatElapsed,
   groupBlocks,
   humanize,
+  isHeld,
   pickTrajectory,
   planFor,
+  settleHeld,
   slugFromMessage,
   trailSummary,
 } from "../helpers/toolTrail";
@@ -41,7 +43,11 @@ const BUILD_TURN = [
     status: "error",
     result_summary: "**Error:** Invalid parameters: name Field required",
   },
-  { call_id: "12", tool_name: "create_custom_eval_config", status: "completed" },
+  {
+    call_id: "12",
+    tool_name: "create_custom_eval_config",
+    status: "completed",
+  },
 ];
 
 describe("classifySteps", () => {
@@ -335,5 +341,97 @@ describe("slugFromMessage", () => {
     expect(slugFromMessage("please run /eval-build")).toBeNull();
     expect(slugFromMessage("/")).toBeNull();
     expect(slugFromMessage()).toBeNull();
+  });
+});
+
+// A step that Falcon asked about first, as the server saves it.
+describe("held steps", () => {
+  const text = (tool) =>
+    `Confirmation required before running '${tool}' with parameters {"id": "3f0c"} (this can delete or overwrite existing data). No changes were made.`;
+  const read = {
+    call_id: "1",
+    tool_name: "list_datasets",
+    status: "completed",
+  };
+  const held = {
+    call_id: "2",
+    tool_name: "delete_dataset",
+    params: { id: "3f0c", soft: false },
+    status: "error",
+    result_summary: text("delete_dataset"),
+    result_full: text("delete_dataset"),
+  };
+  const outcomes = (context) =>
+    settleHeld([read, held], context).map((step) => step.status);
+  const card = (status, answer = null) => ({
+    confirmation: { status, answer },
+  });
+
+  it("is known by the server's words, or by its mark", () => {
+    expect(isHeld(held)).toBe(true);
+    expect(isHeld({ ...held, result_summary: undefined })).toBe(true);
+    expect(
+      isHeld({
+        tool_name: "delete_dataset",
+        status: "running",
+        requires_confirmation: true,
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["a failure", { result_summary: "**Error:** not found" }],
+    ["the words of another tool", { result_summary: text("delete_project") }],
+    [
+      "the words further back",
+      { result_summary: `x ${text("delete_dataset")}` },
+    ],
+    ["a step that ran", { status: "completed" }],
+  ])("%s is none", (_, more) => {
+    const call = { ...held, ...more, result_full: more.result_summary };
+    expect(isHeld(call)).toBe(false);
+    expect(settleHeld([call])).toEqual([call]);
+  });
+
+  const made = {
+    ...held,
+    status: "completed",
+    params: { soft: false, id: "3f0c" },
+  };
+  it.each([
+    ["an open question", card("open"), "waiting"],
+    ["a click on its way", card("sending", "confirm"), "waiting"],
+    ["a confirmed one", card("closed", "confirm"), "completed"],
+    ["a cancelled one", card("closed", "cancel"), "cancelled"],
+    ["a typed answer", card("closed"), "asked"],
+    [
+      "a typed yes, seen by the next reply",
+      { ...card("closed"), nextCalls: [made] },
+      "completed",
+    ],
+    [
+      "another call in the next reply",
+      { ...card("closed"), nextCalls: [{ ...made, params: { id: "b" } }] },
+      "asked",
+    ],
+    [
+      "the same call, held or failed again",
+      { ...card("closed"), nextCalls: [held] },
+      "asked",
+    ],
+    ["an older server that waits", { isAsking: true }, "waiting"],
+    ["an older server later on", { isAsking: false }, "asked"],
+  ])("%s", (_, context, outcome) => {
+    expect(outcomes(context)).toEqual(["completed", outcome]);
+  });
+
+  it("counts them apart from failures", () => {
+    const steps = settleHeld([read, held], card("open"));
+    expect(trailSummary(classifySteps(steps))).toMatchObject({
+      total: 2,
+      failed: 0,
+      retried: 0,
+      waiting: 1,
+    });
   });
 });

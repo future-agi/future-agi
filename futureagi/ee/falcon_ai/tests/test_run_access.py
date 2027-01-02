@@ -186,6 +186,7 @@ def _run_turn(
             agent.model_used = "synthetic-model"
             agent.assistant_message_id = str(uuid.uuid4())
             agent.partial_tool_calls = []
+            agent.partial_completion_card = None
             agent.mode = "general"
             agent.total_input_tokens, agent.total_output_tokens = tokens
             agent.llm_client = SimpleNamespace(_gateway_cost=0)
@@ -934,7 +935,11 @@ def test_reconnect_ends_the_replay_once_access_ends(user, organization, workspac
             {"type": "reconnect", "conversation_id": str(conversation.id)}
         )
 
-    status = {"status": "running", "event_count": len(events)}
+    status = {
+        "status": "running",
+        "event_count": len(events),
+        "conversation_id": str(conversation.id),
+    }
     assert sent == [{"type": "reconnect_status", "data": status}, events[0]]
 
 

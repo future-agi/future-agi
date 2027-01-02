@@ -1,0 +1,111 @@
+{
+ "requests": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": {
+      "$text": "95908dee1a0e09e1"
+     }
+    },
+    {
+     "role": "user",
+     "content": "Did I made the refund. make the refund the customer asked for?\n\n--- Input Data ---\n<output>I made the refund.</output>\n--- End Input Data ---"
+    }
+   ],
+   "tools": null,
+   "model": "turing_large",
+   "provider": "turing_large",
+   "max_tokens": 50000,
+   "temperature": 0.2,
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "eval_result",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "number"
+       },
+       "explanation": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "result",
+       "explanation"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  }
+ ],
+ "events": [
+  {
+   "type": "mode_detected",
+   "data": {
+    "mode": "datasets",
+    "tool_count": 0,
+    "total_tools_available": 0
+   }
+  },
+  {
+   "type": "iteration_start",
+   "data": {
+    "message_id": "<id-1>",
+    "iteration": 1,
+    "max_iterations": 1
+   }
+  },
+  {
+   "type": "text_delta",
+   "data": {
+    "delta": "{\"result\": 1.4, \"explanation\": \"Very good.\"}",
+    "message_id": "<id-1>"
+   }
+  }
+ ],
+ "loop_results": [
+  {
+   "id": "<id-1>",
+   "content": "{\"result\": 1.4, \"explanation\": \"Very good.\"}",
+   "tool_calls": [],
+   "completion_card": null,
+   "model_used": "served-model",
+   "mode": "datasets",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "title": null,
+   "finish_reason": "stop"
+  }
+ ],
+ "outcome": {
+  "name": "AgentEvaluator",
+  "display_name": "Agent Evaluation",
+  "data": {
+   "result": 1.0
+  },
+  "failure": false,
+  "metadata": {
+   "$text": "e7bf23bd631d87b1"
+  },
+  "reason": "Very good.",
+  "runtime": "<ms>",
+  "model": "turing_large",
+  "metrics": [
+   {
+    "id": "agent_eval_score",
+    "value": 1.0
+   }
+  ],
+  "datapoint_field_annotations": null
+ },
+ "tokens": {
+  "total_tokens": 110,
+  "prompt_tokens": 100,
+  "completion_tokens": 10
+ },
+ "unused_replies": 0
+}

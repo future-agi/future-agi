@@ -33,6 +33,7 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.agent_engine_groups import engine_group
 from model_hub.services.composite_versions import composite_version_snapshot
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_runs import run_label
@@ -142,12 +143,20 @@ def storable_text(text: str) -> str:
     return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
 
 
+def default_row_inputs(item: DatasetVersionItem) -> dict:
+    """Previous verdicts are available only through an explicit mapping."""
+    hidden = set(
+        (getattr(item, "metadata", None) or {}).get("evaluation_columns") or ()
+    )
+    return {name: value for name, value in item.input.items() if name not in hidden}
+
+
 def _row_context(item: DatasetVersionItem) -> Any:
     """The whole row as a dataset run gives it: column names to parsed values."""
     if not isinstance(item.input, Mapping):
         return deepcopy(item.input)
     row: dict[str, Any] = {}
-    for name, value in item.input.items():
+    for name, value in default_row_inputs(item).items():
         if isinstance(value, str):
             try:
                 value = json.loads(value)
@@ -318,6 +327,7 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
             ]
             return keys, values
         if isinstance(row_input, Mapping):
+            row_input = default_row_inputs(self._item) if self._item else {}
             keys = [str(k) for k in row_input.keys()]
             return keys, [row_input[k] for k in row_input.keys()]
         return [], []
@@ -385,7 +395,8 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
             dataset=self._promote_dataset,
             dataset_id=self._promote_dataset.id,
         )
-        response, status, value = self._process_eval_result(row, {})
+        with engine_group("eval_column", self._promote_metric.id):
+            response, status, value = self._process_eval_result(row, {})
         score_ref = _normalize_score_ref(
             self._pair,
             response if isinstance(response, Mapping) else {},
@@ -436,10 +447,18 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
             self._promote_metric.config,
         )
         if self._promote_template.eval_type == "code":
-            mapped = preprocess_inputs(self._promote_template.name, mapped)
+            mapped = preprocess_inputs(
+                self._promote_template.name,
+                mapped,
+                evaluator=instance,
+                organization_id=self.organization_id,
+            )
         injection = (self._promote_template.config or {}).get("data_injection", {})
         if normalize(injection)["full_row"]:
             mapped.setdefault("row_context", deepcopy(self._native_row_context))
+        from model_hub.services.eval_criteria_prompt import bind_mapped_context
+
+        bind_mapped_context(self._promote_template.config, mapped)
         return instance.run(**mapped), fields, values, error_config, instance, warning
 
     def _handle_api_call(
@@ -651,7 +670,7 @@ def _resolve_or_snapshot_dataset_version(
     user: Any,
     dataset_version_id: UUID | None = None,
     row_ids: Sequence[UUID] | None = None,
-) -> tuple[DatasetVersion, list[DatasetVersionItem]]:
+) -> tuple[DatasetVersion, list[DatasetVersionItem], set[str]]:
     allowed_row_ids = [str(rid) for rid in row_ids] if row_ids else None
 
     if dataset_version_id is not None:
@@ -671,7 +690,7 @@ def _resolve_or_snapshot_dataset_version(
             raise DatasetPreviewPromoteError(
                 "Dataset version has no rows to evaluate.", status_code=400
             )
-        return version, items
+        return version, items, set()
 
     rows_qs = Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
     if allowed_row_ids is not None:
@@ -719,8 +738,11 @@ def _resolve_or_snapshot_dataset_version(
                 metadata={
                     "row_id": str(row.id),
                     "order": row.order,
+                    "evaluation_columns": [
+                        *sorted(col_name_by_id[i] for i in result_ids)
+                    ],
                     **{
-                        key: sorted(names)  # type: ignore[misc]  # texts are JSON
+                        key: [*sorted(names)]
                         for key, names in failed_by_row.get(row.id, {}).items()
                     },
                 },
@@ -739,7 +761,7 @@ def _resolve_or_snapshot_dataset_version(
                 dataset_version=version, deleted=False
             ).order_by("created_at", "id")
         )
-        return version, items
+        return version, items, set(col_name_by_id.values())
 
     gone = Row.all_objects.filter(dataset=dataset)
     if allowed_row_ids is not None:
@@ -764,7 +786,7 @@ def _resolve_or_snapshot_dataset_version(
     if latest_version is not None:
         items = _selected_items(latest_version, allowed_row_ids)
         if items:
-            return latest_version, items
+            return latest_version, items, set()
 
     raise DatasetPreviewPromoteError(
         "Dataset has no rows to evaluate.", status_code=400
@@ -924,12 +946,28 @@ def promote_dataset_preview_to_experiment_run(
         eval_version = _ensure_eval_version(
             template, user=user, pinned_version=pinned_from_cfg
         )
-        version, version_items = _resolve_or_snapshot_dataset_version(
+        version, version_items, columns = _resolve_or_snapshot_dataset_version(
             dataset,
             user=user,
             dataset_version_id=dataset_version_id,
             row_ids=row_ids,
         )
+        # A live grid knows columns even before their first cell is written.
+        # For an immutable version only its own items establish the names.
+        for item in version_items:
+            if isinstance(item.input, Mapping):
+                columns.update(item.input)
+            for key in (FAILED_COLUMNS, FAILED_RESULTS):
+                columns.update((item.metadata or {}).get(key) or [])
+        for reference in effective_mapping.values():
+            if (
+                reference not in columns
+                and re.split(r"[.\[]", reference, maxsplit=1)[0] not in columns
+            ):
+                raise DatasetPreviewPromoteError(
+                    f"Unknown dataset column '{reference}'. Check the evaluation mapping.",
+                    status_code=400,
+                )
         metric = _resolve_or_create_metric(
             dataset,
             template=template,

@@ -202,49 +202,7 @@ def is_evaluation_run_processing(evaluation_run):
 
 
 def get_evaluation_run_summary(evaluation_run):
-    eval_results = Evaluation.objects.filter(
-        ci_cd_result__evaluation_run=evaluation_run, status=StatusChoices.COMPLETED
-    )
-    templates = eval_results.values(
-        "eval_template__name", "eval_template__config", "eval_template__choices"
-    ).distinct()
-
-    aggregations = {}
-    for template in templates:
-        template_name = template["eval_template__name"]
-        output_type = template["eval_template__config"].get("output", "score")
-
-        if output_type == "score":
-            aggregations[f"{template_name}"] = Avg(
-                "output_float", filter=Q(eval_template__name=template_name)
-            )
-
-        elif output_type == "Pass/Fail":
-            aggregations[f"{template_name}"] = (
-                100.0
-                * Count(
-                    Case(When(output_bool=True, then=1)),
-                    filter=Q(eval_template__name=template_name),
-                )
-                / Count("id", filter=Q(eval_template__name=template_name))
-            )
-
-        elif output_type == "choices":
-            choices = template["eval_template__choices"] or []
-            choice_aggregations = {}
-            for choice in choices:
-                choice_aggregations[choice] = (
-                    100.0
-                    * Count(
-                        Case(When(output_str_list__contains=[choice], then=1)),
-                        filter=Q(eval_template__name=template_name),
-                    )
-                    / Count("id", filter=Q(eval_template__name=template_name))
-                )
-            aggregations[f"{template_name}"] = JSONObject(**choice_aggregations)
-
-    summary = eval_results.aggregate(**aggregations)
-    return summary
+    return _run_summaries([evaluation_run], score_scale=1)[evaluation_run.id]
 
 
 def are_evaluation_runs_processing(evaluation_runs):
@@ -270,6 +228,11 @@ def get_evaluation_runs_summaries(evaluation_runs):
     Returns a dictionary with run id as key and summary as value. Runs from
     different projects can share a version, so the version is not a key.
     """
+    return _run_summaries(evaluation_runs, score_scale=100)
+
+
+def _run_summaries(evaluation_runs, *, score_scale):
+    """The single-run endpoint reports fractional scores; the batch reports percent."""
     if not evaluation_runs:
         return {}
 
@@ -303,13 +266,13 @@ def get_evaluation_runs_summaries(evaluation_runs):
                             results__evaluation__status=StatusChoices.COMPLETED,
                         ),
                     )
-                    * 100
+                    * score_scale
                 }
             )
 
         elif output_type == "Pass/Fail":
             total_count = Count(
-                "results__evaluation__id",
+                "results__evaluation__output_bool",
                 filter=Q(
                     results__evaluation__eval_template_id=template.id,
                     results__evaluation__status=StatusChoices.COMPLETED,
@@ -334,23 +297,54 @@ def get_evaluation_runs_summaries(evaluation_runs):
 
         elif output_type == "choices":
             choice_annotations = {}
-            total_count = Count(
-                "results__evaluation__id",
-                filter=Q(
+            # Old writers stored Passed/Failed choices in output_bool. Use
+            # that fallback only for a choice run without any selected text.
+            scalar = Q(results__evaluation__output_str__gt="")
+            multiple = Q(results__evaluation__output_str_list__0__isnull=False)
+            legacy = (
+                Q(
+                    results__evaluation__output_type="choices",
+                    results__evaluation__output_bool__isnull=False,
+                )
+                & ~scalar
+                & ~multiple
+            )
+            # Before typed skip writes, the display text was stored as a
+            # choice. The metadata is either a JSON object or JSON text.
+            skipped = (
+                Q(results__evaluation__metadata__contains={"skipped": True})
+                | Q(results__evaluation__metadata__contains={"status": "skipped"})
+                | Q(
+                    results__evaluation__metadata__in=[
+                        '{"status": "skipped", "skipped": true}',
+                        '{"status":"skipped","skipped":true}',
+                    ]
+                )
+            )
+            assessed = (
+                Q(
                     results__evaluation__eval_template_id=template.id,
                     results__evaluation__status=StatusChoices.COMPLETED,
-                ),
-            )
-
-            for choice in choices:
-                choice_count = Count(
-                    "results__evaluation__id",
-                    filter=Q(
-                        results__evaluation__eval_template_id=template.id,
-                        results__evaluation__status=StatusChoices.COMPLETED,
-                        results__evaluation__output_str_list__contains=[choice],
-                    ),
                 )
+                & (scalar | multiple | legacy)
+                & ~(
+                    Q(
+                        results__evaluation__output_str="N/A",
+                        results__evaluation__metadata__isnull=False,
+                    )
+                    & skipped
+                )
+            )
+            total_count = Count("results__evaluation__id", filter=assessed)
+            for choice in choices:
+                match = Q(results__evaluation__output_str=choice) | Q(
+                    results__evaluation__output_str_list__contains=[choice]
+                )
+                if choice in ("Passed", "Failed"):
+                    match |= legacy & Q(
+                        results__evaluation__output_bool=choice == "Passed"
+                    )
+                choice_count = Count("results__evaluation__id", filter=assessed & match)
                 choice_annotations[f"{choice}"] = (
                     100.0 * choice_count / NullIf(total_count, 0)
                 )

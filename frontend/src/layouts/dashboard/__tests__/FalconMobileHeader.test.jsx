@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   falconAllowed: true,
   isSidebarOpen: false,
   toggleSidebar: vi.fn(),
+  closeSidebar: vi.fn(),
 }));
 
 vi.mock("src/hooks/use-responsive", () => ({
@@ -45,7 +46,7 @@ vi.mock("src/sections/omega/shell/ProductSwitcher", () => ({
   default: () => <div data-testid="product-switcher" />,
 }));
 vi.mock("src/sections/falcon-ai/FalconAISidebar", () => ({
-  default: () => null,
+  default: () => <div data-testid="falcon-sidebar" />,
 }));
 vi.mock("src/sections/falcon-ai/components/FalconAIFab", () => ({
   default: () => null,
@@ -54,7 +55,7 @@ vi.mock("src/sections/falcon-ai/store/useFalconStore", () => ({
   default: (select) =>
     select({
       isSidebarOpen: h.isSidebarOpen,
-      closeSidebar: vi.fn(),
+      closeSidebar: h.closeSidebar,
       toggleSidebar: h.toggleSidebar,
       pendingNavigation: null,
       clearPendingNavigation: vi.fn(),
@@ -95,7 +96,9 @@ vi.mock("src/sections/common/CommandPalette/PaletteBoundary", () => ({
 function mountAt(path = "/dashboard/evaluations") {
   return render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
       <ThemeProvider
         theme={createTheme({ palette: palette("light"), typography })}
@@ -153,6 +156,32 @@ describe("Phone-width Chat launcher in mobile header", () => {
     h.isSidebarOpen = true;
     mountAt("/dashboard/evaluations");
     expect(screen.queryByTestId("falcon-mobile-header-btn")).toBeNull();
+  });
+});
+
+// Each of Falcon's places has its own connection. Two of them in one chat showed the
+// answer twice, and a Stop in the one was for the last turn that it had asked.
+describe("The sidebar", () => {
+  beforeEach(() => {
+    h.isSidebarOpen = true;
+    h.closeSidebar = vi.fn();
+  });
+  afterEach(() => {
+    cleanup();
+    h.isSidebarOpen = false;
+  });
+
+  it("is there on any other page", async () => {
+    mountAt("/dashboard/evaluations");
+    expect(await screen.findByTestId("falcon-sidebar")).toBeInTheDocument();
+    expect(h.closeSidebar).not.toHaveBeenCalled();
+  });
+
+  it("closes and goes when the Chat page opens", async () => {
+    mountAt("/dashboard/falcon-ai/chat-1");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByTestId("falcon-sidebar")).toBeNull();
+    expect(h.closeSidebar).toHaveBeenCalled();
   });
 });
 

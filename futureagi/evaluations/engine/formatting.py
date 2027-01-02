@@ -8,7 +8,6 @@ Extracted from EvaluationRunner.format_output() (eval_runner.py:1238).
 This is the pure version — no dataset side effects (column/cell creation).
 """
 
-import json
 from typing import Any
 
 import structlog
@@ -59,17 +58,14 @@ def format_eval_value(
 
     value: Any = None
 
+    from evaluations.result_status import SkippedValue, is_skipped
+
+    if output_type in ("Pass/Fail", "choices") and is_skipped(
+        result_data.get("metadata")
+    ):
+        return SkippedValue("N/A")
+
     if output_type == "Pass/Fail":
-        metadata = result_data.get("metadata")
-        if isinstance(metadata, str) and metadata.strip().startswith("{"):
-            try:
-                metadata = json.loads(metadata)
-            except ValueError:
-                metadata = None
-        if isinstance(metadata, dict) and str(
-            metadata.get("status", "")
-        ).strip().lower() in {"skipped", "na", "n/a", "not_applicable"}:
-            return "N/A"
         data = result_data.get("data")
         eval_type_id = eval_template.config.get("eval_type_id", "")
 

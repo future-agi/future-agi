@@ -114,7 +114,7 @@ def test_default_detect_types_still_scans_everything():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("keywords", ["foo,", ",foo", "foo, ,bar", ""])
+@pytest.mark.parametrize("keywords", ["foo,", ",foo", "foo, ,bar"])
 def test_contains_any_ignores_blank_keywords(keywords):
     # "" is a substring of every string, so one blank entry made the verdict
     # independent of the text and contains_any always passed. The emptiness
@@ -124,12 +124,21 @@ def test_contains_any_ignores_blank_keywords(keywords):
     assert r["score"] == 0.0, f"keywords={keywords!r} must not match, got {r}"
 
 
-@pytest.mark.parametrize("keywords", ["foo,", ",foo", "foo, ,bar", ""])
+@pytest.mark.parametrize("keywords", ["foo,", ",foo", "foo, ,bar"])
 def test_contains_none_ignores_blank_keywords(keywords):
     # Mirror image: contains_none always failed.
     ev = _load_eval("contains_none")
     r = ev(None, None, None, None, text="hello world", keywords=keywords)
     assert r["score"] == 1.0, f"keywords={keywords!r} must not match, got {r}"
+
+
+@pytest.mark.parametrize("keywords", ["", ", ", [], [" "], None])
+@pytest.mark.parametrize("name", ["contains_any", "contains_all", "contains_none"])
+def test_requires_a_nonblank_keyword(name, keywords):
+    result = _load_eval(name)(
+        None, None, None, None, text="hello world", keywords=keywords
+    )
+    assert result == {"status": "error", "error_code": "keywords_missing"}
 
 
 def test_contains_any_still_matches_real_keywords():

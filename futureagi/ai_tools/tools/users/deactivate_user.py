@@ -3,9 +3,10 @@ from uuid import UUID
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
-from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.base import ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._membership import ForOrganizationAdmins
 
 
 class DeactivateUserInput(PydanticBaseModel):
@@ -13,7 +14,7 @@ class DeactivateUserInput(PydanticBaseModel):
 
 
 @register_tool
-class DeactivateUserTool(BaseTool):
+class DeactivateUserTool(ForOrganizationAdmins):
     name = "deactivate_user"
     description = (
         "Deactivates a user in this organization (soft disable): their "
@@ -23,6 +24,10 @@ class DeactivateUserTool(BaseTool):
     )
     category = "users"
     input_model = DeactivateUserInput
+    refused_to_others = (
+        "You do not have permission to deactivate users. "
+        "Only Owner or Admin roles can deactivate users."
+    )
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
@@ -39,7 +44,6 @@ class DeactivateUserTool(BaseTool):
         )
         from accounts.services.organization_access import (
             can_manage_member,
-            is_organization_admin,
             target_membership_level,
         )
         from accounts.views.workspace_management import (
@@ -48,25 +52,18 @@ class DeactivateUserTool(BaseTool):
             revoke_user_sessions_in_atomic,
         )
         from ai_tools.tools.users._membership import (
+            ids_in_another_organization,
             org_member_user_ids,
-            refuse_support_session,
         )
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
 
-        refused = refuse_support_session(context)
+        refused = self.refusal_to(context)
         if refused is not None:
             return refused
 
         org = context.organization
         actor = context.user
-
-        if not is_organization_admin(actor, org):
-            return ToolResult.error(
-                "You do not have permission to deactivate users. "
-                "Only Owner or Admin roles can deactivate users.",
-                error_code="PERMISSION_DENIED",
-            )
 
         try:
             target_user = User.objects.get(
@@ -130,9 +127,9 @@ class DeactivateUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=deactivated_ws_ids
                     )
-                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, is_active=True
-                ).exists()
+                has_other_orgs = bool(
+                    ids_in_another_organization(self.name, [target_user], org)
+                )
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(

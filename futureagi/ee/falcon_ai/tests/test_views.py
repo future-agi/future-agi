@@ -12,6 +12,7 @@ from structlog.testing import capture_logs
 from urllib3.exceptions import MaxRetryError
 
 from ee.falcon_ai import views as falcon_views
+from ee.falcon_ai.file_text import split_note
 from ee.falcon_ai.models import (
     Conversation,
     FalconFile,
@@ -900,12 +901,27 @@ class TestFileUploadView:
         book.__getitem__ = Mock(side_effect=sheets.__getitem__)
 
         text = falcon_views._extract_xlsx_text(
-            book, max_chars=1000, max_rows_per_sheet=10, max_total_rows=2, max_sheets=4
+            book,
+            max_chars=1000,
+            max_rows_per_sheet=10,
+            max_total_rows=2,
+            max_sheets=4,
+            max_cells=100,
+            max_seconds=60,
         )
 
-        assert text == "## Sheet: One\none\n\n## Sheet: Two\ntwo"
-        sheet.iter_rows.assert_called_once_with(max_row=2, values_only=True)
-        next_sheet.iter_rows.assert_called_once_with(max_row=1, values_only=True)
+        assert split_note(text) == (
+            "## Sheet: One\none\n\n## Sheet: Two\ntwo",
+            # Nobody said how many rows the sheets have, and the budget ended here.
+            "Of sheet Two the first 1 rows were kept. "
+            "1 more sheets were not kept: Three.",
+        )
+        sheet.iter_rows.assert_called_once_with(
+            max_row=2, max_col=None, values_only=True
+        )
+        next_sheet.iter_rows.assert_called_once_with(
+            max_row=1, max_col=None, values_only=True
+        )
         last.iter_rows.assert_not_called()
 
     @pytest.mark.parametrize(
@@ -936,10 +952,10 @@ class TestFileUploadView:
         self, auth_client, monkeypatch, storage
     ):
         monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
-        monkeypatch.setattr(falcon_views.FileUploadView, "MAX_TEXT_CONTENT_CHARS", 40)
+        monkeypatch.setattr(falcon_views.FileUploadView, "MAX_XLSX_TEXT_CHARS", 40)
 
         class _FirstSheet:
-            def iter_rows(self, max_row=None, values_only=False):
+            def iter_rows(self, max_row=None, max_col=None, values_only=False):
                 yield ("col1", "col2")
                 yield ("x" * 50, "y")
                 raise AssertionError("later row should not be iterated")
@@ -962,7 +978,7 @@ class TestFileUploadView:
 
         fake_wb = _FakeWorkbook()
         monkeypatch.setattr(
-            "openpyxl.load_workbook",
+            "ee.falcon_ai.views._load_workbook",
             lambda *args, **kwargs: fake_wb,
         )
         raw = self._minimal_zip_bytes({"[Content_Types].xml": b"<Types/>"})
@@ -976,8 +992,13 @@ class TestFileUploadView:
 
         assert resp.status_code == 201
         falcon_file = FalconFile.objects.get(id=resp.data["result"]["id"])
-        assert len(falcon_file.text_content) == 40
-        assert falcon_file.text_content.startswith("## Sheet: First\ncol1,col2\n")
+        kept, note = split_note(falcon_file.text_content)
+        # Not the half of a row.
+        assert kept == "## Sheet: First\ncol1,col2"
+        assert note == (
+            "Of sheet First the first 1 rows were kept. "
+            "1 more sheets were not kept: Second."
+        )
         assert fake_wb.visited == ["First"]
         assert fake_wb.closed is True
 
@@ -987,18 +1008,15 @@ class TestFileUploadView:
         monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
         monkeypatch.setattr(falcon_views.FileUploadView, "MAX_TEXT_CONTENT_CHARS", 25)
 
-        class _FakeDoc:
-            def __init__(self):
-                self.read_count = 0
+        read = []
 
-            @property
-            def paragraphs(self):
-                self.read_count += 1
-                yield SimpleNamespace(text="First paragraph fills budget")
-                raise AssertionError("later paragraph should not be iterated")
+        def lines(*args):
+            read.append(1)
+            yield "First paragraph fills budget"
+            raise AssertionError("later paragraph should not be iterated")
 
-        fake_doc = _FakeDoc()
-        monkeypatch.setattr("docx.Document", lambda *args, **kwargs: fake_doc)
+        monkeypatch.setattr("docx.Document", Mock())
+        monkeypatch.setattr(falcon_views, "_docx_lines", lines)
         raw = self._minimal_zip_bytes({"[Content_Types].xml": b"<Types/>"})
         upload = SimpleUploadedFile(
             "notes.docx",
@@ -1010,8 +1028,11 @@ class TestFileUploadView:
 
         assert resp.status_code == 201
         falcon_file = FalconFile.objects.get(id=resp.data["result"]["id"])
-        assert falcon_file.text_content == "First paragraph fills bud"
-        assert fake_doc.read_count == 1
+        assert split_note(falcon_file.text_content) == (
+            "First paragraph fills bud",
+            "Its first 25 characters were kept.",
+        )
+        assert read == [1]
 
     @pytest.mark.parametrize(
         ("filename", "content_type"),
@@ -1050,7 +1071,7 @@ class TestFileUploadView:
         )
         xlsx_loader = Mock(side_effect=AssertionError("openpyxl should not be called"))
         docx_loader = Mock(side_effect=AssertionError("docx should not be called"))
-        monkeypatch.setattr("openpyxl.load_workbook", xlsx_loader)
+        monkeypatch.setattr("ee.falcon_ai.views._load_workbook", xlsx_loader)
         monkeypatch.setattr("docx.Document", docx_loader)
 
         upload = SimpleUploadedFile(
@@ -1100,7 +1121,7 @@ class TestFileUploadView:
 
         monkeypatch.setattr(falcon_views, "ZipFile", _fake_zip)
         xlsx_loader = Mock(side_effect=AssertionError("openpyxl should not be called"))
-        monkeypatch.setattr("openpyxl.load_workbook", xlsx_loader)
+        monkeypatch.setattr("ee.falcon_ai.views._load_workbook", xlsx_loader)
 
         upload = SimpleUploadedFile(
             "report.xlsx",
@@ -1390,7 +1411,7 @@ class TestFileUploadView:
             falcon_views.FileUploadView, "MAX_OFFICE_EXPANDED_BYTES", limit
         )
         xlsx_loader = Mock(side_effect=AssertionError("openpyxl should not be called"))
-        monkeypatch.setattr("openpyxl.load_workbook", xlsx_loader)
+        monkeypatch.setattr("ee.falcon_ai.views._load_workbook", xlsx_loader)
         before_puts = sum(len(client.put_calls) for client in FakeStorageSDK.instances)
 
         rejected_upload = SimpleUploadedFile(

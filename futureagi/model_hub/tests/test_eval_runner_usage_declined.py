@@ -18,7 +18,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from structlog.testing import capture_logs
 
-from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    EvalConfigError,
+    MissingRequiredInputError,
+)
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -549,7 +552,7 @@ class MissingMappingEvaluator(StubEvaluator):
                     {"data": "Passed", "failure": False, "reason": "Synthetic reason."}
                 ]
             )
-        raise ValueError(MISSING_CONTEXT)
+        raise MissingRequiredInputError(MISSING_CONTEXT)
 
 
 @pytest.mark.django_db(transaction=True)

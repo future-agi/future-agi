@@ -49,7 +49,7 @@ get_dashboard_widget:
     id: Widget UUID from list_dashboard_widgets.
 create_dashboard_widget:
   title: Add dashboard widget
-  description: Add a chart to a dashboard that everyone in the workspace sees. query_config takes the same time_range, metrics, filters and breakdowns as query_dashboard_metrics, so a query that works there can be saved here. A query without metrics or with an unknown metric name is refused.
+  description: Add a chart to a dashboard that everyone in the workspace sees. query_config takes the same time_range, metrics, filters and breakdowns as query_dashboard_metrics, so a query that works there can be saved here. A query without metrics or with an unknown metric name is refused. Say in your reply which aggregation the chart shows.
   keywords:
     [add panel, new graph, save chart, plot, board, error rate, p95 latency, daily volume,
      tile]
@@ -61,7 +61,7 @@ create_dashboard_widget:
     position: Zero-based layout position.
     width: Grid width from 1 to 12.
     height: Grid height in grid rows.
-    query_config: 'The query as sent to query_dashboard_metrics, without refresh. Example: {"time_range":{"preset":"7D"},"metrics":[{"name":"cost","type":"system_metric","aggregation":"sum"}],"breakdowns":[{"name":"model"}]}'
+    query_config: 'The query as sent to query_dashboard_metrics, without refresh. Example: {"time_range":{"preset":"7D"},"metrics":[{"name":"cost","type":"system_metric","aggregation":"sum"}],"breakdowns":[{"name":"model"}]}. Without an aggregation a metric is averaged; sum adds up cost or tokens. In a filter_config, filter_type is text, number, boolean, datetime or categorical; filter_op is equals, not_equals, in, contains, greater_than, less_than, between or is_null; col_type is SPAN_ATTRIBUTE for an attribute of a span, else SYSTEM_METRIC, EVAL_METRIC or ANNOTATION. Another word is refused, or the filter is dropped.'
     chart_config: 'For example {"chart_type":"line"}. Types: line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric.'
 update_dashboard_widget:
   title: Update dashboard widget

@@ -24,12 +24,14 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSandboxPolicyError,
     CodeEvalSetupError,
     CodeEvalUserScriptError,
+    EvalConfigError,
     NoOpenAiApiKeyException,
 )
 from agentic_eval.core_evals.fi_utils.fi_code_execution import CodeExecution
 from agentic_eval.core_evals.fi_utils.json import extract_json_path, validate_json
 from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.fi_utils.sandbox import (
+    CODE_PROVENANCE_SYSTEM,
     CODE_PROVENANCE_USER,
     EXECUTOR_TIMEOUT_MESSAGE,
     FAULT_CATEGORY_NONE,
@@ -2158,12 +2160,50 @@ def _bandit_check(code: str) -> str | None:
     return None
 
 
+# Only these fixed messages may be shown to the caller. Never expose arbitrary
+# exception text, object keys or signed URLs from the executor.
+_BUILTIN_EVAL_ERRORS = {
+    "keyword_missing": (EvalConfigError, "keyword is required"),
+    "keywords_missing": (EvalConfigError, "keywords is required"),
+    "pattern_missing": (EvalConfigError, "pattern is required"),
+    "substring_missing": (EvalConfigError, "substring is required"),
+    "min_length_missing": (EvalConfigError, "min_length is required"),
+    "max_length_missing": (EvalConfigError, "max_length is required"),
+    "audio_unreadable": (
+        EvalConfigError,
+        "Cannot read or analyse audio. Check the recording and its format.",
+    ),
+    "meteor_unavailable": (
+        CodeEvalSetupError,
+        "Cannot compute METEOR. Check that NLTK and its WordNet data are installed.",
+    ),
+    "api_unavailable": (
+        EvalConfigError,
+        "Cannot read the evaluation API response. Check the API configuration and availability.",
+    ),
+    "image_unreadable": (
+        EvalConfigError,
+        "Cannot read image. Check the file or image URL.",
+    ),
+    "image_library": (
+        CodeEvalSetupError,
+        "Image evaluation requires Pillow and, for PSNR and SSIM, NumPy.",
+    ),
+    "image_constraint": (
+        EvalConfigError,
+        "At least one image constraint must be provided.",
+    ),
+}
+
+
 def custom_code_eval(
     code,
     language=None,
     *,
     _code_provenance: str | None = None,
     _input_data: dict[str, Any] | None = None,
+    _choices: list[str] | None = None,
+    _multi_choice: bool = False,
     **kwargs,
 ):
     """
@@ -2186,7 +2226,9 @@ def custom_code_eval(
         dict: {"result": float, "reason": str}
     """
     exec_inputs = dict(_input_data) if _input_data is not None else kwargs
-    code_execution = CodeExecution(code=code, language=language)
+    code_execution = CodeExecution(
+        code=code, language=language, raw_result=_choices is not None
+    )
     result = code_execution.execute(exec_inputs)
     if not isinstance(result, dict):
         raise ValueError("Code eval returned a malformed result")
@@ -2253,8 +2295,41 @@ def custom_code_eval(
 
     data = result["data"]
 
+    if _choices is not None:
+        label = (
+            data.get("result", data.get("choice", data.get("score")))
+            if isinstance(data, dict)
+            else data
+        )
+        reason = data.get("reason") if isinstance(data, dict) else None
+        if (
+            label is None
+            and isinstance(data, dict)
+            and str(data.get("status", "")).strip().lower()
+            in {"skipped", "na", "n/a", "not_applicable"}
+        ):
+            return {
+                "result": None,
+                "status": "skipped",
+                "reason": reason or "Skipped (N/A)",
+            }
+        labels = label if _multi_choice and isinstance(label, list) else [label]
+        if not labels or not all(
+            isinstance(item, str) and item in _choices for item in labels
+        ):
+            _raise_bad_return("Code eval must return its configured labels")
+        if isinstance(label, list):
+            label = list(dict.fromkeys(label))
+        return {"result": label, "reason": reason or "Custom code eval completed"}
+
     # Handle dict return: {"result": ..., "reason": ...} or {"score": ..., ...}
     if isinstance(data, dict):
+        if _code_provenance == CODE_PROVENANCE_SYSTEM and data.get("status") == "error":
+            failure = _BUILTIN_EVAL_ERRORS.get(str(data.get("error_code")))
+            if failure:
+                error_type, message = failure
+                raise error_type(message)
+            _raise_bad_return("Built-in evaluation could not produce a result")
         if "result" in data:
             result_val = data["result"]
         elif "score" in data:

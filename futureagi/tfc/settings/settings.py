@@ -1131,6 +1131,27 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
     "CODE_EXECUTOR_LOCAL_FALLBACK", "false"
 ).lower() in ("true", "1", "yes")
 
+# Which agent loop Falcon chat and agent evals use: python (the default),
+# python_v2 or omega. AGENT_ENGINE_ORGS overrides it for single organizations;
+# ee.agent_runtime.selection reads these values.
+AGENT_ENGINE_CHAT = os.getenv("AGENT_ENGINE_CHAT", "python").strip().lower()
+AGENT_ENGINE_EVAL = os.getenv("AGENT_ENGINE_EVAL", "python").strip().lower()
+AGENT_ENGINE_ORGS = os.getenv("AGENT_ENGINE_ORGS", "").strip()
+AGENT_ENGINE_SECOND_LOOK = os.getenv(
+    "AGENT_ENGINE_SECOND_LOOK", "false"
+).strip().lower() in ("true", "1", "yes", "on")
+# Without both paths there is no Omega engine, and omega runs as python_v2.
+OMEGA_ENGINE_NODE = os.getenv("OMEGA_ENGINE_NODE", "").strip()
+OMEGA_ENGINE_BUNDLE = os.getenv("OMEGA_ENGINE_BUNDLE", "").strip()
+# Lets Omega rank the memories of a chat in a second process. Without it they are
+# ranked by their words, which finds more of them.
+OMEGA_ENGINE_MEMORY = os.getenv("OMEGA_ENGINE_MEMORY", "false").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+    "on",
+)
+
 # Agent playground code nodes run user Python/JavaScript on the code-executor
 # service. Default OFF. While off, code nodes are not listed, cannot be
 # created or edited, and never run.

@@ -1679,7 +1679,7 @@ const TestPlayground = React.forwardRef(
                               fontSize: "11px",
                               lineHeight: 1.5,
                               whiteSpace: "pre-wrap",
-                              wordBreak: "break-all",
+                              overflowWrap: "anywhere",
                               color: "text.primary",
                               borderRadius: "6px",
                               border: "1px solid",

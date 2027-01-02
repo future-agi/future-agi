@@ -278,6 +278,8 @@ class CreateErrorFeedAlertRuleTool(BaseTool):
     description = "Creates an Error Feed alert rule that sends matching issues to a connected Slack channel."
     category = "error_feed"
     input_model = CreateErrorFeedAlertRuleInput
+    # Falcon asks first where the chat holds text from outside.
+    mutating = True
 
     def execute(
         self, params: CreateErrorFeedAlertRuleInput, context: ToolContext
@@ -308,6 +310,8 @@ class UpdateErrorFeedAlertRuleTool(BaseTool):
     description = "Updates an Error Feed alert rule, including pausing it or changing its Slack channel."
     category = "error_feed"
     input_model = UpdateErrorFeedAlertRuleInput
+    # Falcon asks first where the chat holds text from outside.
+    mutating = True
 
     def execute(
         self, params: UpdateErrorFeedAlertRuleInput, context: ToolContext
@@ -342,6 +346,8 @@ class DeleteErrorFeedAlertRuleTool(BaseTool):
     description = "Deletes an Error Feed alert rule. Ask for confirmation before using this destructive action."
     category = "error_feed"
     input_model = DeleteErrorFeedAlertRuleInput
+    # Falcon asks before every call.
+    destructive = True
 
     def execute(
         self, params: DeleteErrorFeedAlertRuleInput, context: ToolContext

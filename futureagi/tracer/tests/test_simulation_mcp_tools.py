@@ -116,12 +116,12 @@ def _served_project(read, result):
     return str(result["observation_span"]["project"])
 
 
-def _missing_answer(read, mcp, world):  # noqa: F811
-    """What the tool answers for a trace that does not exist."""
+def _missing_answer(read, mcp, world, **params):  # noqa: F811
+    """What the tool answers to the same call for a trace that does not exist."""
     nowhere = SimpleNamespace(
         trace_id=str(uuid4()), span_id=str(uuid4()), project=world.prod
     )
-    answer = _call(read, mcp, nowhere)
+    answer = _call(read, mcp, nowhere, **params)
     world.analytics.calls.clear()
     # A schema refusal would carry no body; this is the view's own answer.
     assert answer[0] == REFUSED_STATUS["trace" if read == "trace" else "span"]
@@ -143,7 +143,11 @@ def test_the_generated_tools_declare_both_run_parameters(name):
 @pytest.mark.parametrize("read", READS)
 @pytest.mark.parametrize("parameter", RUN_PARAMETERS)
 def test_the_tools_pass_each_run_parameter_on_as_a_query_parameter(
-    read, parameter, mcp, world, monkeypatch  # noqa: F811
+    read,
+    parameter,
+    mcp,
+    world,  # noqa: F811
+    monkeypatch,
 ):
     requests = []
     generic = executor._request_factory.generic
@@ -176,10 +180,15 @@ def test_the_tools_pass_each_run_parameter_on_as_a_query_parameter(
     ("case", "build", "forbidden"), REFUSALS, ids=[r[0] for r in REFUSALS]
 )
 def test_the_tools_refuse_the_hidden_project_to_a_caller_who_cannot_read_the_run(
-    read, case, build, forbidden, mcp, world  # noqa: F811
+    read,
+    case,
+    build,
+    forbidden,
+    mcp,
+    world,  # noqa: F811
 ):
     params, target = build(world)
-    missing = _missing_answer(read, mcp, world)
+    missing = _missing_answer(read, mcp, world, **params)
 
     answer = _call(read, mcp, target, **params)
 
@@ -190,10 +199,14 @@ def test_the_tools_refuse_the_hidden_project_to_a_caller_who_cannot_read_the_run
 @pytest.mark.parametrize("read", READS)
 @pytest.mark.parametrize(("case", "build"), SERVES, ids=[r[0] for r in SERVES])
 def test_the_tools_serve_the_hidden_project_to_a_caller_who_can_read_the_run(
-    read, case, build, mcp, world  # noqa: F811
+    read,
+    case,
+    build,
+    mcp,
+    world,  # noqa: F811
 ):
     params, target, expected = build(world)
-    missing = _missing_answer(read, mcp, world)
+    missing = _missing_answer(read, mcp, world, **params)
 
     answer = _call(read, mcp, target, **params)
 
@@ -212,7 +225,9 @@ def test_the_tools_serve_the_hidden_project_to_a_caller_who_can_read_the_run(
 
 @pytest.mark.parametrize("read", READS)
 def test_the_tools_without_a_run_parameter_stay_in_the_visible_projects(
-    read, mcp, world  # noqa: F811
+    read,
+    mcp,
+    world,  # noqa: F811
 ):
     answer = _call(read, mcp, world.t_prod)
 
@@ -224,7 +239,10 @@ def test_the_tools_without_a_run_parameter_stay_in_the_visible_projects(
 @pytest.mark.parametrize("read", READS)
 @pytest.mark.parametrize("parameter", RUN_PARAMETERS)
 def test_the_run_scope_follows_the_organization_of_the_credential(
-    read, parameter, world, elsewhere  # noqa: F811
+    read,
+    parameter,
+    world,  # noqa: F811
+    elsewhere,
 ):
     run = {"test_execution_id": elsewhere.run, "call_execution_id": elsewhere.call}
 
@@ -253,11 +271,16 @@ OWN_ORGANIZATION_RUNS = [
     ("case", "build"), OWN_ORGANIZATION_RUNS, ids=[r[0] for r in OWN_ORGANIZATION_RUNS]
 )
 def test_the_run_scope_refuses_a_run_of_the_other_organization_of_the_user(
-    read, case, build, world, elsewhere  # noqa: F811
+    read,
+    case,
+    build,
+    world,  # noqa: F811
+    elsewhere,
 ):
-    missing = _missing_answer(read, elsewhere.context, world)
+    params = build(world, elsewhere)
+    missing = _missing_answer(read, elsewhere.context, world, **params)
 
-    answer = _call(read, elsewhere.context, world.h, **build(world, elsewhere))
+    answer = _call(read, elsewhere.context, world.h, **params)
 
     assert answer == missing, (case, answer)
     assert _carried(world.analytics).isdisjoint(
@@ -268,12 +291,17 @@ def test_the_run_scope_refuses_a_run_of_the_other_organization_of_the_user(
 @pytest.mark.parametrize("read", READS)
 @pytest.mark.parametrize("parameter", RUN_PARAMETERS)
 def test_the_run_scope_of_the_users_organization_refuses_the_second_organization(
-    read, parameter, world, mcp, elsewhere  # noqa: F811
+    read,
+    parameter,
+    world,  # noqa: F811
+    mcp,
+    elsewhere,
 ):
     run = {"test_execution_id": elsewhere.run, "call_execution_id": elsewhere.call}
-    missing = _missing_answer(read, mcp, world)
+    limit = {parameter: run[parameter]}
+    missing = _missing_answer(read, mcp, world, **limit)
 
-    answer = _call(read, mcp, elsewhere.trace, **{parameter: run[parameter]})
+    answer = _call(read, mcp, elsewhere.trace, **limit)
 
     assert answer == missing, answer
     assert _carried(world.analytics).isdisjoint(_ids(elsewhere.hidden))

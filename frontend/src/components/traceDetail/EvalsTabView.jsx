@@ -80,18 +80,20 @@ export function collectAllEvalsFromEntry(entry) {
   return rows;
 }
 
-// `score >= 50` matches the summary's totalPass threshold. Some evals
-// (label-based pass/fail) may come through with no numeric score — fall back
-// to the textual label so we still hide Fix on those. Anything else (null
-// score, arbitrary label) is treated as not-passed and keeps the button.
-const isPassedEval = (ev) => {
+// A pending result can still carry its previous score during a rerun.
+const scoredVerdict = (ev) => {
+  if (
+    ev.removed || ev.error || ev.skipped ||
+    getEvalNonScoreStatus(ev.status) || ev.status === EVAL_STATUS.ERRORED
+  ) return null;
   const verdict = evalVerdict(ev);
   if (verdict !== null) return verdict;
-  const rawLabel = (ev?.score_label || "").trim();
-  const numericLabel = parseFloat(rawLabel.replace(/%$/, ""));
-  if (Number.isFinite(numericLabel)) return numericLabel >= 50;
-  const label = rawLabel.toLowerCase();
-  return label === "pass" || label === "passed" || label === "true";
+  if (typeof ev.result === "boolean") return ev.result;
+  const label = (ev.score_label || "").trim().toLowerCase();
+  if (["pass", "passed", "true"].includes(label)) return true;
+  if (["fail", "failed", "false"].includes(label)) return false;
+  if (/^\d+(?:\.\d+)?%?$/.test(label)) return parseFloat(label) >= 50;
+  return null;
 };
 
 /** Score (0-100) → status role: 80 and up passes, below 50 fails. */
@@ -500,8 +502,8 @@ const EvalTableRow = ({
           )}
 
           {/* Fix with AI — hidden for passed evals (nothing to fix);
-              shown for failed and unscored rows whenever expanded. */}
-          {showFixWithFalcon && !isPassedEval(ev) && (
+              shown only for a failed verdict. */}
+          {showFixWithFalcon && scoredVerdict(ev) === false && (
             <Button
               size="small"
               variant="outlined"
@@ -633,15 +635,26 @@ const EvalsTabView = ({
     />
   );
 
-  const counted = useMemo(() => list.filter((e) => !e.removed), [list]);
-  const totalPass = useMemo(
-    () => counted.filter((e) => evalVerdict(e) === true).length,
+  const counted = useMemo(
+    () => list.filter((e) => scoredVerdict(e) !== null),
+    [list],
+  );
+  const failing = useMemo(
+    () => counted.filter((e) => scoredVerdict(e) === false),
     [counted],
   );
-  const totalFail = useMemo(
-    () => counted.filter((e) => evalVerdict(e) === false).length,
-    [counted],
-  );
+  const inProgress = list.filter((e) =>
+    !e.removed && [EVAL_STATUS.PENDING, EVAL_STATUS.RUNNING].includes(getEvalNonScoreStatus(e.status)),
+  ).length;
+  const skipped = list.filter((e) =>
+    !e.removed && (e.skipped || getEvalNonScoreStatus(e.status) === EVAL_STATUS.SKIPPED),
+  ).length;
+  const unavailable = list.filter((e) =>
+    !e.removed && !e.skipped && (e.error || e.status === EVAL_STATUS.ERRORED ||
+      getEvalNonScoreStatus(e.status) === EVAL_STATUS.TIMED_OUT),
+  ).length;
+  const totalFail = failing.length;
+  const totalPass = counted.length - totalFail;
   const passRate =
     counted.length > 0 ? Math.round((totalPass / counted.length) * 100) : 0;
 
@@ -691,11 +704,14 @@ const EvalsTabView = ({
                 display: "flex",
                 alignItems: "center",
                 gap: 0.75,
+                flexWrap: "wrap",
                 mb: 0.5,
               }}
             >
               <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
-                {totalPass}/{counted.length} passed
+                {counted.length
+                  ? `${totalPass}/${counted.length} passed`
+                  : inProgress ? "No verdicts yet" : "No pass or fail verdicts"}
               </Typography>
               {totalFail > 0 && (
                 <Typography
@@ -710,6 +726,21 @@ const EvalsTabView = ({
                   }}
                 >
                   {totalFail} failed
+                </Typography>
+              )}
+              {unavailable > 0 && (
+                <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                  {unavailable} could not run
+                </Typography>
+              )}
+              {skipped > 0 && (
+                <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                  {skipped} skipped
+                </Typography>
+              )}
+              {inProgress > 0 && (
+                <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                  {inProgress} in progress
                 </Typography>
               )}
             </Box>
@@ -739,12 +770,7 @@ const EvalsTabView = ({
           </Box>
         </Box>
 
-        {/* Summary-bar Fix with AI — hidden when every eval passed
-            (nothing failing to escalate). Uses isPassedEval so unscored /
-            label-based non-passes also keep the button visible (e.g. an
-            eval with score=null and no Pass label still shows up as
-            non-passing in the "X/N passed" text). */}
-        {showFixWithFalcon && list.some((e) => !isPassedEval(e)) && (
+        {showFixWithFalcon && totalFail > 0 && (
           <Button
             size="small"
             variant="outlined"
@@ -753,11 +779,10 @@ const EvalsTabView = ({
             }
             onClick={() => {
               if (onFixWithFalcon) {
-                const failing = list.filter((e) => !isPassedEval(e));
                 onFixWithFalcon({
                   level: "span",
                   failingEvals: failing,
-                  allEvals: list,
+                  allEvals: counted,
                 });
               } else {
                 defaultFixNotice();

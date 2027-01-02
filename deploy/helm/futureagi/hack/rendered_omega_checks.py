@@ -49,6 +49,9 @@ LOOPBACK = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 HUB_PREFIX = "OMEGA_HUB_"
 UI_SWITCH = "VITE_OMEGA_CONSOLE"
 HUB_COMPONENT = "hub-checker"
+# The backend's own agent loop (values `config.omegaEngine*`): which Node and which
+# bundle it starts beside itself. It needs no gateway and no Omega EE.
+LOOP_ENV = ("OMEGA_ENGINE_NODE", "OMEGA_ENGINE_BUNDLE", "OMEGA_ENGINE_MEMORY")
 # Omega EE's NetworkPolicy (omega-os values-futureagi.yaml) admits every pod with
 # this label to its revocation receiver: the chart sets it on the senders alone.
 SENDER_LABEL = "omega.futureagi.ai/host-events-sender"
@@ -106,7 +109,8 @@ def _pinned_blank(container: dict, key: str) -> bool:
 
 def check_omega_absent(name: str, docs: list[dict]) -> list[str]:
     """With omega.enabled false: no Omega object, volume, port or variable anywhere
-    (the Hub's own OMEGA_HUB_* and, where the Hub runs, the UI switch excepted)."""
+    (the Hub's own OMEGA_HUB_*, the agent loop's LOOP_ENV and, where the Hub runs, the
+    UI switch excepted)."""
     failed = []
     hub_on = any(
         _labels(d).get("app.kubernetes.io/component") == HUB_COMPONENT for d in docs
@@ -135,6 +139,7 @@ def check_omega_absent(name: str, docs: list[dict]) -> list[str]:
                 for k in _env(container)
                 if k.startswith(("OMEGA_", "VITE_OMEGA_"))
                 and not k.startswith(HUB_PREFIX)
+                and k not in LOOP_ENV
                 and not (k == UI_SWITCH and hub_on)
                 and not _pinned_blank(container, k)
             )

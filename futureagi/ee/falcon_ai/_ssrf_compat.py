@@ -33,7 +33,10 @@ socket = _base_ssrf.socket
 
 
 def model_endpoint_policy() -> Any:
-    return _base_ssrf.model_endpoint_policy()
+    policy = _base_ssrf.model_endpoint_policy()
+    if policy is EndpointPolicy.PRIVATE_ALLOWED:
+        return EndpointPolicy.PRIVATE_CONNECTOR
+    return policy
 
 
 def endpoint_address_allowed(ip: Any, policy: Any) -> bool:
@@ -52,20 +55,26 @@ def check_endpoint_url(
     url: Any, *, policy: Any = None, allow_unresolvable: bool = False
 ) -> None:
     _base_ssrf.check_endpoint_url(
-        url, policy=policy, allow_unresolvable=allow_unresolvable
+        url,
+        policy=policy or model_endpoint_policy(),
+        allow_unresolvable=allow_unresolvable,
     )
 
 
 def guarded_httpx_client(
     policy: Any = None, *, verify: Any = True, timeout: Any = None
 ) -> httpx.Client:
-    return _base_ssrf.guarded_httpx_client(policy, verify=verify, timeout=timeout)
+    return _base_ssrf.guarded_httpx_client(
+        policy or model_endpoint_policy(), verify=verify, timeout=timeout
+    )
 
 
 def guarded_async_httpx_client(
     policy: Any = None, *, verify: Any = True, timeout: Any = None
 ) -> httpx.AsyncClient:
-    return _base_ssrf.guarded_async_httpx_client(policy, verify=verify, timeout=timeout)
+    return _base_ssrf.guarded_async_httpx_client(
+        policy or model_endpoint_policy(), verify=verify, timeout=timeout
+    )
 
 
 __all__ = [

@@ -60,6 +60,12 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
   done
 fi
 
+# Falcon AI, which the ordinary stack only answers with 402.
+if [[ "${E2E_FALCON:-}" == 1 ]]; then
+  [[ "${E2E_STACK:-distributed}" == distributed ]] || die "E2E_FALCON=1 needs the Distributed stack"
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.falcon-e2e.yml")
+fi
+
 # Telemetry registration from an E2E stack always goes to loopback, whatever
 # the caller's shell exports (Compose prefers exported values over the env file).
 export FUTURE_AGI_TELEMETRY_DISABLED=true

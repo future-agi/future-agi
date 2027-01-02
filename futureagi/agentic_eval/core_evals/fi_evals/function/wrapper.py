@@ -568,6 +568,8 @@ class CustomCodeEval(FunctionEvaluator):
         language: str | None = None,
         code_provenance: str | None = None,
         pass_threshold: float | None = None,
+        choices: list[str] | None = None,
+        multi_choice: bool = False,
     ):
         """
         Initialize the Custom code evaluator.
@@ -583,6 +585,8 @@ class CustomCodeEval(FunctionEvaluator):
         self._language = language
         self._code_provenance = code_provenance
         self._pass_threshold = pass_threshold
+        self._choices = choices
+        self._multi_choice = multi_choice
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
             function_arguments={
@@ -618,6 +622,8 @@ class CustomCodeEval(FunctionEvaluator):
                 language=self._language,
                 _code_provenance=self._code_provenance,
                 _input_data=kwargs,
+                _choices=self._choices,
+                _multi_choice=self._multi_choice,
             )
         return super()._invoke_operator(operator, **kwargs)
 

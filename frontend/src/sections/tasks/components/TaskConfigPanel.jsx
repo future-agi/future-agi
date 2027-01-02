@@ -367,8 +367,9 @@ const TaskConfigPanel = ({
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     measureMoreBelow();
   }, [scrollRef, measureMoreBelow]);
-  // Index of the eval currently being edited. null means "add mode".
-  const [editingIndex, setEditingIndex] = useState(null);
+  // The eval currently being edited, null means "add mode". Not its index: the
+  // list may change on the server while the drawer is open.
+  const [editing, setEditing] = useState(null);
   const { errors } = useFormState({ control });
 
   const project = useWatch({ control, name: "project" });
@@ -497,10 +498,9 @@ const TaskConfigPanel = ({
     async (evalConfig) => {
       const tplId = evalConfig.templateId || evalConfig.template_id;
 
-      // When editing, configuredEvals[editingIndex].id is always the CustomEvalConfig id
+      // When editing, editing.id is always the CustomEvalConfig id
       // (set from POST response on first add, or from the API on task load)
-      const customEvalConfigId =
-        editingIndex !== null ? configuredEvals[editingIndex]?.id : undefined;
+      const customEvalConfigId = editing?.id;
 
       const serialized = serializeEvalConfig(evalConfig);
 
@@ -593,12 +593,15 @@ const TaskConfigPanel = ({
         throw error;
       }
 
-      if (editingIndex !== null) {
-        updateEval(editingIndex, finalEval);
+      const index = configuredEvals.findIndex(({ id, _fieldId }) =>
+        editing?.id ? id === editing.id : _fieldId === editing?._fieldId,
+      );
+      if (index >= 0) {
+        updateEval(index, finalEval);
       } else {
         addEval(finalEval);
       }
-      setEditingIndex(null);
+      setEditing(null);
     },
     [
       mode,
@@ -606,23 +609,23 @@ const TaskConfigPanel = ({
       isDatasetSource,
       addEval,
       updateEval,
-      editingIndex,
+      editing,
       configuredEvals,
     ],
   );
 
-  const handleEditEval = useCallback((index) => {
-    setEditingIndex(index);
+  const handleEditEval = useCallback((evalItem) => {
+    setEditing(evalItem);
     setEvalPickerOpen(true);
   }, []);
 
   const handleClosePicker = useCallback(() => {
     setEvalPickerOpen(false);
-    setEditingIndex(null);
+    setEditing(null);
   }, []);
 
   const handleAddEval = useCallback(() => {
-    setEditingIndex(null);
+    setEditing(null);
     setEvalPickerOpen(true);
   }, []);
 
@@ -637,9 +640,8 @@ const TaskConfigPanel = ({
   // template. We keep the custom_eval_config id on a separate field in
   // case we need to reference it later.
   const editingEval = useMemo(() => {
-    if (editingIndex === null) return null;
-    const stored = configuredEvals[editingIndex];
-    if (!stored) return null;
+    if (!editing) return null;
+    const stored = editing;
     // API response uses `eval_template` for the template FK;
     // locally-added evals use `templateId` / `template_id`.
     const tplId =
@@ -670,7 +672,7 @@ const TaskConfigPanel = ({
         }),
       },
     };
-  }, [editingIndex, configuredEvals]);
+  }, [editing]);
   const resolvedProjectName =
     initialProjectName ||
     projectsList?.find((p) => p.id === project)?.name ||
@@ -927,7 +929,7 @@ const TaskConfigPanel = ({
                         key={evalItem.id || index}
                         evalItem={evalItem}
                         onEdit={
-                          readOnly ? undefined : () => handleEditEval(index)
+                          readOnly ? undefined : () => handleEditEval(evalItem)
                         }
                         onRemove={
                           readOnly ? undefined : () => removeEval(index)

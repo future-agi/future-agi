@@ -40,6 +40,18 @@ def _variables(texts: list[str], template_format: str | None) -> set[str]:
     }
 
 
+def declared_llm_input(config, name):
+    """A saved LLM judge may already map an input named like agent context."""
+    if not config or config.get("eval_type_id") != "CustomPromptEvaluator":
+        return None
+    for key in (name, name.split(".", 1)[0]):
+        if key in (config.get("required_keys") or ()) or key in (
+            config.get("optional_keys") or ()
+        ):
+            return key
+    return None
+
+
 def _sync_variables(config: dict[str, Any]) -> None:
     """Set the inputs and context the prompt asks for, as a template update does."""
     messages = [m for m in config.get("messages") or [] if isinstance(m, dict)]
@@ -52,7 +64,9 @@ def _sync_variables(config: dict[str, Any]) -> None:
     context_flags = {}
     for name in _variables(texts, config.get("template_format")):
         flag = _CONTEXT_ROOT_FLAGS.get(name.split(".", 1)[0].strip())
-        if flag:
+        if flag and (declared := declared_llm_input(config, name)):
+            required_keys.add(declared)
+        elif flag:
             context_flags[flag] = True
         else:
             required_keys.add(name)
@@ -96,3 +110,58 @@ def sync_prompt_from_criteria(
             for message in config["messages"]
         ]
     _sync_variables(config)
+
+
+def llm_context_error(config: dict[str, Any]) -> str | None:
+    """Only the agent judge expands automatic context references."""
+    if config.get("eval_type_id") != "CustomPromptEvaluator":
+        return None
+    messages = [m for m in config.get("messages") or [] if isinstance(m, dict)]
+    texts = [
+        _text(config.get("rule_prompt")),
+        *(_text(m.get("content")) for m in messages),
+    ]
+    if not any(m.get("role") == "system" for m in messages):
+        texts.append(_text(config.get("system_prompt")))
+    for name in sorted(_variables(texts, config.get("template_format"))):
+        root = name.split(".", 1)[0].strip()
+        if root in _CONTEXT_ROOT_FLAGS and not declared_llm_input(config, name):
+            return (
+                f"LLM evaluations cannot read the '{root}' context. "
+                "Use an agent evaluation or map the field to a different "
+                "variable, such as {{answer}}."
+            )
+    return None
+
+
+def bind_mapped_context(config, inputs):
+    """An explicit mapping for a bare agent placeholder takes precedence
+    over the inferred context on both Test and Run. Never compile its value."""
+    if config.get("eval_type_id") == "CustomPromptEvaluator":
+        # Old templates can list a variable only among the optional keys.
+        # The renderer iterates required_keys for both kinds of input.
+        if not config.get("optional_keys"):
+            return
+        keys = list(inputs.get("required_keys") or [])
+        for key in config.get("optional_keys") or ():
+            if (
+                isinstance(key, str)
+                and key.split(".", 1)[0] in _CONTEXT_ROOT_FLAGS
+                and key not in keys
+            ):
+                keys.append(key)
+        if keys:
+            inputs["required_keys"] = keys
+        return
+    if config.get("eval_type_id") != "AgentEvaluator":
+        return
+    prompt = _text(config.get("rule_prompt"))
+    for root in ("session", "span", "row", "trace"):
+        if root in inputs and re.search(r"\{\{\s*" + root + r"\s*\}\}", prompt):
+            if inputs[root] in (None, "", [], {}):
+                from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+
+                raise EvalConfigError(
+                    f"No input received for '{root}'. Check its mapping."
+                )
+            inputs[root + "_context"] = inputs[root]

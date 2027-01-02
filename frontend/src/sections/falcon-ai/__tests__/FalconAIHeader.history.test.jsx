@@ -45,8 +45,8 @@ beforeEach(() => {
   });
 });
 
-async function pickFromHistory(title) {
-  render(<FalconAIHeader mode="sidebar" />);
+async function pickFromHistory(title, onResume) {
+  render(<FalconAIHeader mode="sidebar" onResume={onResume} />);
   fireEvent.click(screen.getByTitle("Chat history"));
   fireEvent.click(await screen.findByText(title));
 }
@@ -89,6 +89,27 @@ describe("FalconAIHeader history: a chat that no longer exists", () => {
     );
     expect(useFalconStore.getState().currentConversationId).toBe("kept");
     expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("a chat that waits for Confirm or Cancel opens with its question", async () => {
+    h.api.getConversation.mockResolvedValueOnce({
+      result: {
+        messages: [{ id: "k1", role: "assistant", content: "Ready." }],
+        open_confirmation: {
+          question_id: "q1",
+          message_id: "k1",
+          calls: [{ tool_name: "send_email", text: "Send the email" }],
+        },
+      },
+    });
+
+    await pickFromHistory("Kept chat");
+
+    await waitFor(() =>
+      expect(useFalconStore.getState().messages[0]?.confirmation).toMatchObject(
+        { question_id: "q1", status: "open" },
+      ),
+    );
   });
 });
 
@@ -161,6 +182,16 @@ describe("FalconAIHeader history: a chat whose answer is still being written", (
     );
     expect(h.api.checkStreamStatus).toHaveBeenCalledWith("kept");
     expect(useFalconStore.getState().currentConversationId).toBe("kept");
+  });
+
+  it("asks the server for the reply, which also brings its end", async () => {
+    const onResume = vi.fn();
+    h.api.checkStreamStatus.mockResolvedValueOnce(status("running"));
+    h.api.getConversation.mockResolvedValueOnce(kept);
+
+    await pickFromHistory("Kept chat", onResume);
+
+    await waitFor(() => expect(onResume).toHaveBeenCalledWith("kept"));
   });
 
   it("still locks it when the history lookup fails", async () => {

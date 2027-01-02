@@ -163,6 +163,12 @@ class UserAlertMonitorListItemSerializer(serializers.Serializer):
         choices=ThresholdCalculationMethodChoices.choices
     )
     threshold_rule = serializers.ChoiceField(choices=ThresholdRuleChoices.choices)
+    # Not required: a page loaded from this build may still ask an older server.
+    threshold_operator = serializers.CharField(required=False)
+    critical_threshold_value = serializers.FloatField(required=False, allow_null=True)
+    warning_threshold_value = serializers.FloatField(required=False, allow_null=True)
+    project_id = serializers.UUIDField(required=False, allow_null=True)
+    project_name = serializers.CharField(required=False, allow_null=True)
     trends = UserAlertMonitorTrendSerializer(many=True)
 
 

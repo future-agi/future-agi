@@ -537,6 +537,7 @@ export default function ImagineTab({
                 projectId={projectId}
                 entityType={entityType}
                 onWidgetRender={handleWidgetRender}
+                widgets={shownWidgets}
               />
             </Box>
           </>

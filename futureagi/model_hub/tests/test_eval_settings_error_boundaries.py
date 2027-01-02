@@ -38,7 +38,7 @@ _TARGET_HANDLERS = (
     ("GroundTruthTriggerEmbeddingView", "post"),
     ("EvalFeedbackListView", "get"),
     ("VersionCompareView", "get"),
-    ("EvalPlayGroundAPIView", "post"),
+    ("EvalPlayGroundAPIView", "evaluate"),
     (None, "_execute_playground_eval"),
     ("EvalCodeSnippetAPIView", "get"),
     ("EvalPlayGroundFeedbackAPIView", "post"),

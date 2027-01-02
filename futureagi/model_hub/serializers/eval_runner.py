@@ -406,13 +406,24 @@ class DeleteEvalTemplateSerializer(serializers.Serializer):
 
 
 class TestEvalTemplateSerializer(serializers.Serializer):
-    config = serializers.JSONField()
+    """Criteria that are not saved yet, or a saved template by its ID.
+
+    Criteria need ``template_type`` (one of ``EvalTemplateType``), ``config``, ``name`` and
+    ``output_type``. A saved template needs ``template_id`` and ``mapping`` alone.
+    """
+
+    _CRITERIA_NEED = ("config", "name", "output_type")
+
+    config = serializers.JSONField(required=False)
     model = serializers.CharField(
         max_length=100,
         allow_null=True,
         allow_blank=True,
         required=False,
-        default="turing_large",
+        help_text=(
+            "The judge. Left out: the model saved on the template, or turing_large for "
+            "criteria that are not saved."
+        ),
     )
     eval_tags = serializers.ListField(
         child=serializers.CharField(), required=False, allow_empty=True, default=list
@@ -428,7 +439,7 @@ class TestEvalTemplateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, allow_null=True, default=dict
     )
     input_data_types = serializers.JSONField(required=False, default=dict)
-    name = serializers.CharField(max_length=255, required=True)
+    name = serializers.CharField(max_length=255, required=False)
     description = serializers.CharField(
         max_length=255,
         required=False,
@@ -437,7 +448,7 @@ class TestEvalTemplateSerializer(serializers.Serializer):
         default="",
         trim_whitespace=False,
     )
-    output_type = serializers.CharField(max_length=50, required=True)
+    output_type = serializers.CharField(max_length=50, required=False)
     check_internet = serializers.BooleanField(default=False)
     required_keys = serializers.ListField(default=list)
     template_type = serializers.CharField(default="")
@@ -461,7 +472,21 @@ class TestEvalTemplateSerializer(serializers.Serializer):
     config_params_desc = serializers.JSONField(required=False, default=dict)
     config_params_option = serializers.JSONField(required=False, default=dict)
 
+    @staticmethod
+    def names_a_saved_template(data) -> bool:
+        """With one of the types, ``template_id`` only says what the sent criteria are
+        from. Any other type was always refused."""
+        from model_hub.models.choices import EvalTemplateType
+
+        known = {kind.value for kind in EvalTemplateType}
+        return bool(data.get("template_id")) and data.get("template_type") not in known
+
     def validate(self, attrs):
+        if not self.names_a_saved_template(attrs):
+            missing = [name for name in self._CRITERIA_NEED if name not in attrs]
+            if missing:
+                required = self.fields["config"].error_messages["required"]
+                raise serializers.ValidationError(dict.fromkeys(missing, [required]))
         config = attrs.get("config", {})
         # Distinguish an explicit empty mapping from the omitted field's default.
         if (

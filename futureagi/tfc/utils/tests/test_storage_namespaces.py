@@ -421,13 +421,17 @@ def test_audio_evaluations_read_a_recording(storage, preprocessor, error):
     from evaluations.engine.preprocessing import preprocess_inputs
 
     key: str = OWN_ORG_MEDIA[("call-recordings",)]
-    out: dict = preprocess_inputs(preprocessor, {"input_audio": f"{OWN}{key}"})
+    out: dict = preprocess_inputs(
+        preprocessor, {"input_audio": f"{OWN}{key}"}, organization_id=ORG
+    )
     # The synthetic bytes may not decode; what matters is that they were read.
     assert not str(out.get(error, "")).startswith("Could not load audio")
     storage.client.get_object.assert_called_once_with(BUCKET, key)
 
     design: str = f"harness-design-documents/{ORG}/{UPLOAD}.mp3"
-    out = preprocess_inputs(preprocessor, {"input_audio": f"{OWN}{design}"})
+    out = preprocess_inputs(
+        preprocessor, {"input_audio": f"{OWN}{design}"}, organization_id=ORG
+    )
     assert str(out.get(error, "")).startswith("Could not load audio")
     storage.client.get_object.assert_called_once_with(BUCKET, key)
 
@@ -545,10 +549,16 @@ def test_audio_localization_reads_audio_it_is_given(storage, key):
 def test_audio_evaluations_read_the_audio_they_score(storage, key, preprocessor, error):
     from evaluations.engine.preprocessing import preprocess_inputs
 
-    out: dict = preprocess_inputs(preprocessor, {"input_audio": f"{OWN}{key}"})
+    out: dict = preprocess_inputs(
+        preprocessor, {"input_audio": f"{OWN}{key}"}, organization_id=ORG
+    )
     # The synthetic bytes may not decode; what matters is that they were read.
     assert not str(out.get(error, "")).startswith("Could not load audio")
-    _assert_read_without_owner_lookups(storage, key)
+    storage.client.get_object.assert_called_once_with(BUCKET, key)
+    storage.safe_get.assert_not_called()
+    storage.download.assert_not_called()
+    if key.startswith("call-recordings/"):
+        storage.lookups.call.assert_called_with(CALL)
 
 
 # --------------------------------------------------------------------------- #

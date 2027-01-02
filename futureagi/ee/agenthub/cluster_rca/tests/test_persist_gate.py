@@ -31,7 +31,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from ee.agenthub.cluster_rca import falcon_bridge
-from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
+from ee.agenthub.cluster_rca.agent import MODEL_FAILED, ClusterAnalysisAgent
 from ee.agenthub.cluster_rca.constants import Confidence
 from ee.agenthub.cluster_rca.types import ClusterAnalysisResult, ClusterSynthesis
 from model_hub.models.ai_model import AIModel
@@ -484,6 +484,77 @@ class TestAgentFlagsTheTextItProduced:
         assert result.cost_usd == 0.125
         assert result.synthesis is None
         assert result.terminated_reason == "stopped"
+
+    RAW = (
+        'Error code: 502 - {"error": {"message": "Provider vertex_ai_global '
+        'returned HTTP 429"}}'
+    )
+
+    def _run_until_it_fails(self, agent, *replies):
+        """The run of ``agent``: these replies, then every model call fails."""
+        left, events = list(replies), []
+        agent.max_turns = 3
+        agent.on_event = lambda kind, payload: events.append((kind, payload))
+
+        def _fake(_client, **kwargs):
+            if not left:
+                raise RuntimeError(self.RAW)
+            return left.pop(0)
+
+        with patch(
+            "ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=_fake
+        ) as llm:
+            result = agent.run()
+        [error] = [payload for kind, payload in events if kind == "error"]
+        assert error["message"] == MODEL_FAILED
+        return result, [kind for kind, _ in events], llm
+
+    def test_no_model_call_worked_so_nothing_is_concluded(self):
+        """The customer read the provider's error and then "No dominant failure
+        pattern emerged", although nothing had been investigated."""
+        result, kinds, llm = self._run_until_it_fails(self._loop_agent())
+
+        assert result.synthesis is None
+        assert result.terminated_reason == "error"
+        assert "synthesis" not in kinds
+        llm.assert_called_once()
+
+    def test_a_run_that_broke_off_before_a_finding_concludes_nothing(self):
+        agent = self._loop_agent()
+        agent._execute_tool = lambda name, args: {"ok": True}
+        look = SimpleNamespace(
+            id="call-1", function=SimpleNamespace(name="read_trace", arguments="{}")
+        )
+        result, kinds, _ = self._run_until_it_fails(
+            agent, self._reply(tool_calls=[look])
+        )
+        assert result.synthesis is None
+        assert result.terminated_reason == "error"
+        assert "synthesis" not in kinds
+
+    def test_a_run_that_broke_off_after_a_finding_still_tells_it(self):
+        agent = self._loop_agent()
+
+        def found(name, args):
+            agent.findings = [
+                SimpleNamespace(
+                    title="Lookups fail with 410",
+                    description="",
+                    evidence_trace_ids=["t-1"],
+                    evidence_span_ids=[],
+                )
+            ]
+            return {"ok": True}
+
+        agent._execute_tool = found
+        look = SimpleNamespace(
+            id="call-1", function=SimpleNamespace(name="read_trace", arguments="{}")
+        )
+        result, kinds, _ = self._run_until_it_fails(
+            agent, self._reply(tool_calls=[look])
+        )
+        assert result.synthesis.synthesis.startswith("Lookups fail with 410")
+        assert result.synthesis_is_last_resort is True
 
     def test_stopped_run_carries_no_synthesis(self):
         agent = self._loop_agent()

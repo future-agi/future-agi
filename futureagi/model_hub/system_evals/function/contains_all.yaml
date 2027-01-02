@@ -30,15 +30,16 @@ config:
   code: |
     def evaluate(input, output, expected, context, **kwargs):
         text = kwargs.get("text", output or "")
-        keywords = kwargs.get("keywords", [])
+        keywords = kwargs.get("keywords") or []
         case_sensitive = kwargs.get("case_sensitive", True)
         text = str(text)
         if isinstance(keywords, str):
             keywords = [k.strip() for k in keywords.split(",")]
         else:
             keywords = [str(k).strip() for k in keywords]
+        keywords = [k for k in keywords if k]
         if not keywords:
-            return {"score": 0.0, "reason": "No keywords provided"}
+            return {"status": "error", "error_code": "keywords_missing"}
         if not case_sensitive:
             text = text.lower()
             keywords = [k.lower() for k in keywords]

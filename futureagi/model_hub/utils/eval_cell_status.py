@@ -8,6 +8,7 @@ layers can both import it without pulling in the heavy runner imports
 from __future__ import annotations
 
 import json
+from itertools import islice
 
 import structlog
 from django.db import router, transaction
@@ -40,7 +41,7 @@ def prior_score_value(cell) -> str | None:
     if cell is None:
         return None
     raw = getattr(cell, "value", None)
-    if raw is not None:
+    if raw is not None and getattr(cell, "status", None) != CellStatus.ERROR.value:
         text = str(raw).strip()
         if text and text.upper() not in _NON_SCORE_VALUES:
             return str(raw)
@@ -53,7 +54,10 @@ def prior_score_value(cell) -> str | None:
     previous_scores = existing_info.get("previous_scores")
     if isinstance(previous_scores, list):
         for entry in reversed(previous_scores):
-            if not isinstance(entry, dict):
+            if (
+                not isinstance(entry, dict)
+                or entry.get("status") == CellStatus.ERROR.value
+            ):
                 continue
             prev_val = entry.get("value")
             if prev_val is not None:
@@ -61,6 +65,35 @@ def prior_score_value(cell) -> str | None:
                 if prev_text and prev_text.upper() not in _NON_SCORE_VALUES:
                     return str(prev_val)
     return None
+
+
+def start_eval_rerun(cells):
+    """Do not turn error text into a verdict when losing the ERROR status.
+
+    value_infos is stored as both JSON strings and objects. Only old errors
+    need decoding. Keep the reset atomic with the transition to RUNNING.
+    """
+    from model_hub.services.agent_engine_groups import settle_before_reset
+
+    with transaction.atomic():
+        settle_before_reset(cells)
+        errors = (
+            cells.filter(status=CellStatus.ERROR.value)
+            .select_for_update(of=("self",))
+            .only("id", "value", "value_infos", "status")
+            .order_by("id")
+        )
+        cells.exclude(status=CellStatus.ERROR.value).update(
+            status=CellStatus.RUNNING.value
+        )
+        rows = errors.iterator(chunk_size=500)
+        while batch := list(islice(rows, 500)):
+            for cell in batch:
+                cell.value = prior_score_value(cell)
+                if cell.value is None:
+                    cell.value_infos = {}
+                cell.status = CellStatus.RUNNING.value
+            Cell.objects.bulk_update(batch, ["value", "value_infos", "status"])
 
 
 def merge_error_value_infos(
@@ -106,15 +139,32 @@ def mark_rerun_cells_failed(metric_id, row_ids, *, column_id=None) -> int:
         deleted=False,
     ).values_list("id", flat=True)
     reason = "Evaluation failed. Please rerun the evaluation."
-    return Cell.objects.filter(
+    scores = Cell.objects.filter(
         row_id__in=row_ids,
-        column_id__in=column_ids + list(reason_ids),
+        column_id__in=column_ids,
         deleted=False,
-    ).update(
-        status=CellStatus.ERROR.value,
-        value=reason,
-        value_infos=json.dumps({"reason": reason}),
+        status=CellStatus.RUNNING.value,
     )
+    with transaction.atomic():
+        cells = list(scores.select_for_update())
+        for cell in cells:
+            prior = prior_score_value(cell)
+            cell.status = CellStatus.ERROR.value
+            cell.value = prior if prior is not None else reason
+            cell.value_infos = merge_error_value_infos(
+                cell.value_infos, {"reason": reason}, preserved_value=prior
+            )
+        if cells:
+            Cell.objects.bulk_update(cells, ["status", "value", "value_infos"])
+        return len(cells) + Cell.objects.filter(
+            row_id__in=[cell.row_id for cell in cells],
+            column_id__in=reason_ids,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value=reason,
+            value_infos=json.dumps({"reason": reason}),
+        )
 
 
 def _mark_eval_cells_stopped_in_db(

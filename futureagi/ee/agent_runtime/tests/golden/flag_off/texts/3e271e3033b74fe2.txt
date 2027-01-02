@@ -1,0 +1,15 @@
+⟦replayed_assistant⟧
+[Tools: add_dataset_rows → Confirmation required before running 'add_dataset_rows' with parameters {"api_key": "[Filtered]", "item": "refunds"} (this can delete or overwrite existing data). No changes were made.]
+Confirmation required before running:
+- Add dataset rows (a value is hidden because it may be a secret) (this can delete or overwrite existing data)
+  `add_dataset_rows` with parameters `{"api_key":"[Filtered]","item":"refunds"}`
+
+Reply "yes" to proceed, or "cancel" to stop.
+⟦/replayed_assistant⟧
+
+Exact held calls:
+⟦replayed_assistant⟧
+add_dataset_rows: {"api_key":"[Filtered]","item":"refunds"}
+⟦/replayed_assistant⟧
+
+'[Filtered]' above stands in for a hidden value. Never send this text. Send the value the user typed. If it is an id, digest or number from a tool, call that tool again.

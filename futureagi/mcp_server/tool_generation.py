@@ -258,6 +258,40 @@ def _dereference_root_schema(
         raise ToolGenerationError(f"Missing schema reference: {ref}") from exc
 
 
+def _with_definition(
+    schema: dict[str, Any], name: str, contract: dict[str, Any]
+) -> dict[str, Any]:
+    """A bare JSON field with the fields that its view checks.
+
+    The contract calls it an object and nothing more, because what was stored earlier
+    may look different. A caller who writes one has to know the fields. Any other object
+    stays allowed: the view knows the rare forms, and refuses what it does not take.
+    """
+    if schema.get("type") != "object" or schema.get("properties"):
+        raise ToolGenerationError(f"Only a bare object can be given as {name}")
+    if name not in contract.get("definitions", {}):
+        raise ToolGenerationError(f"Missing schema definition: {name}")
+    own = {key: schema[key] for key in ("title", "description") if key in schema}
+    other = {"type": "object", "description": "Another form that the API knows."}
+    return {**own, "anyOf": [{"$ref": f"#/definitions/{name}"}, other]}
+
+
+def _without_prose(schema: Any) -> Any:
+    """A form with its names, types and choices only. It goes out with every model call,
+    and its titles only repeat the names."""
+    if isinstance(schema, list):
+        return [_without_prose(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        key: {name: _without_prose(child) for name, child in value.items()}
+        if key == "properties"
+        else _without_prose(value)
+        for key, value in schema.items()
+        if key not in ("title", "description")
+    }
+
+
 def _field_owner(
     node: Any, field: str, definitions: dict[str, Any]
 ) -> dict[str, Any] | None:
@@ -484,6 +518,7 @@ def _build_input_schema(
     contract: dict[str, Any],
     *,
     method: str = "",
+    body_schemas: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     properties: dict[str, Any] = {}
     required: list[str] = []
@@ -525,6 +560,8 @@ def _build_input_schema(
             for name, field_schema in (body_schema.get("properties") or {}).items():
                 if field_schema.get("readOnly"):
                     continue
+                if definition := (body_schemas or {}).get(name):
+                    field_schema = _with_definition(field_schema, definition, contract)
                 add_property(name, copy.deepcopy(field_schema), name in body_required)
                 request_mapping["body"].append(name)
             if method != "patch":
@@ -555,10 +592,13 @@ def _build_input_schema(
         for branch in body_alternatives:
             branch.setdefault("properties", {}).update(parameter_fields)
         input_schema["oneOf"] = body_alternatives
-    return (
-        _json_schema(_schema_with_definitions(input_schema, contract)),
-        request_mapping,
-    )
+    input_schema = _json_schema(_schema_with_definitions(input_schema, contract))
+    if body_schemas and "definitions" in input_schema:
+        input_schema["definitions"] = {
+            name: _without_prose(form)
+            for name, form in input_schema["definitions"].items()
+        }
+    return input_schema, request_mapping
 
 
 def _annotations(method: str, access: str) -> dict[str, bool]:
@@ -663,8 +703,17 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             parameters[index] = {**parameters[index], "name": new}
             path = path.replace("{" + old + "}", "{" + new + "}")
         input_schema, request_mapping = _build_input_schema(
-            parameters, contract, method=method
+            parameters,
+            contract,
+            method=method,
+            body_schemas=entry.get("body_schemas"),
         )
+        if unknown_fields := set(entry.get("body_schemas") or {}) - set(
+            request_mapping["body"]
+        ):
+            raise ToolGenerationError(
+                f"Unknown body fields for {name}: {unknown_fields}"
+            )
         _apply_pagination_policy(entry, input_schema, request_mapping)
         if "required" in entry:
             extra_required = entry["required"]

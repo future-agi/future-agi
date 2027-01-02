@@ -31,9 +31,10 @@ def test_trace_detail_missing_trace_returns_404_with_expected_message(
     auth_client, monkeypatch
 ):
     trace_id = str(uuid.uuid4())
-    expected_message = (
-        f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
-    )
+    expected_message = get_error_message("TRACE_NOT_FOUND")
+    # "Please try again" made Falcon ask up to 22 times.
+    assert "not found" in expected_message
+    assert "try again" not in expected_message
     monkeypatch.setattr(
         TraceDetailHandlerV2,
         "fetch",
@@ -236,3 +237,23 @@ def test_span_and_voice_detail_name_the_span_limit(
         over_limit = code == "span_limit_exceeded"
         assert ("1,000 spans" in body["detail"]) is over_limit
         assert ("retry" in body["detail"].lower()) is not over_limit
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("limit", ["project_id", "test_execution_id"])
+def test_a_limited_search_claims_nothing_about_other_projects(
+    auth_client, monkeypatch, limit
+):
+    """Falcon told the customer that a trace of their second project did not exist."""
+    monkeypatch.setattr(
+        TraceDetailHandlerV2, "fetch", _raise(Trace.DoesNotExist("scope_searched"))
+    )
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    response = auth_client.get(
+        f"/tracer/trace/{uuid.uuid4()}/", {limit: str(uuid.uuid4())}
+    )
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    said = response.content.decode()
+    assert "not found in the project, run or call that was given" in said
+    assert "with the trace ID alone" in said
+    assert "projects you can read" not in said

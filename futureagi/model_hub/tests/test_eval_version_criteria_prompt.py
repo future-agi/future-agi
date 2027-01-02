@@ -178,3 +178,21 @@ def test_code_eval_config_is_not_given_a_prompt(auth_client):
 
     assert "rule_prompt" not in version.config_snapshot
     assert version.config_snapshot["code"] == code
+
+
+@pytest.mark.parametrize("name", ["trace", "session", "row", "span", "span.output"])
+def test_llm_context_name_requires_an_agent(auth_client, name):
+    response = auth_client.post(
+        "/model-hub/eval-templates/create-v2/",
+        {
+            "name": "context-judge",
+            "eval_type": "llm",
+            "model": "turing_large",
+            "output_type": "pass_fail",
+            "instructions": "Judge {{" + name + "}}",
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "agent" in response.data["message"].lower()
+    assert name.split(".")[0] in response.data["message"]

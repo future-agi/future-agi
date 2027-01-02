@@ -89,13 +89,21 @@ def test_viewer_reads_but_cannot_change_their_own_view(
 @pytest.mark.skipif(
     not apps.is_installed("ee.falcon_ai"), reason="Falcon AI is not installed"
 )
-def test_the_chat_that_builds_an_imagine_view_needs_write_access(
-    organization, workspace
+def test_a_viewer_may_chat_about_an_imagine_view_and_not_save_it(
+    organization, workspace, observe_project
 ):
     body = {"title": "Chart the latency", "context_page": "imagine"}
-    path = "/falcon-ai/conversations/"
+    for client in (_viewer_client, _member_client):
+        # The plan has the next word. What Falcon may do for a Viewer: read_only_role.py.
+        answer = client(organization, workspace).post(
+            "/falcon-ai/conversations/", body, format="json"
+        )
+        assert answer.status_code in (201, 402), answer.content
 
-    _refused(_viewer_client(organization, workspace).post(path, body, format="json"))
-    # A Member passes the write check: the plan has the next word.
-    answer = _member_client(organization, workspace).post(path, body, format="json")
-    assert answer.status_code in (201, 402), answer.content
+    view = {"project_id": str(observe_project.id), "name": "Latency"}
+    view |= {"tab_type": "imagine", "config": {}}
+    _refused(
+        _viewer_client(organization, workspace).post(
+            "/tracer/saved-views/", view, format="json"
+        )
+    )

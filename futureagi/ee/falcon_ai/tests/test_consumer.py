@@ -266,7 +266,11 @@ class TestFalconAIConsumer:
         buffer.return_value.set_status.assert_called_with("error")
         buffer.return_value.append_event.assert_called_with(events[-1])
         execute.assert_not_awaited()
-        consumer._save_assistant_message.assert_not_awaited()
+        # Kept with its error, so that a page that is loaded again shows it too.
+        consumer._save_assistant_message.assert_awaited_once()
+        kept = consumer._save_assistant_message.await_args.args[1]
+        assert kept["told"] == events[-1]["data"]["error"]
+        assert kept["tool_calls"] == []
         consumer._emit_chat_usage.assert_not_called()
 
     # --- Rate limiting ---
@@ -1030,6 +1034,9 @@ def stream_buffers(monkeypatch):
             reads.append(self.conversation_id)
             return streams.get(self.conversation_id, {}).get("status")
 
+        def turn_id(self):
+            return None
+
         def get_all_events(self):
             reads.append(self.conversation_id)
             return list(streams.get(self.conversation_id, {}).get("events", []))
@@ -1129,7 +1136,11 @@ def test_reconnect_replays_buffered_stream_only_to_owner(
     owner_frames = _reconnect_frames(user, organization, workspace, conversation.id)
     assert owner_frames[0] == {
         "type": "reconnect_status",
-        "data": {"status": status, "event_count": len(events)},
+        "data": {
+            "status": status,
+            "event_count": len(events),
+            "conversation_id": str(conversation.id),
+        },
     }
     assert owner_frames[1:] == events
     assert REPLAY_TEXT_MARKER in str(owner_frames)

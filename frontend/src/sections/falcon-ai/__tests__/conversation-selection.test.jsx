@@ -135,6 +135,27 @@ describe("Falcon conversation selection", () => {
     expect(screen.queryByTitle("Stop")).not.toBeInTheDocument();
   });
 
+  it("an open question comes back with its own chat only", async () => {
+    getConversation.mockImplementation(async (id) => ({
+      result: {
+        ...history(`Answer ${id}`).result,
+        open_confirmation:
+          id === "A"
+            ? { question_id: "q", calls: [{ text: "Send the email" }] }
+            : null,
+      },
+    }));
+    openPage();
+    const confirm = () => screen.queryByRole("button", { name: "Confirm" });
+    await select("A");
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    await select("B");
+    expect(await screen.findByText("Answer B")).toBeInTheDocument();
+    expect(confirm()).toBeNull();
+    await select("A");
+    await waitFor(() => expect(confirm()).toBeEnabled());
+  });
+
   it.each(["URL", "list"])(
     "keeps the latest A history after opening A from the %s, then B, then A",
     async (source) => {

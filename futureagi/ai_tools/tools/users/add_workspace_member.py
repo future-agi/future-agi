@@ -3,9 +3,10 @@ from uuid import UUID
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
-from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ai_tools.base import ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._membership import ForOrganizationAdmins
 
 
 class AddWorkspaceMemberInput(PydanticBaseModel):
@@ -22,7 +23,7 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
 
 
 @register_tool
-class AddWorkspaceMemberTool(BaseTool):
+class AddWorkspaceMemberTool(ForOrganizationAdmins):
     name = "add_workspace_member"
     description = (
         "Adds an active organization member to a workspace with the specified role. "
@@ -31,6 +32,10 @@ class AddWorkspaceMemberTool(BaseTool):
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
+    refused_to_others = (
+        "You do not have permission to add workspace members. "
+        "Only Owner or Admin roles can add members to workspaces."
+    )
 
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext
@@ -40,33 +45,22 @@ class AddWorkspaceMemberTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services import member_role_service
-        from accounts.services.organization_access import (
-            is_organization_admin,
-            membership_level,
-        )
+        from accounts.services.organization_access import membership_level
         from accounts.services.workspace_membership import (
             UnknownWorkspaceRole,
             workspace_role_and_level,
         )
-        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
         from tfc.ee_gating import FeatureUnavailable
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
 
-        refused = refuse_support_session(context)
+        refused = self.refusal_to(context)
         if refused is not None:
             return refused
 
         org = context.organization
         actor = context.user
-
-        if not is_organization_admin(actor, org):
-            return ToolResult.error(
-                "You do not have permission to add workspace members. "
-                "Only Owner or Admin roles can add members to workspaces.",
-                error_code="PERMISSION_DENIED",
-            )
 
         try:
             role, level = workspace_role_and_level(params.role)

@@ -470,7 +470,7 @@ async def test_bare_yes_cannot_retry_refused_member_change_via_other_member_tool
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
-async def test_explicit_user_message_naming_target_and_role_executes_after_refusal(
+async def test_explicit_user_message_naming_target_and_role_is_asked_about_after_refusal(
     tenant_setup,
 ):
     invite, update_role, add_member = _make_member_tools()
@@ -545,16 +545,15 @@ async def test_explicit_user_message_naming_target_and_role_executes_after_refus
         ],
         tenant_setup.tool_context,
     )
-    await agent3.run(
+    asked = await agent3.run(
         user_message=f"Make {tenant_setup.target.email} a Workspace Admin",
         history_messages=[],
         send_callback=AsyncMock(),
         tools_override=tools,
     )
 
-    assert len(add_member.executed_calls) == 1
-    await tenant_setup.conversation.arefresh_from_db()
-    assert PENDING_REFUSED_ACCESS_KEY not in tenant_setup.conversation.metadata
+    assert add_member.executed_calls == []
+    assert asked["finish_reason"] == "confirmation_required"
 
 
 def _long_history(*, with_stored_tool_call: bool) -> list[dict]:
@@ -635,7 +634,7 @@ async def test_compacted_summary_from_stored_content_holds_writes_in_next_turn(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
-async def test_clean_compacted_chat_does_not_hold_writes_in_next_turn(
+async def test_clean_compacted_chat_holds_only_access_changes_in_next_turn(
     tenant_setup,
 ):
     invite, update_role, add_member = _make_member_tools()
@@ -704,8 +703,8 @@ async def test_clean_compacted_chat_does_not_hold_writes_in_next_turn(
         send_callback=AsyncMock(),
         tools_override=tools,
     )
-    assert res_member["finish_reason"] != "confirmation_required"
-    assert len(add_member.executed_calls) == 1
+    assert res_member["finish_reason"] == "confirmation_required"
+    assert add_member.executed_calls == []
 
 
 async def _append_async(target: list[dict], event: dict) -> None:

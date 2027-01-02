@@ -270,8 +270,11 @@ def test_managed_transient_retry_exhaustion_is_ungraded(managed_transport, failu
     _, result, error, logs = evaluate()
     assert result is None
     assert len(calls) == 2
-    assert str(error) == USER_FACING_EVAL_FAILED
     assert error.code == terminal_code(failure)
+    # Of these only a rate limit is told: waiting helps.
+    told = "The rate limit of the judge's model was reached."
+    neutral = USER_FACING_EVAL_FAILED
+    assert str(error).startswith(told if error.code == "rate_limited" else neutral)
     assert isinstance(error.__cause__, ManagedServiceError)
     terminal = [event for event in logs if event.get("log_level") == "error"]
     assert len(terminal) == 1

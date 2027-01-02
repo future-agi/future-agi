@@ -1410,7 +1410,8 @@ class TestCICDEvaluationGateGetAPI:
 
         check = verdict["checks"][0]
         assert verdict["status"] == "fail"
-        assert check["value"] == 10.0
+        # Only one row had a verdict, but a gate still needs all ten.
+        assert check["value"] == 100.0
         assert check["completed_count"] == 10
         assert check["usable_count"] == 1
         assert check["reasons"] == [
@@ -2433,3 +2434,127 @@ class TestCICDEvaluationsWorkspaceScope:
         assert result.evaluation.eval_template_id == red_template.id
         assert result.evaluation.workspace_id == ws_red.id
         assert result.evaluation.organization_id == org.id
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("as_list", [False, True])
+def test_single_choice_summary(user, workspace, eval_template, as_list):
+    from model_hub.models.evaluation import Evaluation
+    from sdk.utils.cicd_evaluations import (
+        get_evaluation_run_summary,
+        get_evaluation_runs_summaries,
+    )
+
+    eval_template.name = "choice_ci"
+    eval_template.config = {"output": "choices"}
+    eval_template.choices = ["yes", "no"]
+    eval_template.save()
+    run = _completed_ci_run(
+        _observe_project(user, workspace, "choice-ci"),
+        user,
+        workspace,
+        eval_template,
+        None,
+    )
+    Evaluation.objects.filter(ci_cd_result__evaluation_run=run).update(
+        output_str=None if as_list else "yes",
+        output_str_list=["yes"] if as_list else [],
+    )
+    expected = {eval_template.name: {"yes": 100.0, "no": 0.0}}
+    assert get_evaluation_runs_summaries([run])[run.id] == expected
+    assert get_evaluation_run_summary(run) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "kind,values,expected",
+    [
+        ("Pass/Fail", ["Passed", None], 100.0),
+        ("choices", ["Passed", "Failed", None], {"Passed": 50.0, "Failed": 50.0}),
+        ("choices", [["Passed"], ["Failed"], None], {"Passed": 50.0, "Failed": 50.0}),
+        ("choices", [["Passed", "Failed"], None], {"Passed": 100.0, "Failed": 100.0}),
+        ("choices", ["N/A", None], {"N/A": 100.0}),
+    ],
+)
+def test_assessed_ci_summary(user, workspace, eval_template, kind, values, expected):
+    from model_hub.models.evaluation import Evaluation
+    from sdk.utils.cicd_evaluations import (
+        get_evaluation_run_summary,
+        get_evaluation_runs_summaries,
+        get_evaluation_status_counts,
+    )
+    from tracer.models.eval_ci_cd import EvaluationResult
+
+    eval_template.name = "quality"
+    eval_template.config = {"output": kind}
+    eval_template.choices = list(expected) if isinstance(expected, dict) else []
+    eval_template.save()
+    project = _observe_project(user, workspace, "quality-ci")
+    run = _make_run(project, user.organization, "v1")
+    for label in values:
+        fields = {"organization": user.organization, "workspace": workspace}
+        ev = Evaluation.objects.create(
+            user=user,
+            eval_template=eval_template,
+            output_type=kind,
+            value=label if label is not None else "N/A",
+            metadata='{"status":"skipped","skipped":true}' if label is None else {},
+            status="completed",
+            **fields,
+        )
+        EvaluationResult.objects.create(evaluation_run=run, evaluation=ev, **fields)
+        ev.refresh_from_db()
+        ev.save()
+        if kind == "choices" and isinstance(label, list):
+            assert ev.output_str is None
+    assert get_evaluation_run_summary(run) == {"quality": expected}
+    assert get_evaluation_runs_summaries([run])[run.id] == {"quality": expected}
+    counts = get_evaluation_status_counts([run])["v1"]["quality"]
+    assert counts["completed"] == len(values)
+    assert counts["with_pass_fail"] == int(kind == "Pass/Fail")
+
+
+@pytest.mark.integration
+def test_skipped_na_is_not_an_assessed_choice(user, workspace, eval_template):
+    from model_hub.models.evaluation import Evaluation
+
+    eval_template.config = {"output": "choices"}
+    eval_template.save()
+    fields = {
+        "user": user,
+        "organization": user.organization,
+        "workspace": workspace,
+        "eval_template": eval_template,
+        "output_type": "choices",
+        "value": "N/A",
+        "status": "completed",
+    }
+    skip = Evaluation.objects.create(**fields, metadata={"skipped": True})
+    assert skip.output_str is None
+    real = Evaluation.objects.create(**fields)
+    assert real.output_str == "N/A"
+
+
+@pytest.mark.integration
+def test_choice_summary_reads_legacy_boolean_and_skipped_display(
+    user, workspace, eval_template
+):
+    from model_hub.models.evaluation import Evaluation
+    from sdk.utils.cicd_evaluations import get_evaluation_run_summary
+
+    eval_template.name = "labels"
+    eval_template.config = {"output": "choices"}
+    eval_template.choices = ["Passed", "Failed", "N/A"]
+    eval_template.save()
+    run = _make_run(
+        _observe_project(user, workspace, "legacy-labels"), user.organization, "legacy"
+    )
+    _add_results(run, eval_template, user, [True, False, None])
+    rows = Evaluation.objects.filter(ci_cd_result__evaluation_run=run)
+    rows.update(output_type="choices")
+    rows.filter(output_bool__isnull=True).update(
+        output_str="N/A", metadata='{"status": "skipped", "skipped": true}'
+    )
+    assert get_evaluation_run_summary(run) == {
+        "labels": {"Passed": 50, "Failed": 50, "N/A": 0}
+    }

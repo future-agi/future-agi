@@ -2,8 +2,10 @@ import React, { useRef, useEffect } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
+import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { questionAnnouncement } from "../helpers/confirmation";
 import UserMessage from "./UserMessage";
 import AssistantMessage from "./AssistantMessage";
 import QuickActions from "./QuickActions";
@@ -11,6 +13,8 @@ import QuickActions from "./QuickActions";
 export default function MessageList({
   onQuickAction,
   onFeedback,
+  onAnswer,
+  onSendAgain,
   store: useChatStore = useFalconStore,
 }) {
   const messages = useChatStore((s) => s.messages);
@@ -36,9 +40,20 @@ export default function MessageList({
     }
   }, [messages, isStreaming]);
 
+  // Screen readers only speak a region that was there before its text, so it
+  // stays in place in an empty chat too.
+  const asked = messages.find((m) => m.confirmation?.status === "open");
+  const announcement = (
+    <Box key="announcement" role="status" sx={visuallyHidden}>
+      {asked ? questionAnnouncement(asked.confirmation) : ""}
+    </Box>
+  );
+
   if (messages.length === 0) {
-    return (
+    return [
+      announcement,
       <Box
+        key="empty"
         ref={scrollRef}
         sx={{
           flex: 1,
@@ -99,12 +114,14 @@ export default function MessageList({
         </Typography>
 
         <QuickActions onAction={onQuickAction} />
-      </Box>
-    );
+      </Box>,
+    ];
   }
 
-  return (
+  return [
+    announcement,
     <Box
+      key="messages"
       ref={scrollRef}
       onScroll={handleScroll}
       sx={{
@@ -116,23 +133,33 @@ export default function MessageList({
     >
       {messages.map((msg) => {
         if (msg.role === "user") {
-          return <UserMessage key={msg.id} message={msg} />;
+          return (
+            <UserMessage
+              key={msg.id}
+              message={msg}
+              busy={isStreaming}
+              onSendAgain={onSendAgain}
+            />
+          );
         }
         return (
           <AssistantMessage
             key={msg.id}
             message={msg}
             onFeedback={onFeedback}
+            onAnswer={onAnswer}
             store={useChatStore}
           />
         );
       })}
-    </Box>
-  );
+    </Box>,
+  ];
 }
 
 MessageList.propTypes = {
   onQuickAction: PropTypes.func,
   onFeedback: PropTypes.func,
+  onAnswer: PropTypes.func,
+  onSendAgain: PropTypes.func,
   store: PropTypes.func,
 };

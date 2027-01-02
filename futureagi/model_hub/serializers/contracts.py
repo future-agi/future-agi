@@ -1060,7 +1060,7 @@ class LegacyKnowledgeBaseSortQueryParamField(serializers.Field):
 
 class LegacyKnowledgeBaseTableQuerySerializer(StrictInputSerializer):
     search = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    sort = LegacyKnowledgeBaseSortQueryParamField(required=False, default=list)
+    sort = LegacyKnowledgeBaseSortQueryParamField(required=False)
     page_number = serializers.IntegerField(required=False, default=0, min_value=0)
     page_size = serializers.IntegerField(required=False, default=10, min_value=1)
 

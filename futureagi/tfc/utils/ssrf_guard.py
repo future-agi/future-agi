@@ -1021,6 +1021,7 @@ def _embedded_ipv4(
 class EndpointPolicy(enum.Enum):
     PUBLIC_ONLY = "public_only"
     PRIVATE_ALLOWED = "private_allowed"
+    PRIVATE_CONNECTOR = "private_connector"
 
 
 class EndpointBlocked(SsrfBlocked):
@@ -1139,6 +1140,9 @@ def _always_refused(
 
 def endpoint_address_allowed(ip: Any, policy: Any) -> bool:
     parsed = ipaddress.ip_address(ip)
+    if policy == EndpointPolicy.PRIVATE_CONNECTOR:
+        # Model-only link-local exceptions never apply to MCP or OAuth.
+        return classify_ip(parsed) != IPClass.NEVER
     admitted = (
         _operator_link_local_networks()
         if policy == EndpointPolicy.PRIVATE_ALLOWED
@@ -1202,7 +1206,12 @@ def _env_proxy_for(url: str) -> str | None:
 
 
 def _resolution_optional(proxy_url: str | None, policy: Any) -> bool:
-    return proxy_url is not None and policy == EndpointPolicy.PRIVATE_ALLOWED
+    # A private install may rely on the proxy for DNS. Any answers we
+    # can resolve locally still have to pass the address policy.
+    return proxy_url is not None and policy in (
+        EndpointPolicy.PRIVATE_ALLOWED,
+        EndpointPolicy.PRIVATE_CONNECTOR,
+    )
 
 
 def _parse_endpoint(url: Any) -> tuple[str, str, int, Any]:
@@ -1231,7 +1240,11 @@ def _parse_endpoint(url: Any) -> tuple[str, str, int, Any]:
 def _endpoint_addresses(
     host: str, policy: Any, *, allow_unresolvable: bool = False
 ) -> list[str]:
-    if host.rstrip(".").lower() in METADATA_HOSTNAMES:
+    name = host.rstrip(".").lower()
+    if name in METADATA_HOSTNAMES or (
+        policy == EndpointPolicy.PRIVATE_CONNECTOR
+        and (name == "localhost" or name.endswith(".localhost"))
+    ):
         raise EndpointBlocked("blocked")
     try:
         literal = ipaddress.ip_address(host)

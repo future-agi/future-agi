@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
     from accounts.saml_credential import SamlCredential
 
 logger = logging.getLogger(__name__)
+
+_MAX_LEVELS = 100
 
 
 class EmptyInput(PydanticBaseModel):
@@ -77,6 +80,21 @@ class ToolContext:
     # deliberate reruns in a new run still create separate records.
     trace_analysis_ids: dict[tuple[str, str], UUID] = field(
         default_factory=dict, kw_only=True, repr=False
+    )
+    # The widgets of the open Imagine view, by ID, as the page sent them. The widget tool
+    # keeps it up to date. None: the page did not say what it shows.
+    drawn_widgets: dict[str, dict[str, str]] | None = field(
+        default=None, kw_only=True, repr=False
+    )
+    # The memories, as (key, value), that the user asked to save. Set by the host of a
+    # Falcon chat, never by the model. None: nobody keeps track of who asked.
+    asked_memories: frozenset[tuple[str, str]] | None = field(
+        default=None, kw_only=True, repr=False
+    )
+    # What each of the memories to be saved may replace, by the same (key, value): the
+    # text that the user was shown, or None for nothing. None at all: the last one wins.
+    replaced_memories: dict[tuple[str, str], str | None] | None = field(
+        default=None, kw_only=True, repr=False
     )
 
     def require_foreground_execution(self) -> None:
@@ -203,6 +221,59 @@ def _guard_native_execute(
     return execute
 
 
+def _as_read(sent: Any, read: Any) -> Any:
+    """What a tool has made of its arguments, in the words of who sent them where that is
+    the same. What it dropped stays, and what it only left empty is not put in."""
+    if isinstance(sent, dict) and isinstance(read, dict):
+        more = [key for key, value in read.items() if value is not None]
+        return {
+            key: _as_read(sent[key], read[key])
+            if key in sent and key in read
+            else sent.get(key, read.get(key))
+            for key in dict.fromkeys([*sent, *more])
+        }
+    if isinstance(sent, list) and isinstance(read, list) and len(sent) == len(read):
+        return [_as_read(*both) for both in zip(sent, read, strict=True)]
+    numbers = all(
+        isinstance(one, (int, float)) and not isinstance(one, bool)
+        for one in (sent, read)
+    )
+    # 5 and 5.0 are one number, and True and 1 are not one answer.
+    return sent if numbers and sent == read else read
+
+
+def _said_in(schema: Any, key: str, kind: type) -> Any:
+    """What a schema says under this word, or nothing where that makes no sense."""
+    found = schema.get(key) if isinstance(schema, dict) else None
+    return found if isinstance(found, kind) else kind()
+
+
+def is_nested_too_deeply(value: Any) -> bool:
+    """Whether those who go through the value later, one level at a time, would give up."""
+    level = [value]
+    for _ in range(_MAX_LEVELS):
+        level = [
+            below
+            for one in level
+            if isinstance(one, (list, dict))
+            for below in (one.values() if isinstance(one, dict) else one)
+        ]
+        if not level:
+            return False
+    return True
+
+
+def structure_in(text: str) -> Any:
+    """The list or the object that a model wrote as a text, else the text as it is."""
+    if not text.strip().startswith(("[", "{")):
+        return text
+    try:
+        found = json.loads(text)
+    except (ValueError, RecursionError):
+        return text
+    return text if is_nested_too_deeply(found) else found
+
+
 class BaseTool(ABC):
     """Abstract base class for all AI tools.
 
@@ -254,26 +325,9 @@ class BaseTool(ABC):
 
         from tfc.middleware.workspace_context import workspace_context
 
-        try:
-            cleaned = self._clean_params(raw_params or {})
-            params = self.input_model.model_validate(cleaned)
-        except Exception as e:
-            # Include the expected schema so the LLM can self-correct
-            schema = self.input_schema
-            required = schema.get("required", [])
-            props = schema.get("properties", {})
-            # Build a compact schema hint
-            fields = []
-            for name, spec in props.items():
-                typ = spec.get("type", "string")
-                desc = spec.get("description", "")[:60]
-                req = " (REQUIRED)" if name in required else ""
-                fields.append(f"  - {name}: {typ}{req} — {desc}")
-            schema_hint = "\n".join(fields[:10])
-            return ToolResult.error(
-                f"Invalid parameters: {e}\n\nExpected schema:\n{schema_hint}\n\nYou sent: {raw_params}",
-                error_code="VALIDATION_ERROR",
-            )
+        params = self._validated(raw_params)
+        if isinstance(params, ToolResult):
+            return params
 
         try:
             with workspace_context(
@@ -292,32 +346,75 @@ class BaseTool(ABC):
                 error_code=error_code,
             )
 
+    def _validated(self, raw_params: dict | None) -> PydanticBaseModel | ToolResult:
+        try:
+            cleaned = self._clean_params(raw_params or {})
+            return self.input_model.model_validate(cleaned)
+        except Exception as e:
+            # Include the expected schema so the LLM can self-correct
+            schema = self.input_schema
+            required = _said_in(schema, "required", list)
+            props = _said_in(schema, "properties", dict)
+            # Build a compact schema hint
+            fields = []
+            for name, spec in props.items():
+                spec = spec if isinstance(spec, dict) else {}
+                typ = spec.get("type", "string")
+                desc = str(spec.get("description") or "")[:60]
+                req = " (REQUIRED)" if name in required else ""
+                fields.append(f"  - {name}: {typ}{req} — {desc}")
+            schema_hint = "\n".join(fields[:10])
+            return ToolResult.error(
+                f"Invalid parameters: {e}\n\nExpected schema:\n{schema_hint}\n\nYou sent: {raw_params}",
+                error_code="VALIDATION_ERROR",
+            )
+
+    def refusal_before_run(
+        self, raw_params: dict | None, context: ToolContext
+    ) -> ToolResult | None:
+        """What ``run`` would refuse before it does anything, or None. A caller that asks
+        a person first looks here, so that nobody agrees to a call that cannot succeed."""
+        params = self._validated(raw_params)
+        return params if isinstance(params, ToolResult) else None
+
+    def read_params(self, raw_params: dict | None) -> dict[str, Any]:
+        """The arguments as ``run`` reads them: "false" is False, a list written as a
+        text is a list, and a default that the tool puts in is there.
+
+        For a caller that shows a person what they agree to. ``run`` gets what was sent:
+        a tool may ask which fields were given. A name the tool does not have stays, for
+        the caller to say so, and so does all of a call that ``run`` would send back.
+        """
+        sent = self._clean_params(raw_params or {})
+        try:
+            read = self._written_out(self.input_model.model_validate(sent))
+            found: dict[str, Any] = _as_read(sent, read)
+        except (ValueError, TypeError, RecursionError):
+            return sent
+        return found
+
+    def _written_out(self, params: PydanticBaseModel) -> dict[str, Any]:
+        """Validated parameters as plain values, which can be saved and shown."""
+        return params.model_dump(mode="json", by_alias=True)
+
     def _clean_params(self, raw_params: dict) -> dict:
         """Pre-process tool parameters to handle common LLM quirks.
 
         LLMs sometimes send stringified JSON for list/dict fields.
         Preserve literal text when the field's schema accepts strings.
         """
-        import json
-
-        properties = self.input_schema.get("properties", {})
+        properties = _said_in(self.input_schema, "properties", dict)
         cleaned = {}
         for key, value in raw_params.items():
-            schema = properties.get(key, {})
-            accepts_string = schema.get("type") == "string" or any(
-                variant.get("type") == "string" for variant in schema.get("anyOf", [])
+            schema = properties.get(key)
+            variants = [schema, *_said_in(schema, "anyOf", list)]
+            accepts_string = any(
+                isinstance(one, dict) and one.get("type") == "string"
+                for one in variants
             )
-            if (
-                not accepts_string
-                and isinstance(value, str)
-                and value.strip().startswith(("[", "{"))
-            ):
-                try:
-                    cleaned[key] = json.loads(value)
-                except (json.JSONDecodeError, ValueError):
-                    cleaned[key] = value
-            else:
-                cleaned[key] = value
+            if isinstance(value, str) and not accepts_string:
+                value = structure_in(value)
+            cleaned[key] = value
         return cleaned
 
     def to_dict(self) -> dict:

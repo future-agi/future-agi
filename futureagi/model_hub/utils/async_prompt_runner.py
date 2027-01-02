@@ -302,9 +302,11 @@ async def run_template_async(
             except UnavailableModelError as exc:
                 logger.warning("prompt_model_unavailable", result_index=i)
                 responses[i] = unavailable_model_message(exc.model_name)
+                value_infos[i] = {"error": responses[i]}
             except Exception as e:
                 logger.exception(f"Error for index {i}: {e}")
                 responses[i] = str(e)
+                value_infos[i] = {"error": responses[i]}
             else:
                 finished_rows.append(i)
                 continue

@@ -28,6 +28,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from django.db.models import prefetch_related_objects
@@ -50,6 +53,11 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.models.evaluation import Evaluation, StatusChoices
+from model_hub.services.agent_engine_groups import (
+    engine_group,
+    settings_of_children,
+    settle_group_inside,
+)
 from model_hub.utils.composite_execution import (
     CompositeRunOutcome,
     execute_composite_children_sync,
@@ -59,6 +67,13 @@ from model_hub.utils.eval_result_columns import infer_eval_result_column_data_ty
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _V2Outcome(CompositeRunOutcome):
+    """A composite whose agent judges ran on a v2 engine, with their grading."""
+
+    profile: str = ""
 
 
 class CompositeEvaluationRunner:
@@ -267,6 +282,17 @@ class CompositeEvaluationRunner:
     # Row mapping resolution
     # ------------------------------------------------------------------
 
+    def _mapped_without_a_value(self, row: Row, values: dict[str, Any]) -> list[str]:
+        """The inputs mapped to a column in which this row has no cell."""
+        from model_hub.views.eval_runner import mapped_columns
+
+        assert self.user_eval_metric is not None
+        mappings = (self.user_eval_metric.config or {}).get("mapping")
+        if not isinstance(mappings, dict):
+            return []
+        absent = {key: col for key, col in mappings.items() if key not in values}
+        return mapped_columns(absent, row.dataset_id)
+
     def _resolve_row_mapping(self, row: Row) -> dict[str, Any]:
         """Pull cell values from a row into the `{var_name: value}` shape
         `run_eval_func` expects.
@@ -319,8 +345,14 @@ class CompositeEvaluationRunner:
         weight_overrides: dict[str, float] | None,
         *,
         usage_step: UsageStep | None = None,
+        mapped_keys: Collection[str] = (),
+        row_source: Callable[..., dict[str, Any]] | None = None,
     ) -> CompositeRunOutcome:
-        """Run the children on resolved input values and aggregate them."""
+        """Run the children on resolved input values and aggregate them.
+
+        ``mapped_keys`` are inputs that are mapped, also where this row has no value.
+        ``row_source`` gives the whole row to a child that reads it.
+        """
         assert self.user_eval_metric is not None
         assert self.template is not None
         # `run_eval_func` expects `config` in its nested form:
@@ -330,7 +362,10 @@ class CompositeEvaluationRunner:
         # top-level runtime overrides untouched and let the helper
         # thread them through.
         parent_config = self.user_eval_metric.config or {}
-        return execute_composite_children_sync(
+        profile = settle_group_inside(
+            getattr(self.organization, "id", None), settings_of_children(self.children)
+        )
+        outcome = execute_composite_children_sync(
             parent=self.template,
             child_links=self.children,
             mapping=mapping,
@@ -341,11 +376,19 @@ class CompositeEvaluationRunner:
             source="composite_eval_dataset",
             weight_overrides=weight_overrides,
             usage_step=usage_step,
+            mapped_keys=mapped_keys,
+            row_source=row_source,
         )
+        return _V2Outcome(**vars(outcome), profile=profile) if profile else outcome
 
     def value_infos(self, outcome: CompositeRunOutcome) -> dict[str, Any]:
         """What the result cell stores beside its value."""
         assert self.template is not None
+        record = {}
+        if isinstance(outcome, _V2Outcome):
+            # Where a single judge has it, so that a copy of the cell still says how it
+            # was graded (``agent_engine_groups``).
+            record = {"metadata": {"agent_metadata": {"profile": outcome.profile}}}
         return {
             "composite_id": str(self.template.id),
             "aggregation_enabled": self.template.aggregation_enabled,
@@ -354,12 +397,13 @@ class CompositeEvaluationRunner:
             "aggregation_function": self.template.aggregation_function,
             "summary": outcome.summary,
             "children": [cr.model_dump() for cr in outcome.child_results],
+            **record,
         }
 
     @staticmethod
     def all_children_failed(outcome: CompositeRunOutcome) -> bool:
         return bool(outcome.child_results) and all(
-            cr.status != "completed" for cr in outcome.child_results
+            cr.status == "failed" for cr in outcome.child_results
         )
 
     @classmethod
@@ -545,9 +589,10 @@ class CompositeEvaluationRunner:
                 parent_evaluation=parent_row,
                 status=(
                     StatusChoices.COMPLETED
-                    if cr.status == "completed"
+                    if cr.status in ("completed", "skipped")
                     else StatusChoices.FAILED
                 ),
+                metadata={"status": "skipped"} if cr.status == "skipped" else None,
                 input_data={"row_id": str(row.id)},
                 eval_config={"child_of": str(self.template.id), "order": cr.order},
                 data={
@@ -757,11 +802,17 @@ class CompositeEvaluationRunner:
         weight_overrides: dict[str, float] | None,
     ) -> None:
         try:
-            outcome = self.score_mapping(
-                self._resolve_row_mapping(row),
-                weight_overrides,
-                usage_step=self._row_usage_step(row, column),
-            )
+            with engine_group("eval_column", self.user_eval_metric_id):
+                from model_hub.views.eval_runner import whole_row
+
+                values = self._resolve_row_mapping(row)
+                outcome = self.score_mapping(
+                    values,
+                    weight_overrides,
+                    usage_step=self._row_usage_step(row, column),
+                    mapped_keys=self._mapped_without_a_value(row, values),
+                    row_source=partial(whole_row, row),
+                )
 
             # Drop a late result, so it does not replace the stop marker. One
             # check covers both writes, so a stop cannot come between them.

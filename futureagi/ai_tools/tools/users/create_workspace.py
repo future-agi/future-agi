@@ -22,6 +22,8 @@ class CreateWorkspaceTool(BaseTool):
     )
     category = "users"
     input_model = CreateWorkspaceInput
+    # Falcon asks first where the chat holds text from outside.
+    mutating = True
 
     def execute(self, params: CreateWorkspaceInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError, transaction

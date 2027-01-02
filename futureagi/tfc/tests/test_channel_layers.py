@@ -294,3 +294,42 @@ def test_vendor_relay_endpoint_fails_without_being_contacted():
     ):
         assert not setup_checks._channel_layer_up()
     tcp_up.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", range(6))
+async def test_a_cancel_that_comes_as_a_send_ends_is_not_lost(steps):
+    """A Stop of a running chat is a cancel, and every frame of a run is a send."""
+    from tfc.channel_layers import TimeLimitedRedisChannelLayer
+
+    answered = asyncio.Event()
+
+    async def run():
+        await TimeLimitedRedisChannelLayer._in_time(None, answered.wait())
+        await asyncio.sleep(3600)
+
+    task = asyncio.create_task(run())
+    await asyncio.sleep(0.01)
+    answered.set()
+    for _ in range(steps):
+        await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.wait({task}, timeout=1)
+    assert task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_a_silent_redis_is_still_given_up(monkeypatch):
+    import redis
+
+    from tfc import channel_layers
+
+    monkeypatch.setattr(
+        channel_layers,
+        "time_limits",
+        lambda: {"socket_connect_timeout": 0.01, "socket_timeout": 0.01},
+    )
+    with pytest.raises(redis.TimeoutError):
+        await channel_layers.TimeLimitedRedisChannelLayer._in_time(
+            None, asyncio.sleep(3600)
+        )

@@ -142,7 +142,10 @@ class TestPagedDiscovery:
         assert row.discovered_tools == [LOOKUP, SEARCH]
         assert row.enabled_tool_names == ["search"]
         assert row.last_discovery_at == before
-        assert row.last_error == "MCP request failed"
+        assert (
+            row.last_error
+            == "The connector server returned an error (HTTP 500). Try again later."
+        )
 
 
 def _unsaved_connector():
@@ -163,10 +166,54 @@ def _recording_proxy(monkeypatch):
     proxy = MCPConnectorProxy()
     saved = []
     monkeypatch.setattr(
-        proxy, "_save_discovery", lambda c, tools: saved.append(tools) or True
+        proxy, "_save_discovery", lambda c, tools, warning: saved.append(tools) or True
     )
     monkeypatch.setattr(proxy, "_save_error", lambda *args: True)
     return proxy, saved
+
+
+@pytest.mark.parametrize(
+    ("status", "auth_type", "message"),
+    [
+        (401, "none", "Sign in to use this connector."),
+        (
+            401,
+            "bearer",
+            "The connector rejected the API key or bearer token. Check it and try again.",
+        ),
+        (
+            401,
+            "api_key",
+            "The connector rejected the API key. Check the key and try again.",
+        ),
+        (
+            403,
+            "bearer",
+            "The connector denied access. Check your credentials and permissions.",
+        ),
+        (
+            503,
+            "none",
+            "The connector server returned an error (HTTP 503). Try again later.",
+        ),
+        (None, "none", "The MCP server did not answer in time."),
+    ],
+)
+def test_connection_failure_explains_next_step(status, auth_type, message, monkeypatch):
+    proxy, _ = _recording_proxy(monkeypatch)
+    connector = _unsaved_connector()
+    connector.auth_type = auth_type
+    monkeypatch.setattr(proxy, "_build_headers", lambda c: {})
+
+    def fail(*args, **kwargs):
+        if status is None:
+            raise httpx.ReadTimeout("private response")
+        response = httpx.Response(status, request=httpx.Request("POST", SERVER_URL))
+        response.raise_for_status()
+
+    monkeypatch.setattr(proxy, "_post_jsonrpc", fail)
+    assert proxy.test_connection_sync(connector) == {"success": False, "error": message}
+    assert proxy.discover_tools_sync(connector) == {"success": False, "error": message}
 
 
 class TestAsyncPagedDiscovery:
@@ -224,13 +271,10 @@ class TestPagedDiscoveryBounds:
         self, paged_server, monkeypatch
     ):
         proxy, saved = _recording_proxy(monkeypatch)
-        oversized = {
-            "name": "huge_tool",
-            "description": "x" * 140_000,
-            "inputSchema": {"type": "object"},
-        }
-        paged_server.pages[None] = ([oversized], "p2")
-        paged_server.pages["p2"] = ([oversized], None)
+        # Each definition fits on its own, but together they cross 256 KiB.
+        tools = [{"name": f"tool_{i}", "description": "x" * 10_000} for i in range(28)]
+        paged_server.pages[None] = (tools[:14], "p2")
+        paged_server.pages["p2"] = (tools[14:], None)
 
         result = async_to_sync(proxy.discover_tools)(_unsaved_connector())
 

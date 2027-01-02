@@ -181,6 +181,9 @@ def _mark_running(dataset, column, row_ids) -> set[str]:
     before = {
         str(row_id): status for row_id, status in cells.values_list("row_id", "status")
     }
+    from model_hub.services.agent_engine_groups import settle_before_reset
+
+    settle_before_reset(cells)
     # updated_at tells a cell being scored from one whose worker is gone.
     cells.update(status=CellStatus.RUNNING.value, updated_at=now)
     Cell.objects.bulk_create(

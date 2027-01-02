@@ -263,7 +263,11 @@ def test_run_evals_run_index_zero_marks_single_result_and_submits_scoped_job(
     for version in (version_v1, version_v2):
         version.variable_names = {"name": ["Ada", "Grace"]}
         version.evaluation_results = initial_results
-        version.save(update_fields=["variable_names", "evaluation_results"])
+        version.metadata = [{"usage": {"total_tokens": 1}}, None]
+        version.output = ["Hello", None]
+        version.save(
+            update_fields=["variable_names", "evaluation_results", "metadata", "output"]
+        )
 
     tracked_counts = []
     submitted = {}
@@ -1857,3 +1861,66 @@ def test_commit_without_default_request_preserves_concurrent_selection(
         original_template=prompt_template, is_default=True
     )
     assert list(defaults.values_list("pk", flat=True)) == [target.pk]
+
+
+@pytest.mark.django_db
+def test_unrun_prompt_version_refused_before_start(
+    auth_client, organization, workspace, user, mocker
+):
+    template, version = _create_prompt_template(
+        organization, workspace, user, "Unrun prompt"
+    )
+    config = PromptEvalConfig.no_workspace_objects.create(
+        name="Quality",
+        prompt_template=template,
+        eval_template=_create_eval_template(organization, workspace),
+        user=user,
+        mapping={"text": "name"},
+    )
+    submit = mocker.patch("model_hub.views.prompt_template.submit_with_retry")
+    track = mocker.patch("model_hub.views.prompt_template.track_running_eval_count")
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/run-evals-on-multiple-versions/",
+        {"version_to_run": ["v1"], "prompt_eval_config_ids": [str(config.id)]},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Run the prompt" in str(response.data)
+    track.assert_not_called()
+    submit.assert_not_called()
+    version.refresh_from_db()
+    assert not version.evaluation_results
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("index, expected", [(None, 200), (1, 400), (0, 200), (3, 400)])
+def test_partial_workbench_batch(
+    auth_client, organization, workspace, user, mocker, index, expected
+):
+    template, version = _create_prompt_template(
+        organization, workspace, user, "Partial prompt"
+    )
+    version.variable_names = {"name": ["Ada", "Bob", "Eve"]}
+    version.metadata = [{"usage": {}}, {"error": "rate limited"}, {"usage": {}}]
+    version.output = ["Hello Ada", "rate limited", "Hello Eve"]
+    version.save()
+    _create_prompt_version(template, "v2")
+    config = PromptEvalConfig.no_workspace_objects.create(
+        name="Quality",
+        prompt_template=template,
+        eval_template=_create_eval_template(organization, workspace),
+        user=user,
+        mapping={"text": "name"},
+    )
+    submit = mocker.patch("model_hub.views.prompt_template.submit_with_retry")
+    mocker.patch("model_hub.views.prompt_template.track_running_eval_count")
+    body = {"version_to_run": ["v1", "v2"], "prompt_eval_config_ids": [str(config.id)]}
+    if index is not None:
+        body["run_index"] = index
+    result = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/run-evals-on-multiple-versions/",
+        body,
+        format="json",
+    )
+    assert result.status_code == expected, result.data
+    assert submit.call_count == int(expected == 200)

@@ -519,7 +519,7 @@
     },
     {
       "name": "run_dataset_evals",
-      "description": "Run evaluations that are already attached to a dataset on all its rows, replacing the earlier scores. Every row is billed. The IDs are those of list_dataset_evaluations, not of list_eval_templates; to attach a new one use configure_dataset_evaluation. Retrying only the failed cells works for an experiment, not for a plain dataset. It answers at once: follow the scores in get_dataset.",
+      "description": "Run evaluations that are already attached to a dataset on all its rows, replacing the earlier scores. Every row is billed. The IDs are those of list_dataset_evaluations, not of list_eval_templates; to attach a new one use configure_dataset_evaluation. Retrying only the failed cells works for an experiment, not for a plain dataset. It answers at once: follow the scores in get_dataset, where a cell with the status error holds the reason and no score.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
@@ -4326,7 +4326,6 @@
             "anyOf": [
               {
                 "type": "string",
-                "default": "turing_large",
                 "maxLength": 100
               },
               {
@@ -4416,9 +4415,7 @@
         },
         "additionalProperties": false,
         "required": [
-          "config",
           "name",
-          "output_type",
           "template_type",
           "criteria",
           "required_keys"
@@ -25032,11 +25029,36 @@
     },
     {
       "name": "list_knowledge_bases",
-      "description": "List the knowledge bases of the workspace, the ones made from uploaded files: ID and name of each. The ID goes wherever a tool asks for a knowledge base, such as kb_id in configure_dataset_evaluation. It shows no files.",
+      "description": "List the knowledge bases of the workspace, the ones made from uploaded files: ID, name, status and number of files of each; metadata.total_rows counts all of them. The ID goes wherever a tool asks for a knowledge base, such as kb_id in configure_dataset_evaluation. The files of one are in get_knowledge_base.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Part of the name."
+          },
+          "page_number": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "description": "Page to return; the first page is 0."
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Knowledge bases per page."
+          }
+        },
         "additionalProperties": false
       },
       "annotations": {
@@ -25047,10 +25069,14 @@
       },
       "request": {
         "method": "GET",
-        "path": "/model-hub/knowledge-base/list/",
+        "path": "/model-hub/knowledge-base/get/",
         "parameters": {
           "path": [],
-          "query": [],
+          "query": [
+            "search",
+            "page_number",
+            "page_size"
+          ],
           "body": []
         }
       },
@@ -25058,7 +25084,7 @@
         "unwrap": "result"
       },
       "source": {
-        "operationId": "model-hub_knowledge-base_list_list"
+        "operationId": "model-hub_knowledge-base_get_list"
       },
       "title": "List knowledge bases",
       "keywords": [
@@ -25072,53 +25098,81 @@
     },
     {
       "name": "get_knowledge_base",
-      "description": "Return one knowledge base from list_knowledge_bases, with the same fields: id, name, embedding model, chunk size and dates. It returns no files.",
+      "description": "List the files of one knowledge base with the status of each. Name and status of the knowledge base itself are in list_knowledge_bases.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "id": {
+          "kb_id": {
             "type": "string",
             "format": "uuid",
             "description": "ID from list_knowledge_bases."
+          },
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Part of a file name."
+          },
+          "page_number": {
+            "type": "integer",
+            "default": 0,
+            "description": "Page to return; the first page is 0."
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Files per page."
           }
         },
         "additionalProperties": false,
         "required": [
-          "id"
+          "kb_id"
         ]
       },
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
-        "idempotentHint": true,
+        "idempotentHint": false,
         "openWorldHint": false
       },
       "request": {
-        "method": "GET",
-        "path": "/model-hub/kb/{id}/",
+        "method": "POST",
+        "path": "/model-hub/knowledge-base/files/",
         "parameters": {
-          "path": [
-            "id"
-          ],
+          "path": [],
           "query": [],
-          "body": []
+          "body": [
+            "kb_id",
+            "search",
+            "page_number",
+            "page_size"
+          ]
         }
       },
       "response": {
         "unwrap": "result"
       },
       "source": {
-        "operationId": "model-hub_kb_read"
+        "operationId": "model-hub_knowledge-base_files_create"
       },
-      "title": "Show a knowledge base",
+      "title": "Show the files of a knowledge base",
       "keywords": [
         "documents",
         "RAG",
         "embeddings",
-        "chunks"
-      ],
-      "tier": "hidden"
+        "chunks",
+        "uploaded files",
+        "failed file",
+        "processing"
+      ]
     },
     {
       "name": "list_dashboards",
@@ -25455,7 +25509,7 @@
     },
     {
       "name": "create_dashboard_widget",
-      "description": "Add a chart to a dashboard that everyone in the workspace sees. query_config takes the same time_range, metrics, filters and breakdowns as query_dashboard_metrics, so a query that works there can be saved here. A query without metrics or with an unknown metric name is refused.",
+      "description": "Add a chart to a dashboard that everyone in the workspace sees. query_config takes the same time_range, metrics, filters and breakdowns as query_dashboard_metrics, so a query that works there can be saved here. A query without metrics or with an unknown metric name is refused. Say in your reply which aggregation the chart shows.",
       "group": "dashboards",
       "inputSchema": {
         "type": "object",
@@ -25493,8 +25547,15 @@
             "description": "Grid height in grid rows."
           },
           "query_config": {
-            "description": "The query as sent to query_dashboard_metrics, without refresh. Example: {\"time_range\":{\"preset\":\"7D\"},\"metrics\":[{\"name\":\"cost\",\"type\":\"system_metric\",\"aggregation\":\"sum\"}],\"breakdowns\":[{\"name\":\"model\"}]}",
-            "type": "object"
+            "description": "The query as sent to query_dashboard_metrics, without refresh. Example: {\"time_range\":{\"preset\":\"7D\"},\"metrics\":[{\"name\":\"cost\",\"type\":\"system_metric\",\"aggregation\":\"sum\"}],\"breakdowns\":[{\"name\":\"model\"}]}. Without an aggregation a metric is averaged; sum adds up cost or tokens. In a filter_config, filter_type is text, number, boolean, datetime or categorical; filter_op is equals, not_equals, in, contains, greater_than, less_than, between or is_null; col_type is SPAN_ATTRIBUTE for an attribute of a span, else SYSTEM_METRIC, EVAL_METRIC or ANNOTATION. Another word is refused, or the filter is dropped.",
+            "anyOf": [
+              {
+                "$ref": "#/definitions/DashboardQuery"
+              },
+              {
+                "type": "object"
+              }
+            ]
           },
           "chart_config": {
             "description": "For example {\"chart_type\":\"line\"}. Types: line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric.",
@@ -25505,7 +25566,493 @@
         "required": [
           "dashboard_pk",
           "query_config"
-        ]
+        ],
+        "definitions": {
+          "DashboardBreakdown": {
+            "required": [
+              "name"
+            ],
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "property_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "system_metric",
+                  "eval_metric",
+                  "annotation_metric",
+                  "custom_attribute",
+                  "custom_column",
+                  "derived_metric"
+                ],
+                "default": "system_metric"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "traces",
+                  "datasets",
+                  "simulation",
+                  "both",
+                  "all",
+                  "derived_metrics"
+                ],
+                "default": "traces"
+              },
+              "output_type": {
+                "type": "string"
+              },
+              "label_id": {
+                "type": "string"
+              },
+              "config_id": {
+                "type": "string"
+              },
+              "eval_key": {
+                "type": "string"
+              },
+              "attribute_key": {
+                "type": "string"
+              },
+              "attribute_type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "text",
+                  "number",
+                  "float",
+                  "integer",
+                  "boolean",
+                  "datetime",
+                  "date"
+                ],
+                "default": "string"
+              },
+              "column_id": {
+                "type": "string"
+              },
+              "data_type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "text",
+                  "number",
+                  "float",
+                  "integer",
+                  "boolean",
+                  "datetime",
+                  "date"
+                ],
+                "default": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardGroupBy": {
+            "required": [
+              "type",
+              "key"
+            ],
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "attribute",
+                  "tag"
+                ]
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "limit": {
+                "type": "integer",
+                "default": 5,
+                "maximum": 10,
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardMetric": {
+            "required": [
+              "name",
+              "type"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "property_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "system_metric",
+                  "eval_metric",
+                  "annotation_metric",
+                  "custom_attribute",
+                  "custom_column",
+                  "derived_metric"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "traces",
+                  "datasets",
+                  "simulation",
+                  "both",
+                  "all",
+                  "derived_metrics"
+                ],
+                "default": "traces"
+              },
+              "aggregation": {
+                "type": "string",
+                "enum": [
+                  "avg",
+                  "median",
+                  "max",
+                  "min",
+                  "p25",
+                  "p50",
+                  "p75",
+                  "p90",
+                  "p95",
+                  "p99",
+                  "count",
+                  "count_distinct",
+                  "sum",
+                  "pass_rate",
+                  "fail_rate",
+                  "pass_count",
+                  "fail_count",
+                  "true_rate"
+                ],
+                "default": "avg"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "output_type": {
+                "type": "string"
+              },
+              "eval_key": {
+                "type": "string"
+              },
+              "config_id": {
+                "type": "string"
+              },
+              "derived_run_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "label_id": {
+                "type": "string"
+              },
+              "attribute_key": {
+                "type": "string"
+              },
+              "attribute_type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "text",
+                  "number",
+                  "float",
+                  "integer",
+                  "boolean",
+                  "datetime",
+                  "date"
+                ]
+              },
+              "column_id": {
+                "type": "string"
+              },
+              "data_type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "text",
+                  "number",
+                  "float",
+                  "integer",
+                  "boolean",
+                  "datetime",
+                  "date"
+                ],
+                "default": "string"
+              },
+              "filters": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "column_id": {
+                      "type": "string"
+                    },
+                    "property_id": {
+                      "type": "string"
+                    },
+                    "display_name": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "output_type": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "filter_config": {
+                      "type": "object",
+                      "properties": {
+                        "filter_type": {
+                          "type": "string"
+                        },
+                        "filter_op": {
+                          "type": "string"
+                        },
+                        "filter_value": {},
+                        "col_type": {
+                          "type": "string"
+                        },
+                        "attribute_value_types": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "filter_type",
+                        "filter_op"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "column_id",
+                    "filter_config"
+                  ],
+                  "additionalProperties": false
+                },
+                "default": []
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardQuery": {
+            "required": [
+              "time_range",
+              "metrics"
+            ],
+            "type": "object",
+            "properties": {
+              "workflow": {
+                "type": "string",
+                "enum": [
+                  "observability",
+                  "dataset",
+                  "simulation"
+                ],
+                "default": "observability"
+              },
+              "project_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "default": []
+              },
+              "time_range": {
+                "$ref": "#/definitions/DashboardTimeRange"
+              },
+              "granularity": {
+                "type": "string",
+                "enum": [
+                  "minute",
+                  "hour",
+                  "day",
+                  "week",
+                  "month"
+                ],
+                "default": "day"
+              },
+              "query_mode": {
+                "type": "string",
+                "enum": [
+                  "time_series",
+                  "distribution"
+                ]
+              },
+              "metrics": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/DashboardMetric"
+                }
+              },
+              "filters": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "column_id": {
+                      "type": "string"
+                    },
+                    "property_id": {
+                      "type": "string"
+                    },
+                    "display_name": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "output_type": {
+                      "type": "string"
+                    },
+                    "group": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "filter_config": {
+                      "type": "object",
+                      "properties": {
+                        "filter_type": {
+                          "type": "string"
+                        },
+                        "filter_op": {
+                          "type": "string"
+                        },
+                        "filter_value": {},
+                        "col_type": {
+                          "type": "string"
+                        },
+                        "attribute_value_types": {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "filter_type",
+                        "filter_op"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "column_id",
+                    "filter_config"
+                  ],
+                  "additionalProperties": false
+                },
+                "default": []
+              },
+              "breakdowns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/DashboardBreakdown"
+                },
+                "default": []
+              },
+              "group_by": {
+                "$ref": "#/definitions/DashboardGroupBy"
+              },
+              "allow_sampled": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "DashboardTimeRange": {
+            "type": "object",
+            "properties": {
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "30m",
+                  "6h",
+                  "today",
+                  "yesterday",
+                  "7D",
+                  "30D",
+                  "3M",
+                  "6M",
+                  "12M"
+                ]
+              },
+              "custom_start": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "custom_end": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "timezone": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,

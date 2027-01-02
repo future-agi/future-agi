@@ -1,5 +1,7 @@
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { saveBlob } from "src/sections/omega/sandboxes/lib/files";
 
 export async function fetchConversations({
   limit = 20,
@@ -348,4 +350,14 @@ export async function uploadFile(file) {
     { headers: { "Content-Type": "multipart/form-data" } },
   );
   return data;
+}
+
+// By its id: the address saved with a message can be one of the file storage,
+// and the API asks for the sign-in header, which a link cannot send.
+export async function downloadFile(file) {
+  const { data } = await axiosInstance.get(
+    uncontractedApiPath("/falcon-ai/files/{file_id}/", { file_id: file.id }),
+    { responseType: "blob" },
+  );
+  saveBlob(data, file.name);
 }

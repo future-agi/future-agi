@@ -93,7 +93,11 @@ def test_feedback_and_replay_require_live_access(
                 event = await socket.receive_json_from(timeout=5)
                 assert event == {
                     "type": "reconnect_status",
-                    "data": {"status": "streaming", "event_count": 1},
+                    "data": {
+                        "status": "streaming",
+                        "event_count": 1,
+                        "conversation_id": str(harness.conversation.pk),
+                    },
                 }
                 assert await socket.receive_json_from(timeout=5) == replay
                 consumer._owns_conversation.assert_awaited_once()

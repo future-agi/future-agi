@@ -663,9 +663,11 @@ class ExperimentFeedbackSubmitV2View(APIView):
         if row_ids:
             cell_filter &= Q(row_id__in=row_ids)
 
-        Cell.objects.filter(cell_filter).update(
-            status=CellStatus.RUNNING.value, value=""
-        )
+        from model_hub.services.agent_engine_groups import settle_before_reset
+
+        cells = Cell.objects.filter(cell_filter)
+        settle_before_reset(cells)
+        cells.update(status=CellStatus.RUNNING.value, value="")
 
         experiment.status = StatusType.RUNNING.value
         experiment.save(update_fields=["status"])

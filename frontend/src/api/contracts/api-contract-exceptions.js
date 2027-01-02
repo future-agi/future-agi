@@ -66,6 +66,13 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/oauth/client-config/{provider}/":
     GATEWAY_USAGE_LIMITS,
+  "/falcon-ai/files/{file_id}/": Object.freeze({
+    group: "falcon-ai",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Download of a file that was attached in Falcon AI; the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to FileDownloadView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":

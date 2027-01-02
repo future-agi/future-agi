@@ -694,11 +694,13 @@ function ConnectorDetail({
           message: "The connector's sign-in address is not allowed.",
         });
       } else {
-        setFeedback({
-          severity: "success",
-          message:
-            result?.message || result?.detail || "Authentication updated.",
-        });
+        if (!result?.result?.discovery_warning) {
+          setFeedback({
+            severity: result?.status === false ? "error" : "success",
+            message:
+              result?.message || result?.detail || "Authentication updated.",
+          });
+        }
         await onRefresh();
       }
     } catch (error) {
@@ -830,13 +832,18 @@ function ConnectorDetail({
       </Box>
 
       {/* Error */}
+      {connector.discovery_warning && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {connector.discovery_warning}
+        </Alert>
+      )}
       {connector.last_error && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {connector.last_error}
         </Alert>
       )}
 
-      {feedback && (
+      {feedback && feedback.message !== connector.last_error && (
         <Alert severity={feedback.severity} sx={{ mb: 2 }}>
           {feedback.message}
         </Alert>
@@ -1042,6 +1049,7 @@ ConnectorDetail.propTypes = {
     is_verified: PropTypes.bool,
     is_active: PropTypes.bool,
     last_error: PropTypes.string,
+    discovery_warning: PropTypes.string,
     discovered_tools: PropTypes.array,
     enabled_tool_names: PropTypes.array,
   }).isRequired,
