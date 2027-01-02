@@ -3407,6 +3407,37 @@ class AddRunPromptColumnResponseSerializer(serializers.Serializer):
     result = AddRunPromptColumnResultSerializer()
 
 
+_PROMPT_SETTINGS = (
+    "temperature",
+    "frequency_penalty",
+    "presence_penalty",
+    "max_tokens",
+    "top_p",
+)
+
+
+def _with_agent_prompt_settings(request, config, stored=None):
+    """``config`` with its own ``temperature``, ``max_tokens``, ... in use.
+
+    The run reads these only from ``run_prompt_config``. An agent (MCP or in-app)
+    writes them where the schema documents them, beside ``model``. Other callers keep
+    their answer: released SDKs send defaults there that nobody chose. ``stored`` is
+    the saved ``run_prompt_config`` that a partial edit adds to.
+    """
+    if not getattr(request, "mcp_response", False):
+        return config
+    nested = config.get("run_prompt_config")
+    settings = {
+        key: config[key]
+        for key in _PROMPT_SETTINGS
+        if config.get(key) is not None and (nested or {}).get(key) is None
+    }
+    if not settings:
+        return config
+    base = (stored or {}) if nested is None else nested
+    return {**config, "run_prompt_config": {**base, **settings}}
+
+
 class AddRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -3427,9 +3458,8 @@ class AddRunPromptColumnView(APIView):
             validated_data = request.validated_data
             dataset_id = validated_data["dataset_id"]
             name = validated_data["name"]
-            config = validated_data[
-                "config"
-            ]  # This is now a validated dict from PromptConfigSerializer
+            # This is now a validated dict from PromptConfigSerializer
+            config = _with_agent_prompt_settings(request, validated_data["config"])
             run_prompt_config = config.get("run_prompt_config", {})
 
             # Get dataset and enforce organization isolation
@@ -3463,7 +3493,21 @@ class AddRunPromptColumnView(APIView):
             except ValueError as e:
                 return self._gm.bad_request(str(e))
 
-            output_format = config.get("output_format")
+            # Without these every row fails, and an agent would only see that later.
+            # Other callers may add the column first and fill it in with an edit.
+            for_agent = getattr(request, "mcp_response", False)
+            if for_agent and not (config.get("model") or "").strip():
+                return self._gm.bad_request(
+                    "config.model is required: the model that writes the answers, "
+                    "for example gpt-4o-mini."
+                )
+            if for_agent and not config.get("messages"):
+                return self._gm.bad_request(
+                    "config.messages is required, for example "
+                    '[{"role": "user", "content": "Answer: {{question}}"}].'
+                )
+
+            output_format = config.get("output_format") or "string"
             messages = config.get("messages", [])
             if output_format != "audio":
                 messages = remove_empty_text_from_messages(messages)
@@ -3485,9 +3529,7 @@ class AddRunPromptColumnView(APIView):
                     top_p=run_prompt_config.get("top_p"),
                     response_format=config.get("response_format"),
                     tool_choice=config.get("tool_choice"),
-                    output_format=config.get(
-                        "output_format", "string"
-                    ),  # Default to string if not specified
+                    output_format=output_format,
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
                     concurrency=bounded_concurrency(config.get("concurrency", 5)),
@@ -3873,10 +3915,15 @@ class EditRunPromptColumnView(APIView):
             validated_data = request.validated_data
             dataset_id = validated_data["dataset_id"]
             column_id = validated_data["column_id"]
+            # The name is optional; an empty config keeps the saved settings.
             config = validated_data["config"]
-            name = validated_data["name"]
+            name = validated_data.get("name")
             scope = validated_data.get("scope", "all")
-            run_prompt_config = config.get("run_prompt_config", {})
+            # The edit form always sends its tools, so there a config without tools
+            # has none. An agent leaves out what it does not change, or sends null.
+            keep_tools = (
+                getattr(request, "mcp_response", False) and config.get("tools") is None
+            )
 
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if not dataset:
@@ -3902,6 +3949,16 @@ class EditRunPromptColumnView(APIView):
             # Verify column is a run prompt column
             if column.source != SourceChoices.RUN_PROMPT.value:
                 return self._gm.bad_request(get_error_message("COLUMN_IS_IN_VALID"))
+
+            # A second column of that name: {{name}} would no longer say which.
+            if (
+                getattr(request, "mcp_response", False)
+                and name not in (None, column.name)
+                and Column.objects.filter(
+                    name=name, dataset=dataset, deleted=False
+                ).exists()
+            ):
+                return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
             try:
                 tools = _resolve_tools_for_request(request, config.get("tools"))
@@ -3942,15 +3999,24 @@ class EditRunPromptColumnView(APIView):
                         status=CellStatus.RUNNING.value,
                     )
 
+                model = config.get("model") or run_prompter.model
+                config = _with_agent_prompt_settings(
+                    request,
+                    config,
+                    run_prompter.run_prompt_config,
+                )
+                run_prompt_config = config.get("run_prompt_config", {})
                 messages = config.get("messages", run_prompter.messages)
-                output_format = config.get("output_format", run_prompter.output_format)
+                output_format = (
+                    config.get("output_format") or run_prompter.output_format
+                )
 
                 if output_format != "audio":
                     messages = remove_empty_text_from_messages(messages)
 
                 # Update RunPrompter instance
                 run_prompter.name = name if name is not None else run_prompter.name
-                run_prompter.model = config.get("model", run_prompter.model)
+                run_prompter.model = model
                 run_prompter.messages = messages
                 run_prompter.temperature = run_prompt_config.get(
                     "temperature", run_prompter.temperature
@@ -3971,9 +4037,7 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.tool_choice = config.get(
                     "tool_choice", run_prompter.tool_choice
                 )
-                run_prompter.output_format = config.get(
-                    "output_format", run_prompter.output_format
-                )
+                run_prompter.output_format = output_format
                 run_prompter.concurrency = bounded_concurrency(
                     config.get("concurrency", run_prompter.concurrency)
                 )
@@ -3994,7 +4058,8 @@ class EditRunPromptColumnView(APIView):
                     config.get("run_prompt_config"),
                 )
 
-                run_prompter.tools.set(tools)
+                if not keep_tools:
+                    run_prompter.tools.set(tools)
 
                 run_prompter.save()
 

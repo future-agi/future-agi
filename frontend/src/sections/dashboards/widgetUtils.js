@@ -1353,6 +1353,17 @@ export const resolveSavedSelection = (savedKeys, series) => {
   return undefined; // stale → caller applies its default
 };
 
+function getHorizontalBarMax(rows) {
+  // Opposite signs still occupy separate space in a stack.
+  const max = rows.reduce(
+    (largest, row) =>
+      Math.max(largest, row.segmentAbsSum ?? Math.abs(row.numericTotal)),
+    0,
+  );
+  // Only empty or all-zero rows need a fallback divisor.
+  return max || 1;
+}
+
 /**
  * Build horizontal bar rows shared by WidgetChart and WidgetEditorView.
  *
@@ -1395,8 +1406,7 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
         },
       ],
     }));
-    const maxVal = Math.max(...rows.map((r) => Math.abs(r.numericTotal)), 1);
-    return { rows, maxVal };
+    return { rows, maxVal: getHorizontalBarMax(rows) };
   }
 
   const byMetric = new Map();
@@ -1437,11 +1447,7 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
     };
   });
 
-  const maxVal = Math.max(
-    ...rows.map((r) => Math.max(Math.abs(r.numericTotal), r.segmentAbsSum || 0)),
-    1,
-  );
-  return { rows, maxVal };
+  return { rows, maxVal: getHorizontalBarMax(rows) };
 }
 
 const UTC_MONTH_NAMES = [

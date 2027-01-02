@@ -117,15 +117,11 @@ const ACCESS_LABEL_SX = {
 
 export function AccessCell({ data }) {
   if (!data) return null;
-  const off =
-    (data.access === ACCESS.MANAGED || data.access === ACCESS.BOTH) &&
-    !data.managedOn;
-  const tip = off
-    ? "Future AGI credits are off for your organization."
-    : data.accessReason ||
-      (data.ownRoutes.length
-        ? `Your ${data.ownRoutes.map((r) => r.providerName).join(", ")} key serves it as ${data.ownRoutes[0].sendAs}.`
-        : "Billed from your Future AGI credits.");
+  const tip =
+    data.accessReason ||
+    (data.ownRoutes.length
+      ? `Your ${data.ownRoutes.map((r) => r.providerName).join(", ")} key serves it as ${data.ownRoutes[0].sendAs}.`
+      : "Billed from your Future AGI credits.");
   return (
     <Tooltip title={tip} arrow placement="top-start">
       <Box
@@ -136,8 +132,7 @@ export function AccessCell({ data }) {
           minWidth: 0,
         }}
       >
-        {/* Two lines at most, so a narrow column wraps the label instead of
-            cutting "· off" (kept together by a no-break space). */}
+        {/* Two lines at most, so a narrow column wraps the access label cleanly. */}
         <Typography
           typography="s2"
           color={
@@ -146,7 +141,6 @@ export function AccessCell({ data }) {
           sx={ACCESS_LABEL_SX}
         >
           {data.accessLabel}
-          {off ? " ·\u00a0off" : ""}
         </Typography>
       </Box>
     </Tooltip>

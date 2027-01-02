@@ -183,7 +183,7 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         builder = SimulationQueryBuilder(self._make_config("success_rate", "avg"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("CASE WHEN status = 'completed'", sql)
+        self.assertIn("CASE WHEN c.status = 'completed'", sql)
 
     def test_cost_metric(self):
         builder = SimulationQueryBuilder(self._make_config("total_cost", "sum"))

@@ -22,6 +22,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
+import CustomTooltip from "src/components/tooltip";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import {
+  PERMISSIONS,
+  RolePermission,
+  viewerCant,
+} from "src/utils/rolePermissionMapping";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import {
   bestTrialOf,
   budgetLine,
@@ -38,6 +47,19 @@ const OptimizationTrialRuns = ({ optimization }) => {
   const queryClient = useQueryClient();
   const [promoted, setPromoted] = useState(null);
   const [busy, setBusy] = useState(false);
+  const { role } = useSafeAuthContext();
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(w6?.dataset_id),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  const roleAllowsPromote =
+    !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+  const aclAllowsPromote = !w6?.dataset_id || access?.can?.edit !== false;
+  const canPromote = roleAllowsPromote && aclAllowsPromote;
+  const promoteDenyReason = !roleAllowsPromote
+    ? viewerCant("promote prompts")
+    : access?.reason?.("edit") ||
+      "Your access to this dataset doesn't include Edit.";
   const points = useMemo(() => chartPoints(w6), [w6]);
   const best = bestTrialOf(w6);
   if (!w6) return null;
@@ -47,7 +69,7 @@ const OptimizationTrialRuns = ({ optimization }) => {
     (optimization.table ?? []).find((r) => r.id === trialId)?.prompt ?? "";
 
   const promote = async () => {
-    if (!best) return;
+    if (!best || !canPromote) return;
     setBusy(true);
     try {
       const b = promoteBodies(
@@ -127,15 +149,20 @@ const OptimizationTrialRuns = ({ optimization }) => {
             label={`Published ${w6.prompt.name} ${promoted.version} · ${promoted.label} is the baseline`}
           />
         ) : best && optimization.status === "completed" ? (
-          <LoadingButton
-            variant="contained"
-            size="small"
-            loading={busy}
-            onClick={promote}
-            data-testid="optimization-promote"
-          >
-            Promote best ({best.label}, Trial {best.trial})
-          </LoadingButton>
+          <CustomTooltip show={!canPromote} title={promoteDenyReason}>
+            <span>
+              <LoadingButton
+                variant="contained"
+                size="small"
+                loading={busy}
+                disabled={!canPromote}
+                onClick={promote}
+                data-testid="optimization-promote"
+              >
+                Promote best ({best.label}, Trial {best.trial})
+              </LoadingButton>
+            </span>
+          </CustomTooltip>
         ) : best ? null : (
           <Typography typography="s2" color="text.secondary">
             No trial beats the baseline

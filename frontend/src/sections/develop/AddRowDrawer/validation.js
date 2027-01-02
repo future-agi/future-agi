@@ -117,9 +117,11 @@ export const existingDatasetValidationSchema = (datasetId, checkboxHandle) =>
 
         .refine(
           (mapping) =>
-            Object.entries(mapping).some(([key, value]) =>
-              checkboxHandle?.[key] ? value.trim().length > 0 : true,
-            ),
+            Object.entries(mapping).some(([key, value]) => {
+              if (!checkboxHandle?.[key]) return false;
+              const trimmed = value.trim();
+              return trimmed.length > 0 && trimmed !== SKIP_FIELD;
+            }),
           "At least one mapping value must be present",
         ),
     }),

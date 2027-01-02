@@ -393,4 +393,25 @@ describe("datasetKindLine", () => {
     );
     expect(datasetKindLine(row(5), [])).toBe("Text rows");
   });
+
+  it("names single-modality datasets accurately instead of calling them Text rows", () => {
+    const row = (n) => ({ kind: "rows", number_of_datapoints: n });
+    expect(datasetKindLine(row(10), [col("photo", "image")])).toBe("Images");
+    expect(datasetKindLine(row(10), [col("photos", "images")])).toBe("Images");
+    expect(datasetKindLine(row(10), [col("clip", "audio")])).toBe("Audio");
+    expect(datasetKindLine(row(10), [col("contract", "document")])).toBe(
+      "Documents",
+    );
+    expect(datasetKindLine(row(10), [col("attachment", "file")])).toBe(
+      "Documents",
+    );
+    expect(datasetKindLine(row(10), [col("invoice", "pdf")])).toBe("Documents");
+    expect(datasetKindLine(row(10), [col("recording", "video")])).toBe("Video");
+    expect(
+      datasetKindLine(row(10), [
+        col("conversation", "json"),
+        col("photo", "image"),
+      ]),
+    ).toBe("Multimodal · chat, image");
+  });
 });

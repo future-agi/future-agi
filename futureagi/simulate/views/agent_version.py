@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
@@ -37,6 +39,11 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
+from simulate.services.agent_answers import (
+    AGENT_VERSIONS_PAGE,
+    compact_version,
+    compact_version_row,
+)
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     validate_agent_knowledge_base,
@@ -152,7 +159,10 @@ class AgentVersionListView(APIView):
 
             versions = agent.get_version_history().defer("configuration_snapshot")
 
+            for_agent = getattr(request, "mcp_response", False)
             paginator = ExtendedPageNumberPagination()
+            if for_agent:
+                paginator.page_size = AGENT_VERSIONS_PAGE
             result_page = paginator.paginate_queryset(versions, request)
 
             page_number = getattr(getattr(paginator, "page", None), "number", None)
@@ -169,7 +179,10 @@ class AgentVersionListView(APIView):
                     "latest_version_id": latest_version_id,
                 },
             )
-            return paginator.get_paginated_response(serializer.data)
+            rows: Any = serializer.data
+            if for_agent:
+                rows = [compact_version_row(row) for row in rows]
+            return paginator.get_paginated_response(rows)
 
         except AgentDefinition.DoesNotExist:
             return _error_response(
@@ -398,7 +411,10 @@ class AgentVersionDetailView(APIView):
             serializer = AgentVersionDetailResponseSerializer(
                 version, context=version_list_context([version])
             )
-            return Response(serializer.data, status=status.HTTP_200_OK)
+            data: dict = serializer.data
+            if getattr(request, "mcp_response", False):
+                data = compact_version(data)
+            return Response(data, status=status.HTTP_200_OK)
 
         except AgentDefinition.DoesNotExist:
             return _error_response(

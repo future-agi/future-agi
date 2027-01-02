@@ -14,7 +14,12 @@ from typing import Any
 
 from rest_framework import serializers
 
-from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
+from simulate.models import (
+    AgentDefinition,
+    RunTest,
+    Scenarios,
+    SimulateEvalConfig,
+)
 from simulate.serializers.requests.run_test_evals import EvalConfigDefinitionSerializer
 from simulate.serializers.run_policy import RunLimitCreditsField
 from tracer.serializers.filters import StrictInputSerializer

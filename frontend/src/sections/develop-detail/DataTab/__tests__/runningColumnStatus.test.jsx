@@ -1,5 +1,10 @@
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+  useQuery,
+} from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -52,11 +57,22 @@ vi.mock("src/sections/common/Collab/CollabFooterLinks", () => ({
   default: () => null,
 }));
 
-import { getDatasetQueryKey } from "src/api/develop/develop-detail";
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, default: { ...actual.default, get: vi.fn() } };
+});
+
+import axios from "src/utils/axios";
+import {
+  getDatasetQueryKey,
+  getDatasetQueryOptions,
+} from "src/api/develop/develop-detail";
+import { FailedOnlyChip } from "../DataGrid/ToolbarControls";
 import DataTabStatusBar from "../DataTabStatusBar";
 
 afterEach(() => {
   cleanup();
+  axios.get.mockReset();
 });
 
 describe("summarizeRunningColumns", () => {
@@ -365,5 +381,375 @@ describe("DataTabStatusBar live running status", () => {
 
     expect(stillRefreshing).toBe(true);
     expect(queryClient.getQueryState(key)).toBeUndefined();
+  });
+});
+
+describe("cached dataset pages when a run ends", () => {
+  const evalColumn = (id, status) => ({
+    id,
+    origin_type: "evaluation",
+    status,
+  });
+  const page = (columns) => ({
+    data: { result: { column_config: columns, table: [] } },
+  });
+  const sort = [{ column_id: "c1", type: "descending" }];
+  const filters = [{ column_id: "c1" }];
+  const firstPage = getDatasetQueryKey("ds-1", 0, [], [], "");
+  const pages = {
+    first: firstPage,
+    second: getDatasetQueryKey("ds-1", 1, [], [], ""),
+    sorted: getDatasetQueryKey("ds-1", 0, [], sort, ""),
+    searched: getDatasetQueryKey("ds-1", 0, [], [], "parcel"),
+    filtered: getDatasetQueryKey("ds-1", 0, filters, [], ""),
+  };
+  const otherDataset = getDatasetQueryKey("ds-2", 0, [], [], "");
+
+  const clientWith = (columns) => {
+    const client = new QueryClient();
+    [...Object.values(pages), otherDataset].forEach((key) =>
+      client.setQueryData(key, page(columns)),
+    );
+    return client;
+  };
+  const stalePages = (client) =>
+    Object.keys(pages).filter(
+      (name) => client.getQueryState(pages[name]).isInvalidated,
+    );
+  const sync = (client, columns, ...rest) =>
+    syncAndCheckRefresh(
+      client,
+      firstPage,
+      client.getQueryState(firstPage),
+      columns,
+      ...rest,
+    );
+
+  it.each(["Completed", "Failed"])(
+    "marks the pages of every sort, search and filter stale on %s",
+    (status) => {
+      const client = clientWith([evalColumn("e1", "Running")]);
+      expect(sync(client, [evalColumn("e1", status)])).toBe(false);
+      expect(stalePages(client)).toEqual(Object.keys(pages));
+      expect(client.getQueryState(otherDataset).isInvalidated).toBe(false);
+    },
+  );
+
+  it("marks them stale when one run ends while another goes on", () => {
+    const client = clientWith([
+      evalColumn("e1", "Running"),
+      evalColumn("e2", "Running"),
+    ]);
+    const refreshing = sync(client, [
+      evalColumn("e1", "Completed"),
+      evalColumn("e2", "Running"),
+    ]);
+    expect(refreshing).toBe(true);
+    expect(stalePages(client)).toEqual(Object.keys(pages));
+  });
+
+  it("leaves versions, preview samples and other datasets fresh", () => {
+    const running = [evalColumn("e1", "Running")];
+    const client = clientWith(running);
+    const saved = ["dataset-detail", "ds-1", "version", 5, "since", null];
+    const keys = [
+      [...saved, 0, [], [], ""],
+      [
+        "dataset-detail",
+        "ds-1",
+        "as-of-selection",
+        "v5",
+        "in",
+        null,
+        [],
+        "",
+        [],
+      ],
+      ["dataset-detail", "ds-1", "preview-sample", 200, []],
+      getDatasetQueryKey("ds-1", "1", [], [], ""),
+      otherDataset,
+    ];
+    const historical = [...saved, 1, [], [], ""];
+    client.setQueryData(historical, page(running));
+    const queryFn = vi.fn(async () => page(running));
+    const watch = (queryKey) =>
+      new QueryObserver(client, {
+        queryKey,
+        queryFn,
+        staleTime: Infinity,
+      }).subscribe(() => {});
+    keys.forEach((key) => client.setQueryData(key, page(running)));
+    const stops = keys.map(watch);
+    try {
+      sync(client, [evalColumn("e1", "Completed")]);
+      expect(stalePages(client)).toEqual(Object.keys(pages));
+      // Invalidation alone does not fetch. Reopen the inactive page and
+      // focus the active readers: any wider stale mark now causes a read.
+      stops.push(watch(historical));
+      client.getQueryCache().onFocus();
+      expect(queryFn).not.toHaveBeenCalled();
+      for (const key of [...keys, historical]) {
+        expect(client.getQueryState(key).isInvalidated).toBe(false);
+      }
+    } finally {
+      stops.forEach((stop) => stop());
+    }
+  });
+
+  const bothRunning = [evalColumn("a", "Running"), evalColumn("b", "Running")];
+  const oneRunning = [evalColumn("a", "Completed"), bothRunning[1]];
+  const rows = Array.from({ length: 30 }, (_, row_id) => ({ row_id }));
+  const countedPage = (columns, table, failed) => ({
+    data: {
+      result: {
+        column_config: columns,
+        table,
+        metadata: {
+          page_size: table.length,
+          total_rows: 48,
+          counts: {
+            failed_rows: failed,
+            failed_by_eval: [{ column_id: "a", name: "Tone", count: failed }],
+          },
+        },
+      },
+    },
+  });
+
+  it("updates Failed only and the footer while a run remains", async () => {
+    const client = new QueryClient();
+    client.setQueryData(firstPage, countedPage(bothRunning, rows, 0));
+    // A normal page can reuse counts for 30s. The one-row read counts now.
+    axios.get.mockImplementation(async (_url, { params }) =>
+      params.page_size === 1
+        ? countedPage(oneRunning, [rows[0]], 7)
+        : countedPage(oneRunning, rows, 0),
+    );
+    const Toolbar = () => {
+      const { data } = useQuery(getDatasetQueryOptions("ds-1", 0, [], [], ""));
+      const counts = data.data.result.metadata.counts;
+      return (
+        <FailedOnlyChip
+          datasetId="ds-1"
+          count={counts.failed_rows}
+          evals={counts.failed_by_eval}
+        />
+      );
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Toolbar />
+          <DataTabStatusBar datasetId="ds-1" versioned />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const chip = () => screen.getByRole("button", { name: /Failed only/ });
+    expect(chip()).toHaveTextContent("· 0");
+    expect(screen.queryByText("7 fail")).toBeNull();
+    expect(axios.get).not.toHaveBeenCalled();
+
+    act(() => {
+      expect(sync(client, oneRunning)).toBe(true);
+    });
+    await waitFor(() => expect(chip()).toHaveTextContent("· 7"));
+    expect(chip()).toBeEnabled();
+    expect(screen.getByTestId("data-grid-footer")).toHaveTextContent("7 fail");
+    expect(
+      screen.getByTestId("dataset-running-columns-status"),
+    ).toHaveTextContent("Running 1 eval");
+    const { result } = client.getQueryData(firstPage).data;
+    expect(result.table).toBe(rows);
+    expect(result.metadata.page_size).toBe(30);
+    expect(result.metadata.counts.failed_by_eval[0].count).toBe(7);
+    expect(client.getQueryState(firstPage).isInvalidated).toBe(false);
+
+    // Another poll of the same columns must not recount.
+    expect(sync(client, oneRunning)).toBe(true);
+    expect(
+      axios.get.mock.calls.map(([, { params }]) => params.page_size),
+    ).toEqual([30, 1]);
+    expect(axios.get.mock.calls[1][1].params).toEqual({
+      current_page_index: 0,
+      page_size: 1,
+      sort: "[]",
+      filters: "[]",
+    });
+  });
+
+  it("uses the poll start time at the 30-second count boundary", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient();
+      client.setQueryData(firstPage, countedPage(bothRunning, rows, 0));
+      axios.get.mockResolvedValueOnce(countedPage(oneRunning, [rows[0]], 2));
+      await act(async () => {
+        sync(client, oneRunning);
+      });
+      const failed = () =>
+        client.getQueryData(firstPage).data.result.metadata.counts.failed_rows;
+      expect(failed()).toBe(2);
+      const mergedAt = Date.now();
+      await vi.advanceTimersByTimeAsync(31_000);
+      // Both arrive after expiry. Only the second was sent after the wait.
+      sync(client, oneRunning, false, true, {
+        counts: { failed_rows: 0 },
+        startedAt: mergedAt + 29_999,
+      });
+      expect(failed()).toBe(2);
+      sync(client, oneRunning, false, true, {
+        counts: { failed_rows: 3 },
+        startedAt: mergedAt + 30_000,
+      });
+      expect(failed()).toBe(3);
+      expect(axios.get).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["invalidation", "rerun"])(
+    "preserves a newer %s while the one-row count is pending",
+    async (change) => {
+      const client = new QueryClient();
+      client.setQueryData(firstPage, countedPage(bothRunning, rows, 0));
+      let release;
+      axios.get.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      );
+      sync(client, oneRunning);
+      await waitFor(() => expect(axios.get).toHaveBeenCalledOnce());
+      const rerun = change === "rerun";
+      if (rerun) {
+        client.setQueryData(firstPage, countedPage(bothRunning, rows, 3));
+      }
+      await client.invalidateQueries({
+        queryKey: firstPage,
+        exact: true,
+        refetchType: "none",
+      });
+      const before = client.getQueryState(firstPage);
+      await act(async () => {
+        release(countedPage(oneRunning, [rows[0]], 7));
+      });
+      const after = client.getQueryState(firstPage);
+      expect(after.isInvalidated).toBe(true);
+      expect(after.dataUpdatedAt).toBe(before.dataUpdatedAt);
+      const { result } = after.data.data;
+      expect(result.column_config).toEqual(rerun ? bothRunning : oneRunning);
+      expect(result.table).toBe(rows);
+      expect(result.metadata.counts.failed_rows).toBe(rerun ? 3 : 7);
+    },
+  );
+
+  it("marks them stale when a new column arrives already finished", () => {
+    const client = clientWith([{ id: "c1", status: "Completed" }]);
+    sync(client, [
+      { id: "c1", status: "Completed" },
+      evalColumn("e1", "Completed"),
+    ]);
+    expect(stalePages(client)).toEqual(Object.keys(pages));
+  });
+
+  it("marks them stale when the first page saw the end before the poll did", () => {
+    const client = clientWith([evalColumn("e1", "Completed")]);
+    const columns = [evalColumn("e1", "Completed")];
+    expect(sync(client, columns, false, true)).toBe(false);
+    expect(stalePages(client)).toEqual(Object.keys(pages));
+  });
+
+  it("keeps them while the run goes on and after it has ended", () => {
+    const running = clientWith([evalColumn("e1", "Queued")]);
+    expect(sync(running, [evalColumn("e1", "Running")], false, true)).toBe(
+      true,
+    );
+    expect(stalePages(running)).toEqual([]);
+
+    const ended = clientWith([evalColumn("e1", "Completed")]);
+    expect(sync(ended, [evalColumn("e1", "Completed")])).toBe(false);
+    expect(stalePages(ended)).toEqual([]);
+  });
+
+  it("keeps them for a cached response and for one from before a rerun", () => {
+    const client = clientWith([evalColumn("e1", "Running")]);
+    expect(sync(client, [evalColumn("e1", "Completed")], true)).toBe(true);
+    expect(stalePages(client)).toEqual([]);
+
+    const before = client.getQueryState(firstPage);
+    client.setQueryData(firstPage, page([evalColumn("e1", "Queued")]));
+    const refreshing = syncAndCheckRefresh(client, firstPage, before, [
+      evalColumn("e1", "Completed"),
+    ]);
+    expect(refreshing).toBe(true);
+    expect(stalePages(client)).toEqual([]);
+  });
+
+  it("reads the observed first page, with its failed count, again", async () => {
+    const client = clientWith([evalColumn("e1", "Running")]);
+    const queryFn = vi.fn(async () => ({
+      data: {
+        result: {
+          column_config: [evalColumn("e1", "Completed")],
+          metadata: { counts: { failed_rows: 20 } },
+          table: [],
+        },
+      },
+    }));
+    const observer = new QueryObserver(client, {
+      queryKey: firstPage,
+      queryFn,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    expect(queryFn).not.toHaveBeenCalled();
+
+    sync(client, [evalColumn("e1", "Completed")]);
+    await waitFor(() =>
+      expect(
+        client.getQueryData(firstPage).data.result.metadata?.counts.failed_rows,
+      ).toBe(20),
+    );
+    expect(queryFn).toHaveBeenCalledOnce();
+    unsubscribe();
+  });
+
+  it("syncs status transitions for non-job (OTHERS/media/dynamic) columns into page-0 cache", () => {
+    const othersCol = (id, status) => ({
+      id,
+      name: "Column 1",
+      origin_type: "OTHERS",
+      data_type: "document",
+      status,
+    });
+    const client = clientWith([othersCol("c1", "Running")]);
+
+    const refreshing = sync(client, [othersCol("c1", "Completed")]);
+
+    expect(refreshing).toBe(false);
+    expect(
+      client.getQueryData(firstPage).data.result.column_config[0].status,
+    ).toBe("Completed");
+    expect(stalePages(client)).toEqual(Object.keys(pages));
+  });
+
+  it("syncs Uploading -> Failed transition for media OTHERS column without tracked job columns", () => {
+    const mediaCol = (status) => ({
+      id: "m1",
+      name: "image_url",
+      origin_type: "OTHERS",
+      data_type: "image",
+      status,
+    });
+    const client = clientWith([mediaCol("Uploading")]);
+
+    const refreshing = sync(client, [mediaCol("Failed")]);
+
+    expect(refreshing).toBe(false);
+    expect(
+      client.getQueryData(firstPage).data.result.column_config[0].status,
+    ).toBe("Failed");
   });
 });

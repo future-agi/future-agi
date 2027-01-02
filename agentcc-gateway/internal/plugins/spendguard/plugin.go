@@ -166,7 +166,7 @@ func orgIDOf(rc *models.RequestContext) string {
 }
 
 // isManaged reports whether rc is billed to its org's managed credit; a
-// platform-funded key's call is not.
+// platform-funded or bundle-funded call is not.
 func isManaged(rc *models.RequestContext) bool {
-	return rc.Metadata["billing_mode"] == models.BillingModeManaged && orgIDOf(rc) != "" && !models.PlatformFunded(rc)
+	return rc.Metadata["billing_mode"] == models.BillingModeManaged && orgIDOf(rc) != "" && !models.PlatformFunded(rc) && !models.BundleFunded(rc)
 }

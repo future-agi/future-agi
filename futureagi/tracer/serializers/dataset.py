@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import Dataset
+from tfc.utils.serializer_fields import JsonValueField
 from tracer.serializers.topics_assignments import TOPIC_PARAM_CHARS
 from tracer.serializers.topics_loop import TopicSourceSerializer
 
@@ -117,8 +118,12 @@ class AddToExistingDatasetObserveSerializer(serializers.Serializer):
     source_kind = serializers.ChoiceField(
         choices=["trace", "span", "session"], required=False
     )
-    # See AddToNewDatasetObserveSerializer.filters.
-    filters = serializers.ListField(child=serializers.DictField(), required=False)
+    # See AddToNewDatasetObserveSerializer.filters. A value in a filter can be a
+    # text, a number, a list, an object or null.
+    filters = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+    )
     project = serializers.UUIDField(required=False)
     mapping_config = serializers.ListField(
         child=serializers.DictField(), required=False

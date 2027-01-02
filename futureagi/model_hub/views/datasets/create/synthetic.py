@@ -65,6 +65,12 @@ SYNTHETIC_CONFIG_VERSION = 1
 SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL = "total"
 SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH = "batch"
 
+_EXPERIMENT_SOURCES = (
+    SourceChoices.EXPERIMENT.value,
+    SourceChoices.EXPERIMENT_EVALUATION.value,
+    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+)
+
 
 def _coerce_non_negative_int(value):
     """Return a non-negative integer for valid numeric values, else None."""
@@ -180,6 +186,20 @@ def stamp_synthetic_dataset_config(
     stamped["config_version"] = SYNTHETIC_CONFIG_VERSION
     stamped["num_rows_semantics"] = semantics
     return stamped
+
+
+def _synthetic_config_column_names(raw_config) -> set[str]:
+    """Return column names previously managed by ``synthetic_dataset_config``."""
+    if not isinstance(raw_config, dict):
+        return set()
+    columns = raw_config.get("columns")
+    if not isinstance(columns, list):
+        return set()
+    return {
+        col["name"]
+        for col in columns
+        if isinstance(col, dict) and isinstance(col.get("name"), str)
+    }
 
 
 def _request_organization(request):
@@ -389,60 +409,76 @@ class CreateSyntheticDataset(APIView):
             )
 
             if dataset_serializer.is_valid():
+                dataset = None
                 try:
-                    dataset = dataset_serializer.save(
-                        workspace=getattr(request, "workspace", None)
-                    )
-
-                    # Store the validated_data with explicit schema version markers
-                    dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
-                        validated_data
-                    )
-                    dataset.failure_reason = None
-                    dataset.status = StatusType.RUNNING.value
-                    dataset.save()
-
-                    column_order = []
-                    column_config = {}
-
-                    for column_data in validated_data["columns"]:
-                        data_type = determine_data_type_syn_data(
-                            column_data["data_type"]
+                    with transaction.atomic():
+                        dataset = dataset_serializer.save(
+                            workspace=getattr(request, "workspace", None)
                         )
 
-                        column = Column.objects.create(
-                            id=uuid.uuid4(),
-                            name=column_data["name"],
-                            data_type=data_type,
-                            source=SourceChoices.OTHERS.value,
-                            dataset=dataset,
-                            status=StatusType.RUNNING.value,
+                        # Store the validated_data with explicit schema version markers
+                        dataset.synthetic_dataset_config = (
+                            stamp_synthetic_dataset_config(validated_data)
+                        )
+                        dataset.failure_reason = None
+                        dataset.status = StatusType.RUNNING.value
+                        dataset.save()
+
+                        column_order = []
+                        column_config = {}
+                        columns_to_create = []
+
+                        for column_data in validated_data["columns"]:
+                            data_type = determine_data_type_syn_data(
+                                column_data["data_type"]
+                            )
+                            column_id = uuid.uuid4()
+                            columns_to_create.append(
+                                Column(
+                                    id=column_id,
+                                    name=column_data["name"],
+                                    data_type=data_type,
+                                    source=SourceChoices.OTHERS.value,
+                                    dataset=dataset,
+                                    status=StatusType.RUNNING.value,
+                                )
+                            )
+                            column_order.append(str(column_id))
+                            column_config[str(column_id)] = {
+                                "is_visible": True,
+                                "is_frozen": None,
+                            }
+
+                        Column.objects.bulk_create(columns_to_create)
+                        dataset.column_order = column_order
+                        dataset.column_config = column_config
+                        dataset.save(
+                            update_fields=[
+                                "column_order",
+                                "column_config",
+                                "updated_at",
+                            ]
                         )
 
-                        column_order.append(str(column.id))
-                        column_config[str(column.id)] = {
-                            "is_visible": True,
-                            "is_frozen": None,
-                        }
+                        rows_to_create = [
+                            Row(id=uuid.uuid4(), dataset=dataset, order=i)
+                            for i in range(validated_data["num_rows"])
+                        ]
+                        Row.objects.bulk_create(rows_to_create, batch_size=1000)
 
-                    dataset.column_order = column_order
-                    dataset.column_config = column_config
-                    dataset.save()
-
-                    # cell_ids =
-                    for i in range(validated_data["num_rows"]):
-                        new_row = Row.objects.create(
-                            id=uuid.uuid4(), dataset=dataset, order=i
-                        )
-                        for column in column_order:
-                            Cell.objects.create(
+                        cells_to_create = [
+                            Cell(
                                 id=uuid.uuid4(),
                                 dataset=dataset,
-                                column_id=column,
-                                row=new_row,
+                                column_id=col_id,
+                                row=row,
                                 value=None,
                                 status=CellStatus.RUNNING.value,
                             )
+                            for row in rows_to_create
+                            for col_id in column_order
+                        ]
+                        Cell.objects.bulk_create(cells_to_create, batch_size=1000)
 
                     # If no request_uuid provided, try to get it from the task manager
                     task_manager = SyntheticTaskManager()
@@ -480,6 +516,15 @@ class CreateSyntheticDataset(APIView):
                     )
 
                 except Exception:
+                    if dataset is not None and getattr(dataset, "pk", None):
+                        from model_hub.tasks.develop_dataset import (
+                            mark_synthetic_dataset_failed,
+                        )
+
+                        mark_synthetic_dataset_failed(
+                            dataset.id,
+                            get_error_message("FAILED_TO_CREATE_SYNTHETIC_DATASET"),
+                        )
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_CREATE_SYNTHETIC_DATASET")
                     )
@@ -725,9 +770,15 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 dataset.name = new_dataset_name
                 dataset.save()
 
-            # Handle column changes
+            # Handle column changes. Only remove columns previously managed by
+            # synthetic_dataset_config so hand-added user columns and
+            # non-synthetic columns (evaluations, dynamic ops, experiments)
+            # are preserved with their cells intact.
             existing_columns = Column.objects.filter(dataset=dataset, deleted=False)
             existing_column_names = {col.name for col in existing_columns}
+            previous_synthetic_column_names = _synthetic_config_column_names(
+                dataset.synthetic_dataset_config
+            )
             new_columns_spec = validated_data["columns"]
             new_column_names = {col["name"] for col in new_columns_spec}
 
@@ -737,7 +788,11 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 if col["name"] not in existing_column_names
             ]
             columns_to_remove = [
-                col for col in existing_columns if col.name not in new_column_names
+                col
+                for col in existing_columns
+                if col.name not in new_column_names
+                and col.name in previous_synthetic_column_names
+                and col.source == SourceChoices.OTHERS.value
             ]
 
             if columns_to_remove:
@@ -751,23 +806,34 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     ).update(deleted=True, deleted_at=now)
 
             newly_created_columns = []
+            generated_new_column_ids = []
             new_column_ids = []
             if columns_to_add_spec:
-                existing_rows_for_new_cols = Row.objects.filter(
-                    dataset=dataset, deleted=False
+                existing_rows_for_new_cols = list(
+                    Row.objects.filter(dataset=dataset, deleted=False)
                 )
+                has_existing_rows = bool(existing_rows_for_new_cols)
                 cells_to_create = []
                 for col_spec in columns_to_add_spec:
+                    will_generate_existing = (
+                        not col_spec.get("skip", False) and has_existing_rows
+                    )
                     new_column = Column.objects.create(
                         id=uuid.uuid4(),
                         name=col_spec["name"],
                         data_type=determine_data_type_syn_data(col_spec["data_type"]),
                         source=SourceChoices.OTHERS.value,
                         dataset=dataset,
-                        status=StatusType.RUNNING.value,
+                        status=(
+                            StatusType.RUNNING.value
+                            if will_generate_existing
+                            else StatusType.COMPLETED.value
+                        ),
                     )
                     newly_created_columns.append(new_column)
                     new_column_ids.append(str(new_column.id))
+                    if will_generate_existing:
+                        generated_new_column_ids.append(new_column.id)
                     for row in existing_rows_for_new_cols:
                         cells_to_create.append(
                             Cell(
@@ -775,20 +841,23 @@ class UpdateSyntheticDatasetConfigView(APIView):
                                 dataset=dataset,
                                 column=new_column,
                                 row=row,
-                                value=None,
-                                status=CellStatus.RUNNING.value,
+                                value=None if will_generate_existing else "",
+                                status=(
+                                    CellStatus.RUNNING.value
+                                    if will_generate_existing
+                                    else CellStatus.PASS.value
+                                ),
                             )
                         )
-                Cell.objects.bulk_create(cells_to_create)
+                if cells_to_create:
+                    Cell.objects.bulk_create(cells_to_create)
 
                 # Generate data for new columns in existing rows
                 gen_new_cols_data = [
                     c for c in columns_to_add_spec if not c.get("skip", False)
                 ]
-                if gen_new_cols_data and existing_rows_for_new_cols.exists():
-                    row_ids = list(
-                        existing_rows_for_new_cols.values_list("id", flat=True)
-                    )
+                if gen_new_cols_data and has_existing_rows:
+                    row_ids = [row.id for row in existing_rows_for_new_cols]
                     payload_validated_data = {
                         "dataset": {
                             "description": validated_data["dataset"].get(
@@ -798,15 +867,35 @@ class UpdateSyntheticDatasetConfigView(APIView):
                             "patterns": validated_data["dataset"].get("patterns", ""),
                         }
                     }
-                    generate_new_columns.delay(
-                        dataset_id=str(dataset.id),
-                        row_ids=row_ids,
-                        validated_data=payload_validated_data,
-                        new_columns_required_info=gen_new_cols_data,
-                        new_column_db_model_ids=[c.id for c in newly_created_columns],
-                        gen_columns=[],
-                        max_order=len(row_ids),
-                    )
+                    try:
+                        generate_new_columns.delay(
+                            dataset_id=str(dataset.id),
+                            row_ids=row_ids,
+                            validated_data=payload_validated_data,
+                            new_columns_required_info=gen_new_cols_data,
+                            new_column_db_model_ids=generated_new_column_ids,
+                            gen_columns=[],
+                            max_order=len(row_ids),
+                        )
+                    except Exception:
+                        Cell.no_workspace_objects.filter(
+                            dataset=dataset,
+                            column_id__in=generated_new_column_ids,
+                            row_id__in=row_ids,
+                            status=CellStatus.RUNNING.value,
+                            deleted=False,
+                        ).update(
+                            status=CellStatus.ERROR.value,
+                            value_infos={
+                                "reason": "Synthetic column generation could not be queued."
+                            },
+                        )
+                        Column.no_workspace_objects.filter(
+                            id__in=generated_new_column_ids,
+                            status=StatusType.RUNNING.value,
+                            deleted=False,
+                        ).update(status=StatusType.FAILED.value)
+                        raise
 
             # Handle row changes
             new_rows_id = []
@@ -822,26 +911,37 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 new_rows_id = [str(r.id) for r in new_rows]
                 Row.objects.bulk_create(new_rows)
 
-                all_columns = Column.objects.filter(dataset=dataset, deleted=False)
+                gen_cols_data = [
+                    c for c in new_columns_spec if not c.get("skip", False)
+                ]
+                generated_column_names = {c["name"] for c in gen_cols_data}
+                all_columns = list(
+                    Column.objects.filter(dataset=dataset, deleted=False).exclude(
+                        source__in=_EXPERIMENT_SOURCES
+                    )
+                )
                 cells_to_create = []
                 for row_id in new_rows_id:
                     for col in all_columns:
+                        is_generated = (
+                            col.name in generated_column_names
+                            and col.source == SourceChoices.OTHERS.value
+                        )
                         cells_to_create.append(
                             Cell(
                                 id=uuid.uuid4(),
                                 dataset=dataset,
                                 column=col,
                                 row_id=row_id,
-                                value=None,
-                                status=CellStatus.RUNNING.value,
+                                value=None if is_generated else "",
+                                status=CellStatus.RUNNING.value
+                                if is_generated
+                                else CellStatus.PASS.value,
                             )
                         )
                 Cell.objects.bulk_create(cells_to_create)
 
                 # Generate data for new rows
-                gen_cols_data = [
-                    c for c in new_columns_spec if not c.get("skip", False)
-                ]
                 payload_validated_data = {
                     "dataset": {
                         "description": validated_data["dataset"].get("description", ""),
@@ -850,12 +950,34 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     },
                     "num_rows": len(new_rows_id),
                 }
-                generate_new_rows.delay(
-                    dataset_id=str(dataset.id),
-                    validated_data=payload_validated_data,
-                    gen_columns=gen_cols_data,
-                    new_rows_id=new_rows_id,
-                )
+                try:
+                    generate_new_rows.delay(
+                        dataset_id=str(dataset.id),
+                        validated_data=payload_validated_data,
+                        gen_columns=gen_cols_data,
+                        new_rows_id=new_rows_id,
+                    )
+                except Exception:
+                    Cell.no_workspace_objects.filter(
+                        dataset=dataset,
+                        row_id__in=new_rows_id,
+                        status=CellStatus.RUNNING.value,
+                        deleted=False,
+                    ).update(
+                        status=CellStatus.ERROR.value,
+                        value_infos={
+                            "reason": "Synthetic row generation could not be queued."
+                        },
+                    )
+                    Column.no_workspace_objects.filter(
+                        dataset=dataset,
+                        name__in=generated_column_names,
+                        status=StatusType.RUNNING.value,
+                        deleted=False,
+                    ).exclude(id__in=generated_new_column_ids).update(
+                        status=StatusType.COMPLETED.value
+                    )
+                    raise
 
             elif new_row_count < current_row_count:
                 rows_to_remove_count = current_row_count - new_row_count

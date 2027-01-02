@@ -44,6 +44,12 @@ from model_hub.serializers.scores import (
     SubmitFeedbackSerializer,
     UpdateScoreSerializer,
 )
+from model_hub.services.annotation_review_reopen import (
+    is_changed_answer as _is_changed_answer,
+)
+from model_hub.services.annotation_review_reopen import (
+    reopen_approved_item as _reopen_approved_item,
+)
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     MADE_BY_ANSWER,
@@ -278,14 +284,6 @@ def _check_score_edit(score: Score, user) -> None:
         _check_item_assignment(queue_item, user)
     else:
         _check_item_assignment(queue_item, annotator, user)
-
-
-def _is_changed_answer(own_values: list[Any], value: Any) -> bool:
-    """Whether ``value`` differs from the current one (see _own_values)."""
-    if not own_values:
-        return True
-    current = own_values[0]
-    return bool(current != value) or type(current) is not type(value)
 
 
 def _resolve_queue_item(
@@ -650,44 +648,6 @@ def _settle_queue_item(queue_item_id):
         item.reviewed_at = None
         update_fields += ["review_status", "reviewed_by", "reviewed_at"]
     item.save(update_fields=update_fields)
-
-
-def _reopen_approved_item(queue_item) -> None:
-    """Take back an approval once an answer it covered has changed.
-
-    The item goes to the reviewers again if it still has all its answers, as
-    when an annotator completes it. Else it is work to do, as after a DELETE.
-    """
-    from model_hub.views.annotation_queues import (
-        _item_has_required_label_coverage,
-        _scores_for_queue_item,
-    )
-
-    if queue_item.review_status != "approved":
-        return
-    queue = queue_item.queue
-    annotators = (
-        _scores_for_queue_item(queue_item).values("annotator").distinct().count()
-    )
-    required = max(int(queue.annotations_required or 1), 1)
-    has_coverage = _item_has_required_label_coverage(queue_item)
-    is_answered = annotators >= required and has_coverage
-    if queue.requires_review or not is_answered:
-        queue_item.status = QueueItemStatus.IN_PROGRESS.value
-    queue_item.review_status = (
-        "pending_review" if queue.requires_review and is_answered else None
-    )
-    queue_item.reviewed_by = None
-    queue_item.reviewed_at = None
-    queue_item.save(
-        update_fields=[
-            "status",
-            "review_status",
-            "reviewed_by",
-            "reviewed_at",
-            "updated_at",
-        ]
-    )
 
 
 def _auto_create_queue_items_for_default_queues(

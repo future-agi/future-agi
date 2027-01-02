@@ -26,6 +26,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/cluster"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/connectortriggers"
@@ -181,14 +182,18 @@ type Server struct {
 	scheduler    *scheduled.Scheduler
 	catalogue    *modeldb.Catalogue
 	onCloseStep  func(string)
-
 	// stateRoot is the folder that keeps files and responses, nil without one.
 	// It is held here because its lock ends when nothing refers to it.
-	stateRoot    *statedir.Root
-	stateDirUsed bool               // files and responses are in the state folder
-	cleanEvery   time.Duration      // how often expired responses are removed
-	stopCleaning context.CancelFunc // ends their removal
-	cleaningDone chan struct{}
+	stateRoot            *statedir.Root
+	stateDirUsed         bool               // files and responses are in the state folder
+	cleanEvery           time.Duration      // how often expired responses are removed
+	stopCleaning         context.CancelFunc // ends their removal
+	cleaningDone         chan struct{}
+	bundleQuota          *redisstate.BundleQuotaStore
+	bundlePolicies       *catalog.BundlePolicyRegistry
+	bundlePromoExpiresAt string
+	bundleActive         bool
+	ossRouting           *routing.OSSRoutingController
 }
 
 // routeStub is one routes_<concern>.go file's registration function.
@@ -1155,6 +1160,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	adminRouter.Handle("GET", "/-/admin/video/unsettled", s.adminVideoUnsettled)
 	// The operator's re-seed of the start-up spend seed (budget_seed_hold.go).
 	adminRouter.Handle("POST", "/-/admin/budgets/reseed", s.adminBudgetReseed)
+	// Dual-mode OSS routing flip, demand-readiness telemetry, bundle usage
+	// readback, and promo freeze — strictly gated behind hosted/EE activation
+	// (cfg.IsHosted() or explicit routing.oss_bundle.enabled: true) so
+	// self-hosted OSS installs keep them completely off by default.
+	if cfg.OSSBundleActive() {
+		s.initBundleRuntime(cfg, stateRedis)
+		s.registerBundleRoutes(router)
+		s.registerBundleAdminRoutes(adminRouter)
+	}
 	// Cluster admin endpoint.
 	if s.clusterMgr != nil {
 		clusterHandlers := NewClusterHandlers(s.clusterMgr, cfg.Admin.Token)
@@ -1317,6 +1331,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = capAdmissionGuard(tenantStore, cfg.Server.MaxRequestBodySize, router)
+	if cfg.OSSBundleActive() {
+		handler = bundleEndpointGuard(handlers, handler)
+	}
 	s.router = router
 	s.adminRouter = adminRouter
 	if handlers.scheduledStore != nil {
@@ -1383,6 +1400,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Requests the key gate refuses never reach the pipeline; the tracing
 	// plugin, when there is one, still exports a span for each.
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
+	if cfg.OSSBundleActive() {
+		handler = s.tuiJWTAuthMiddleware(cfg)(handler)
+	}
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go). It admits up to the ceiling: only the per-org
 	// gate behind it knows which organizations may use the slots past
@@ -1614,6 +1634,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 	if s.copilotPoolCache != nil {
 		s.copilotPoolCache.CloseAll()
+	}
+	if s.bundleQuota != nil {
+		s.bundleQuota.Close()
 	}
 
 	// Drain active hijacked WebSocket realtime sessions: net/http's

@@ -63,3 +63,24 @@ func WithDelegationFrom(ctx, from context.Context) context.Context {
 	}
 	return ctx
 }
+
+type bundleTUIContextKey struct{}
+
+// WithBundleTUIPrincipal attaches a verified HS256 TUI session principal to the
+// request context. Kept completely separate from DelegatedPrincipal so TUI
+// sessions never gain delegated grant or policy-override privileges.
+func WithBundleTUIPrincipal(ctx context.Context, principal *APIKey) context.Context {
+	if principal == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, bundleTUIContextKey{}, principal)
+}
+
+// BundleTUIPrincipal returns the verified TUI session principal when present.
+func BundleTUIPrincipal(ctx context.Context) *APIKey {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(bundleTUIContextKey{}).(*APIKey)
+	return p
+}

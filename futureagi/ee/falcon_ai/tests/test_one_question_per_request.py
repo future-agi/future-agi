@@ -415,10 +415,15 @@ async def test_a_paid_run_is_covered_only_where_the_question_named_it(
 
 NEW_DATASET_CHANGES = {
     "add_dataset_rows",
+    "add_traces_to_dataset",
     "configure_dataset_evaluation",
     "create_dataset",
     "create_dataset_column",
+    "create_dataset_with_columns",
 }
+# Not set_default_prompt_version: live applications read the default version.
+NEW_PROMPT_CHANGES = {"create_prompt_template", "create_prompt_with_text"}
+NEW_QUEUE_CHANGES = {"create_annotation_queue", "add_annotation_queue_items"}
 
 
 @pytest.mark.parametrize(
@@ -426,7 +431,7 @@ NEW_DATASET_CHANGES = {
     [
         ("create_dataset", NEW_DATASET_CHANGES),
         ("create_dashboard", {"create_dashboard", "create_dashboard_widget"}),
-        ("create_prompt_template", {"create_prompt_template"}),
+        ("create_prompt_template", NEW_PROMPT_CHANGES),
         (
             "create_eval_template",
             {
@@ -442,7 +447,7 @@ NEW_DATASET_CHANGES = {
             "run_dataset_evals",
             NEW_DATASET_CHANGES | {"create_eval_template", "test_evaluation"},
         ),
-        ("run_prompt", {"create_optimization_run", "create_prompt_template"}),
+        ("run_prompt", {"create_optimization_run"} | NEW_PROMPT_CHANGES),
         # An edit the user was asked about covers more edits of that sort only.
         ("update_dataset_cell", NEW_DATASET_CHANGES | {"update_dataset_cell"}),
         (
@@ -455,6 +460,15 @@ NEW_DATASET_CHANGES = {
         ),
         ("delete_datasets", set()),
         ("update_agent", set()),
+        # The question names one prompt, or one run.
+        ("set_default_prompt_version", NEW_PROMPT_CHANGES),
+        ("stop_experiment", set()),
+        # A yes to filling a queue stores no label in the user's name.
+        ("add_annotation_queue_items", NEW_QUEUE_CHANGES),
+        (
+            "submit_annotation",
+            NEW_QUEUE_CHANGES | {"submit_annotation", "complete_annotation_item"},
+        ),
     ],
 )
 def test_what_one_answer_covers(held, covered):

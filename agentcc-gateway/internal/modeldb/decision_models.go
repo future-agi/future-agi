@@ -18,6 +18,7 @@ var decisionModels = map[string]struct {
 	provider     string
 	inputPerMTok float64
 }{
+	"jev":                   {"typesafe", 0.042},
 	"jev-1.13.0":            {"typesafe", 0.042},
 	"jev-1.14.0":            {"typesafe", 0.042},
 	"jev-latest":            {"typesafe", 0.042},

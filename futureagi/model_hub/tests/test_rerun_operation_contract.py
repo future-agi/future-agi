@@ -83,11 +83,12 @@ def test_rerun_operation_request_rejects_unknown_scope():
 def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
     from unittest.mock import MagicMock, patch
 
-    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.views.dynamic_columns import RerunOperationView
 
     column = MagicMock()
     column.id = "col-1"
+    column.source = SourceChoices.EXTRACTED_JSON.value
     column.dataset.id = "ds-1"
     column.metadata = {
         "column_id": "src-1",
@@ -145,11 +146,12 @@ def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
 def test_rerun_operation_view_failed_scope_short_circuits_when_no_errored_cells():
     from unittest.mock import MagicMock, patch
 
-    from model_hub.models.choices import CellStatus, StatusType
+    from model_hub.models.choices import CellStatus, SourceChoices, StatusType
     from model_hub.views.dynamic_columns import RerunOperationView
 
     column = MagicMock()
     column.id = "col-2"
+    column.source = SourceChoices.EXTRACTED_JSON.value
     column.dataset.id = "ds-2"
     column.metadata = {
         "column_id": "src-2",

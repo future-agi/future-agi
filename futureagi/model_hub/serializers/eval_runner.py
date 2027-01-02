@@ -182,6 +182,9 @@ class CustomEvalTemplateCreateSerializer(serializers.Serializer):
 
 
 class UserEvalSerializer(serializers.Serializer):
+    # Keep the name validator's message and field together in the API error.
+    structured_error_field = "name"
+
     name = serializers.CharField(max_length=50)
     template_id = serializers.CharField(max_length=500)
     config = serializers.JSONField()

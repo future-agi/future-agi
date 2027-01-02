@@ -719,6 +719,14 @@
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
   },
+  "internal/providers/openai/decisions.go|*Provider.VercelSystemOne|AuthorizationSet": {
+    "count": 1,
+    "reason": "Vercel AI Gateway System One provider credential attachment, not an MCP connector credential; exact function/count only."
+  },
+  "internal/providers/openai/decisions.go|*Provider.VercelSystemOne|Do": {
+    "count": 1,
+    "reason": "Vercel AI Gateway System One HTTP send with provider-owned key and no redirects, separate from MCP connector dispatch; exact function/count only."
+  },
   "internal/providers/openai/headers.go|*Provider.doStream|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -931,6 +939,10 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
+  "internal/redisstate/bundle_quota.go|*BundleQuotaStore.run|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; bundle quota keys, counters, and Lua scripts only, no provider, customer or platform credential. Exact function/count only."
+  },
   "internal/redisstate/client.go|*Client.Ping|Do": {
     "count": 1,
     "reason": "Redis client health ping via Client.Do wrapper; not an HTTP or MCP sender."
@@ -1070,6 +1082,14 @@
   "internal/redisstate/mcpsessions.go|*MCPSessionStore.do|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
+  },
+  "internal/redisstate/oss_routing_mode.go|*OSSRoutingModeStore.GetMode|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; reads fleet OSS routing mode flag only, no provider, customer or platform credential. Exact function/count only."
+  },
+  "internal/redisstate/oss_routing_mode.go|*OSSRoutingModeStore.SetMode|Do": {
+    "count": 1,
+    "reason": "The gateway's own Redis client; writes fleet OSS routing mode flag only, no provider, customer or platform credential. Exact function/count only."
   },
   "internal/redisstate/ratelimit.go|*RateLimiter.Allow|Do": {
     "count": 1,

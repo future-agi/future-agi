@@ -132,6 +132,21 @@ describe("Run Experiment drawer reads the backend's snake_case keys", () => {
       if (String(url) === `/model-hub/experiments/v2/suggest-name/${DATASET_ID}/`) {
         return Promise.resolve({ data: suggestNameResponse });
       }
+      if (String(url).includes("/access/")) {
+        return Promise.resolve({
+          data: {
+            me: {
+              perms: {
+                view: true,
+                download: true,
+                edit: true,
+                run: true,
+                manage: true,
+              },
+            },
+          },
+        });
+      }
       return Promise.resolve({ data: { result: {} } });
     });
 

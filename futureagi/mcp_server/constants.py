@@ -18,9 +18,10 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
             "Run, compare, and analyze LLM evaluations; manage eval templates "
             "and composite evals"
         ),
-        "access": "write",
+        "access": "destructive",
         "consent_disclosure": (
-            "Can create and run evaluations, which may incur evaluation charges."
+            "Can create, update, run, and delete evaluations; deleting one also "
+            "deletes its results, and runs may incur evaluation charges."
         ),
     },
     "datasets": {
@@ -28,15 +29,19 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
         "description": "Create, manage, query datasets; manage knowledge bases for RAG",
         "access": "destructive",
         "consent_disclosure": (
-            "Can create, modify, and delete datasets and knowledge bases; "
-            "running dataset evaluations or prompts may incur charges."
+            "Can create, modify, and delete datasets and knowledge bases, and copy "
+            "traces into datasets; running dataset evaluations or prompts may "
+            "incur charges."
         ),
     },
     "annotations": {
         "name": "Annotations",
         "description": "Human annotation tasks, labels, and review workflows",
         "access": "write",
-        "consent_disclosure": "Can submit and complete human annotation items.",
+        "consent_disclosure": (
+            "Can create annotation queues, add items to them, and submit and "
+            "complete human annotation items."
+        ),
     },
     "optimization": {
         "name": "Prompt Optimization",
@@ -46,7 +51,8 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
         ),
         "access": "write",
         "consent_disclosure": (
-            "Can start prompt optimization runs, which may incur model charges."
+            "Can start and stop prompt optimization runs, which may incur model "
+            "charges."
         ),
     },
     "observability": {
@@ -58,13 +64,17 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
         "consent_disclosure": None,
     },
     "observability_eval_writes": {
-        "name": "Online Evaluation Writes",
-        "description": "Online evaluation tasks and custom evaluation configs",
+        "name": "Observability Writes",
+        "description": (
+            "Online evaluation tasks and configs, alert rules, and error issue triage"
+        ),
         "access": "destructive",
         "consent_disclosure": (
-            "Can create, pause, resume, update, and rerun online evaluation "
-            "tasks and configs; fresh reruns delete previous results and may "
-            "incur evaluation charges."
+            "Can create, pause, resume, update, rerun, and delete online evaluation "
+            "tasks and configs; fresh reruns and deletes remove previous results. "
+            "Can create, change, and mute alert rules that send email or Slack "
+            "messages, change the status and assignee of error issues, and start "
+            "error analysis. Reruns and analysis may incur charges."
         ),
     },
     "error_feed": {
@@ -82,7 +92,7 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
         "description": "Create and analyze A/B experiments with variant comparison",
         "access": "write",
         "consent_disclosure": (
-            "Can create and run experiments, which may incur evaluation charges."
+            "Can create, run, and stop experiments, which may incur evaluation charges."
         ),
     },
     "agents": {
@@ -99,7 +109,7 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
         ),
         "access": "destructive",
         "consent_disclosure": (
-            "Can create, edit, run, archive, discard, and delete agents, "
+            "Can create, edit, run, stop, archive, discard, and delete agents, "
             "environments, scenarios, and actors; runs may incur model charges."
         ),
     },
@@ -121,9 +131,10 @@ TOOL_GROUPS: dict[str, dict[str, Any]] = {
             "Manage prompt templates, versions, labels, folders, simulations, "
             "and evaluations"
         ),
-        "access": "write",
+        "access": "destructive",
         "consent_disclosure": (
-            "Can create, update, and run prompt templates, which may incur "
+            "Can create, update, run, and delete prompt templates and change their "
+            "default version, which live applications may read; runs may incur "
             "model charges."
         ),
     },

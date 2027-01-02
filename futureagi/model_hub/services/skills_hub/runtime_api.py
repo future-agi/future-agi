@@ -1270,6 +1270,15 @@ def _regressed_skills(facts, candidates, as_of, label):
 
 
 def usage(*, principal, workspace, query):
+    if principal.agent and ("service" in query) != ("agent" in query):
+        # The missing one was read as empty: no rows, as if nobody loaded the skill.
+        raise SkillsHubError(
+            "invalid_runtime_query",
+            "Send service and agent together. Both are in rows[].agent.key "
+            "(project, service, agent) of a group_by=agent read; send an empty "
+            "text for one that is empty there.",
+            status=400,
+        )
     # Validate the cursor before any CH work.
     cursor_after(
         query=query,

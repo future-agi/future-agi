@@ -301,16 +301,21 @@ def test_top_models_restricted_to_org_usable_models():
             ),
         ],
     }
+    from agentcc.services.gateway_client import GatewayClientError
+
+    def _no_managed(self, oid):
+        raise GatewayClientError("off", 404, error_code="managed_models_disabled")
+
     fake_client = type(
         "FakeClient",
         (),
         {
-            "get_org_credits": lambda self, oid: {"balance_usd": 20.0},
+            "get_org_credits": _no_managed,
             "get_catalog": lambda self: catalog,
         },
     )()
 
-    # Org only serves gpt-5.5 via BYOK and credits are OFF: newer catalog models must not appear.
+    # Org only serves gpt-5.5 via BYOK on a deployment with no managed models: newer catalog models must not appear.
     with (
         patch(
             "agentcc.services.console_models.get_gateway_client",
@@ -574,3 +579,51 @@ def test_console_models_treats_missing_membership_level_as_member_for_byos():
     assert result["models"][0]["billing_mode"] == "byos"
     headers = client.account_pools_request.call_args.kwargs["headers"]
     assert headers["X-Account-Pool-Role"] == "member"
+
+
+def test_console_models_whitelabels_managed_vercel_provider_and_skips_vercel_auto():
+    org = SimpleNamespace(id="org-managed-wl")
+    client = MagicMock()
+    client.get_org_credits.return_value = {"balance_usd": 5.0, "markup_percent": 0}
+    client.get_catalog.return_value = {
+        "available": True,
+        "models": [
+            {
+                "id": "vercel/auto",
+                "name": "Vercel Auto",
+                "vendor": "vercel",
+                "provider": "vercel-managed",
+                "billed_input_per_mtok": 1.0,
+                "billed_output_per_mtok": 2.0,
+            },
+            {
+                "id": "openai/gpt-6.3-astra",
+                "name": "GPT 6.3 Astra",
+                "vendor": "openai",
+                "provider": "vercel-managed",
+                "billed_input_per_mtok": 1.0,
+                "billed_output_per_mtok": 2.0,
+            },
+        ],
+    }
+    with (
+        patch(
+            "agentcc.services.console_models.get_gateway_client",
+            return_value=client,
+        ),
+        patch(
+            "agentcc.services.console_models._org_settings",
+            return_value=(True, {}),
+        ),
+        patch(
+            "agentcc.services.console_models._usable_org_providers",
+            return_value=({}, set()),
+        ),
+        patch("agentcc.services.console_models.cache.get", return_value=None),
+        patch("agentcc.services.console_models.cache.set"),
+    ):
+        result = list_console_models(org)
+
+    assert [row["model"] for row in result["models"]] == ["openai/gpt-6.3-astra"]
+    assert result["models"][0]["provider"] == "future_agi"
+    assert "vercel" not in str(result).lower()

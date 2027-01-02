@@ -87,6 +87,7 @@ from agentcc.services.request_log_runs import (
     describe_runs,
     group_runs,
 )
+from agentcc.views.analytics import unseen_traffic_note
 from tfc.services.csv_export import wants_exact_csv_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -531,7 +532,9 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             page = self.paginate_queryset(queryset)
             if page is not None:
                 serializer = AgentccRequestLogSerializer(page, many=True)
-                return self.get_paginated_response(serializer.data)
+                response = self.get_paginated_response(serializer.data)
+                response.data.update(unseen_traffic_note(request))
+                return response
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
         except (Http404, NotFound) as e:

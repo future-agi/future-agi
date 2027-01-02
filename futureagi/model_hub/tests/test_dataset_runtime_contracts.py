@@ -772,6 +772,9 @@ def test_delete_datasets_service_sets_deleted_at():
 
 @pytest.mark.django_db
 def test_delete_dataset_api_sets_deleted_at():
+    from accounts.models.workspace import Workspace
+    from conftest import WorkspaceAwareAPIClient
+
     organization = Organization.objects.create(name="Delete Dataset API Org")
     user = User.objects.create_user(
         email="delete-dataset-api@example.com",
@@ -779,21 +782,32 @@ def test_delete_dataset_api_sets_deleted_at():
         name="Delete Dataset API User",
         organization=organization,
     )
+    workspace = Workspace.objects.create(
+        name="Delete Dataset API Workspace",
+        organization=organization,
+        is_default=True,
+        created_by=user,
+    )
     dataset = Dataset.objects.create(
         name="Delete Dataset API Contract",
         organization=organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
     )
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
+    client.set_workspace(workspace)
 
-    response = client.delete(
-        "/model-hub/develops/delete_dataset/",
-        {"dataset_ids": [str(dataset.id)]},
-        format="json",
-    )
+    try:
+        response = client.delete(
+            "/model-hub/develops/delete_dataset/",
+            {"dataset_ids": [str(dataset.id)]},
+            format="json",
+        )
+    finally:
+        client.stop_workspace_injection()
 
     assert response.status_code == status.HTTP_200_OK
     dataset.refresh_from_db()
@@ -802,17 +816,13 @@ def test_delete_dataset_api_sets_deleted_at():
 
 
 @pytest.mark.django_db
-def test_delete_column_api_sets_deleted_at_on_column_and_cells():
-    organization = Organization.objects.create(name="Delete Column API Org")
-    user = User.objects.create_user(
-        email="delete-column-api@example.com",
-        password="testpassword123",
-        name="Delete Column API User",
-        organization=organization,
-    )
+def test_delete_column_api_sets_deleted_at_on_column_and_cells(
+    auth_client, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Delete Column API Contract",
-        organization=organization,
+        organization=user.organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -828,12 +838,10 @@ def test_delete_column_api_sets_deleted_at_on_column_and_cells():
     dataset.column_order = [str(column.id)]
     dataset.column_config = {str(column.id): {"is_visible": True}}
     dataset.save(update_fields=["column_order", "column_config"])
-    client = APIClient()
-    client.force_authenticate(user=user)
     previous_column_updated_at = column.updated_at
     previous_cell_updated_at = cell.updated_at
 
-    response = client.delete(
+    response = auth_client.delete(
         f"/model-hub/develops/{dataset.id}/delete_column/{column.id}/",
         format="json",
     )
@@ -856,17 +864,11 @@ def test_delete_column_api_sets_deleted_at_on_column_and_cells():
 
 
 @pytest.mark.django_db
-def test_delete_row_api_sets_deleted_at_on_row_and_cells():
-    organization = Organization.objects.create(name="Delete Row API Org")
-    user = User.objects.create_user(
-        email="delete-row-api@example.com",
-        password="testpassword123",
-        name="Delete Row API User",
-        organization=organization,
-    )
+def test_delete_row_api_sets_deleted_at_on_row_and_cells(auth_client, user, workspace):
     dataset = Dataset.objects.create(
         name="Delete Row API Contract",
-        organization=organization,
+        organization=user.organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -879,10 +881,8 @@ def test_delete_row_api_sets_deleted_at_on_row_and_cells():
     )
     row = Row.objects.create(dataset=dataset, order=1)
     cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="value")
-    client = APIClient()
-    client.force_authenticate(user=user)
 
-    response = client.delete(
+    response = auth_client.delete(
         f"/model-hub/develops/{dataset.id}/delete_row/",
         {"row_ids": [str(row.id)], "selected_all_rows": False},
         format="json",
@@ -898,17 +898,13 @@ def test_delete_row_api_sets_deleted_at_on_row_and_cells():
 
 
 @pytest.mark.django_db
-def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails():
-    organization = Organization.objects.create(name="Update Column Type API Org")
-    user = User.objects.create_user(
-        email="update-column-type-api@example.com",
-        password="testpassword123",
-        name="Update Column Type API User",
-        organization=organization,
-    )
+def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails(
+    auth_client, user, workspace
+):
     dataset = Dataset.objects.create(
         name="Update Column Type API Contract",
-        organization=organization,
+        organization=user.organization,
+        workspace=workspace,
         user=user,
         column_order=[],
         column_config={},
@@ -921,14 +917,12 @@ def test_update_column_type_falls_back_to_sync_conversion_when_dispatch_fails():
     )
     row = Row.objects.create(dataset=dataset, order=1)
     cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="42")
-    client = APIClient()
-    client.force_authenticate(user=user)
 
     with patch(
         "model_hub.views.develop_dataset.perform_conversion.apply_async",
         side_effect=RuntimeError("Temporal unavailable"),
     ):
-        response = client.put(
+        response = auth_client.put(
             f"/model-hub/develops/{dataset.id}/update_column_type/{column.id}/",
             {
                 "new_column_type": DataTypeChoices.INTEGER.value,

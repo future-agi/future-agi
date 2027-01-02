@@ -45,12 +45,15 @@ from model_hub.models.evals_metric import (
     UserEvalMetric,
 )
 from model_hub.models.experiments import ExperimentsTable
+from model_hub.serializers.contracts import ModelHubErrorResponseSerializer
+from model_hub.serializers.eval_runner import UserEvalSerializer
 from tfc.constants.api_calls import (
     DATASET_EVALUATION_SOURCE,
     FIX_CHECK_RUN_EVAL_SOURCE,
 )
 from tfc.middleware.workspace_context import set_workspace_context
 from tfc.tests import usage_refusal_fixtures
+from tfc.utils.parse_errors import parse_serialized_errors
 
 usage_refusals = usage_refusal_fixtures.usage_refusals
 
@@ -246,6 +249,35 @@ def other_org_knowledge_base(db):
 
 
 # ==================== AddUserEvalView Tests ====================
+
+
+@pytest.mark.parametrize("name", ["a", "eval-2_score", "a" * 50, "  quality  "])
+def test_valid_user_eval_name(name):
+    serializer = UserEvalSerializer(
+        data={"name": name, "template_id": "template", "config": {}}
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["name"] == name.strip()
+
+
+@pytest.mark.parametrize("name", ["Bad ev", "a!b", "a\nb", "_score", "end-", "a-_b"])
+def test_invalid_eval_name_takes_priority_over_invalid_weights(name):
+    serializer = UserEvalSerializer(
+        data={
+            "name": name,
+            "template_id": "template",
+            "config": {},
+            "composite_weight_overrides": {"x" * 250: -1},
+        }
+    )
+    assert not serializer.is_valid()
+    assert "composite_weight_overrides" in serializer.errors
+    assert parse_serialized_errors(serializer) == {"name": serializer.errors["name"]}
+
+
+def test_other_serializers_keep_their_error_list():
+    serializer = SimpleNamespace(errors={"name": ["This field is required."]})
+    assert isinstance(parse_serialized_errors(serializer), list)
 
 
 @pytest.mark.django_db
@@ -461,6 +493,72 @@ class TestAddUserEvalView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+
+    @pytest.mark.parametrize(
+        "name, code, message",
+        [
+            (
+                "Bad name!",
+                "invalid",
+                "Name can only contain lowercase letters, numbers, "
+                "hyphens (-), or underscores (_). No spaces allowed.",
+            ),
+            (
+                "score-",
+                "invalid",
+                "Name cannot end with hyphens (-) or underscores (_).",
+            ),
+            (
+                "a_-b",
+                "invalid",
+                "Name cannot contain consecutive separators (_- or -_).",
+            ),
+            ("", "blank", "This field may not be blank."),
+            (" \t ", "blank", "This field may not be blank."),
+            (
+                "a" * 51,
+                "max_length",
+                "Ensure this field has no more than 50 characters.",
+            ),
+            (None, "null", "This field may not be null."),
+            (True, "invalid", "Not a valid string."),
+            ([], "invalid", "Not a valid string."),
+        ],
+    )
+    def test_invalid_name_returns_field_error(
+        self,
+        auth_client,
+        dataset,
+        eval_template,
+        valid_eval_config,
+        name,
+        code,
+        message,
+    ):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": name,
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["status"] is False
+        assert body["type"] == "validation_error"
+        assert body["code"] == code
+        assert body["attr"] == "name"
+        assert body["details"] == {"name": [message]}
+        for key in ("detail", "message", "error", "result"):
+            assert body[key] == f"name: {message}"
+            assert len(body[key]) <= 220
+            assert body[key].splitlines() == [body[key]]
+        contract = ModelHubErrorResponseSerializer(data=body)
+        assert contract.is_valid(), contract.errors
+        assert not UserEvalMetric.objects.filter(dataset=dataset).exists()
 
     def test_add_user_eval_missing_name(
         self, auth_client, dataset, output_column, valid_eval_config, eval_template

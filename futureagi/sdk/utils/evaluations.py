@@ -968,7 +968,9 @@ def run_billed_eval(
         try:
             from ee.usage.utils.event_properties import token_usage_properties
         except ImportError:
-            token_usage_properties = lambda token_usage: {}
+
+            def token_usage_properties(token_usage: Any) -> dict[str, int]:
+                return {}
 
         billing_config = None
         if BillingConfig is not None:
@@ -986,8 +988,38 @@ def run_billed_eval(
                 model=model,
                 source="standalone_v2",
             )
-            per_run_fee = billing_config.get_eval_per_run_fee()
+            base_per_run_fee = billing_config.get_eval_per_run_fee()
+            fee_waived = False
+            per_run_fee = base_per_run_fee
+            if base_per_run_fee:
+                try:
+                    from ee.usage.services.scoped_credits import (
+                        resolve_eval_per_run_fee_for_org,
+                    )
+
+                    _sdk_idem = (
+                        f"sdk_eval:{evaluation_id}"
+                        if evaluation_id
+                        else (
+                            f"sdk_eval:{api_call_log_row.log_id}"
+                            if api_call_log_row
+                            and getattr(api_call_log_row, "log_id", None)
+                            else ""
+                        )
+                    )
+                    per_run_fee, fee_waived = resolve_eval_per_run_fee_for_org(
+                        str(organization.id),
+                        base_per_run_fee,
+                        idempotency_key=_sdk_idem,
+                    )
+                except Exception:  # noqa: BLE001 - waiver lookup must never break eval billing
+                    logger.warning("eval_fee_waiver_lookup_failed", exc_info=True)
             actual_cost = llm_cost + per_run_fee
+            credits = (
+                0.0
+                if (fee_waived and actual_cost <= 0)
+                else billing_config.calculate_ai_credits(actual_cost)
+            )
 
             evaluator = getattr(result, "evaluator", None)
             if configured_call_type is not None:
@@ -1044,8 +1076,11 @@ def run_billed_eval(
                     # One run on every plan. Plans sold before Pricing V2 pay
                     # one credit for it, whatever the model cost.
                     "count_is_runs": True,
+                    "legacy_credits": str(credits),
                     **token_usage_properties(token_usage),
                 }
+                if fee_waived:
+                    event_props["eval_fee_waived"] = True
                 # The model cost is recorded either way (the per-run fee
                 # alone on an unpriced model); an unknown price is flagged.
                 event_props["raw_cost_usd"] = str(actual_cost)
@@ -1634,7 +1669,9 @@ def _run_protect(
             try:
                 from ee.usage.utils.event_properties import token_usage_properties
             except ImportError:
-                token_usage_properties = lambda token_usage: {}
+
+                def token_usage_properties(token_usage: Any) -> dict[str, int]:
+                    return {}
 
             billing_config = None
             if BillingConfig is not None:
@@ -1676,8 +1713,38 @@ def _run_protect(
                         model=protect_model,
                         pricing_source="unknown",
                     )
-                per_run_fee = billing_config.get_eval_per_run_fee()
+                base_per_run_fee = billing_config.get_eval_per_run_fee()
+                fee_waived = False
+                per_run_fee = base_per_run_fee
+                if base_per_run_fee:
+                    try:
+                        from ee.usage.services.scoped_credits import (
+                            resolve_eval_per_run_fee_for_org,
+                        )
+
+                        _protect_run_id = (
+                            getattr(result, "id", None)
+                            or (
+                                str(api_call_log_row.log_id)
+                                if api_call_log_row
+                                and getattr(api_call_log_row, "log_id", None)
+                                else ""
+                            )
+                            or uuid.uuid4().hex
+                        )
+                        per_run_fee, fee_waived = resolve_eval_per_run_fee_for_org(
+                            str(organization.id),
+                            base_per_run_fee,
+                            idempotency_key=f"sdk_protect:{eval_template.id}:{_protect_run_id}",
+                        )
+                    except Exception:  # noqa: BLE001 - waiver lookup must never break eval billing
+                        logger.warning("eval_fee_waiver_lookup_failed", exc_info=True)
                 actual_cost = llm_cost + per_run_fee
+                credits = (
+                    0.0
+                    if (fee_waived and actual_cost <= 0)
+                    else billing_config.calculate_ai_credits(actual_cost)
+                )
 
                 if emit is not None and UsageEvent is not None:
                     prot_props = {
@@ -1688,16 +1755,19 @@ def _run_protect(
                         # One check on every plan. Plans sold before Pricing V2
                         # pay one credit for it, whatever the model cost.
                         "count_is_runs": True,
+                        "legacy_credits": str(credits),
                         **token_usage_properties(token_usage),
                     }
                     prot_props["raw_cost_usd"] = str(actual_cost)
                     if cost_unknown:
                         prot_props["pricing_source"] = "unknown"
+                    if fee_waived:
+                        prot_props["eval_fee_waived"] = True
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),
                             event_type=api_call_type,
-                            amount=1,
+                            amount=0 if fee_waived else 1,
                             properties=prot_props,
                             **usage_event_id_kwargs(
                                 _guardrail_check_event_id(

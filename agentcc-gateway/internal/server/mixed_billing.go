@@ -128,6 +128,10 @@ func (h *Handlers) admitModelFallbackExcluding(ctx context.Context, orgID string
 	if !ok {
 		return nil, "", model, false
 	}
+	if h.enforceOSSFailoverIsolation(rc, providerID, model) != nil {
+		before.restore(rc)
+		return nil, "", model, false
+	}
 	if reason := h.mixedBillingRefusal(rc, credentialType(rc)); reason != "" {
 		h.recordCrossModeSkip(rc, fallbackKind(rc), reason, providerID, model)
 		before.restore(rc)

@@ -55,6 +55,7 @@ CHECKED_TOOLS = {
     "list_evidence_imports",
     "create_evidence_import",
     "get_evidence_import",
+    "get_evidence_import_case",
     "draft_evidence_import",
     "add_evidence_import_cases",
     "discard_evidence_import",

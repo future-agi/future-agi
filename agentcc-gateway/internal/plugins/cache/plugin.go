@@ -113,6 +113,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// Outputs are authoritative, not caller metadata or state from an earlier
 	// invocation. In particular, a bypass must leave no key eligible for store.
 	clearCacheMetadata(rc)
+	// ZDR / model-bundle requests MUST never read from or write to response caches
+	// so prompts and completions are never retained in gateway memory or Redis.
+	if models.BundleZDR(rc) || rc.Privacy.LogStorageDisabled() {
+		setStatus(rc, "skip_zdr")
+		return pipeline.ResultContinue()
+	}
 	fp, bypass := p.keyPolicyCacheState(rc)
 	if bypass {
 		skipKeyPolicyCache(rc)
@@ -303,8 +309,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// Skip if already a cache hit, streaming, or no response.
-	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil {
+	// Skip if already a cache hit, streaming, cache-bypass, ZDR/bundle, or no response.
+	if rc.Flags.CacheHit || rc.IsStream || rc.Flags.CacheBypass || rc.Response == nil || models.BundleZDR(rc) || rc.Privacy.LogStorageDisabled() {
 		return pipeline.ResultContinue()
 	}
 

@@ -431,7 +431,7 @@ func TestStampRoutesExplicitProjectTypeForDuplicateName(t *testing.T) {
 	if dropped, err := StampResourceAttrs(context.Background(), a, key, td, result); err != nil || dropped != 0 {
 		t.Fatalf("stamp: dropped %d, err %v", dropped, err)
 	}
-	version := resolver.versions[projectVersionKey{project: exp.ID, name: "run-1"}]
+	version := resolver.versions[ProjectVersionKey{Project: exp.ID, Name: "run-1"}]
 	if version == "" || len(resolver.creates) != 1 {
 		t.Fatalf("version creates = %+v, want one, for the experiment project", resolver.creates)
 	}

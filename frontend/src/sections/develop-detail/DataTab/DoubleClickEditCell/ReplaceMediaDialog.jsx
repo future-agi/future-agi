@@ -23,6 +23,10 @@ import Iconify from "src/components/iconify";
 import FormTextFieldV2 from "../../../../components/FormTextField/FormTextFieldV2";
 import { enqueueSnackbar } from "notistack";
 import { getFileIcon } from "../../../knowledge-base/sheet-view/icons";
+import {
+  isAllowedDocumentFile,
+  MAX_DOCUMENT_FILE_SIZE,
+} from "src/sections/common/DevelopCellRenderer/CellRenderers/common";
 
 const tabItems = [
   { label: "Upload", value: "upload" },
@@ -33,7 +37,20 @@ const titleMapper = {
   replace: "Replace File",
   upload: "Upload File",
 };
-const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 1GB
+
+const validateDocumentLink = (raw) => {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      return "";
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+};
 
 export default function ReplaceMediaDialog({
   open,
@@ -41,40 +58,38 @@ export default function ReplaceMediaDialog({
   type = "replace",
   onUpload,
 }) {
-  const description = `Upload  a File from your system`;
+  const description = `Upload a file from your system`;
   const theme = useTheme();
 
   const [currentTab, setCurrentTab] = useState("upload");
   const { control, reset, handleSubmit, watch, setValue } = useForm({
     defaultValues: {
-      file: [],
-      link: [],
+      file: null,
+      link: "",
     },
   });
 
-  const watchedFiles = watch("file");
+  const watchedFile = watch("file");
 
   const handleFileChange = (acceptedFiles) => {
-    const allowedTypes = [
-      "application/pdf",
-      "application/msword",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      "text/plain",
-    ];
-
     let hasError = false;
     let validFile = null;
 
     for (const file of acceptedFiles) {
-      if (!allowedTypes.includes(file.type)) {
-        enqueueSnackbar(`Invalid file type: ${file.name}`, {
-          variant: "error",
-        });
+      if (!isAllowedDocumentFile(file)) {
+        enqueueSnackbar(
+          `Invalid file type: ${file.name}. Use PDF, DOCX, DOC, or TXT.`,
+          {
+            variant: "error",
+          },
+        );
         hasError = true;
         continue;
       }
-      if (file.size > MAX_FILE_SIZE) {
-        enqueueSnackbar(`File too large: ${file.name}`, { variant: "error" });
+      if (file.size > MAX_DOCUMENT_FILE_SIZE) {
+        enqueueSnackbar(`File size must be below 10 MB: ${file.name}`, {
+          variant: "error",
+        });
         hasError = true;
         continue;
       }
@@ -83,23 +98,44 @@ export default function ReplaceMediaDialog({
     }
 
     if (validFile) {
-      setValue("file", [validFile], { shouldValidate: true });
+      setValue("file", validFile, { shouldValidate: true });
     } else if (hasError) {
-      setValue("file", [], { shouldValidate: true });
+      setValue("file", null, { shouldValidate: true });
     }
+  };
+
+  const handleDropRejected = (rejections) => {
+    const firstError = rejections?.[0]?.errors?.[0];
+    if (firstError?.code === "file-too-large") {
+      enqueueSnackbar("File size must be below 10 MB", { variant: "error" });
+      return;
+    }
+    enqueueSnackbar("File must be PDF, DOCX, DOC, or TXT format", {
+      variant: "error",
+    });
   };
 
   const handleClose = () => {
     onClose();
-    reset();
+    setCurrentTab("upload");
+    reset({ file: null, link: "" });
   };
 
   const onSubmit = (data) => {
     if (currentTab === "upload") {
-      onUpload(data?.file?.[0]);
-    } else {
-      onUpload(data?.link);
+      if (!data?.file) return;
+      onUpload(data.file);
+      handleClose();
+      return;
     }
+    const validUrl = validateDocumentLink(data?.link);
+    if (!validUrl) {
+      enqueueSnackbar("Enter a valid http:// or https:// document URL", {
+        variant: "error",
+      });
+      return;
+    }
+    onUpload(validUrl);
     handleClose();
   };
 
@@ -180,7 +216,7 @@ export default function ReplaceMediaDialog({
           </Tabs>
         </Box>
         <ShowComponent condition={currentTab === "upload"}>
-          {watchedFiles && watchedFiles.length > 0 ? (
+          {watchedFile ? (
             <Stack
               sx={{
                 padding: theme.spacing(3),
@@ -199,7 +235,7 @@ export default function ReplaceMediaDialog({
                   }}
                   alt="document icon"
                   src={getFileIcon(
-                    watchedFiles?.[0]?.name.split(".").pop().toLowerCase(),
+                    watchedFile?.name?.split(".").pop()?.toLowerCase(),
                   )}
                 />
                 <Stack>
@@ -208,14 +244,14 @@ export default function ReplaceMediaDialog({
                     color={"text.primary"}
                     fontWeight={"fontWeightMedium"}
                   >
-                    {watchedFiles?.[0]?.name}
+                    {watchedFile?.name}
                   </Typography>
                   <Typography
                     variant="s3"
                     color={"text.disabled"}
                     fontWeight={"fontWeightRegular"}
                   >
-                    {watchedFiles?.[0]?.name.split(".").pop()}
+                    {watchedFile?.name?.split(".").pop()}
                   </Typography>
                 </Stack>
               </Stack>
@@ -228,7 +264,7 @@ export default function ReplaceMediaDialog({
                     sx={{ color: "text.primary" }}
                   />
                 }
-                onClick={() => reset({ file: [] })}
+                onClick={() => setValue("file", null, { shouldValidate: true })}
                 sx={{
                   color: "text.primary",
                   lineHeight: "16px",
@@ -253,7 +289,7 @@ export default function ReplaceMediaDialog({
                 />
               }
               heading="Choose a file or drag & drop it here"
-              description="PDF, DOCX, DOC, TXT up to 1GB"
+              description="PDF, DOCX, DOC, TXT up to 10 MB"
               actionButton={
                 <Button
                   variant="outlined"
@@ -269,7 +305,7 @@ export default function ReplaceMediaDialog({
                   Browse files
                 </Button>
               }
-              multiple={true}
+              multiple={false}
               showIllustration={false}
               accept={{
                 "application/pdf": [".pdf"],
@@ -280,6 +316,7 @@ export default function ReplaceMediaDialog({
               }}
               sx={{ paddingY: (theme) => theme.spacing(3) }}
               onDrop={handleFileChange}
+              onDropRejected={handleDropRejected}
             />
           )}
         </ShowComponent>
@@ -288,7 +325,7 @@ export default function ReplaceMediaDialog({
             control={control}
             label="Link"
             fieldName="link"
-            placeholder="https://www.google.com"
+            placeholder="https://example.com/document.pdf"
             fullWidth
             size="small"
           />
@@ -311,8 +348,7 @@ export default function ReplaceMediaDialog({
             minWidth: "200px",
           }}
           disabled={
-            (currentTab === "upload" &&
-              (!watchedFiles || watchedFiles.length === 0)) ||
+            (currentTab === "upload" && !watchedFile) ||
             (currentTab === "link" && !String(watch("link") || "").trim())
           }
         >

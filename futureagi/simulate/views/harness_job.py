@@ -59,6 +59,7 @@ from simulate.serializers.sandbox_logs import (
     SandboxLogQuerySerializer,
     SandboxLogResponseSerializer,
 )
+from simulate.services.agent_answers import compact_build
 from simulate.services.github_app_tenancy import platform_github_app_refused
 from simulate.services.harness_credentials import (
     credential_file_ref,
@@ -91,6 +92,18 @@ from tfc.utils.api_serializers import (
 )
 
 
+def _build_answer(request, response: Response) -> Response:
+    """A build as its caller reads it. An agent polls it, and gets it back from every
+    repeat of a create, and the whole one outgrows the MCP size limit."""
+    if not getattr(request, "mcp_response", False) or response.status_code >= 300:
+        return response
+    return Response(
+        compact_build(response.data),
+        status=response.status_code,
+        headers=dict(response.items()),
+    )
+
+
 class HarnessJobViewSet(
     RefusesSupportWritesMixin, CallersCreditUnitMixin, viewsets.ViewSet
 ):
@@ -111,7 +124,7 @@ class HarnessJobViewSet(
         reject_unknown_fields=True,
     )
     def create(self, request):
-        return get_harness_provider().create(request)
+        return _build_answer(request, get_harness_provider().create(request))
 
     @swagger_auto_schema(responses={200: HarnessJobReadSerializer(many=True)})
     def list(self, request):
@@ -422,7 +435,7 @@ class HarnessJobViewSet(
                     )
                 )
                 job_status["failure"] = {**failure, "person_message": message}
-        return response
+        return _build_answer(request, response)
 
     @viewer_denied("cancel a build")
     @validated_request(
@@ -432,7 +445,7 @@ class HarnessJobViewSet(
     )
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
-        return get_harness_provider().cancel(request, pk)
+        return _build_answer(request, get_harness_provider().cancel(request, pk))
 
     @viewer_denied("change a build")
     @validated_request(

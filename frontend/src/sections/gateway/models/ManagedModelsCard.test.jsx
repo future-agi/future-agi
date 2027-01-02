@@ -5,7 +5,6 @@ import {
   screen,
   userEvent,
   waitFor,
-  within,
 } from "src/utils/test-utils";
 import {
   MutationCache,
@@ -74,16 +73,17 @@ beforeEach(() => {
 const SWITCH = "Model usage balance (USD)";
 
 describe("ManagedModelsCard", () => {
-  it("is titled Future AGI credits and never says managed", () => {
+  it("is titled Model usage balance (USD), has no enable/disable toggle, and never says managed", () => {
     const { container } = renderCard({
       status: { ...STATUS, enabled: true, balance_usd: 0 },
     });
     expect(screen.getByText("Model usage balance (USD)")).toBeInTheDocument();
-    expect(screen.getByLabelText(SWITCH)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: SWITCH })).toBeNull();
     expect(container).toHaveTextContent("billed at the provider list price");
     // One price, the catalog's: no margin, percentage or "Future AGI price".
     expect(container).not.toHaveTextContent(/markup|future agi price|%/i);
     expect(container).not.toHaveTextContent(/managed/i);
+    expect(container).not.toHaveTextContent(/account team/i);
   });
 
   it("qualifies the one-key promise with credit eligibility", () => {
@@ -109,104 +109,32 @@ describe("ManagedModelsCard", () => {
     expect(screen.getByText("Enabled")).toBeInTheDocument();
   });
 
-  it("does not expose the new credits switch to an organization that is not enabled", () => {
-    renderCard({ status: { ...STATUS, enabled: false } });
+  it("respects enabled: false on self-hosted managed deployments without false Enabled or account-team copy", () => {
+    const { container } = renderCard({ status: { ...STATUS, enabled: false } });
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Model usage balance is off for this organization.",
     );
-    expect(screen.queryByLabelText(SWITCH)).toBeNull();
-    expect(screen.queryByText("Usage balance (USD)")).toBeNull();
+    expect(screen.queryByText("Enabled")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: SWITCH })).toBeNull();
+    expect(container).not.toHaveTextContent(/account team/i);
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("sends nothing when the confirmation is cancelled", async () => {
-    renderCard();
-    await userEvent.click(screen.getByLabelText(SWITCH));
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(post).not.toHaveBeenCalled();
-  });
-
-  it("confirms before disabling too", async () => {
-    post.mockResolvedValue({ data: { status: true, result: {} } });
-    renderCard({ status: { ...STATUS, enabled: true } });
-
-    await userEvent.click(screen.getByLabelText(SWITCH));
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Requests billed to your usage balance are refused",
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Turn off balance" }),
-    );
-
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        "/gateway/gw-1/config/update",
-        { managed_models: { enabled: false } },
-        expect.any(Object),
-      ),
-    );
-  });
-
-  it("D4: the turn off confirm has an X, a one line consequence and a verb named red action", async () => {
-    renderCard({ status: { ...STATUS, enabled: true } });
-    await userEvent.click(screen.getByLabelText(SWITCH));
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByRole("button", { name: "Close" }),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByRole("button", { name: "Turn off balance" }),
-    ).toBeInTheDocument();
-    expect(dialog.textContent).not.toMatch(/console;/);
-  });
-
-  it("warns that a sync failure leaves the gateway on the old setting", async () => {
-    post.mockResolvedValue({
-      data: {
-        status: true,
-        result: { gateway_synced: false, gateway_warning: "Sync failed." },
-      },
-    });
-    renderCard();
-    await userEvent.click(screen.getByLabelText(SWITCH));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Turn off balance" }),
-    );
-
-    // NG-34: saved, not applied: one warning that says so, never the
-    // "Future AGI credits turned on" success toast.
-    await waitFor(() =>
-      expect(snackbars).toContainEqual({
-        message: "Saved, but the gateway did not apply it: Sync failed.",
-        options: { variant: "warning" },
-      }),
-    );
-    expect(snackbars).not.toContainEqual(
-      expect.objectContaining({ options: { variant: "success" } }),
-    );
-  });
-
-  it("reports a failed save", async () => {
-    post.mockRejectedValue({ statusCode: 400, result: "Gateway error: down" });
-    renderCard();
-    await userEvent.click(screen.getByLabelText(SWITCH));
-    await userEvent.click(
-      screen.getByRole("button", { name: "Turn off balance" }),
-    );
-
-    await waitFor(() =>
-      expect(snackbars).toContainEqual({
-        message: "Gateway error: down",
-        options: { variant: "error" },
-      }),
-    );
-  });
-
-  it("warns that requests are refused when an enabled org has no credit", () => {
+  it("warns at $0 with HTTP 402 and an Add funds CTA for Owner/Admin without extra credit GETs", () => {
     renderCard({ status: { ...STATUS, enabled: true, balance_usd: 0 } });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /model usage balance is empty.*refuses requests to gateway-billed models \(HTTP 402\)/,
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      /model usage balance is \$0\.00.*refuses requests to gateway-billed models \(HTTP 402\)/,
     );
+    expect(alert).toHaveTextContent(/Select Add funds to top up; your own provider keys still work\./);
+    expect(alert).not.toHaveTextContent(/account team/i);
+    const addFunds = screen.getByRole("link", { name: "Add funds" });
+    expect(addFunds).toHaveAttribute(
+      "href",
+      "/dashboard/settings/billing#ai-gateway-credits",
+    );
+    expect(get).not.toHaveBeenCalled();
   });
 
   it("cuts the balance to the cent, never rounding it up", () => {
@@ -215,35 +143,14 @@ describe("ManagedModelsCard", () => {
     expect(screen.queryByText("$35.00")).not.toBeInTheDocument();
   });
 
-  // The console sells no credit (no /agentcc/managed-credits/ API): a used-up
-  // balance says who adds credit, with no Billing link and no credit read.
-  it("says who adds used-up credit, with no Billing link and no credit request", () => {
-    renderCard({ status: { ...STATUS, enabled: true, balance_usd: 0 } });
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(
-      "Your model usage balance is empty, so the gateway refuses requests to gateway-billed models (HTTP 402). Contact your Future AGI account team to top up; your own provider keys still work.",
-    );
-    expect(within(alert).queryByRole("link")).toBeNull();
-    expect(screen.queryByText(/Billing/)).toBeNull();
-    expect(get).not.toHaveBeenCalled();
-  });
-
-  it("shows the switch state and balance under the labels the console uses", () => {
+  it("shows the status badge and balance under the labels the console uses", () => {
     renderCard({ status: { ...STATUS, enabled: true } });
     expect(screen.getByText("Enabled")).toBeInTheDocument();
     expect(screen.getByText("Usage balance (USD)")).toBeInTheDocument();
   });
 
-  it("states the off state without a credit exhaustion warning", () => {
-    renderCard({ status: { ...STATUS, enabled: false, balance_usd: 0 } });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Model usage balance is off for this organization.",
-    );
-    expect(screen.queryByText(/model usage balance is empty/)).toBeNull();
-  });
-
-  // A deployment that offers no managed models has nothing to switch on, so
-  // the Models page shows no card rather than a refusal.
+  // A deployment that offers no managed models has nothing to show, so
+  // the Models page renders no card (100% inert on self-hosted / OSS).
   it("renders nothing when the deployment has no managed models", () => {
     const { container } = renderCard({
       status: {
@@ -256,20 +163,17 @@ describe("ManagedModelsCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("locks the switch without write access", () => {
-    renderCard({ canWrite: false });
-    expect(screen.getByLabelText(SWITCH)).toBeDisabled();
-    // Who can turn it off, by role, and where they do it.
-    const line = screen.getByText(
-      "Only an Owner or Admin can turn off the model usage balance, here on the Models page. Ask an Owner or Admin of this organization.",
+  it("hides Add funds for members and guides them to an Owner or Admin at $0", () => {
+    renderCard({ canWrite: false, status: { ...STATUS, balance_usd: 0 } });
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Ask an organization Owner or Admin to add funds under Settings > Billing/,
     );
-    expect(line.tagName).toBe("P");
-    expect(screen.queryByText(/Owner or Admin only:/)).toBeNull();
   });
 
-  it("shows an Owner or Admin an enabled switch and no read-only note", () => {
+  it("shows Add funds for an Owner or Admin and no read-only turn-off note", () => {
     renderCard({ canWrite: true });
-    expect(screen.getByLabelText(SWITCH)).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Add funds" })).toBeInTheDocument();
     expect(
       screen.queryByText(/Only an Owner or Admin can turn off/),
     ).toBeNull();
@@ -407,5 +311,12 @@ describe("the data-collection switch", () => {
     renderCard({ canWrite: false });
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Turn o/ })).toBeNull();
+  });
+
+  it("does not expose underlying gateway vendor names in user-facing copy", () => {
+    const { container } = renderCard({
+      status: { ...STATUS, allow_data_collection: false },
+    });
+    expect(container.textContent).not.toMatch(/vercel/i);
   });
 });

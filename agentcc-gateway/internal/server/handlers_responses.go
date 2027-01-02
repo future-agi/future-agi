@@ -36,6 +36,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	r = r.WithContext(models.WithUpstreamHeaderObserver(r.Context(), rc.RecordUpstreamHeaders))
 	defer rc.Release()
+	defer rc.RunFinalizers()
 	defer h.releaseAccountPoolReservation(rc)
 	w = saysCharge(w, rc)
 
@@ -130,7 +131,26 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Peek key org_id before resolving org config (same as ChatCompletion).
-	h.peekKeyOrgID(rc)
+	if !peekDelegatedKey(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
+
+	// Model-bundle admission for /v1/responses (Codex CLI): runs the exact same
+	// shared-pool quota, multimodal, ZDR, and dual-mode OSS target selection engine
+	// as /v1/chat/completions.
+	var bundleOSSTargets []routing.OSSTarget
+	if updatedBody, ossTargets, bErr := h.admitBundleResponsesRequest(ctx, r, rc, body); bErr != nil {
+		applyBundleResponseHeaders(w.Header(), rc)
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, bErr))
+		return
+	} else {
+		body = updatedBody
+		req.Model = rc.Model
+		bundleOSSTargets = ossTargets
+		if len(bundleOSSTargets) > 0 {
+			ctx = withBundleOSSTargets(ctx, bundleOSSTargets)
+		}
+	}
 
 	// Resolve per-org config.
 	orgID, orgCfg := h.resolveOrgConfig(rc)
@@ -206,7 +226,25 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 	askedBody := body
 
-	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+	if len(bundleOSSTargets) > 0 {
+		probeReq := &models.ChatCompletionRequest{Model: rc.Model}
+		rc.Request = probeReq
+		provider, err = h.resolveBundleOSSProvider(rc, bundleOSSTargets)
+		rc.Request = nil
+		if err != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+			return
+		}
+		if probeReq.Model != "" && probeReq.Model != req.Model {
+			if body, err = rewriteRequestModel(body, probeReq.Model); err != nil {
+				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
+				return
+			}
+		}
+		orgModelResolved = true
+	}
+
+	if !orgModelResolved && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read. An internal key whose own list leaves that provider
@@ -431,7 +469,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// than silently executing synchronously and dropping the flag. Failover
 	// picks its own targets and skips such a provider itself.
 	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == ""
-	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, allowFailover) == nil {
+	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(ctx, rc, orgCfg, allowFailover) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
 			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
@@ -565,7 +603,13 @@ func (h *Handlers) responsesSkippedError(model string, err error, withoutBackgro
 
 // responsesFailover returns the active Failover handler for a Responses API
 // request when multi-target failover is enabled and applicable.
-func (h *Handlers) responsesFailover(rc *models.RequestContext, orgCfg *tenant.OrgConfig, allowFailover bool) *routing.Failover {
+func (h *Handlers) responsesFailover(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, allowFailover bool) *routing.Failover {
+	if ossTargets := bundleOSSTargetsFromContext(ctx); len(ossTargets) > 0 {
+		if bfo := h.bundleOSSFailover(rc, ossTargets, h.effectiveFailover(orgCfg)); bfo != nil {
+			return bfo
+		}
+		return nil
+	}
 	if !allowFailover || rc == nil || rc.ProviderLocked || h.registry == nil {
 		return nil
 	}
@@ -589,7 +633,7 @@ func (h *Handlers) resolveNativeResponsesOuterTimeout(r *http.Request, rc *model
 	if _, hasHeader := middleware.RequestTimeoutHeader(r); hasHeader {
 		return outer
 	}
-	fo := h.responsesFailover(rc, orgCfg, allowFailover)
+	fo := h.responsesFailover(r.Context(), rc, orgCfg, allowFailover)
 	if fo == nil {
 		return outer
 	}
@@ -697,7 +741,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			}
 		}
 		var contRefusal *models.APIError
-		continuation, contRefusal = h.prepareResponseContinuation(dispatchCtx, targetRP, nativeBody, ownerOrgID)
+		continuation, contRefusal = h.prepareResponseContinuation(dispatchCtx, targetRP, nativeBody, ownerOrgID, models.BundleZDR(callRC))
 		if contRefusal != nil {
 			return refuseContinuation(contRefusal)
 		}
@@ -713,10 +757,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if p, ok := targetRP.(providers.Provider); ok {
 			noteAccountPoolAttempt(callRC, p)
 		}
-		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
+		var sent dispatchTrace
+		body, statusCode, err := targetRP.CreateResponse(sent.trace(dispatchCtx), nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
 		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
+			if models.BundleFunded(callRC) && sent.unanswered(dispatchCtx, err) {
+				markBundleDispatchedWithoutUsage(callRC)
+			}
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
 				isAPIErr := errors.As(err, &apiErr)
@@ -785,7 +833,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
-		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+		if fo := h.responsesFailover(callCtx, callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
 			asked, routed := checkedModel(callRC), callRC.RoutedModel
@@ -938,8 +986,12 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	postComplete := false
 	defer func() {
 		h.endNativeAttempt(nativeAttempt, capbudget.NativeAborted)
+		if !postComplete && stream != nil && models.BundleFunded(rc) {
+			markBundleDispatchedWithoutUsage(rc)
+		}
 		if !postComplete && stream != nil && paidFromPrepaidCredit(rc) {
 			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			markBundleDispatchedWithoutUsage(rc)
 			h.chargeTheHoldWithReason(context.WithoutCancel(ctx), rc, creditsplugin.UsageDispatchedWithoutUsage)
 		}
 		if (nativeAttempt != nil || stream != nil) && !postComplete {
@@ -1022,7 +1074,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			}
 		}()
-		continuation, refusal = h.prepareResponseContinuation(dispatchCtx, targetRP, body, ownerOrgID)
+		continuation, refusal = h.prepareResponseContinuation(dispatchCtx, targetRP, body, ownerOrgID, models.BundleZDR(callRC))
 		if refusal != nil {
 			return refuseContinuation(refusal)
 		}
@@ -1032,9 +1084,13 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			noteAccountPoolAttempt(callRC, p)
 		}
 		ttft.begin()
-		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
+		var sent dispatchTrace
+		s, _, err := targetRP.StreamResponse(sent.trace(dispatchCtx), body)
 		unserved = cannotServeResponses(targetRP, err)
 		if err != nil {
+			if models.BundleFunded(callRC) && sent.sent() && (callerStoppedStream(ctx, false) || sent.unanswered(dispatchCtx, err)) {
+				markBundleDispatchedWithoutUsage(callRC)
+			}
 			if s != nil {
 				s.Close()
 			}
@@ -1077,7 +1133,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
-		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
+		if fo := h.responsesFailover(callCtx, callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
 			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
 			asked, routed := checkedModel(callRC), callRC.RoutedModel
@@ -1345,6 +1401,9 @@ relay:
 	// Run post-plugins (cost, logging, etc.) after stream completes, on the
 	// usage the stream reported, as a non-streamed response is priced.
 	if !usage.applyTo(rc) {
+		if models.BundleFunded(rc) {
+			markBundleDispatchedWithoutUsage(rc)
+		}
 		if usage.finalSkipped && paidFromPrepaidCredit(rc) {
 			// The last event is over the line limit: prepaid credit is
 			// charged the hold, never 0.
@@ -1359,6 +1418,7 @@ relay:
 			// prepaid credit) is flagged dispatched_without_usage and settled
 			// at its hold — never voided at $0.00.
 			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			markBundleDispatchedWithoutUsage(rc)
 			h.chargeTheHoldWithReason(ctx, rc, creditsplugin.UsageDispatchedWithoutUsage)
 			slog.Warn("responses stream dispatched without provider usage on prepaid credit; charged at hold",
 				"request_id", rc.RequestID, "model", rc.ResolvedModel, "stream_ended", ended,

@@ -33,14 +33,23 @@ export default function OneViewStyles() {
           { transition: "opacity 120ms ease" },
         // Header ⋮ (HeaderMenuButton): visible on header hover / focus, or
         // while its menu is open.
-        ".fa-header-menu-btn": { opacity: 0, transition: "opacity 120ms ease" },
+        ".fa-header-menu-btn": {
+          opacity: 0,
+          pointerEvents: "none",
+          transition: "opacity 120ms ease",
+        },
         [`.MuiDataGrid-columnHeader:hover .fa-header-menu-btn,
           .MuiDataGrid-columnHeader:focus-within .fa-header-menu-btn,
           .fa-header-cell:hover .fa-header-menu-btn,
           .fa-header-cell:focus-within .fa-header-menu-btn,
           .fa-header-menu-btn[aria-expanded="true"],
-          .fa-header-menu-btn:focus-visible`]: { opacity: 1 },
-        "@media (hover: none)": { ".fa-header-menu-btn": { opacity: 1 } },
+          .fa-header-menu-btn:focus-visible`]: {
+          opacity: 1,
+          pointerEvents: "auto",
+        },
+        "@media (hover: none)": {
+          ".fa-header-menu-btn": { opacity: 1, pointerEvents: "auto" },
+        },
         // IT-R1 G5 P11: frozen (pinned-left) columns end at a visible line,
         // so it is clear what stays put when the grid scrolls sideways.
         [`.ag-pinned-left-header:not(.ag-hidden),

@@ -2,7 +2,7 @@
 // anchor chip, the Markdown body (mentions in bold), reactions with who
 // reacted, and the actions the server allows (Reply · Resolve · Edit ·
 // Delete). Editing reuses the composer, so mentions round-trip.
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Avatar,
@@ -37,16 +37,28 @@ export default function CommentCard({
   runLabel,
   onReply,
   mutations,
+  readOnly = false,
 }) {
   const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (readOnly) setEditing(false);
+  }, [readOnly]);
   const me = data?.me ?? {};
-  const actions = commentActions(comment, {
-    meId: me.id,
-    canEdit: Boolean(me.perms?.edit),
-    isAdmin: Boolean(me.is_admin),
-    mentionedInThread: (thread.mention_ids ?? []).includes(me.id),
-    canView: Boolean(me.perms?.view ?? true),
-  });
+  const actions = readOnly
+    ? {
+        react: false,
+        reply: false,
+        resolve: false,
+        edit: false,
+        remove: false,
+      }
+    : commentActions(comment, {
+        meId: me.id,
+        canEdit: Boolean(me.perms?.edit),
+        isAdmin: Boolean(me.is_admin),
+        mentionedInThread: (thread.mention_ids ?? []).includes(me.id),
+        canView: Boolean(me.perms?.view ?? true),
+      });
   const reactions = reactionList(comment.reactions, data?.limits?.reactions, {
     meId: me.id,
   });
@@ -77,7 +89,7 @@ export default function CommentCard({
         >
           {anchor}
         </Typography>
-        {root && onReply && me.perms?.view !== false && (
+        {!readOnly && root && onReply && me.perms?.view !== false && (
           <ButtonBase onClick={onReply} sx={linkSx} data-testid="comment-reply">
             Reply
           </ButtonBase>
@@ -138,7 +150,7 @@ export default function CommentCard({
             </Typography>
           )}
         </Stack>
-        {editing ? (
+        {editing && !readOnly ? (
           <Box sx={{ mt: 0.5 }}>
             <CommentComposer
               limits={data?.limits}
@@ -149,6 +161,7 @@ export default function CommentCard({
               testId="comment-edit"
               onCancel={() => setEditing(false)}
               onSubmit={async (body) => {
+                if (readOnly) return false;
                 const ok = await mutations.patch(
                   comment,
                   { body },
@@ -261,4 +274,5 @@ CommentCard.propTypes = {
   runLabel: PropTypes.string,
   onReply: PropTypes.func,
   mutations: PropTypes.object.isRequired,
+  readOnly: PropTypes.bool,
 };

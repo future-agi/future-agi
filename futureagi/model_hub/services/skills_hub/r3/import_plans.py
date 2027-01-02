@@ -23,6 +23,7 @@ from model_hub.models.skills_hub import HubSkill, HubSkillDraft
 from model_hub.models.skills_hub_r3 import HubSkillIntakePlan, HubSkillIntakeReceipt
 from model_hub.models.skills_hub_v12 import HubSkillContextOperation
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.checks import (
     parse_frontmatter,
     path_is_valid,
@@ -79,6 +80,7 @@ def intake_actor(principal: SkillPrincipal) -> Actor:
             if principal.api_key_id
             else None
         ),
+        agent=principal.agent,
     )
 
 
@@ -180,6 +182,16 @@ def retained_plan(
             "payload_too_large",
             f"Keep retained input within {format_bytes(MAX_UNZIPPED_BYTES)}.",
             status=413,
+        )
+    for item in items:
+        refuse_agent_secrets(
+            agent=principal.agent,
+            files=item["files"],
+            texts=[
+                item.get("note") or "",
+                item.get("description") or "",
+                *(item.get("tags") or ()),
+            ],
         )
     payload = {"schema": 1, "items": items, "upload_digest": upload_digest}
     inventory = {
@@ -706,6 +718,9 @@ def stage_import_item(
             status=409,
         )
     _validate_payload(item["files"], "")
+    refuse_agent_secrets(
+        agent=principal.agent, files=item["files"], texts=provided_tags or ()
+    )
     if skill.kind == "skill":
         checks = run_checks(item["files"], expected_name=skill.name)
         if checks["summary"]["errors"]:

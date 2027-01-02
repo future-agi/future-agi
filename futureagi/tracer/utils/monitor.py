@@ -340,6 +340,9 @@ def _extract_delivery_status_code(exc: Exception) -> int | None:
     nested = getattr(response, "status_code", None)
     if isinstance(nested, int) and not isinstance(nested, bool):
         return nested
+    status = getattr(exc, "status", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
     return None
 
 
@@ -348,15 +351,15 @@ def _classify_delivery_failure(exc: Exception, status_code: int | None) -> str:
     exc_name = type(exc).__name__
     if isinstance(exc, TimeoutError) or "Timeout" in exc_name:
         return "timeout"
-    if isinstance(exc, ValueError) and exc.args == (
-        "Webhook destination did not accept the notification.",
-    ):
-        return "unexpected_status"
     if status_code is not None:
         if 400 <= status_code < 500:
             return "client_error"
         if 500 <= status_code < 600:
             return "server_error"
+        return "unexpected_status"
+    if isinstance(exc, ValueError) and exc.args == (
+        "Webhook destination did not accept the notification.",
+    ):
         return "unexpected_status"
     if isinstance(exc, OSError) or any(
         token in exc_name for token in ("SSL", "Connection", "MaxRetry", "HTTPError")

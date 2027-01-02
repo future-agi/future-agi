@@ -205,6 +205,7 @@ def build_usage_events(
     amount,
     charge_event_id=None,
     extra_properties=None,
+    fee_waived: bool = False,
 ):
     """One event per attempt the client made: a 429 then a success is two
     events. Only the successful attempt carries ``amount`` and token units (the
@@ -216,11 +217,30 @@ def build_usage_events(
     actual = evaluator.last_jev or {}
     extra = dict(extra_properties) if extra_properties else {}
     resolved_charge_id = charge_event_id or usage_event_id(cell_or_run_id, None)
+    is_managed = getattr(evaluator.client, "is_managed", False) is True
     events = []
     for record in evaluator.client.attempts:
         attempt = record["attempt"]
         success = record["outcome"] == "success"
         usage = record.get("usage") or {}
+        properties = {
+            **extra,
+            "provider": getattr(evaluator, "connection", JEV_PROVIDER),
+            "service": JEV_SERVICE,
+            "requested_model": evaluator._model,
+            "actual_model": actual.get("actual_model") if success else None,
+            "mapping_revision": mapping_revision(evaluator.mapping),
+            "input_tokens": usage.get("input_tokens", 0),
+            "output_tokens": usage.get("output_tokens", 0),
+            "attempt": attempt,
+            "outcome": record["outcome"],
+        }
+        if is_managed or record.get("billing_mode") == "managed":
+            properties["billing_mode"] = "managed"
+            if success and record.get("gateway_cost_usd") is not None:
+                properties["gateway_cost_usd"] = record["gateway_cost_usd"]
+        if success and fee_waived:
+            properties["eval_fee_waived"] = True
         events.append(
             UsageEvent(
                 event_id=(
@@ -231,18 +251,7 @@ def build_usage_events(
                 org_id=str(org_id),
                 event_type=BillingEventType.JEV_EVALUATOR.value,
                 amount=amount if success else 0,
-                properties={
-                    **extra,
-                    "provider": getattr(evaluator, "connection", JEV_PROVIDER),
-                    "service": JEV_SERVICE,
-                    "requested_model": evaluator._model,
-                    "actual_model": actual.get("actual_model") if success else None,
-                    "mapping_revision": mapping_revision(evaluator.mapping),
-                    "input_tokens": usage.get("input_tokens", 0),
-                    "output_tokens": usage.get("output_tokens", 0),
-                    "attempt": attempt,
-                    "outcome": record["outcome"],
-                },
+                properties=properties,
             )
         )
     return events
@@ -325,20 +334,22 @@ def _v2_eval_judge_usd_rate() -> float:
     return default_rate
 
 
-def credits_per_answer(org=None):
+def credits_per_answer(org=None, *, run_id: str = ""):
     """What one Jev answer is charged, in credits: the flat per-run eval fee.
     Jev runs on the org's own key, so no provider cost is added. Every
     estimate of a Jev charge (Instant eval's) reads this, so it never drifts
-    from what is billed."""
+    from what is billed. When ``org_id`` is supplied and has an active bundle
+    eval-fee waiver quota remaining, returns ``0.0``."""
     from ee.usage.services.config import BillingConfig
 
     billing_config = BillingConfig.get()
     # Pricing V2 charges eval_judge_runs at $0.001/run. Keep the historical
     # default for callers that do not provide an organization.
+    org_id = getattr(org, "id", org) if org is not None else None
+    is_v2 = False
     if org is not None:
         from ee.usage.services.metering import get_cached_plan, is_v2_first_plan_hint
 
-        org_id = getattr(org, "id", org)
         try:
             is_v2 = is_v2_first_plan_hint(get_cached_plan(str(org_id)))
         except ValidationError:  # not the id of an organization
@@ -356,10 +367,31 @@ def credits_per_answer(org=None):
             # The run is still billed, at the historical fee.
             logger.warning("jev_plan_unread", org_id=str(org_id), exc_info=True)
             is_v2 = False
-        if is_v2:
-            # A flat fee, not an AI provider's cost: no markup on it.
-            return float(Decimal(str(_v2_eval_judge_usd_rate())) / _USD_PER_CREDIT)
-    return billing_config.calculate_ai_credits(billing_config.get_eval_per_run_fee())
+    base_fee = (
+        _v2_eval_judge_usd_rate() if is_v2 else billing_config.get_eval_per_run_fee()
+    )
+    if org_id is not None:
+        try:
+            from ee.usage.services.scoped_credits import (
+                resolve_eval_per_run_fee_for_org,
+            )
+
+            effective_fee, waived = resolve_eval_per_run_fee_for_org(
+                org_id,
+                base_fee,
+                idempotency_key=f"jev:{run_id}" if run_id else "",
+            )
+            if waived and effective_fee <= 0:
+                return 0.0
+            base_fee = effective_fee
+        except Exception:  # noqa: BLE001 - waiver lookup must never break billing
+            logger.warning(
+                "jev_eval_fee_waiver_lookup_failed", org_id=org_id, exc_info=True
+            )
+    if is_v2:
+        # A flat fee, not an AI provider's cost: no markup on it.
+        return float(Decimal(str(base_fee)) / _USD_PER_CREDIT)
+    return billing_config.calculate_ai_credits(base_fee)
 
 
 def emit_usage_events(evaluator, *, org_id, cell_or_run_id, extra_properties=None):
@@ -367,11 +399,22 @@ def emit_usage_events(evaluator, *, org_id, cell_or_run_id, extra_properties=Non
     the credits they bill."""
     from ee.usage.services.emitter import emit
 
-    try:
-        amount = credits_per_answer(org_id)
-    except TypeError:
-        # Existing integrations commonly stub the historical zero-argument
-        # helper. Preserve that API while allowing org-aware implementations.
+    has_success = any(
+        record.get("outcome") == "success" for record in evaluator.client.attempts
+    )
+    fee_waived = False
+    if has_success:
+        try:
+            amount = credits_per_answer(org_id, run_id=str(cell_or_run_id))
+        except TypeError:
+            try:
+                amount = credits_per_answer(org_id)
+            except TypeError:
+                # Existing integrations commonly stub the historical zero-argument
+                # helper. Preserve that API while allowing org-aware implementations.
+                amount = credits_per_answer()
+        fee_waived = amount == 0.0
+    else:
         amount = credits_per_answer()
     charge_event_id = resolve_charge_event_id(cell_or_run_id)
     events = build_usage_events(
@@ -381,6 +424,7 @@ def emit_usage_events(evaluator, *, org_id, cell_or_run_id, extra_properties=Non
         amount=amount,
         extra_properties=extra_properties,
         charge_event_id=charge_event_id,
+        fee_waived=fee_waived,
     )
     for event in events:
         emit(event)

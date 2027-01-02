@@ -47,8 +47,16 @@ func (h *Handlers) applyRoutingOptions(rc *models.RequestContext, req *models.Ch
 // managed allowlist (400 unsupported_field_for_managed). It is not a
 // call-order hook: ChatCompletion calls it right after resolveRoute, before
 // the pre-plugins take a credit hold.
+// isManagedParamRestricted reports whether caller parameters must be held to
+// the managed allowlist and rewritten to drop unpriced provider extensions:
+// true for both org-credits managed requests and model-bundle funded requests
+// (without changing credentialType(rc), which drives credit ledger semantics).
+func isManagedParamRestricted(rc *models.RequestContext) bool {
+	return credentialType(rc) == models.CredentialManaged || models.BundleFunded(rc)
+}
+
 func (h *Handlers) checkRoutedRequest(rc *models.RequestContext) *models.APIError {
-	if credentialType(rc) != models.CredentialManaged {
+	if !isManagedParamRestricted(rc) {
 		return nil
 	}
 	return reqopts.CheckManaged(rc.Request, &rc.Routing, rc.Billing.ReservePrice)
@@ -64,7 +72,7 @@ func (h *Handlers) checkRoutedRequest(rc *models.RequestContext) *models.APIErro
 // observeHook as its first call.
 func (h *Handlers) rewriteUpstreamRouting(rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
 	h.observeHook(hookRewriteUpstream, rc)
-	if credentialType(rc) == models.CredentialManaged {
+	if isManagedParamRestricted(rc) {
 		rc.Inspection.Amend(models.InspectionInput, func() { h.rewriteManaged(rc, provider, req) })
 		return
 	}

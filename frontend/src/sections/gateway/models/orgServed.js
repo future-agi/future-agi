@@ -156,7 +156,7 @@ export function orgServedRow(id, providers, gatewayModel = null) {
     type: "unknown",
     typeLabel: "Not reported",
     access: callable ? ACCESS.OWN_KEY : ACCESS.NONE,
-    accessLabel: callable ? OWN_KEY_LABEL : "Not callable",
+    accessLabel: callable ? OWN_KEY_LABEL : "Not synced",
     accessReason: callable ? "" : "This provider is not synced to the gateway. Review it under Providers.",
     managedOn: false,
     ownRoutes,

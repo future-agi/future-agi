@@ -172,6 +172,18 @@ def generate_authorization_code() -> str:
 # its groups as they were approved.
 SCOPE_VERSION = 2
 
+# The writes that "observability" held before the split. What the new group got
+# since then needs a new sign-in.
+PRE_SPLIT_EVAL_WRITES = frozenset(
+    {
+        "create_eval_config",
+        "create_eval_task",
+        "pause_eval_task",
+        "resume_eval_task",
+        "update_eval_task",
+    }
+)
+
 
 def widen_pre_split_scopes(scopes) -> list[str]:
     """The groups a sign-in without a scope version holds: those it names, and

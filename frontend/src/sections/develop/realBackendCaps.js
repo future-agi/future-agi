@@ -48,16 +48,29 @@ export const REAL_LIST_COLUMNS = Object.freeze([
 /** Metadata columns remain absent from both table and picker until qualified. */
 export const realListColumnIds = () =>
   datasetCaps(true).listColumns
-    ? [...REAL_LIST_COLUMNS, "owner", "source", "updatedAt"]
+    ? [
+        "name",
+        "numberOfDatapoints",
+        "numberOfExperiments",
+        "owner",
+        "updatedAt",
+        "createdAt",
+        "source",
+        "numberOfOptimisations",
+        "derivedDatasets",
+      ]
     : REAL_LIST_COLUMNS;
 
 /** Columns shown by default on the real backend (the rest one click away).
- * get-datasets answers `updated_at`, so Updated is one of them. */
+ * Every default column is served by GET /model-hub/datasets/query/ and fills
+ * desktop viewports cleanly without a blank void between Name and Rows. */
 export const REAL_LIST_DEFAULT_VISIBLE = Object.freeze([
   "name",
   "numberOfDatapoints",
-  "createdAt",
+  "numberOfExperiments",
+  "owner",
   "updatedAt",
+  "createdAt",
 ]);
 
 /**
@@ -122,7 +135,7 @@ export function datasetCaps(real = isRealBackend()) {
     listFilters: listQueryShown,
     listGroupBy: listQueryShown,
     listFolders: hasW9DatasetQuery && shown("list.organize.folders"),
-    listStars: shown("list.organize.star"),
+    listStars: hasW9DatasetQuery && shown("list.organize.star"),
     settings: shown("dataset.settings"),
     duplicateMove: shown("dataset.duplicateMove"),
     listSavedViews: listQueryShown,

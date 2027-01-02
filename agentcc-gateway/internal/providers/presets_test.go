@@ -253,28 +253,31 @@ func TestPreset_ExplicitAPIFormatPreserved(t *testing.T) {
 
 func TestPreset_KnownProvidersComplete(t *testing.T) {
 	expected := map[string]ProviderPreset{
-		"groq":        {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
-		"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"together":    {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
-		"fireworks":   {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
-		"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
-		"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"cerebras":    {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"xai":         {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"huggingface": {BaseURL: "https://router.huggingface.co", APIFormat: "openai", PathPrefix: "/v1"},
-		"anyscale":    {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"replicate":   {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
-		"minimax":     {BaseURL: "https://api.minimax.io", APIFormat: "openai", PathPrefix: "/v1"},
-		"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
-		"orcarouter":  {BaseURL: "https://api.orcarouter.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
-		"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"atlascloud":  {BaseURL: "https://api.atlascloud.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"greenpt":     {BaseURL: "https://api.greenpt.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"azure":       {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
-		"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
+		"groq":             {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
+		"mistral":          {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"together":         {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
+		"fireworks":        {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
+		"deepinfra":        {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
+		"perplexity":       {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"cerebras":         {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"xai":              {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"huggingface":      {BaseURL: "https://router.huggingface.co", APIFormat: "openai", PathPrefix: "/v1"},
+		"anyscale":         {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"replicate":        {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"openrouter":       {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
+		"minimax":          {BaseURL: "https://api.minimax.io", APIFormat: "openai", PathPrefix: "/v1"},
+		"vercel":           {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
+		"orcarouter":       {BaseURL: "https://api.orcarouter.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"telnyx":           {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
+		"api-route":        {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"atlascloud":       {BaseURL: "https://api.atlascloud.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"nodecode":         {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"greenpt":          {BaseURL: "https://api.greenpt.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"parasail":         {BaseURL: "https://api.parasail.io", APIFormat: "openai", PathPrefix: "/v1"},
+		"nebius":           {BaseURL: "https://api.studio.nebius.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"sglang_dedicated": {BaseURL: "", APIFormat: "openai", PathPrefix: "/v1"},
+		"azure":            {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
+		"twelvelabs":       {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
 	}
 
 	// Verify every expected provider is present with the correct values.
@@ -338,8 +341,8 @@ func TestPreset_AllKnownProviders_ApplyDefaults(t *testing.T) {
 				t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, preset.BaseURL)
 			}
 
-			// For non-azure providers, BaseURL must be non-empty.
-			if name != "azure" && cfg.BaseURL == "" {
+			// For providers other than explicit-URL presets (azure, sglang_dedicated), BaseURL must be non-empty.
+			if name != "azure" && name != "sglang_dedicated" && cfg.BaseURL == "" {
 				t.Errorf("BaseURL is empty after applying preset for %q (expected non-empty)", name)
 			}
 

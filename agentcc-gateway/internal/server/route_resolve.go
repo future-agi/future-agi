@@ -59,9 +59,10 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 
 	// 1. Model access group alias resolution and access check. The literal
 	// auto is not checked: eligibility judges the key's groups on every auto
-	// candidate.
+	// candidate. Bundle-funded requests stay strictly pinned to their admitted
+	// canonical model (never aliased to another model).
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
+	if !models.BundleFunded(rc) && h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
 			rc.SetMetadata("model_alias", rc.Model)
@@ -152,9 +153,9 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 	}
 
 	// 3. Auto routing: `model: "auto"` asks the gateway to choose. Never for
-	// a delegated Console run, which calls only the models its grant names
-	// (console_run_cap.go): its route is refused below instead.
-	if !route.ProviderLocked && !rc.ModelCap.Capped && routing.IsAutoModel(rc.Model) {
+	// a delegated Console run or a bundle-funded request (already pinned by
+	// pool-scoped bundle admission).
+	if !models.BundleFunded(rc) && !route.ProviderLocked && !rc.ModelCap.Capped && routing.IsAutoModel(rc.Model) {
 		d, err := h.routeAuto(ctx, r, rc, orgCfg)
 		if err != nil {
 			return nil, RouteResult{}, autoErrorResponse(err)
@@ -162,9 +163,9 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		route.AutoDecision = d
 	}
 
-	// 4. Complexity-based routing (only if not provider-locked or auto-routed,
-	// and never for a delegated Console run).
-	if !route.ProviderLocked && route.AutoDecision == nil && !rc.ModelCap.Capped && h.complexityAnalyzer.IsEnabled() && !strings.Contains(rc.Model, "/") {
+	// 4. Complexity-based routing (only if not provider-locked, auto-routed,
+	// delegated Console run, or bundle-funded).
+	if !models.BundleFunded(rc) && !route.ProviderLocked && route.AutoDecision == nil && !rc.ModelCap.Capped && h.complexityAnalyzer.IsEnabled() && !strings.Contains(rc.Model, "/") {
 		if override := r.Header.Get("x-agentcc-complexity-override"); override != "" {
 			rc.SetMetadata("complexity_override", override)
 		}

@@ -10,6 +10,14 @@ class DecisionConnectionSerializer(serializers.Serializer):
     provider = serializers.CharField()
     label = serializers.CharField()
     is_available = serializers.BooleanField()
+    credential_mode = serializers.ChoiceField(
+        choices=("byok", "managed", "unavailable"), required=False
+    )
+    payer = serializers.ChoiceField(
+        choices=("own_provider_key", "future_agi_credits"),
+        required=False,
+        allow_null=True,
+    )
 
 
 class DecisionModelGroupSerializer(serializers.Serializer):

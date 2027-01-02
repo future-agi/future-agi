@@ -113,6 +113,42 @@ def eval_usage_check(organization_id: Any, api_call_type: str) -> Any:
     return metering.check_usage(str(organization_id), api_call_type)
 
 
+def resolve_jev_route(
+    model: str, organization_id: Any, workspace_id: Any = None
+) -> Any:
+    """Resolve a native Jev model to BYOK or gateway-managed route.
+
+    Where ``ee.jev.routing`` is absent (OSS), falls back to the BYOK TypeSafe
+    key check.
+    """
+    from types import SimpleNamespace
+
+    routing = _ee("ee.jev.routing")
+    if routing is not None:
+        return routing.resolve_jev_route(model, organization_id, workspace_id)
+    from evaluations.engine import instance
+
+    api_key = instance._get_typesafe_api_key(
+        str(organization_id), None if workspace_id is None else str(workspace_id)
+    )
+    return SimpleNamespace(
+        mode="byok",
+        payer="own_provider_key",
+        api_key=api_key,
+        managed_route=None,
+        is_managed=False,
+        is_byok=True,
+    )
+
+
+def check_managed_jev_wallet(organization_id: Any) -> Any:
+    """Cloud preflight wallet check for managed Jev runs, or None off Cloud/OSS."""
+    routing = _ee("ee.jev.routing")
+    if routing is None:
+        return None
+    return routing.check_managed_jev_wallet(organization_id)
+
+
 def is_usage_limit(denied: Exception) -> bool:
     """Whether an evaluation was denied because the organisation ran out of usage.
     False where billing is absent: nothing is metered there."""

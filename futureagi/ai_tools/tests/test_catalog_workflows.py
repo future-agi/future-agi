@@ -35,7 +35,6 @@ def test_trace_property_discovery_returns_filter_metadata(tool_context):
     result = registry.get("list_trace_properties").run(
         {
             "source": "traces",
-            "role": "dimension",
             "per_eval_config": True,
             "cursor_mode": True,
             "category": "system_metric",
@@ -44,10 +43,12 @@ def test_trace_property_discovery_returns_filter_metadata(tool_context):
         tool_context,
     )
     assert not result.is_error, result.content
-    properties = result.data["metrics"]
-    assert properties
+    assert result.data["metrics"]
+    # The agent has no role input: rows say themselves what can be filtered by.
+    properties = [
+        prop for prop in result.data["metrics"] if prop["role"] == "dimension"
+    ]
     assert all("name" in prop and "property_id" in prop for prop in properties)
-    assert all(prop["role"] == "dimension" for prop in properties)
     status_property = next(prop for prop in properties if prop["name"] == "status")
     query = TraceObserveListQuerySerializer(
         data={

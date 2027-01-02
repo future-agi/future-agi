@@ -114,6 +114,37 @@ def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
     return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
 
 
+def _parse_duration_seconds(
+    value: Any,
+    *,
+    scale: float = 1.0,
+    divisor: float = 1.0,
+    round_result: bool = False,
+) -> int | None:
+    """Safely parse a duration (int, float, or numeric string) into whole seconds.
+
+    Handles decimal strings such as ``"45.5"`` and whitespace-padded strings, and
+    returns ``None`` for missing, empty, boolean, invalid, or non-finite
+    (NaN/Inf) inputs instead of raising.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(numeric):
+        return None
+    scaled = (numeric * scale) / divisor
+    if not math.isfinite(scaled):
+        return None
+    return int(round(scaled)) if round_result else int(scaled)
+
+
 def _is_safe_vapi_call_id(call_id: Any) -> bool:
     """Return True when ``call_id`` is a safe single URL path segment."""
     if not isinstance(call_id, str) or not call_id or call_id in {".", ".."}:
@@ -2046,14 +2077,9 @@ class ObservabilityService:
         recording_url = raw_log_get("recording_url")
         transcripts = raw_log_get("transcript_with_tool_calls") or []
         call_cost_object = raw_log_get("call_cost") or {}
-        duration_ms = raw_log_get("duration_ms")
-        try:
-            duration_ms = float(duration_ms)
-            duration_seconds = (
-                int(duration_ms / 1000) if math.isfinite(duration_ms) else None
-            )
-        except (TypeError, ValueError):
-            duration_seconds = None
+        duration_seconds = _parse_duration_seconds(
+            raw_log_get("duration_ms"), divisor=1000.0
+        )
         cost_cents = call_cost_object.get("combined_cost")
         phone_number = raw_log_get("to_number")
         metadata = raw_log_get("metadata") or {}
@@ -2260,7 +2286,7 @@ class ObservabilityService:
                 "ended_reason": attrs.get("ended_reason"),
                 "cost_cents": cost_cents,
                 "started_at": None,  # span start_time is authoritative
-                "duration_seconds": int(duration) if duration is not None else None,
+                "duration_seconds": _parse_duration_seconds(duration),
                 "recording_url": attrs.get("conversation.recording.mono.combined"),
                 "stereo_recording_url": attrs.get("conversation.recording.stereo"),
                 "call_metadata": sim_meta,
@@ -2338,14 +2364,16 @@ class ObservabilityService:
             if isinstance(msg, dict) and msg.get("message")
         ]
         cost = metadata.get("cost")
-        processed_log = {
+        processed_log: dict[str, Any] = {
             "id": None,
             "call_id": raw_log.get("conversation_id"),
             "phone_number": None,
             "status": _normalize_voice_call_status(raw_log.get("status")),
             "started_at": started_at,
             "created_at": started_at,
-            "duration_seconds": metadata.get("call_duration_secs"),
+            "duration_seconds": _parse_duration_seconds(
+                metadata.get("call_duration_secs")
+            ),
             "recording_url": None,
             "cost_cents": cost if cost is not None else None,
             "transcript": transcripts,
@@ -2356,11 +2384,8 @@ class ObservabilityService:
     @staticmethod
     def _process_bland_raw(raw_log: dict) -> dict:
         """Bland.ai call raw_log -> VoiceCallLogs dump (call_length in minutes)."""
-        call_length = raw_log.get("call_length")
-        duration_seconds = (
-            int(round(float(call_length) * 60))
-            if call_length not in (None, "")
-            else None
+        duration_seconds = _parse_duration_seconds(
+            raw_log.get("call_length"), scale=60.0, round_result=True
         )
         transcripts = [
             {
@@ -2407,7 +2432,7 @@ class ObservabilityService:
             "started_at": raw_log.get("start_time"),
             # The list's date column binds created_at.
             "created_at": raw_log.get("start_time") or raw_log.get("date_created"),
-            "duration_seconds": int(duration) if duration not in (None, "") else None,
+            "duration_seconds": _parse_duration_seconds(duration),
             "recording_url": None,
             "cost_cents": abs(float(price)) * 100 if price not in (None, "") else None,
             "transcript": [],

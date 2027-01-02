@@ -206,10 +206,14 @@ class TestScheduleKbIngestionOnCommit:
         self, mock_on_commit, mock_start
     ):
         """Test that the registered callback starts the Temporal activity with task_id."""
-        from model_hub.utils.kb_helpers import schedule_kb_ingestion_on_commit
+        from model_hub.utils.kb_helpers import (
+            get_kb_workflow_id,
+            schedule_kb_ingestion_on_commit,
+        )
 
+        file_metadata = {"file-1": {"name": "test.pdf", "extension": "pdf"}}
         schedule_kb_ingestion_on_commit(
-            file_metadata={"file-1": {"name": "test.pdf", "extension": "pdf"}},
+            file_metadata=file_metadata,
             kb_id="kb-123",
             org_id="org-456",
         )
@@ -218,15 +222,13 @@ class TestScheduleKbIngestionOnCommit:
         callback = mock_on_commit.call_args[0][0]
         callback()
 
+        expected_task_id = get_kb_workflow_id("kb-123", file_metadata)
+        assert expected_task_id.startswith("kb-ingest-kb-123-")
         mock_start.assert_called_once_with(
             "ingest_kb_files_activity",
-            args=(
-                {"file-1": {"name": "test.pdf", "extension": "pdf"}},
-                "kb-123",
-                "org-456",
-            ),
+            args=(file_metadata, "kb-123", "org-456"),
             queue="default",
-            task_id="kb-ingest-kb-123",
+            task_id=expected_task_id,
         )
 
 

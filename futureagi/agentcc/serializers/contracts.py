@@ -1189,6 +1189,16 @@ class AgentccDecisionModelSerializer(serializers.Serializer):
         required=False,
         help_text="Absent when the gateway has no price for the model.",
     )
+    credential_mode = serializers.ChoiceField(
+        choices=("byok", "managed", "unavailable"),
+        required=False,
+        allow_null=True,
+    )
+    payer = serializers.ChoiceField(
+        choices=("own_provider_key", "future_agi_credits"),
+        required=False,
+        allow_null=True,
+    )
 
 
 class AgentccDecisionModelListSerializer(serializers.Serializer):
@@ -1199,3 +1209,30 @@ class AgentccDecisionModelListSerializer(serializers.Serializer):
 class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccDecisionModelListSerializer()
+
+
+class GuardrailRuleSerializer(serializers.Serializer):
+    rule = serializers.CharField()
+    trigger_count = serializers.IntegerField()
+    block_count = serializers.IntegerField()
+    warn_count = serializers.IntegerField()
+    avg_latency_ms = serializers.FloatField(
+        allow_null=True,
+        help_text="Null when no check of the rule reported its latency.",
+    )
+
+
+class GuardrailRulesResultSerializer(serializers.Serializer):
+    rules = GuardrailRuleSerializer(many=True)
+    note = serializers.CharField(
+        required=False,
+        help_text=(
+            "Only in answers to agents: why this workspace cannot show the "
+            "gateway's traffic."
+        ),
+    )
+
+
+class GuardrailRulesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GuardrailRulesResultSerializer()

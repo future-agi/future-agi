@@ -24,6 +24,7 @@ from agentcc.services.key_metadata import (
     PLATFORM_SPEECH_RELAY,
     edited_limits,
     held_limits,
+    is_bundle_enrolled_key_metadata,
     key_allowed_ips,
     platform_byok_marker,
     platform_byok_relay,
@@ -206,11 +207,15 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
 
     marked = platform_speech_relay(key.metadata, key.gateway_key_id)
     byok_marked = _is_platform_byok_key(key)
+    # PUT /-/keys/{id} rejects changes to reserved bundle_* / billing_mode keys
+    # with 409 reserved_metadata; authoritative seat bundle metadata flows via
+    # control-plane key sync (GET /agentcc/api-keys/bulk/ & POST /-/keys/sync).
     gw_metadata = platform_key_metadata(
         key.metadata or {},
         key.organization_id,
         speech_relay=marked,
         byok_relay=byok_marked,
+        include_cloud_bundle=False,
     )
     try:
         client.update_key(
@@ -351,6 +356,8 @@ def gateway_key_payload(key, *, server_metadata=None):
     # The platform's speech marker is the one reserved entry sent from the
     # stored metadata, and only when the stored value is the platform's own
     # for this key; other reserved entries come only from server_metadata.
+    # Authoritative per-seat bundle metadata (bundle_*, billing_mode) from
+    # ee.cloud is attached exclusively on this control-plane sync payload.
     metadata = _stringify_metadata(
         {
             **_server_entries(server_metadata),
@@ -361,6 +368,7 @@ def gateway_key_payload(key, *, server_metadata=None):
                 workspace_id=getattr(key, "workspace_id", None),
                 speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
                 byok_relay=_is_platform_byok_key(key),
+                include_cloud_bundle=True,
             ),
         }
     )
@@ -427,6 +435,36 @@ def _is_same_key(local_key, key_hash="", key_prefix=""):
     return True
 
 
+def _schedule_bundle_key_sync_if_enrolled(
+    metadata: Any, org_id: Any, user_id: Any = ""
+) -> None:
+    """Trigger best-effort seat bundle key sync after commit for opted-in keys."""
+    if not org_id or not is_bundle_enrolled_key_metadata(metadata):
+        return
+    oid = str(org_id).strip()
+    uid = str(user_id).strip() if user_id is not None else ""
+    if not oid:
+        return
+
+    def _trigger() -> None:
+        try:
+            from ee.cloud.billing.gateway_bundle_sync import (
+                schedule_seat_bundle_key_sync,
+            )
+        except (ImportError, ModuleNotFoundError):
+            return
+        try:
+            schedule_seat_bundle_key_sync(oid, uid)
+        except Exception:  # noqa: BLE001 - best-effort sync trigger
+            logger.warning(
+                "bundle_key_sync_schedule_failed",
+                org_id=oid,
+                user_id=uid,
+            )
+
+    transaction.on_commit(_trigger)
+
+
 def provision_key(
     name,
     owner="",
@@ -456,7 +494,9 @@ def provision_key(
         from agentcc.services.org_config_service import get_or_create_org_config
 
         get_or_create_org_config(org)
-    gw_metadata = platform_key_metadata(metadata, org.id if org else None)
+    gw_metadata = platform_key_metadata(
+        metadata, org.id if org else None, include_cloud_bundle=False
+    )
 
     from tfc.middleware.workspace_context import get_current_workspace
 
@@ -472,6 +512,9 @@ def provision_key(
     # key is created, from user_id and workspace_id in its metadata. Those are
     # set here by the server; caller-supplied values in metadata are dropped
     # with the other reserved names. The row keeps them in its FK fields.
+    # POST /-/keys strictly rejects bundle_* and billing_mode via
+    # NotCreateSettableMetadata (400 reserved_metadata); seat bundle metadata
+    # flows exclusively via control-plane key sync (gateway_key_payload).
     client = get_gateway_client()
     create_kwargs = {
         "name": name,
@@ -486,6 +529,7 @@ def provision_key(
                 user_id=user.pk if user else None,
                 workspace_id=key_workspace_id,
                 byok_relay=byok_relay,
+                include_cloud_bundle=False,
             ),
         },
         "metadata_enforcement": metadata_enforcement,
@@ -615,6 +659,11 @@ def provision_key(
         _compensating_disable_gateway_key(client, gateway_key_id)
         raise
 
+    _schedule_bundle_key_sync_if_enrolled(
+        gw_metadata,
+        org.id if org else None,
+        user.pk if user else "",
+    )
     return api_key, raw_key
 
 
@@ -657,6 +706,9 @@ def update_key(api_key, **kwargs):
         # so the gateway keeps the one it holds. A platform speech
         # marker already on the key stays; the caller cannot add or drop it.
         # The gateway is sent "true"; the row keeps the platform's own value.
+        # PUT /-/keys/{id} rejects any change to reserved bundle_* /
+        # billing_mode keys (409 reserved_metadata), so updates omit them and
+        # let control-plane key sync own bundle seat metadata.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
         byok_marked = _is_platform_byok_key(api_key)
         existing_allowed_ips = key_allowed_ips(api_key.metadata)
@@ -678,9 +730,12 @@ def update_key(api_key, **kwargs):
             api_key.organization_id,
             speech_relay=marked,
             byok_relay=byok_marked,
+            include_cloud_bundle=False,
         )
         kwargs["metadata"] = platform_key_metadata(
-            kwargs["metadata"], api_key.organization_id
+            kwargs["metadata"],
+            api_key.organization_id,
+            include_cloud_bundle=False,
         )
         if marked:
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
@@ -776,6 +831,12 @@ def update_key(api_key, **kwargs):
         api_key.save(update_fields=update_fields)
         if new_expiry:
             deployment_grants.key_expiry_changed(api_key)
+    if "metadata" in kwargs:
+        _schedule_bundle_key_sync_if_enrolled(
+            kwargs["metadata"],
+            api_key.organization_id,
+            api_key.user_id,
+        )
     return api_key
 
 

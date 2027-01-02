@@ -1,6 +1,6 @@
 import { test, expect } from '../lib/fixtures';
 import { E2E } from '../lib/env';
-import { MCP_PROTOCOL_VERSION, McpHttpError, mcpSession } from '../lib/mcp-client';
+import { MCP_PROTOCOL_VERSION, McpHttpError, UNLISTED_TOOLS, mcpSession } from '../lib/mcp-client';
 
 // futureagi/mcp_server/views/transport.py:MCPToolListView, the same registry and enabled-tools filter.
 const INTERNAL_TOOLS = '/mcp/internal/tools/';
@@ -10,14 +10,15 @@ interface UserInfo { organization: { id: string } }
 
 test('MCP client: initialize, tools/list and tools/call reach the backend /mcp endpoint with the org key pair',
   async ({ actor }, testInfo) => {
-    const session = await mcpSession(E2E.apiUrl, actor);
+    const session = await mcpSession(E2E.apiUrl, actor, { toolsets: 'all' });
     expect(session.protocolVersion).toBe(MCP_PROTOCOL_VERSION);
 
     const listed = (await session.listTools()).map(tool => tool.name).sort();
     const internal = await actor.api.get<InternalTools>(INTERNAL_TOOLS);
     await testInfo.attach('mcp-tools', { contentType: 'application/json',
       body: JSON.stringify({ organizationId: actor.organizationId, count: listed.length, tools: listed }) });
-    expect(listed).toEqual(internal.result.tools.map(tool => tool.name).sort());
+    expect(listed).toEqual(internal.result.tools.map(tool => tool.name)
+      .filter(name => !UNLISTED_TOOLS.includes(name)).sort());
     expect(listed).toContain('whoami');
 
     const whoami = await session.callTool<UserInfo>('whoami', {});
@@ -28,7 +29,7 @@ test('MCP client: an unknown tool is a tool error result, not a protocol error',
   const session = await mcpSession(E2E.apiUrl, actor);
   const name = `e2e-no-such-tool-${Date.now().toString(36)}`;
   const error = await session.callToolError(name, {});
-  expect(error).toEqual({ code: 'NOT_FOUND', message: `Tool not found: ${name}` });
+  expect(error).toMatchObject({ code: 'NOT_FOUND', message: expect.stringContaining(`Tool not found: ${name}.`) });
 });
 
 test('MCP client: the endpoint answers 401 without keys and with a wrong secret', async ({ actor }) => {

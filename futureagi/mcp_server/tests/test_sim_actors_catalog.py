@@ -13,7 +13,6 @@ from django.urls import resolve
 from mcp_server.generated_registry import GeneratedToolRegistry
 from mcp_server.tests.test_tool_generation import CONTRACT_PATH
 from mcp_server.tool_generation import ToolGenerationError, generate_tool_manifest
-from simulate.services.harness_versioning import read as version_reads
 from simulate.views import harness_environment
 from simulate.views.harness_environment import HarnessEnvironmentViewSet
 
@@ -138,7 +137,7 @@ def test_actor_writes_take_the_environment_as_environment_id(registry, name):
 
 @pytest.mark.django_db
 def test_a_renamed_parameter_reaches_its_view_as_the_environment(
-    auth_client, monkeypatch
+    auth_client, monkeypatch, settings
 ):
     """environment_id fills the route's environment segment, so the view looks
     up exactly that environment."""
@@ -149,8 +148,8 @@ def test_a_renamed_parameter_reaches_its_view_as_the_environment(
         return None
 
     monkeypatch.setattr(HarnessEnvironmentViewSet, "_job", job)
-    monkeypatch.setattr(version_reads, "require_versioning", lambda: None)
-    monkeypatch.setattr(version_reads, "require_actors", lambda: None)
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_ACTORS_ENABLED = True
     environment_id = str(uuid4())
 
     response = auth_client.post(

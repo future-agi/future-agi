@@ -173,6 +173,14 @@ import { resolveRowRefs, rowRefsNote } from "./rowRefs";
 import { tableRequestFor } from "src/sections/develop-detail/DataTab/Versions/versionedSource";
 import { readAllTableRows, useSelectedScopeRows } from "./scopeRows";
 import { useAuthContext } from "src/auth/hooks";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import {
+  PERMISSIONS,
+  RolePermission,
+  viewerCant,
+} from "src/utils/rolePermissionMapping";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import { STEP1_COPY, editHelpOf } from "src/sections/common/RunSources/catalog";
 import { useRunSourceAvailability } from "src/sections/common/RunSources/useRunSourceAvailability";
 import { useCreateNameTaken as useSavedName } from "./useCreateAdmission";
@@ -2345,6 +2353,27 @@ const RunExperiment = ({
     return () => root.removeAttribute("inert");
   }, [openRunExperiment]);
 
+  const { role: safeRole } = useSafeAuthContext();
+  const datasetAccess = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  const roleBlocksRun =
+    Boolean(safeRole) && !RolePermission.DATASETS[PERMISSIONS.UPDATE][safeRole];
+  const aclLoading =
+    Boolean(datasetId) &&
+    (!datasetAccess || datasetAccess.status === "loading");
+  const aclBlocksRun =
+    Boolean(datasetId) &&
+    (!datasetAccess || datasetAccess.can?.run !== true);
+  const runExperimentBlocked = roleBlocksRun || aclBlocksRun;
+  const runExperimentConfirmedDenied =
+    roleBlocksRun || (!aclLoading && aclBlocksRun);
+  const runExperimentBlockedReason = roleBlocksRun
+    ? viewerCant("run experiments")
+    : datasetAccess?.reason?.("run") ||
+      "Your access to this dataset doesn't include Run.";
+
   // One-shot `newExperiment=bakeoff-v2` (R2-SPEC §5.3.1): open New
   // experiment starting from the latest experiment, then drop the param.
   // R4 deep link (`new_experiment=1&source=&entry=&rows=…`, F's
@@ -2353,6 +2382,23 @@ const RunExperiment = ({
   const deep = parseRunOnRows(searchParams);
   useEffect(() => {
     if (!deep.open || openRunExperiment) return;
+    if (roleBlocksRun) {
+      const next = new URLSearchParams(window.location.search);
+      DRAWER_URL_KEYS.forEach((k) => next.delete(k));
+      setSearchParams(next, { replace: true });
+      enqueueSnackbar(runExperimentBlockedReason, { variant: "warning" });
+      return;
+    }
+    // Fail closed while per-dataset ACL is still loading: hold deep-link entry
+    // until access resolves so unauthorized users never see the create drawer.
+    if (aclLoading) return;
+    if (runExperimentBlocked) {
+      const next = new URLSearchParams(window.location.search);
+      DRAWER_URL_KEYS.forEach((k) => next.delete(k));
+      setSearchParams(next, { replace: true });
+      enqueueSnackbar(runExperimentBlockedReason, { variant: "warning" });
+      return;
+    }
     const st = useRunExperimentStore.getState();
     const prefillNow = st.prefill ?? {};
     if (deep.rows === "selection" && !prefillNow.row_ids?.length) {
@@ -2383,7 +2429,28 @@ const RunExperiment = ({
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deep.open]);
+  }, [deep.open, aclLoading, roleBlocksRun, runExperimentBlocked]);
+  // If ACL resolves as denied after deep-link open, close create mode cleanly.
+  useEffect(() => {
+    if (
+      !openRunExperiment ||
+      selectedExperiment ||
+      duplicateFromExperimentId ||
+      !runExperimentConfirmedDenied
+    )
+      return;
+    useRunExperimentStore.getState().reset();
+    const next = new URLSearchParams(window.location.search);
+    DRAWER_URL_KEYS.forEach((k) => next.delete(k));
+    setSearchParams(next, { replace: true });
+    enqueueSnackbar(runExperimentBlockedReason, { variant: "warning" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    openRunExperiment,
+    selectedExperiment,
+    duplicateFromExperimentId,
+    runExperimentConfirmedDenied,
+  ]);
   // Opened from a button: say so in the URL (a reload reopens it).
   useEffect(() => {
     if (!openRunExperiment || selectedExperiment || duplicateFromExperimentId)
@@ -2406,14 +2473,19 @@ const RunExperiment = ({
   const presetParam = searchParams.get("newExperiment");
   useEffect(() => {
     if (presetParam !== START_FROM_PRESET || openRunExperiment) return;
-    useRunExperimentStore
-      .getState()
-      .initiateCreateMode({ prefill: { start_from: START_FROM_PRESET } });
+    if (!roleBlocksRun && aclLoading) return;
     const next = new URLSearchParams(searchParams);
     next.delete("newExperiment");
     setSearchParams(next, { replace: true });
+    if (runExperimentBlocked) {
+      enqueueSnackbar(runExperimentBlockedReason, { variant: "warning" });
+      return;
+    }
+    useRunExperimentStore
+      .getState()
+      .initiateCreateMode({ prefill: { start_from: START_FROM_PRESET } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [presetParam]);
+  }, [presetParam, aclLoading, roleBlocksRun, runExperimentBlocked]);
 
   const [formIsDirty, setFormIsDirty] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -2662,7 +2734,12 @@ const RunExperiment = ({
                       : sourceQuery
                   }
                 >
-                  {datasetId ? (
+                  {datasetId &&
+                  !(
+                    !selectedExperiment &&
+                    !duplicateFromExperimentId &&
+                    runExperimentBlocked
+                  ) ? (
                     <RunExperimentForm
                       key={formKey}
                       datasetId={datasetId}

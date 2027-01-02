@@ -39,6 +39,8 @@ const sizeCache = new Map();
 export function useFileSize(url) {
   const [size, setSize] = useState(() => dataUriBytes(url));
   useEffect(() => {
+    const inline = dataUriBytes(url);
+    setSize(inline);
     if (!url || url.startsWith("data:")) return undefined;
     let alive = true;
     if (!sizeCache.has(url))
@@ -52,7 +54,7 @@ export function useFileSize(url) {
           .catch(() => null),
       );
     sizeCache.get(url).then((n) => {
-      if (alive && n) setSize(n);
+      if (alive) setSize(n);
     });
     return () => {
       alive = false;

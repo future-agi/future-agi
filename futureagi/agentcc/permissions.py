@@ -13,6 +13,7 @@ from agentcc.services.gateway_client import (
 )
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.permissions.utils import (
     VIEWER_READ_ONLY_CODE,
     is_operator,
@@ -23,6 +24,10 @@ from tfc.utils.refusals import RefusalError
 
 GATEWAY_ADMIN_MESSAGE = (
     "Only an organization Owner or Admin can change the gateway's configuration."
+)
+GATEWAY_ADMIN_SCOPE_MESSAGE = (
+    "Sign in as an organization Owner or Admin, or use an organization-wide "
+    "API key with that role."
 )
 
 
@@ -42,12 +47,21 @@ def is_gateway_admin(request) -> bool:
 
 
 class IsOrgGatewayAdmin(BasePermission):
-    """Allow organization Owners and Admins to modify gateway configuration."""
+    """Require an Owner or Admin with organization-wide credentials.
+
+    Reads and writes can both return organization-wide data, even when
+    the route names one workspace.
+    """
 
     message = GATEWAY_ADMIN_MESSAGE
 
-    def has_permission(self, request, view):
-        return is_gateway_admin(request)
+    def has_permission(self, request, view) -> bool:
+        if not is_gateway_admin(request):
+            return False
+        if _is_workspace_bound_key(request):
+            self.message = GATEWAY_ADMIN_SCOPE_MESSAGE
+            return False
+        return True
 
 
 if TYPE_CHECKING:

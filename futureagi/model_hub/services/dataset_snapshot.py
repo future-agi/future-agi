@@ -6,6 +6,11 @@ from django.db import connection, transaction
 
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.column_state_reconciler import (
+    sanitize_copied_cell_status,
+    sanitize_copied_column_status,
+    sanitize_copied_dataset_config,
+)
 from model_hub.services.dataset_row_state import ARCHIVED, shown_rows
 from model_hub.services.row_activity_writes import row_activity_write
 from tfc.routers import force_primary
@@ -140,7 +145,11 @@ def _copy_cells_raw_sql(source_dataset, snapshot_dataset, column_mapping, row_ma
             %s::uuid,
             cm.new_id,
             rm.new_id,
-            c.value, c.value_infos, c.feedback_info, c.status, c.column_metadata,
+            c.value,
+            c.value_infos,
+            c.feedback_info,
+            CASE WHEN c.status = 'error' THEN 'error' ELSE 'pass' END,
+            c.column_metadata,
             c.prompt_tokens, c.completion_tokens, c.response_time,
             false, NULL, NOW(), NOW()
         FROM model_hub_cell c
@@ -298,7 +307,7 @@ def create_dataset_snapshot(
         workspace=source_dataset.workspace,
         model_type=source_dataset.model_type,
         column_config=source_dataset.column_config or {},
-        dataset_config=source_dataset.dataset_config or {},
+        dataset_config=sanitize_copied_dataset_config(source_dataset.dataset_config),
         column_order=[],  # Will be updated after columns are copied
     )
     if native:
@@ -327,7 +336,7 @@ def create_dataset_snapshot(
             source=col.source,
             source_id=str(col.id),  # Track provenance back to original column
             metadata=col.metadata or {},
-            status=col.status,
+            status=sanitize_copied_column_status(col.status),
         )
         column_mapping[col.id] = new_col
         new_columns.append(new_col)
@@ -462,7 +471,7 @@ def create_dataset_snapshot(
                     value=cell.value,
                     value_infos=cell.value_infos,
                     feedback_info=cell.feedback_info,
-                    status=cell.status,
+                    status=sanitize_copied_cell_status(cell.status),
                     column_metadata=cell.column_metadata,
                     prompt_tokens=cell.prompt_tokens,
                     completion_tokens=cell.completion_tokens,

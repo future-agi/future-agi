@@ -1,7 +1,7 @@
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { mcpSession } from '../../lib/mcp-client';
+import { UNLISTED_TOOLS, mcpSession } from '../../lib/mcp-client';
 
 // futureagi/mcp_server/catalog/tools.yaml: the legacy simulation tools this catalog retired.
 const RETIRED_TOOLS = [
@@ -45,7 +45,7 @@ test(
       area: 'agents',
       userGoal: 'A developer\'s MCP client makes a new version of an agent, and the platform records it as a checked version on the agent\'s Versions page',
       steps: [
-        'open an MCP session with the org key pair and list the tools',
+        'open an MCP session with the org key pair and toolsets=all, and list the tools',
         'create a text agent with create_agent',
         'make a new version with change_agent_version kind manual and a new prompt',
         'ask get_build_preflight about that version',
@@ -53,7 +53,7 @@ test(
         'open the agent\'s Versions tab',
       ],
       backendChecks: [
-        'MCP tools/list has no retired legacy tool, has the versioned agent tools, and equals GET /mcp/internal/tools/ exactly',
+        'MCP tools/list has no retired legacy tool, has the versioned agent tools, and equals GET /mcp/internal/tools/ without the unlisted tools',
         'change_agent_version answers created and not up_to_date, with a version that is not the agent\'s first',
         'PG simulate_harness_agent_version_runtime holds exactly one row for the agent: the new version, in the actor org, provider source, prompt trigger, connected owner; the first version has none',
         'get_build_preflight answers for the new version and reports its version check',
@@ -68,14 +68,15 @@ test(
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const agentName = `e2e-agent7-${suffix}`;
     const prompt = `e2e-agent7-prompt-${suffix}`;
-    const session = await mcpSession(E2E.apiUrl, actor);
+    const session = await mcpSession(E2E.apiUrl, actor, { toolsets: 'all' });
 
     await test.step('MCP tools/list serves the versioned catalog', async () => {
       const names = (await session.listTools()).map(tool => tool.name).sort();
       expect(RETIRED_TOOLS.filter(name => names.includes(name))).toEqual([]);
       expect(VERSIONED_TOOLS.filter(name => !names.includes(name))).toEqual([]);
       const internal = await actor.api.get<InternalTools>(INTERNAL_TOOLS);
-      expect(names).toEqual(internal.result.tools.map(tool => tool.name).sort());
+      expect(names).toEqual(internal.result.tools.map(tool => tool.name)
+        .filter(name => !UNLISTED_TOOLS.includes(name)).sort());
     });
 
     // simulate/serializers/requests/agent_definition.py:AgentDefinitionCreateRequestSerializer.

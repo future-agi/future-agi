@@ -136,7 +136,7 @@ func TestCredentialParts(t *testing.T) {
 			"credential part token is a url_variable but transport.url has no {token}"},
 		{"api_key needs parts", "  kind: api_key\n  credentialParts:\n    - in: header\n      name: Close-API-Key\n      secret: true\n      label: API key\n      helpUrl: https://developer.close.com/mcp\n    - in: header\n      name: Close-Scope\n      secret: false\n      label: Scope\n      help: The scope your Close admin granted the key.\n",
 			"  kind: api_key\n", "/auth/credentialParts: is required when auth.kind is api_key"},
-		{"parts only for api_key", "  kind: api_key\n", "  kind: none\n", "/auth/credentialParts: only an api_key credential has parts"},
+		{"parts only for api_key", "  kind: api_key\n", "  kind: none\n", "/auth/credentialParts: only an api_key or managed_vendor credential has parts"},
 		{"a prefix has no quote", "      name: Close-API-Key\n      secret: true\n", "      name: Close-API-Key\n      prefix: \"Key'\"\n      secret: true\n",
 			"/auth/credentialParts/0/prefix: \"Key'\" does not match credentialPrefix"},
 		{"a prefix has at most one space inside", "      name: Close-API-Key\n      secret: true\n", "      name: Close-API-Key\n      prefix: \"Token  token=\"\n      secret: true\n",

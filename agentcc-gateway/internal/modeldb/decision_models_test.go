@@ -8,6 +8,7 @@ import (
 func TestDecisionModelsAreBundled(t *testing.T) {
 	db := New(BundledModels, nil)
 	for model, want := range map[string]float64{
+		"jev":                   0.042,
 		"jev-1.13.0":            0.042,
 		"jev-latest":            0.042,
 		"jev-1.14.0":            0.042,

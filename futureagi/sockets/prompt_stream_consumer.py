@@ -495,6 +495,13 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             )
             variable_names = content.get("variable_names")
             if variable_names:
+                if not isinstance(variable_names, dict):
+                    await self._send_ws_error(
+                        "variable_names must be an object with a list of values "
+                        "for each variable. Nothing was saved or run.",
+                        correlation=correlation,
+                    )
+                    return
                 execution.variable_names = variable_names
                 await database_sync_to_async(execution.save)(
                     update_fields=["variable_names", "updated_at"]

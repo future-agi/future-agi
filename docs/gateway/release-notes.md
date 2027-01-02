@@ -30,6 +30,28 @@ Proof: `TestStoredJobKeepsTheFallbackPolicy`, `TestAFallbackPolicyIsAJobRoutingO
 `TestTheLogSaysHowTheJobWasSaved`, `TestAnInterruptedJobNearTheLimitEnds`,
 `TestAsyncResultTooLargeIsAFailedJobInA200`.
 
+### A Bedrock stream that is cut at the start of an event is a failed read
+
+- A cut after 1–7 bytes of an event prelude now counts as a failed read. So does a short
+  HTTP body that returns `io.ErrUnexpectedEOF` even with zero bytes of the next prelude.
+  A zero-byte `io.EOF` at a frame boundary is still a clean end for the decoder.
+- If a cut ends the request before the gateway sends headers, chat still returns HTTP 502.
+  The error changes from `provider_502` (“upstream stream closed before model output”) to
+  `provider_0` (“upstream connection closed”). Under the existing rule for accepted streams,
+  a managed attempt cut before its first event now costs the estimated hold even if you
+  receive no tokens. Previously the gateway released that hold.
+- Once the gateway sends headers for an ordinary chat stream, a mid-answer cut leaves the
+  status at HTTP 200. The stream ends with an SSE error (`provider_0`, “upstream connection
+  closed”) and no `[DONE]`. A cut after the final `finish_reason` leaves the answer intact.
+
+**Who notices:** callers streaming from Amazon Bedrock. **What to do:** before retrying on
+credits, check `x-agentcc-charge-known`, `x-agentcc-charge-billable` and `x-agentcc-charge`.
+For a stream that started with HTTP 200, check `error.metadata.charged` on the SSE error.
+A retry needs its own credit hold.
+
+Proof: `TestReadEventStreamMessage_CutPrelude`, `TestABedrockStreamCutAtTheStartOfAMessage`,
+`TestABedrockStreamCutBeforeAnyEventCostsItsHold`.
+
 ### The gateway keeps the last token counts of a stream
 
 - On `/v1beta/models/{model}:streamGenerateContent` and `/v1/messages`, the provider's own stream

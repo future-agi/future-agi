@@ -173,3 +173,52 @@ func TestCreateDecisionTimeout(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestVercelSystemOnePreSendCancelMarksProviderRejected(t *testing.T) {
+	const sysBody = `{"model":"typesafe-ai/jev","state":{"input":"hi"},"questions":{"q1":{"type":"noul","instructions":"ok?"}}}`
+	var calls atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		io.WriteString(w, `{"model":"typesafe-ai/jev","answers":{}}`)
+	}))
+	defer ts.Close()
+
+	p, err := New("vercel-managed", config.ProviderConfig{
+		BaseURL:       ts.URL,
+		APIKey:        "platform-secret",
+		APIFormat:     "openai",
+		Type:          "vercel",
+		Managed:       true,
+		MaxConcurrent: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	// Occupy the single upstream slot so the next request cancels before sending bytes.
+	if err := p.acquireSemaphore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer p.releaseSemaphore(context.Background())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = p.VercelSystemOne(ctx, decisionRequest(t, sysBody))
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want *models.APIError", err)
+	}
+	if apiErr.Status != http.StatusGatewayTimeout {
+		t.Errorf("status = %d, want %d", apiErr.Status, http.StatusGatewayTimeout)
+	}
+	if !apiErr.ProviderRejected {
+		t.Errorf("ProviderRejected = false, want true so pre-send cancel voids credit hold")
+	}
+	if strings.Contains(strings.ToLower(apiErr.Error()), "vercel") {
+		t.Errorf("error leaked vendor name: %q", apiErr.Error())
+	}
+	if calls.Load() != 0 {
+		t.Errorf("upstream calls = %d, want 0", calls.Load())
+	}
+}

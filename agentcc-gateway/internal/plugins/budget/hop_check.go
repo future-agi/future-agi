@@ -32,7 +32,7 @@ import (
 // that level's counter starts from zero, so an exhausted budget would admit
 // the hop's call.
 func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, providerID string, model string) *models.APIError {
-	if model == "" || models.PlatformFunded(rc) || rc.Flags.NoSpend {
+	if model == "" || models.PlatformFunded(rc) || models.BundleFunded(rc) || rc.Flags.NoSpend {
 		return nil
 	}
 	sent := model

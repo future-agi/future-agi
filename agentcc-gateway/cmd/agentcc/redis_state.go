@@ -59,7 +59,10 @@ func initSharedRedisState(
 	dial func(redisstate.Config) (*redisstate.Client, error),
 ) (*sharedRedisState, error) {
 	redisPrefix := redisKeyPrefix(cfg)
-	stores := redisstate.DependentStores(cfg.Video.Enabled)
+	stores := redisstate.DependentStoresWithBundle(cfg.Video.Enabled, cfg.OSSBundleActive())
+	if cfg.IsHosted() && cfg.OSSBundleActive() {
+		requireDurable = true
+	}
 
 	if !cfg.Redis.Enabled {
 		if requireDurable {

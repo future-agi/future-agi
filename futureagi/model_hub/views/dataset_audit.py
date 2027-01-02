@@ -11,6 +11,7 @@ from accounts.models.workspace import (
     WorkspaceMembership,
     seat_admits_workspace_admin,
 )
+from accounts.permissions import RefusesWorkspaceBoundKey
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.dataset_audit import (
@@ -111,6 +112,10 @@ class DatasetAuditView(APIView):
             ).first()
             obj = experiment
         elif kind == "organization":
+            # This history covers the whole organization; a workspace-bound API
+            # key reads the dataset, experiment and workspace scopes only.
+            if not RefusesWorkspaceBoundKey().has_permission(request, self):
+                return _gm.forbidden_response(RefusesWorkspaceBoundKey.message)
             if identifier != organization.pk:
                 return _gm.not_found(missing)
             if not _organization_admin(request, organization):

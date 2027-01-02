@@ -59,6 +59,8 @@ from model_hub.views.utils.dataset_limit import (
 from model_hub.views.utils.hugginface import (
     HuggingFaceDatasetInfoError,
     get_huggingface_dataset_info,
+    mark_huggingface_import_columns_failed,
+    record_huggingface_import_workflow_id,
 )
 from model_hub.views.utils.utils import get_recommendations
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -447,14 +449,18 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                         dataset.column_config = column_config_updates
                         dataset.save()
 
+                        rows_to_create = [
+                            Row(id=uuid.uuid4(), dataset=dataset, order=index)
+                            for index in range(rows_in_dataset)
+                        ]
+                        if rows_to_create:
+                            Row.objects.bulk_create(rows_to_create, batch_size=1000)
+
+                    rows = {
+                        index: str(row.id) for index, row in enumerate(rows_to_create)
+                    }
+
                     get_recommendations(dataset)
-
-                    rows = {}
-
-                    for index in range(rows_in_dataset):
-                        rows[index] = str(
-                            Row.objects.create(dataset=dataset, order=index).id
-                        )
 
                     if request.headers.get("X-Api-Key") is not None:
                         properties = get_mixpanel_properties(
@@ -484,20 +490,32 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
             import tfc.temporal.background_tasks.activities  # noqa: F401
             from tfc.temporal.drop_in import start_activity
 
-            start_activity(
-                "process_huggingface_dataset_activity",
-                args=(
-                    str(dataset.id),
-                    dataset_name,
-                    config_name,
-                    split,
-                    str(organization.id),
-                    rows_in_dataset,
-                    column_order,
-                    rows,
-                    *([revision] if revision else []),
-                ),
-                queue="tasks_l",
+            try:
+                workflow_id = start_activity(
+                    "process_huggingface_dataset_activity",
+                    args=(
+                        str(dataset.id),
+                        dataset_name,
+                        config_name,
+                        split,
+                        str(organization.id),
+                        rows_in_dataset,
+                        column_order,
+                        rows,
+                        *([revision] if revision else []),
+                    ),
+                    queue="tasks_l",
+                )
+            except Exception:
+                mark_huggingface_import_columns_failed(
+                    dataset_id=str(dataset.id),
+                    column_order=column_order,
+                    imported_column_ids=column_order,
+                    rows=rows,
+                )
+                raise
+            record_huggingface_import_workflow_id(
+                str(dataset.id), column_order, workflow_id
             )
 
             return self._gm.success_response(
