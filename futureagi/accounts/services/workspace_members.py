@@ -132,6 +132,29 @@ def org_member_user_ids(organization):
     ).values("id")
 
 
+def is_member_elsewhere(user, organization) -> bool:
+    """Whether ``user`` is a member of an organization other than ``organization``.
+
+    A member as in ``org_member_user_ids``. Somebody who leaves ``organization``
+    keeps their account only then. Read from the database, so that a caller that
+    holds the account's row lock sees what was committed before it.
+    """
+    from accounts.models.user import User
+
+    rows = OrganizationMembership._base_manager.filter(user_id=user.pk)
+    return (
+        OrganizationMembership.no_workspace_objects.filter(
+            user_id=user.pk, is_active=True
+        )
+        .exclude(organization_id=organization.pk)
+        .exists()
+        or User.objects.filter(pk=user.pk, organization_id__isnull=False)
+        .exclude(organization_id=organization.pk)
+        .exclude(organization_id__in=rows.values("organization_id"))
+        .exists()
+    )
+
+
 def seats_still_in_organization(ws_memberships, organization):
     """The workspace seats in ``ws_memberships`` whose user still belongs to
     ``organization``, by the rule of the workspace member list.

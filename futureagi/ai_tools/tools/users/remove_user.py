@@ -46,6 +46,7 @@ class RemoveUserTool(BaseTool):
             can_manage_member,
             is_organization_admin,
         )
+        from accounts.services.workspace_members import is_member_elsewhere
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
@@ -82,7 +83,7 @@ class RemoveUserTool(BaseTool):
 
         # As DeactivateUserAPIView does: the memberships in this organization
         # go inactive (kept, so Reactivate can restore them), and the account
-        # goes off only when no other organization membership is active. Lock
+        # goes off only when its user is a member of no other organization. Lock
         # order: account rows -> organization memberships -> workspace seats.
         try:
             with transaction.atomic():
@@ -167,12 +168,7 @@ class RemoveUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=removed_ws_ids
                     )
-                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, is_active=True
-                ).exists() or (
-                    target_user.organization_id is not None
-                    and target_user.organization_id != org.id
-                )
+                has_other_orgs = is_member_elsewhere(target_user, org)
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(

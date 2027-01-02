@@ -42,6 +42,7 @@ class DeactivateUserTool(BaseTool):
             is_organization_admin,
             target_membership_level,
         )
+        from accounts.services.workspace_members import is_member_elsewhere
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
@@ -100,9 +101,9 @@ class DeactivateUserTool(BaseTool):
             )
 
         # As DeactivateUserAPIView does: the memberships in this organization
-        # go inactive, and the account goes off only when no other
-        # organization membership is active. Lock order: the account row,
-        # then its membership rows.
+        # go inactive, and the account goes off only when its user is a member
+        # of no other organization. Lock order: the account row, then its
+        # membership rows.
         try:
             with transaction.atomic():
                 target_user.lock_row()
@@ -130,9 +131,7 @@ class DeactivateUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=deactivated_ws_ids
                     )
-                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, is_active=True
-                ).exists()
+                has_other_orgs = is_member_elsewhere(target_user, org)
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
@@ -156,7 +155,7 @@ class DeactivateUserTool(BaseTool):
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
 
-        # The account stays on when another organization membership is active.
+        # The account stays on for the user's other organizations.
         if has_other_orgs:
             status = "Deactivated in this organization"
             action = (
