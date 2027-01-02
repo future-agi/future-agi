@@ -40,6 +40,7 @@ describe("the text of a CSV file", () => {
     ["Windows-1252", windows1252(TEXT)],
     ["UTF-8", utf8(TEXT)],
     ["UTF-8 with a mark", utf8(`\uFEFF${TEXT}`)],
+    ["UTF-8 with two marks", utf8(`\uFEFF\uFEFF${TEXT}`)],
     ["UTF-16 little endian", utf16(`\uFEFF${TEXT}`)],
     ["UTF-16 big endian", utf16(`\uFEFF${TEXT}`, true)],
   ])("keeps every character of %s", (_, bytes) => {

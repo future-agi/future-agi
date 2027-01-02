@@ -97,14 +97,14 @@ def _decoded(data: bytes) -> str:
 
 
 def csv_text(data: bytes) -> str:
-    """The text of ``data``, without its byte order mark.
+    """The text of ``data``, without its byte order mark, or marks.
 
     Read by its byte order mark, else as UTF-8, else as Windows-1252, in which Excel
     saves a CSV in western countries. Where neither is without doubt, the file is
     refused: nothing is replaced and nothing is guessed. ``csvText`` in frontend/src/
     sections/develop/AddDatasetDrawer/csvText.js reads the preview by the same rules.
     """
-    text = _decoded(data)
+    text = _decoded(data).lstrip("\ufeff")
     at = text.find("\x00")
     if at >= 0:
         line = len(LINE_END.findall(text[:at])) + 1

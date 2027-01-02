@@ -120,6 +120,10 @@ def test_windows_1252_is_not_taken_for_damaged_utf_8(text):
     assert csv_text(text.encode("cp1252")) == text
 
 
+def test_every_byte_order_mark_in_front_is_left_out():
+    assert csv_text(codecs.BOM_UTF8 * 2 + b"a,b\n1,2\n") == "a,b\n1,2\n"
+
+
 _WESTERN = (
     "Müller Größe ÄRGER MENÜ Maß Öl été garçon Noël CAFÉ À HÔTEL cœur niño ¿Qué? MAÑANA "
     "PASÓ NÃO AMANHÃ PÃES ÂNGELA VOCÊ perché CITTÀ blåbær FORSTÅ TIEDÄ Þór één order 4711"

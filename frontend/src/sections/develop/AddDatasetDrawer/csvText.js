@@ -123,7 +123,7 @@ function decoded(bytes) {
  * CsvTextError where neither is without doubt.
  */
 export function csvText(bytes) {
-  const text = decoded(bytes);
+  const text = decoded(bytes).replace(/^\uFEFF+/, "");
   const at = text.indexOf("\0");
   if (at !== -1)
     throw new CsvTextError(
