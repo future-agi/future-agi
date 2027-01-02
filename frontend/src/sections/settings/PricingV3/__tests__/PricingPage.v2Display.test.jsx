@@ -1305,7 +1305,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
     ...extra,
   });
   const TEAM_PRICING = {
-    sandbox_vcpu_hours: dimension("Sandbox Compute", "vcpu_hour", 0.048, 10, {
+    sandbox_vcpu_hours: dimension("Sandbox Compute", "vcpu_hour", 0.0014, 10, {
       free_pool: "sandbox_and_deployment_vcpu_hours",
     }),
     sandbox_volume_gb_month: dimension(
@@ -1357,7 +1357,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
         "First 10 vCPU-hours, shared by sandbox and deployment compute",
         "Free",
       ],
-      ["Above the free allowance", "$0.048 per vCPU-hour"],
+      ["Above the free allowance", "$0.0014 per vCPU-hour"],
     ]);
     expect(priceRows("Sandbox Persistent Volumes")).toEqual([
       ["First 5 GB-months", "Free"],

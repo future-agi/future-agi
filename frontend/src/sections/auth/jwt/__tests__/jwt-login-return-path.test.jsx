@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { paths } from "src/routes/paths";
+import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import JwtLoginView from "../jwt-login-view";
 
 const DEFAULT_PATH = "/dashboard/get-started";
@@ -125,6 +128,7 @@ describe("login return path", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
     mocks.mode.isOSS = false;
     mocks.post.mockResolvedValue({ status: 200, data: {} });
     mocks.login.mockResolvedValue(undefined);
@@ -231,6 +235,23 @@ describe("login return path", () => {
       await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
       expect(mocks.push).toHaveBeenCalledWith(FALCON_PATH);
       expect(localStorage.getItem("initial-render")).toBe("done");
+    });
+
+    it("opens the newly signed-in user's remembered AI Gateway section even when Omega Console is off", async () => {
+      vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
+      try {
+        writeLastProduct("user-gw", PRODUCT.AI_GATEWAY);
+        mocks.login.mockImplementationOnce(async () => {
+          sessionStorage.setItem(SS_KEY_USER_ID, "user-gw");
+        });
+        window.history.replaceState({}, "", "/auth/jwt/login");
+        await signIn();
+
+        await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+        expect(mocks.push).toHaveBeenCalledWith(paths.dashboard.gateway.root);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 

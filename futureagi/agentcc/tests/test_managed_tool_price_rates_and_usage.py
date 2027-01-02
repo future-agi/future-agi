@@ -42,9 +42,13 @@ from agentcc.services.managed_tool_price_rates import (
     seed_default_managed_tool_rates,
 )
 from agentcc.services.managed_tool_pricing import VERIFIED_MANAGED_TOOL_CARDS
+from agentcc.tests.test_managed_credits_key_scope import _key_client
+from agentcc.tests.test_mcp_credentials_support_session import _support_client
+from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.tests.sign_in import sign_in
 
 
 def _make_org_and_workspace(suffix: str) -> tuple[Organization, Workspace]:
@@ -81,12 +85,11 @@ def _grant_workspace_access(
 
 
 def _authed_client(user: User, org: Organization, workspace: Workspace) -> APIClient:
-    client = APIClient()
+    # Forced authentication skips the authenticator that binds request.organization.
+    assert workspace.organization_id == org.pk
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    client.credentials(
-        HTTP_X_ORGANIZATION_ID=str(org.pk),
-        HTTP_X_WORKSPACE_ID=str(workspace.pk),
-    )
+    client.set_workspace(workspace)
     return client
 
 
@@ -643,13 +646,13 @@ def test_workspace_member_cannot_read_another_workspace_usage_or_settings(monkey
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "key_type, other_workspace_status", [("user", 403), ("system", 200)]
+    ("key_type", "other_workspace_status", "own_write_status"),
+    [("user", 403, 403), ("system", 200, 200)],
 )
 def test_a_workspace_key_reads_and_sets_only_its_own_workspace(
-    key_type, other_workspace_status
-):
-    """A key of one workspace acts there, whoever owns it. The organization's
-    system key acts for every workspace."""
+    key_type: str, other_workspace_status: int, own_write_status: int
+) -> None:
+    """A workspace key can only read its workspace. A system key can update both."""
     org = make_organization()
     owner = add_user(org, level=Level.OWNER)
     key = make_key(org, owner, key_type=key_type, user=owner)
@@ -675,7 +678,104 @@ def test_a_workspace_key_reads_and_sets_only_its_own_workspace(
             clear_workspace_context()
 
     assert statuses(other.pk) == [other_workspace_status] * 3
-    assert statuses(key.workspace_id) == [200, 200, 200]
+    assert statuses(key.workspace_id) == [200, 200, own_write_status]
+
+
+def _assert_settings_write_refused(
+    client: APIClient, workspace: Workspace, code: str
+) -> None:
+    org = workspace.organization
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        tools={"managed": {"enabled": True}},
+    )
+    versions = AgentccOrgConfig._base_manager.filter(organization=org).order_by("pk")
+    before = list(versions.values())
+    url = f"/agentcc/managed-tools/settings/?workspace={workspace.pk}"
+    assert client.get(url).status_code == 200
+
+    with patch.object(
+        managed_tool_usage,
+        "apply_settings_change",
+        wraps=managed_tool_usage.apply_settings_change,
+    ) as save:
+        response = client.put(
+            url, {"enabled": False, "workspace_override": True}, format="json"
+        )
+
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == code
+    save.assert_not_called()
+    assert list(versions.values()) == before
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", [Level.OWNER, Level.ADMIN])
+@pytest.mark.parametrize(
+    ("kind", "bound", "code"),
+    [
+        ("user", True, "permission_denied"),
+        ("mcp", True, "permission_denied"),
+        ("mcp", False, "mcp_key_route_refused"),
+    ],
+)
+def test_restricted_keys_cannot_change_managed_tool_settings(
+    level: int, kind: str, bound: bool, code: str
+) -> None:
+    org, ws = _make_org_and_workspace("settings-key")
+    admin = add_user(org, level=level)
+    client = _key_client(admin, ws, kind=kind, bound=bound)
+    _assert_settings_write_refused(client, ws, code)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", [Level.MEMBER, Level.VIEWER])
+def test_managed_tool_settings_require_an_org_admin_even_with_a_writable_seat(
+    level: int,
+) -> None:
+    org, ws = _make_org_and_workspace("settings-role")
+    user = add_user(org, level=level)
+    _grant_workspace_access(user, org, ws)
+    client = sign_in(user, workspace=ws)
+    _assert_settings_write_refused(client, ws, "permission_denied")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", [Level.OWNER, Level.MEMBER])
+def test_support_can_read_but_cannot_change_managed_tool_settings(level: int) -> None:
+    org, ws = _make_org_and_workspace("settings-support")
+    user = add_user(org, level=level)
+    _grant_workspace_access(user, org, ws)
+    client = _support_client(user, ws)
+    _assert_settings_write_refused(client, ws, "support_session")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", [Level.OWNER, Level.ADMIN])
+@pytest.mark.parametrize("credential", ["session", "system"])
+def test_credit_admin_can_change_managed_tool_settings(
+    level: int, credential: str
+) -> None:
+    org, ws = _make_org_and_workspace("settings-admin")
+    admin = add_user(org, level=level)
+    if credential == "session":
+        client = sign_in(admin, workspace=ws)
+    else:
+        client = _key_client(None, ws, kind="system")
+
+    response = client.put(
+        f"/agentcc/managed-tools/settings/?workspace={ws.pk}",
+        {"enabled": False, "workspace_override": True},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert _active_config(org).tools["managed"] == {
+        "enabled": False,
+        "workspaces": {str(ws.pk): True},
+    }
 
 
 @pytest.mark.django_db

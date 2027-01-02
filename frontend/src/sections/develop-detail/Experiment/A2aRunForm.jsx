@@ -45,6 +45,7 @@ import {
   normalizedCard,
 } from "src/sections/common/RunSources/endpoint/a2aMessage";
 import { valuesById } from "src/sections/common/RunSources/endpoint/requestModel";
+import { inputColumnFor } from "src/sections/common/RunSources/runOnRows";
 
 const resultOf = (res) => res?.data?.result ?? null;
 const ok = (status) => status >= 200 && status < 300;
@@ -57,13 +58,29 @@ const errorOf = (e) => {
     : "The request didn't go through. Check the agent URL and auth, then try again.";
 };
 
-/** The input column a message text part defaults to (role input, text). */
+const EXPECTED_COL =
+  /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
+const ID_COL = /(^|_)(id|uuid|key|ref|index)$/i;
+
+/** The input column a message text part defaults to (role input, text synonym, or non-ID text). */
 export function defaultTextColumn(columns = []) {
+  const textCols = columns.filter((c) =>
+    /text|string/.test(c.data_type ?? "text"),
+  );
+  const synHit = inputColumnFor("input", textCols);
+  const synName = synHit && !synHit.path ? synHit.column : null;
   return (
-    columns.find(
-      (c) => c.role === "input" && /text|string/.test(c.data_type ?? "text"),
+    textCols.find((c) => String(c?.role ?? "").toLowerCase() === "input") ??
+    (synName ? textCols.find((c) => c.name === synName) : null) ??
+    textCols.find(
+      (c) =>
+        c?.name &&
+        !EXPECTED_COL.test(String(c.role ?? "").trim()) &&
+        !EXPECTED_COL.test(c.name) &&
+        !ID_COL.test(c.name),
     ) ??
-    columns.find((c) => c.role === "input") ??
+    textCols[0] ??
+    columns.find((c) => String(c?.role ?? "").toLowerCase() === "input") ??
     columns[0] ??
     null
   )?.id;
@@ -161,7 +178,7 @@ export default function A2aRunForm({
     setErr(null);
     setTest(null);
     const url = agentJsonRpcUrl(a2a.card);
-    const headers = a2aRequestHeaders(a2a.auth);
+    const headers = a2aRequestHeaders(a2a.auth, a2a.card);
     if (!url) {
       setErr(
         "This agent card names no JSON-RPC URL. Future AGI sends A2A message/send over JSON-RPC: use an agent that offers it.",
@@ -188,7 +205,7 @@ export default function A2aRunForm({
             url,
             method: "POST",
             headers,
-            body: a2aMessageBody(text, rowId),
+            body: a2aMessageBody(text, rowId, a2a.card),
           },
         }),
       );

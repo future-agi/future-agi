@@ -8,7 +8,7 @@ run_sql:
     your list. Each user can run one query at a time, for at most 30 seconds. Error texts, tags and
     true/false attributes are not in these tables: use search_traces and get_span for them, and to
     read what was said.
-  keywords: [totals, how many, average, p95, slowest, analytics, breakdown]
+  keywords: [totals, how many, average, p95, slowest, analytics, breakdown, cost by model]
   params:
     project_id: 'ID of an observe project from list_projects.'
     sql: >-

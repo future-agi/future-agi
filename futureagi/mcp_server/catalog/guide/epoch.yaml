@@ -9,7 +9,7 @@ get_debug_failures:
     fix. Use it before reading calls one by one. Status not_requested means there is no
     current diagnosis (never started, or calls were re-run); cost then holds the price in
     credits (100 = $1), and run_debug_failures starts it. A large run lists only some of the
-    calls, with the whole counts beside them. For live traffic, use list_error_clusters.
+    calls, with the whole counts beside them. For live traffic, use list_error_clusters if available, or search_traces.
   keywords: [root cause, diagnose, failure analysis, test run failed, group failures]
   params:
     test_execution_id: Run ID (test execution) from list_environment_runs or list_agent_runs.

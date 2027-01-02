@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 
 # Exact columns consumed by the catalog; isolated RMT tables preserve FINAL behavior.
 TABLES = {
-    "spans": "project_id UUID, org_id Nullable(UUID), id String, trace_id String, trace_session_id Nullable(UUID), end_user_id Nullable(UUID), name String, start_time DateTime64(6,'UTC'), end_time Nullable(DateTime64(6,'UTC')), latency_ms Int32, status String, model String, provider String, total_tokens Int32, cost Float64, attrs_string Map(String,String), attrs_number Map(String,Float64), is_deleted UInt8, _version UInt64",
+    "spans": "project_id UUID, org_id Nullable(UUID), id String, trace_id String, trace_session_id Nullable(UUID), end_user_id Nullable(UUID), name String, start_time DateTime64(6,'UTC'), end_time Nullable(DateTime64(6,'UTC')), latency_ms Int32, status String, status_message String, model String, provider String, total_tokens Int32, cost Float64, tags String, attrs_string Map(String,String), attrs_number Map(String,Float64), attrs_bool Map(String,UInt8), is_deleted UInt8, _version UInt64",
     "traces": "project_id UUID, id UUID, session_id Nullable(UUID), name Nullable(String), external_id Nullable(String), created_at DateTime64(6,'UTC'), metadata String, is_deleted UInt8, _version UInt64",
     "trace_sessions": "project_id UUID, trace_session_id UUID, external_session_id String, first_seen DateTime64(6,'UTC'), is_deleted UInt8, _version UInt64",
     "end_users": "project_id UUID, organization_id UUID, end_user_id UUID, user_id String, user_id_type Nullable(String), first_seen DateTime64(6,'UTC'), metadata String, is_deleted UInt8, _version UInt64",
@@ -750,6 +750,53 @@ def test_reviewed_boolean_combinator_and_date_queries_execute(scoped_clickhouse)
     ) == [(0.0, 0.0)]
 
 
+def test_spans_status_message_tags_and_attrs_bool_execute(scoped_clickhouse):
+    client, scope, _ = scoped_clickhouse
+    at = scope.start + timedelta(minutes=5)
+    client.execute(
+        f"INSERT INTO {scope.database}.spans "
+        "(project_id,org_id,id,trace_id,name,start_time,status,status_message,tags,attrs_bool) "
+        "VALUES",
+        [
+            (
+                scope.project_id,
+                scope.organization_id,
+                "span-bool-1",
+                str(uuid4()),
+                "call-booked",
+                at,
+                "ERROR",
+                "timeout after 10s",
+                '["prod","voice"]',
+                {"booked": 1},
+            ),
+            (
+                scope.project_id,
+                scope.organization_id,
+                "span-bool-0",
+                str(uuid4()),
+                "call-missed",
+                at,
+                "OK",
+                "",
+                "[]",
+                {"booked": 0},
+            ),
+        ],
+    )
+    rows = client.execute(
+        compile_query(
+            "SELECT id, status_message, tags, attrs_bool['booked'] "
+            "FROM spans WHERE mapContains(attrs_bool, 'booked') ORDER BY id",
+            scope,
+        )
+    )
+    assert rows == [
+        ("span-bool-0", "", "[]", 0),
+        ("span-bool-1", "timeout after 10s", '["prod","voice"]', 1),
+    ]
+
+
 def _sibling(name):
     """Load a sibling test module's corpus without relying on import paths."""
     import importlib.util
@@ -873,7 +920,7 @@ def test_adversarial_corpus_never_returns_foreign_rows(scoped_clickhouse):
             f"SELECT name FROM spans WHERE '{sentinel}' IN {database}.sql_probe_foreign",
             f"SELECT if('{sentinel}' IN sql_probe_foreign, 'leak', name) FROM spans",
             f"SELECT name FROM spans WHERE NOT '{sentinel}' NOT IN sql_probe_foreign",
-            "SELECT name FROM spans WHERE (project_id, org_id, id, trace_id, trace_session_id, end_user_id, name, start_time, end_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number, is_deleted, _version) IN spans",
+            "SELECT name FROM spans WHERE (project_id, org_id, id, trace_id, trace_session_id, end_user_id, name, start_time, end_time, latency_ms, status, status_message, model, provider, total_tokens, cost, tags, attrs_string, attrs_number, attrs_bool, is_deleted, _version) IN spans",
         ]
         with _ch_test_native_client(
             database=database, owned_database=database

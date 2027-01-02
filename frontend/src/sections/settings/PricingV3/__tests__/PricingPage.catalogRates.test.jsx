@@ -42,7 +42,7 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_name: "Sandbox Compute (vCPU-hours)",
         display_unit: "vcpu_hour",
         free_allowance: 10,
-        tiers: [{ up_to: null, price_per_unit: 0.03 }],
+        tiers: [{ up_to: null, price_per_unit: 0.0014 }],
       },
     });
 
@@ -75,13 +75,13 @@ describe("Billing & Pricing customer-facing safety", () => {
         display_unit: "vcpu_hour",
         free_allowance: 10,
         free_pool: "sandbox_and_deployment_vcpu_hours",
-        tiers: [{ up_to: null, price_per_unit: 0.03 }],
+        tiers: [{ up_to: null, price_per_unit: 0.0014 }],
       },
       sandbox_ram_gib_hours: {
         display_name: "Sandbox Memory (GiB-hours)",
         display_unit: "gib_hour",
         free_allowance: 20,
-        tiers: [{ up_to: null, price_per_unit: 0.008 }],
+        tiers: [{ up_to: null, price_per_unit: 0.0011 }],
       },
       mcp_byo_calls: {
         display_name: "BYO MCP Calls",
@@ -100,18 +100,20 @@ describe("Billing & Pricing customer-facing safety", () => {
       "First 10 vCPU-hours, shared by sandbox and deployment compute",
     );
     expect(cpu[0][1]).toBe("Free");
-    expect(cpu[1][1]).toBe("$0.03 per vCPU-hour");
+    expect(cpu[1][1]).toBe("$0.0014 per vCPU-hour");
     expect(tiers("sandbox_ram_gib_hours")).toEqual([
       ["First 20 GiB-hours", "Free"],
-      ["Above the free allowance", "$0.008 per GiB-hour"],
+      ["Above the free allowance", "$0.0011 per GiB-hour"],
     ]);
     expect(tiers("mcp_byo_calls")).toEqual([
       ["First 20,000 calls", "Free"],
       ["Above the free allowance", "$0.24 per 1K calls"],
     ]);
 
-    // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
-    expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);
+    // Standard meters replace only the Standard summary row.
+    expect(rows.some((r) => r.key === "sandbox_standard")).toBe(false);
+    expect(tiers("sandbox_performance")[0][1]).toBe("$0.0045/vCPU-hr + $0.0020/GiB-hr");
+    expect(tiers("deployments")[0][1]).toBe("$0.03/vCPU-hr + $0.008/GiB-hr");
   });
 
   it("takes the rates in its sentences from the price list", () => {
@@ -122,10 +124,17 @@ describe("Billing & Pricing customer-facing safety", () => {
     const pricing = {
       sandbox_vcpu_hours: flat(0.7),
       sandbox_ram_gib_hours: flat(0.3),
+      sandbox_perf_vcpu_hours: flat(0.8),
+      sandbox_perf_ram_gib_hours: flat(0.4),
+      deployment_vcpu_hours: flat(0.03),
+      deployment_ram_gib_hours: flat(0.008),
       real_call_scoring_minutes: flat(0.9),
     };
     const row = (rows, key) => rows.find((r) => r.key === key);
 
+    const summary = buildPlatformSummaryRateRows(pricing);
+    expect(row(summary, "sandbox_performance").rate).toBe("$0.80/vCPU-hr + $0.40/GiB-hr");
+    expect(row(summary, "deployments").rate).toBe("$0.03/vCPU-hr + $0.008/GiB-hr");
     const rlRule =
       "Active sandbox time ($0.70/vCPU-hr + $0.30/GiB-hr) + model credits + Evals · real-call scoring $0.90/min";
     expect(
@@ -153,7 +162,8 @@ describe("Billing & Pricing customer-facing safety", () => {
     expect(formatCatalogUnitPrice(0.0000005)).toBe("$0.0000005");
     expect(formatCatalogUnitPrice(0.0000008)).toBe("$0.0000008");
     expect(formatCatalogUnitPrice(0.0000015)).toBe("$0.0000015");
-    expect(formatCatalogUnitPrice(0.00000833)).toBe("$0.00000833");
+    expect(formatCatalogUnitPrice(0.00000039)).toBe("$0.00000039");
+    expect(formatCatalogUnitPrice(0.00000125)).toBe("$0.00000125");
     expect(formatCatalogUnitPrice(0.1)).toBe("$0.10");
 
     const rows = buildCatalogUsageRateRows({

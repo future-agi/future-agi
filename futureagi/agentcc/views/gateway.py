@@ -16,6 +16,7 @@ from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ViewSet
@@ -67,7 +68,11 @@ from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
     IsOrganizationViewerOrAbove,
     IsOrgGatewayAdmin,
+    check_managed_switch_access,
+    check_managed_tools_access,
+    check_rollout_access,
     is_gateway_admin,
+    require_credit_admin,
 )
 from agentcc.request_log_scope import reads_organization_request_logs
 from agentcc.serializers.contracts import (
@@ -1642,12 +1647,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="update-config")
     def update_config(self, request, pk=None):
         """Patch one or more JSON fields on the org's active config and push."""
+        raw_patch = request.validated_data
+        if not raw_patch or not isinstance(raw_patch, dict):
+            return self._gm.bad_request("Config patch must be a JSON object")
+        config_patch = dict(raw_patch)
+        if "managed_models" in config_patch:
+            require_credit_admin(request, self)
+
         try:
             org = self._current_org(request)
-            raw_patch = request.validated_data
-            if not raw_patch or not isinstance(raw_patch, dict):
-                return self._gm.bad_request("Config patch must be a JSON object")
-            config_patch = dict(raw_patch)
             raw_change_desc = config_patch.pop("change_description", "")
             change_description = (
                 raw_change_desc.strip() if isinstance(raw_change_desc, str) else ""
@@ -1796,12 +1804,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             # credential the patch leaves out.
                             base = mask_org_config_secrets(field, existing)
                         value = shown = _deep_merge(base, value)
+                    if field == "routing":
+                        # A partial patch can also remove a managed candidate.
+                        check_rollout_access(request, self, existing, value)
                     if field == "mcp":
                         # URLs and headers first: the token and key rule
                         # compares the URL as saved.
                         value = mcp_with_saved_credentials(
                             restore_mcp_secrets(value, existing), existing
                         )
+                        # Compare after restoring any masked credentials.
+                        check_managed_tools_access(request, self, existing, value)
                     elif field in MASKED_SECTIONS:
                         # A placeholder, sent back or merged in, keeps its
                         # stored value only while the entry's address and auth
@@ -1867,6 +1880,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = ip_acl_error(value, stored=existing)
                     elif field == "tool_policy":
                         reason = tool_policy_switch_error(value, existing)
+                        if not reason:
+                            proposed = SimpleNamespace(
+                                tools=cfg.tools, tool_policy=value
+                            )
+                            check_managed_switch_access(request, self, cfg, proposed)
                     elif field == "mcp":
                         reason = (
                             mcp_server_id_error(value, stored_mcp=existing)
@@ -1958,6 +1976,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except PermissionDenied:
+            raise
         except UnsupportedRoutingKey as exc:
             response = self._gm.bad_request({"routing": [exc]})
             return with_rejection_param(response, exc)

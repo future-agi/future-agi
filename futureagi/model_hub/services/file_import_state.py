@@ -1,10 +1,7 @@
-"""Durable state, retry cleanup, and failure reconciliation for local file imports.
+"""Durable state and failure reconciliation for local file imports.
 
-Metadata lives alongside the existing import state in ``Dataset.dataset_config``.
-Retries purge any partial rows, columns, and cells from an interrupted prior
-attempt while holding the dataset row lock, and status reads reconcile active
-imports against Temporal workflow state (with a bounded age ceiling) so an
-exhausted or terminated job transitions cleanly to ``failed``.
+Retries can restart before the import writes its rows. After that point the
+table may also contain user edits, so failures preserve the data and layout.
 """
 
 from __future__ import annotations
@@ -33,11 +30,14 @@ ACTIVE_FILE_IMPORT_STATUSES = frozenset(
 MAX_FILE_IMPORT_AGE = timedelta(hours=24)
 MISSING_WORKFLOW_GRACE_PERIOD = timedelta(minutes=2)
 WORKFLOW_DESCRIBE_TIMEOUT_SECONDS = 3.0
-PURGE_BATCH_SIZE = 2000
 
 IMPORT_INTERRUPTED_ERROR_MESSAGE = (
     "Dataset import failed after the background job stopped unexpectedly. "
     "Please upload the file again."
+)
+IMPORT_PARTIAL_DATA_ERROR_MESSAGE = (
+    "The import was interrupted. Your rows are still here. "
+    "To import the whole file, create a new dataset."
 )
 IMPORT_DISPATCH_ERROR_MESSAGE = (
     "Dataset import could not be queued for background processing. "
@@ -54,40 +54,36 @@ _TERMINAL_FAILURE_WORKFLOW_STATUSES = frozenset(
 _UNSET: Any = object()
 
 
-def _delete_model_in_batches(model: Any, dataset_id: UUID | str) -> int:
-    """Hard-delete records for ``dataset_id`` in bounded PK chunks."""
-    deleted_total = 0
-    while True:
-        batch_ids = list(
-            model.all_objects.filter(dataset_id=dataset_id).values_list(
-                "id", flat=True
-            )[:PURGE_BATCH_SIZE]
-        )
-        if not batch_ids:
-            break
-        deleted_count, _ = model.all_objects.filter(id__in=batch_ids).delete()
-        if deleted_count == 0:
-            break
-        deleted_total += len(batch_ids)
-    return deleted_total
+def is_tracked_file_import(config: dict[str, Any]) -> bool:
+    """Queued uploads can have a workflow ID before their first attempt."""
+    for key in ("file_processing_attempt_id", "file_processing_workflow_id"):
+        value = config.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
 
 
-def purge_incomplete_import_data(dataset_id: UUID | str) -> dict[str, int]:
-    """Remove partial cells, rows, and columns from an unfinished file import.
+def has_existing_import_data(dataset_id: UUID | str) -> bool:
+    """Check the primary, including soft-deleted data that could be restored."""
+    return (
+        Row.all_objects.using("default").filter(dataset_id=dataset_id).exists()
+        or Column.all_objects.using("default").filter(dataset_id=dataset_id).exists()
+        or Cell.all_objects.using("default").filter(dataset_id=dataset_id).exists()
+    )
 
-    Callers must hold ``select_for_update`` on the ``Dataset`` row and verify
-    that ``file_processing_status != "completed"`` before calling. Deleting
-    cells before rows and columns keeps memory bounded and lets the row delete
-    trigger purge temporary row-activity records cleanly.
-    """
-    deleted_cells = _delete_model_in_batches(Cell, dataset_id)
-    deleted_rows = _delete_model_in_batches(Row, dataset_id)
-    deleted_columns = _delete_model_in_batches(Column, dataset_id)
-    return {
-        "cells": deleted_cells,
-        "rows": deleted_rows,
-        "columns": deleted_columns,
-    }
+
+def import_rows_written(config: dict[str, Any]) -> bool:
+    """Older attempts entered creating_cells without a separate write marker."""
+    if config.get("file_processing_status") == "creating_cells":
+        return True
+    return bool(config.get("file_processing_rows_written"))
+
+
+def purge_incomplete_import_data(
+    dataset_id: UUID | str, *, expected_attempt_id: str | None = None
+) -> dict[str, int]:
+    """Compatibility no-op. An attempt ID cannot prove ownership of table data."""
+    return {"cells": 0, "rows": 0, "columns": 0}
 
 
 def record_file_import_workflow_id(
@@ -115,8 +111,9 @@ def mark_file_import_failed(
     require_unset_workflow_id: bool = False,
     require_stale_age: timedelta | None = None,
     only_if_active: bool = False,
+    purge_data: bool = False,
 ) -> bool:
-    """Transition an unfinished file import to ``failed`` and purge partial data.
+    """Record failure without changing table data, even if passed purge_data.
 
     Never overwrites a completed publication or a newer import attempt/workflow.
     Returns True when this call transitioned the dataset to ``failed``.
@@ -169,7 +166,12 @@ def mark_file_import_failed(
             if since is None or timezone.now() - since < require_stale_age:
                 return False
 
-        purged = purge_incomplete_import_data(dataset.id)
+        # Older attempts only recorded creating_cells. Keep that evidence
+        # when a failure marker or progress read replaces their status.
+        if is_tracked_file_import(dataset_config) and import_rows_written(
+            dataset_config
+        ):
+            dataset_config["file_processing_rows_written"] = True
         dataset_config.update(
             {
                 "file_processing_status": "failed",
@@ -178,25 +180,7 @@ def mark_file_import_failed(
             }
         )
         dataset.dataset_config = dataset_config
-        dataset.column_order = []
-        dataset.column_config = {}
-        dataset.save(
-            update_fields=[
-                "dataset_config",
-                "column_order",
-                "column_config",
-                "updated_at",
-            ]
-        )
-
-    if any(purged.values()):
-        logger.warning(
-            "dataset_import_failed_purged_partial_data",
-            dataset_id=str(dataset_id),
-            purged_cells=purged["cells"],
-            purged_rows=purged["rows"],
-            purged_columns=purged["columns"],
-        )
+        dataset.save(update_fields=["dataset_config", "updated_at"])
     return True
 
 
@@ -279,7 +263,7 @@ def refresh_file_import_status(dataset: Any) -> dict[str, Any]:
     """Reconcile an active file import against Temporal and bounded age limits.
 
     Fast-paths non-active datasets with zero database or Temporal queries.
-    Never starts or retries work on a read.
+    Reads never start, retry, or purge an import.
     """
     config = (
         dict(dataset.dataset_config)
@@ -287,6 +271,8 @@ def refresh_file_import_status(dataset: Any) -> dict[str, Any]:
         else {}
     )
     if config.get("file_processing_status") not in ACTIVE_FILE_IMPORT_STATUSES:
+        return config
+    if not is_tracked_file_import(config):
         return config
 
     dataset_id = getattr(dataset, "id", None)
@@ -356,6 +342,7 @@ def refresh_file_import_status(dataset: Any) -> dict[str, Any]:
         require_unset_workflow_id=require_unset_workflow_id,
         require_stale_age=require_stale_age,
         only_if_active=True,
+        purge_data=False,
     )
     fresh = Dataset.no_workspace_objects.filter(id=dataset_id).first()
     if fresh is not None:

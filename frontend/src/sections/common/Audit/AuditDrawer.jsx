@@ -15,8 +15,9 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { QueryClientContext } from "@tanstack/react-query";
 import PropTypes from "prop-types";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import {
@@ -32,9 +33,11 @@ import {
   formatOrgAuditAction,
 } from "src/api/accounts/organizationAuditLogs";
 import { fToNow } from "src/utils/format-time";
+import AuditAccessNotice from "./AuditAccessNotice";
 import {
   actionChoices,
   AUDIT_CSV_COLUMNS,
+  auditAccessDenial,
   auditCsvName,
   auditCsvRows,
   auditParams,
@@ -58,6 +61,18 @@ function downloadCsvFile(data, name) {
   a.remove();
   URL.revokeObjectURL(url);
   return blob;
+}
+
+// Drops the scope's cached pages, whatever their filters, and ignores reads
+// under way, so a page that loads later is newer than the refusal. A mounted
+// query is reset, not removed, or the panel would keep its old pages. Neither
+// starts a read.
+function dropAuditPages(queryClient, scope) {
+  const cache = queryClient?.getQueryCache();
+  cache?.findAll({ queryKey: ["audit", { scope }] }).forEach((query) => {
+    if (query.getObserversCount() > 0) query.reset();
+    else cache.remove(query);
+  });
 }
 
 function PanelTitle({ title, onClose }) {
@@ -276,6 +291,26 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
       );
     }
   }, [isAuthDenied]);
+  // The last license or plan refusal of this scope, from a read or an export.
+  // An outage says nothing about access: only a newer successful read ends it.
+  const queryClient = useContext(QueryClientContext);
+  const [refusal, setRefusal] = useState(null);
+  const readDenial = isError ? auditAccessDenial(error) : null;
+  if (refusal && refusal.scope !== scope) {
+    // Another scope is open: no name of the refused one stays in its filters.
+    setRefusal(null);
+    setFacets({ groups: [], actors: [] });
+    setGroupKey("all");
+    setActor("anyone");
+  } else if (readDenial) {
+    if (refusal?.code !== readDenial) setRefusal({ scope, code: readDenial });
+  } else if (refusal && isSuccess) {
+    setRefusal(null);
+  }
+  const denial = readDenial ?? refusal?.code;
+  useEffect(() => {
+    if (readDenial) dropAuditPages(queryClient, scope);
+  }, [readDenial, queryClient, scope]);
   const pages = isAuthDenied ? [] : data?.pages?.map((p) => p.data) ?? [];
   const first = pages[0];
   const incomplete = first?.coverage?.complete === false;
@@ -305,7 +340,16 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
         `Saved ${name} · ${all.length} entries${incomplete ? " · incomplete history" : ""}`,
         { variant: incomplete ? "warning" : "success" },
       );
-    } catch {
+    } catch (exportError) {
+      const code = auditAccessDenial(exportError);
+      if (code) {
+        // The license ended while the log was open. The notice replaces the
+        // history now, and the new read tells whether access is back.
+        dropAuditPages(queryClient, scope);
+        setRefusal({ scope, code });
+        refetch();
+        return;
+      }
       enqueueSnackbar("Couldn't read the audit log. Try again.", {
         variant: "error",
       });
@@ -322,6 +366,37 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
     { key: "anyone", label: "Anyone" },
     ...facets.actors.map((a) => ({ key: a.id, label: a.name })),
   ];
+
+  const readFailure = isError && !readDenial && (
+    <Alert
+      severity="error"
+      sx={{ mt: 2 }}
+      action={
+        <Button
+          color="inherit"
+          size="small"
+          onClick={() => refetch()}
+          disabled={isFetching}
+        >
+          Retry
+        </Button>
+      }
+    >
+      {"Couldn't load the audit log. Try again."}
+    </Alert>
+  );
+
+  if (denial) {
+    return (
+      <Box sx={{ p: 2 }} data-testid="audit-drawer">
+        <PanelTitle title={title} onClose={onClose} />
+        <Box sx={{ mt: 1.5 }}>
+          <AuditAccessNotice code={denial} testIdPrefix="workspace-audit" />
+        </Box>
+        {readFailure}
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -384,24 +459,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
             testId="audit-unavailable"
           />
         )}
-        {isError && (
-          <Alert
-            severity="error"
-            sx={{ mt: 2 }}
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                Retry
-              </Button>
-            }
-          >
-            {"Couldn't load the audit log. Try again."}
-          </Alert>
-        )}
+        {readFailure}
         {isLoading && (
           <Typography
             role="status"

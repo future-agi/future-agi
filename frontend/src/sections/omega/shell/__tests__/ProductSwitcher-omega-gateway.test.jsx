@@ -7,20 +7,43 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import ProductSwitcher from "../ProductSwitcher";
-import { resetHostPathForTests } from "../products";
+import {
+  PRODUCT,
+  readLastProduct,
+  resetHostPathForTests,
+  writeLastProduct,
+} from "../products";
+import { ensureWebStorage } from "./test-providers";
 
 const capState = vi.hoisted(() => ({
   data: undefined,
   isLoading: true,
   isError: false,
 }));
+const accessState = vi.hoisted(() => ({
+  orgLevel: 15,
+  wsLevel: 8,
+  currentWorkspaceId: "ws-1",
+  currentWorkspaceRole: null,
+}));
 
 vi.mock("src/hooks/useCapabilities", () => ({
   useCapabilities: () => capState,
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: accessState.orgLevel }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    wsLevel: accessState.wsLevel,
+    currentWorkspaceId: accessState.currentWorkspaceId,
+    currentWorkspaceRole: accessState.currentWorkspaceRole,
+  }),
 }));
 
 function LocationProbe({ into }) {
@@ -29,27 +52,38 @@ function LocationProbe({ into }) {
 }
 LocationProbe.propTypes = { into: PropTypes.object.isRequired };
 
-function renderSwitcher(path) {
+function renderSwitcher(path, user = { id: "user-1" }) {
   const location = { pathname: null };
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider theme={createTheme({ palette: palette("light"), typography })}>
-        <MemoryRouter initialEntries={[path]}>
-          <ProductSwitcher />
-          <LocationProbe into={location} />
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
+    <AuthContext.Provider
+      value={{ user, authenticated: Boolean(user), loading: false }}
+    >
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider
+          theme={createTheme({ palette: palette("light"), typography })}
+        >
+          <MemoryRouter initialEntries={[path]}>
+            <ProductSwitcher />
+            <LocationProbe into={location} />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </AuthContext.Provider>,
   );
   return location;
 }
 
 describe("ProductSwitcher fails closed on Omega Console when admission is unknown", () => {
   beforeEach(() => {
+    ensureWebStorage();
+    localStorage.clear();
     window.__FUTURE_AGI_CONFIG__ = { VITE_OMEGA_CONSOLE: "1" };
     capState.data = undefined;
     capState.isLoading = true;
     capState.isError = false;
+    accessState.orgLevel = 15;
+    accessState.wsLevel = 8;
+    accessState.currentWorkspaceRole = null;
   });
 
   afterEach(() => {
@@ -75,7 +109,8 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     ]);
   });
 
-  it("lists Omega Console and navigates cleanly when admitted", async () => {
+  it("lists Omega Console and navigates cleanly without prematurely persisting Omega Console on click", async () => {
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
     Object.assign(capState, {
       data: { features: { omega_console: { allowed: true } } },
       isLoading: false,
@@ -85,5 +120,62 @@ describe("ProductSwitcher fails closed on Omega Console when admission is unknow
     await userEvent.click(screen.getByTestId("omega-product-switcher"));
     await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));
     expect(location.pathname).toBe("/dashboard/console");
+    // Omega Console is persisted only once OmegaConsoleLayout confirms the
+    // embedded frame is connected for an allowed user.
+    expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
+  });
+
+  it("remembers AI Gateway and Future AGI on switcher click", async () => {
+    Object.assign(capState, {
+      data: { features: {} },
+      isLoading: false,
+      isError: false,
+    });
+    renderSwitcher("/dashboard/develop");
+    await userEvent.click(screen.getByTestId("omega-product-switcher"));
+    await userEvent.click(screen.getByTestId("omega-product-option-ai-gateway"));
+    expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
+
+    await userEvent.click(screen.getByTestId("omega-product-switcher"));
+    await userEvent.click(screen.getByTestId("omega-product-option-future-agi"));
+    expect(readLastProduct("user-1")).toBe(PRODUCT.FUTURE_AGI);
+  });
+
+  it("never records Omega Console on click for a Viewer", async () => {
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+    Object.assign(capState, {
+      data: { features: { omega_console: { allowed: true } } },
+      isLoading: false,
+      isError: false,
+    });
+    accessState.orgLevel = 1;
+    accessState.wsLevel = 1;
+    accessState.currentWorkspaceRole = "workspace_viewer";
+
+    renderSwitcher("/dashboard/gateway");
+    await userEvent.click(screen.getByTestId("omega-product-switcher"));
+    await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));
+    expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
+  });
+
+  it("never records Omega Console on click when Console is paused", async () => {
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+    accessState.orgLevel = 15;
+    accessState.wsLevel = 8;
+    accessState.currentWorkspaceRole = null;
+    Object.assign(capState, {
+      data: {
+        features: {
+          omega_console: { allowed: false, reason_code: "PRODUCT_PAUSED" },
+        },
+      },
+      isLoading: false,
+      isError: false,
+    });
+
+    renderSwitcher("/dashboard/gateway");
+    await userEvent.click(screen.getByTestId("omega-product-switcher"));
+    await userEvent.click(screen.getByTestId("omega-product-option-omega-console"));
+    expect(readLastProduct("user-1")).toBe(PRODUCT.AI_GATEWAY);
   });
 });

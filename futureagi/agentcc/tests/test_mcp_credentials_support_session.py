@@ -1,6 +1,6 @@
 """Support sessions may read MCP credentials and OAuth clients, not write them.
 
-An organization Admin's own sign-in and organization-wide API key write them.
+An organization Admin's own sign-in and API key keep writing them.
 """
 
 from types import SimpleNamespace
@@ -142,8 +142,7 @@ def _support_client(user, workspace) -> SignedInClient:
     return client
 
 
-def _key_client(user, workspace, *, organization_wide: bool) -> SignedInClient:
-    """Select the same workspace for both bound and organization-wide keys."""
+def _key_client(user, workspace) -> SignedInClient:
     key = OrgApiKey.no_workspace_objects.create(
         name="synthetic-user-key",
         organization=user.organization,
@@ -151,15 +150,8 @@ def _key_client(user, workspace, *, organization_wide: bool) -> SignedInClient:
         type="user",
         user=user,
     )
-    if organization_wide:
-        # Clear the binding after save so workspace assignment cannot restore it.
-        OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
     client = SignedInClient()
-    client.credentials(
-        HTTP_X_API_KEY=key.api_key,
-        HTTP_X_SECRET_KEY=key.secret_key,
-        HTTP_X_WORKSPACE_ID=str(workspace.id),
-    )
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
     return client
 
 
@@ -295,7 +287,7 @@ class TestMCPCredentialSupportSession:
     def test_admin_api_key_writes_credentials(
         self, admin, workspace, mcp_config, gateway
     ):
-        client = _key_client(admin, workspace, organization_wide=True)
+        client = _key_client(admin, workspace)
         credential_id = _create(client, CREDENTIALS_URL, CREDENTIAL_BODY)
 
         rotated = client.post(
@@ -366,7 +358,7 @@ class TestOAuthClientSupportSession:
         assert _status(client_id) == AgentccMCPCredential.Status.REVOKED
 
     def test_admin_api_key_creates_oauth_client(self, admin, workspace, gateway):
-        client = _key_client(admin, workspace, organization_wide=True)
+        client = _key_client(admin, workspace)
 
         client_id = _create(client, OAUTH_CLIENTS_URL, OAUTH_CLIENT_BODY)
 
@@ -415,8 +407,9 @@ class TestCatalogOAuthAppSupportSession:
     def test_admin_api_key_configures_oauth_app(
         self, admin, workspace, gateway, provider_discovery
     ):
-        client = _key_client(admin, workspace, organization_wide=True)
-        response = client.post(OAUTH_APP_URL, OAUTH_APP_BODY, format="json")
+        response = _key_client(admin, workspace).post(
+            OAUTH_APP_URL, OAUTH_APP_BODY, format="json"
+        )
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
         assert response.json()["result"]["configured"] is True

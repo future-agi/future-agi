@@ -23,6 +23,9 @@ it.each([DELETE_MODAL_TYPE.CUSTOM, DELETE_MODAL_TYPE.NORMAL])(
     mocks.delete.mockResolvedValue({ data: { status: true } });
     const client = new QueryClient();
     client.setQueryData(["model-list", ""], { pages: [], pageParams: [] });
+    client.setQueryData(["get-started", "first-checks", "org-1", "ws-1"], {
+      data: { result: { keys: true } },
+    });
     const wrapper = ({ children }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
@@ -34,5 +37,9 @@ it.each([DELETE_MODAL_TYPE.CUSTOM, DELETE_MODAL_TYPE.NORMAL])(
 
     await waitFor(() => expect(result.current.openDeleteModal).toBeNull());
     expect(client.getQueryState(["model-list", ""]).isInvalidated).toBe(true);
+    expect(
+      client.getQueryState(["get-started", "first-checks", "org-1", "ws-1"])
+        .isInvalidated,
+    ).toBe(true);
   },
 );

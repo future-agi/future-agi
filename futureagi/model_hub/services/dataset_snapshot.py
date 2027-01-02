@@ -6,6 +6,7 @@ from django.db import connection, transaction
 
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_config_copy import copy_dataset_config
 from model_hub.services.dataset_row_state import ARCHIVED, shown_rows
 from model_hub.services.row_activity_writes import row_activity_write
 from tfc.routers import force_primary
@@ -298,7 +299,7 @@ def create_dataset_snapshot(
         workspace=source_dataset.workspace,
         model_type=source_dataset.model_type,
         column_config=source_dataset.column_config or {},
-        dataset_config=source_dataset.dataset_config or {},
+        dataset_config=copy_dataset_config(source_dataset.dataset_config),
         column_order=[],  # Will be updated after columns are copied
     )
     if native:

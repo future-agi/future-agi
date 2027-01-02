@@ -765,7 +765,7 @@ jobs:
       verify-command: |
         uv --version
         git --version
-        python -c "import daytona, e2b, httpx_ws, stripe, flower, vertexai, langchain_community, channels_rabbitmq, claude_agent_sdk, presidio_analyzer, presidio_anonymizer, en_core_web_sm"
+        python -c "import daytona, e2b, httpx_ws, stripe, flower, vertexai, langchain_community, channels_rabbitmq, claude_agent_sdk, presidio_analyzer, presidio_anonymizer, en_core_web_sm, optuna, gepa"
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -799,6 +799,8 @@ jobs:
         ghcr.io/future-agi/future-agi/build-cache:backend-arm64
       build-args: |
         IMAGE_VARIANT=slim
+      verify-command: |
+        python -c "import optuna, gepa"
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}

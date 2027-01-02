@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
-import { SS_KEY_TWO_FA_CHALLENGE } from "src/utils/sessionKeys";
+import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
+import { SS_KEY_TWO_FA_CHALLENGE, SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import TwoFactorVerifyView from "../two-factor-verify-view";
 
 const mocks = vi.hoisted(() => ({
@@ -111,6 +112,23 @@ describe("two-factor verification post-login path", () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
     expect(mocks.push).toHaveBeenCalledWith("/dashboard/falcon-ai");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("opens the newly verified user's remembered AI Gateway section when Omega Console is off", async () => {
+    vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
+    try {
+      writeLastProduct("user-2fa", PRODUCT.AI_GATEWAY);
+      mocks.login.mockImplementationOnce(async () => {
+        sessionStorage.setItem(SS_KEY_USER_ID, "user-2fa");
+      });
+      renderVerify("cloud");
+      await verifyWithCode();
+
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(paths.dashboard.gateway.root);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
