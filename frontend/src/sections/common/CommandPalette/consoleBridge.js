@@ -87,13 +87,15 @@ export function parseConsoleCommands(list) {
  */
 export const consoleLinks = ({ viewer = false } = {}) =>
   [
-    ["go.console", "Go to Omega Console", "/dashboard/console"],
-    ["go.console.chat", "Go to Console chat", "/dashboard/console/chat"],
-  ].map(([id, label, href]) => ({
+    ["go.console", "Omega Console", "/dashboard/console"],
+    ["go.console.chat", "Console chat", "/dashboard/console/chat"],
+  ].map(([id, name, href]) => ({
     id,
     group: "Go to",
-    label,
-    keywords: ["console", "omega", "chat", "agents", href],
+    label: `Go to ${name}`,
+    // Both links share the words below, so each also carries its full name:
+    // typing that name lists its own link first.
+    keywords: [name, "console", "omega", "chat", "agents", href],
     ...(viewer ? { hint: VIEWER_SWITCHER_DETAIL } : {}),
     icon: "solar:bot-linear",
     href,
