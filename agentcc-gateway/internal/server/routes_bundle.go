@@ -792,7 +792,7 @@ func (s *Server) buildBundleUsageResponse(
 ) (BundleUsageResponse, error) {
 	now := s.bundleQuota.ServerTime(ctx)
 	promoExpiresAt := ""
-	var effPromoExpTime time.Time
+	var seatExpTime time.Time
 	if isPromo {
 		if strings.TrimSpace(promoExpOverride) != "" {
 			promoExpiresAt = strings.TrimSpace(promoExpOverride)
@@ -801,17 +801,14 @@ func (s *Server) buildBundleUsageResponse(
 		}
 		if promoExpiresAt != "" {
 			if parsed, perr := time.Parse(time.RFC3339, promoExpiresAt); perr == nil {
-				effPromoExpTime = parsed.UTC()
-				if effUnix, eerr := s.bundleQuota.EffectivePromoExpiry(ctx, parsed.UTC().Unix()); eerr == nil && effUnix > parsed.UTC().Unix() {
-					effPromoExpTime = time.Unix(effUnix, 0).UTC()
-					promoExpiresAt = effPromoExpTime.Format(time.RFC3339)
-				}
+				seatExpTime = parsed.UTC()
+				promoExpiresAt = seatExpTime.Format(time.RFC3339)
 			}
 		}
 	}
 	tranches := s.bundlePolicies.PromoTranches()
 	periodKey := catalog.BundlePeriodKeyForSchedule(now, isPromo, tranches)
-	weekKey, weekResetsAt := catalog.BundleWeekWindowForScheduleWithExpiry(now, isPromo, tranches, effPromoExpTime)
+	weekKey, weekResetsAt := catalog.BundleWeekWindowForScheduleWithExpiry(now, isPromo, tranches, seatExpTime)
 	dayKey := now.Format("2006-01-02")
 
 	q := redisstate.BundleUsageQuery{
@@ -1088,12 +1085,13 @@ func (s *Server) handleBundleCampaignLimits(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var req struct {
-		PromoCapUSD      *float64 `json:"promo_cap_usd"`
-		TasteCapUSD      *float64 `json:"taste_cap_usd"`
-		TasteDailyCapUSD *float64 `json:"taste_daily_cap_usd"`
-		PromoExpiresAt   *string  `json:"promo_expires_at"`
-		Reset            bool     `json:"reset"`
-		Reason           string   `json:"reason"`
+		PromoCapUSD       *float64 `json:"promo_cap_usd"`
+		TasteCapUSD       *float64 `json:"taste_cap_usd"`
+		TasteDailyCapUSD  *float64 `json:"taste_daily_cap_usd"`
+		MaxCombinedCapUSD *float64 `json:"max_combined_cap_usd"`
+		PromoExpiresAt    *string  `json:"promo_expires_at"`
+		Reset             bool     `json:"reset"`
+		Reason            string   `json:"reason"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 	dec.DisallowUnknownFields()
@@ -1134,8 +1132,17 @@ func (s *Server) handleBundleCampaignLimits(w http.ResponseWriter, r *http.Reque
 		models.WriteError(w, apiErr)
 		return
 	}
+	maxCombinedMicros, apiErr := usdToMicros("max_combined_cap_usd", req.MaxCombinedCapUSD)
+	if apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 	var promoExpUnix *int64
 	if req.PromoExpiresAt != nil {
+		if s.bundlePolicies == nil || len(s.bundlePolicies.PromoTranches()) == 0 {
+			models.WriteError(w, models.ErrBadRequest("promo_tranches_required", "promo_expires_at override requires configured promo_tranches schedule"))
+			return
+		}
 		raw := strings.TrimSpace(*req.PromoExpiresAt)
 		if raw == "" {
 			models.WriteError(w, models.ErrBadRequest("invalid_promo_expires_at", "promo_expires_at must be a non-empty RFC3339 timestamp"))
@@ -1151,12 +1158,13 @@ func (s *Server) handleBundleCampaignLimits(w http.ResponseWriter, r *http.Reque
 	}
 
 	update := redisstate.BundleCampaignLimitsUpdate{
-		PromoCapMicros:      promoMicros,
-		TasteCapMicros:      tasteMicros,
-		TasteDailyCapMicros: tasteDailyMicros,
-		PromoExpiresAtUnix:  promoExpUnix,
-		Reset:               req.Reset,
-		Reason:              req.Reason,
+		PromoCapMicros:       promoMicros,
+		TasteCapMicros:       tasteMicros,
+		TasteDailyCapMicros:  tasteDailyMicros,
+		MaxCombinedCapMicros: maxCombinedMicros,
+		PromoExpiresAtUnix:   promoExpUnix,
+		Reset:                req.Reset,
+		Reason:               req.Reason,
 	}
 	snap, err := s.bundleQuota.SetCampaignLimits(r.Context(), update)
 	if err != nil {

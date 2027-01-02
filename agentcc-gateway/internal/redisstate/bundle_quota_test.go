@@ -1270,6 +1270,25 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 	}); !errors.Is(err, ErrInvalidBundleRequest) {
 		t.Fatalf("partial taste_daily_cap > retained taste_cap must fail ErrInvalidBundleRequest, got %v", err)
 	}
+	if _, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
+		PromoCapMicros:       int64Ptr(6_000_000),
+		MaxCombinedCapMicros: int64Ptr(7_500_000),
+		Reason:               "exceeds combined cap with retained taste cap",
+	}); !errors.Is(err, ErrInvalidBundleRequest) {
+		t.Fatalf("partial promo_cap + retained taste_cap > max_combined_cap must fail ErrInvalidBundleRequest, got %v", err)
+	}
+	if _, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
+		PromoExpiresAtUnix: int64Ptr(cur.Add(24 * time.Hour).Unix()),
+		Reason:             "shorten existing override",
+	}); !errors.Is(err, ErrInvalidBundleRequest) {
+		t.Fatalf("non-monotonic promo_expires_at must fail ErrInvalidBundleRequest, got %v", err)
+	}
+	if _, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
+		MaxCombinedCapMicros: int64Ptr(10_000_000),
+		Reason:               "combined cap alone",
+	}); !errors.Is(err, ErrInvalidBundleRequest) {
+		t.Fatalf("max_combined_cap alone must fail ErrInvalidBundleRequest, got %v", err)
+	}
 	if snap.PromoCapMicros != 5_000_000 || snap.ConfiguredPromoCapMicros != 1_000_000 ||
 		snap.TasteCapMicros != 2_000_000 || snap.ConfiguredTasteCapMicros != 500_000 ||
 		snap.TasteDayCapMicros != 400_000 || snap.ConfiguredTasteDailyCapMicros != 200_000 ||
@@ -1278,18 +1297,30 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 		t.Fatalf("unexpected snapshot after override: %+v", snap)
 	}
 
-	// Advance past seatExp (still before futureExp) -> seat with seatExp>0 succeeds via override;
-	// seat with seatExp==0 STILL fails closed promo_expired!
+	// Advance past seatExp (still before futureExp):
+	// - non-extended seat (seatExp in past) MUST fail closed promo_expired even when override exists!
+	// - extended seat (PromoExpiresAtUnix: futureExp) MUST succeed using the raised cap!
+	// - unset seat expiry (0) MUST fail closed promo_expired!
 	mr.SetTime(cur.Add(4 * time.Hour))
-	r2, err := store.Reserve(ctx, BundleReserveRequest{
-		Subject: "o:dyn1", Nonce: "dyn-2", Model: "glm-5.3",
+	rExpiredSeat, err := store.Reserve(ctx, BundleReserveRequest{
+		Subject: "o:dyn1", Nonce: "dyn-expired-seat", Model: "glm-5.3",
 		PeriodKey: "2028-03:promo", WeekKey: "week-2028-03-06:promo", DayKey: "2028-03-06",
 		IsPromo: true, PromoExpiresAtUnix: seatExp,
 		TryOSSBundle: true, OSSPoolHoldUnits: 100, OSSBundleHold: 200_000, CampaignHold: 200_000,
 		OSSConcLimit: 2, OSSPoolMonthlyCap: BundlePoolFullUnits, OSSPoolWeeklyCap: BundlePoolFullUnits, OSSWin5hUncapped: true, OSSWeeklyCOGSUncapped: true,
 	})
+	if err != nil || rExpiredSeat.Status != BundleStatusPromoExpired {
+		t.Fatalf("non-extended seat past seatExp MUST stay fail-closed promo_expired even with override, got res=%+v err=%v", rExpiredSeat, err)
+	}
+	r2, err := store.Reserve(ctx, BundleReserveRequest{
+		Subject: "o:dyn1", Nonce: "dyn-2", Model: "glm-5.3",
+		PeriodKey: "2028-03:promo", WeekKey: "week-2028-03-06:promo", DayKey: "2028-03-06",
+		IsPromo: true, PromoExpiresAtUnix: futureExp,
+		TryOSSBundle: true, OSSPoolHoldUnits: 100, OSSBundleHold: 200_000, CampaignHold: 200_000,
+		OSSConcLimit: 2, OSSPoolMonthlyCap: BundlePoolFullUnits, OSSPoolWeeklyCap: BundlePoolFullUnits, OSSWin5hUncapped: true, OSSWeeklyCOGSUncapped: true,
+	})
 	if err != nil || r2.Status != BundleStatusOK {
-		t.Fatalf("expected override cap + expiry to admit dyn-2, got res=%+v err=%v", r2, err)
+		t.Fatalf("expected extended seat with raised cap to admit dyn-2, got res=%+v err=%v", r2, err)
 	}
 	rNoExp, err := store.Reserve(ctx, BundleReserveRequest{
 		Subject: "o:dyn1", Nonce: "dyn-noexp", Model: "glm-5.3",
@@ -1308,12 +1339,19 @@ func TestBundleQuota_DynamicCampaignOverridesAndEffectiveExpiry(t *testing.T) {
 		t.Fatalf("EffectivePromoExpiry(seatExp) = (%d, %v), want (%d, nil)", eff, err, futureExp)
 	}
 
-	// Reset removes override hash and reverts to configured caps.
+	// Reset removes override hash and reverts to configured caps; shorter expiry is allowed after reset.
 	afterReset, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{Reset: true, Reason: "restore defaults"})
 	if err != nil {
 		t.Fatalf("SetCampaignLimits reset failed: %v", err)
 	}
 	if afterReset.PromoCapMicros != 1_000_000 || afterReset.PromoExpiresAtOverride != "" || afterReset.OverrideReason != "" {
 		t.Fatalf("unexpected snapshot after reset: %+v", afterReset)
+	}
+	reSet, err := store.SetCampaignLimits(ctx, BundleCampaignLimitsUpdate{
+		PromoExpiresAtUnix: int64Ptr(cur.Add(24 * time.Hour).Unix()),
+		Reason:             "allowed after reset",
+	})
+	if err != nil || reSet.PromoExpiresAtOverride == "" {
+		t.Fatalf("setting shorter expiry after reset failed: snap=%+v err=%v", reSet, err)
 	}
 }

@@ -3012,10 +3012,14 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	t.Cleanup(func() { _ = rc.Close() })
 
 	const (
-		adminTok  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-		tierCKey  = "sk-agentcc-campaign-limits-tierc"
-		promoExp0 = "2030-06-15T00:00:00Z"
-		promoExp1 = "2030-07-15T00:00:00Z"
+		adminTok     = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		tierCKey     = "sk-agentcc-campaign-limits-tierc"
+		tierCExtKey  = "sk-agentcc-campaign-limits-tierc-ext"
+		promoStart   = "2030-06-01T00:00:00Z"
+		promoExp0    = "2030-06-15T00:00:00Z"
+		promoExpMid  = "2030-07-01T00:00:00Z"
+		promoExp1    = "2030-07-15T00:00:00Z"
+		promoPastNow = "2030-06-20T12:00:00Z"
 	)
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
@@ -3034,7 +3038,24 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 				"bundle_promo_expires_at": promoExp0,
 			},
 		},
+		{
+			Name:    "tier-c-seat-extended",
+			Key:     tierCExtKey,
+			KeyType: "internal",
+			Metadata: map[string]string{
+				"org_id":                  "org-cl",
+				"user_id":                 "u-cl-ext",
+				"bundle_seat_user_id":     "u-cl-ext",
+				"bundle_tier":             "tier_c",
+				"bundle_promo":            "true",
+				"bundle_promo_expires_at": promoExp1,
+			},
+		},
 	}
+	tiers := testBundleTierConfigs()
+	tcCfg := tiers["tier_c"]
+	tcCfg.PromoAllowStaticAPIKey = testBoolPtr(true)
+	tiers["tier_c"] = tcCfg
 	cfg.Routing.OSSBundle = config.OSSBundleConfig{
 		Enabled:             true,
 		Mode:                "serverless",
@@ -3042,7 +3063,7 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 		PromoCampaignCapUSD: 10000,
 		TasteCampaignCapUSD: 2000,
 		TasteDailyCapUSD:    100,
-		Tiers:               testBundleTierConfigs(),
+		Tiers:               tiers,
 		ServerlessTargets: map[string][]config.OSSTargetConfig{
 			"glm-5.3": {{Provider: "parasail", Priority: 1, ZDRVerified: true}},
 		},
@@ -3052,6 +3073,8 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reg.Close() })
+	ossProv := &mockBundleProvider{id: "parasail", providerType: "parasail"}
+	reg.RegisterProvider("parasail", ossProv, []string{"glm-5.3"})
 	srv := New(cfg, "", reg, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, nil, tenant.NewStore(), nil, rc)
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 
@@ -3070,6 +3093,18 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	if rec := postLimits("", `{"promo_cap_usd":20000,"reason":"unauth"}`); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
 		t.Fatalf("unauthenticated POST /-/bundle/campaign-limits: status=%d want 401/403", rec.Code)
 	}
+
+	// 1b. promo_expires_at override without configured promo_tranches returns 400 promo_tranches_required.
+	if rec := postLimits(adminTok, `{"promo_expires_at":"`+promoExp1+`","reason":"no tranches"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "promo_tranches_required") {
+		t.Fatalf("expected 400 promo_tranches_required without promo_tranches, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Install configured promo_tranches schedule.
+	tStart, _ := time.Parse(time.RFC3339, promoStart)
+	tEnd, _ := time.Parse(time.RFC3339, promoExp0)
+	srv.bundlePolicies.SetPromoTranches([]catalog.BundlePromoTranche{
+		{ID: "tranche-final", Start: tStart, End: tEnd},
+	})
 
 	// 2. Strict validation rejects unknown fields, trailing JSON, missing reason, bad caps, and bad/past expiry.
 	for _, tc := range []struct {
@@ -3110,9 +3145,15 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	if recBadPartial := postLimits(adminTok, `{"taste_daily_cap_usd":4500,"reason":"too high"}`); recBadPartial.Code != http.StatusBadRequest {
 		t.Fatalf("partial taste_daily_cap_usd > retained taste_cap_usd: status=%d want 400; body=%s", recBadPartial.Code, recBadPartial.Body.String())
 	}
+	if recBadCombined := postLimits(adminTok, `{"promo_cap_usd":26000,"max_combined_cap_usd":29000,"reason":"over combined"}`); recBadCombined.Code != http.StatusBadRequest {
+		t.Fatalf("partial promo_cap_usd + retained taste_cap_usd > max_combined_cap_usd: status=%d want 400; body=%s", recBadCombined.Code, recBadCombined.Body.String())
+	}
+	if recNonMono := postLimits(adminTok, `{"promo_expires_at":"`+promoExpMid+`","reason":"shorten"}`); recNonMono.Code != http.StatusBadRequest {
+		t.Fatalf("non-monotonic promo_expires_at: status=%d want 400; body=%s", recNonMono.Code, recNonMono.Body.String())
+	}
 
-	// 4. GET /v1/bundle/usage reports extended promo_expires_at, zdr_verified=true on OSS pools & top-level,
-	//    and zdr_verified=false on the frontier pool entry.
+	// 4. GET /v1/bundle/usage reports each seat's own authoritative promo_expires_at,
+	//    zdr_verified=true on OSS pools & top-level, and zdr_verified=false on frontier.
 	usageReq := httptest.NewRequest(http.MethodGet, "/v1/bundle/usage", nil)
 	usageReq.Header.Set("Authorization", "Bearer "+tierCKey)
 	usageRec := httptest.NewRecorder()
@@ -3127,8 +3168,8 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	if !usage.ZDRVerified {
 		t.Fatalf("expected top-level zdr_verified=true for tier with OSS pool, got false")
 	}
-	if usage.PromoExpiresAt != promoExp1 {
-		t.Fatalf("expected extended promo_expires_at %q, got %q", promoExp1, usage.PromoExpiresAt)
+	if usage.PromoExpiresAt != promoExp0 {
+		t.Fatalf("expected authoritative seat promo_expires_at %q (not campaign override), got %q", promoExp0, usage.PromoExpiresAt)
 	}
 	sawFrontier := false
 	for _, p := range usage.ModelPools {
@@ -3143,6 +3184,30 @@ func TestP0RedTeam_DynamicCampaignLimitsEndpointAuthValidationAndReset(t *testin
 	}
 	if !sawFrontier {
 		t.Fatalf("expected frontier pool in tier_c usage response: %+v", usage.ModelPools)
+	}
+
+	// 4b. Advance clock past promoExp0 (before promoExp1):
+	//     - skipped/non-extended seat MUST fail closed 403 promo_expired even with override!
+	//     - extended seat succeeds with pinned final-tranche bucket and accurate post-settlement reset header!
+	pastNow, _ := time.Parse(time.RFC3339, promoPastNow)
+	mr.SetTime(pastNow)
+	chatAs := func(tok string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"glm-5.3","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if recSkip := chatAs(tierCKey); recSkip.Code != http.StatusForbidden || !strings.Contains(recSkip.Body.String(), "promo_expired") {
+		t.Fatalf("non-extended seat past promoExp0 MUST fail 403 promo_expired, got %d: %s", recSkip.Code, recSkip.Body.String())
+	}
+	recExt := chatAs(tierCExtKey)
+	if recExt.Code != http.StatusOK {
+		t.Fatalf("extended seat failed: %d %s", recExt.Code, recExt.Body.String())
+	}
+	if gotReset := recExt.Header().Get("X-Omega-Bundle-Weekly-Reset"); gotReset != promoExp1 {
+		t.Fatalf("extended seat post-settlement weekly reset header = %q, want %q", gotReset, promoExp1)
 	}
 
 	// 5. Reset clears overrides back to configured caps.

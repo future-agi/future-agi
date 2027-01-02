@@ -1486,21 +1486,36 @@ type BundlePromoWeekUsage struct {
 // BundleCampaignLimitsUpdate specifies runtime overrides for promotional and
 // taste campaign ceilings and expiry (all stored in {bundle_global}:campaign_overrides).
 type BundleCampaignLimitsUpdate struct {
-	PromoCapMicros      *int64
-	TasteCapMicros      *int64
-	TasteDailyCapMicros *int64
-	PromoExpiresAtUnix  *int64
-	Reset               bool
-	Reason              string
+	PromoCapMicros       *int64
+	TasteCapMicros       *int64
+	TasteDailyCapMicros  *int64
+	MaxCombinedCapMicros *int64
+	PromoExpiresAtUnix   *int64
+	Reset                bool
+	Reason               string
 }
 
 // MaxCampaignOverrideHorizon bounds how far in the future a dynamic promo
 // expiry override may be placed relative to Redis TIME.
 const MaxCampaignOverrideHorizon = 365 * 24 * time.Hour
 
+type campaignLimitsLuaSpec struct {
+	Reset                bool   `json:"reset"`
+	PromoCapMicros       int64  `json:"promo_cap_micros,omitempty"`
+	TasteCapMicros       int64  `json:"taste_cap_micros,omitempty"`
+	TasteDailyCapMicros  int64  `json:"taste_daily_cap_micros,omitempty"`
+	MaxCombinedCapMicros int64  `json:"max_combined_cap_micros,omitempty"`
+	PromoExpiresAtSec    int64  `json:"promo_expires_at_sec,omitempty"`
+	DefaultPromoCap      int64  `json:"default_promo_cap"`
+	DefaultTasteCap      int64  `json:"default_taste_cap"`
+	DefaultTasteDailyCap int64  `json:"default_taste_daily_cap"`
+	Reason               string `json:"reason"`
+	EnvFrozen            int    `json:"env_frozen"`
+}
+
 // SetCampaignLimits validates and atomically persists dynamic campaign cap and
-// expiry overrides into Redis without restarting the gateway, returning the
-// post-write live BundleCampaignUsageSnapshot from the same Redis call.
+// expiry overrides via a single Redis Lua script (bundleSetCampaignLimitsScript),
+// returning the post-write live BundleCampaignUsageSnapshot atomically.
 func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleCampaignLimitsUpdate) (BundleCampaignUsageSnapshot, error) {
 	reason := strings.TrimSpace(update.Reason)
 	if reason == "" || utf8.RuneCountInString(reason) > 256 || len(reason) > 1024 {
@@ -1509,12 +1524,21 @@ func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleC
 	hasOverride := update.PromoCapMicros != nil ||
 		update.TasteCapMicros != nil ||
 		update.TasteDailyCapMicros != nil ||
+		update.MaxCombinedCapMicros != nil ||
 		update.PromoExpiresAtUnix != nil
 	if update.Reset && hasOverride {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: reset=true cannot be combined with cap or expiry overrides", ErrInvalidBundleRequest)
 	}
 	if !update.Reset && !hasOverride {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: at least one campaign limit override or reset=true is required", ErrInvalidBundleRequest)
+	}
+	if !update.Reset &&
+		update.PromoCapMicros == nil &&
+		update.TasteCapMicros == nil &&
+		update.TasteDailyCapMicros == nil &&
+		update.PromoExpiresAtUnix == nil &&
+		update.MaxCombinedCapMicros != nil {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: max_combined_cap_micros requires a cap or expiry override", ErrInvalidBundleRequest)
 	}
 	checkCap := func(name string, v *int64) error {
 		if v == nil {
@@ -1534,6 +1558,9 @@ func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleC
 	if err := checkCap("taste_daily_cap_micros", update.TasteDailyCapMicros); err != nil {
 		return BundleCampaignUsageSnapshot{}, err
 	}
+	if err := checkCap("max_combined_cap_micros", update.MaxCombinedCapMicros); err != nil {
+		return BundleCampaignUsageSnapshot{}, err
+	}
 	if update.PromoExpiresAtUnix != nil && *update.PromoExpiresAtUnix <= 0 {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: promo_expires_at must be a positive UTC timestamp", ErrInvalidBundleRequest)
 	}
@@ -1542,84 +1569,68 @@ func (s *BundleQuotaStore) SetCampaignLimits(ctx context.Context, update BundleC
 	if promoEnvFrozen() {
 		envFrozen = 1
 	}
+	spec := campaignLimitsLuaSpec{
+		Reset:                update.Reset,
+		DefaultPromoCap:      s.promoCapMicros,
+		DefaultTasteCap:      s.tasteCapMicros,
+		DefaultTasteDailyCap: s.tasteDailyMicros,
+		Reason:               reason,
+		EnvFrozen:            envFrozen,
+	}
+	if update.PromoCapMicros != nil {
+		spec.PromoCapMicros = *update.PromoCapMicros
+	}
+	if update.TasteCapMicros != nil {
+		spec.TasteCapMicros = *update.TasteCapMicros
+	}
+	if update.TasteDailyCapMicros != nil {
+		spec.TasteDailyCapMicros = *update.TasteDailyCapMicros
+	}
+	if update.MaxCombinedCapMicros != nil {
+		spec.MaxCombinedCapMicros = *update.MaxCombinedCapMicros
+	}
+	if update.PromoExpiresAtUnix != nil {
+		spec.PromoExpiresAtSec = *update.PromoExpiresAtUnix
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: %v", ErrInvalidBundleRequest, err)
+	}
 
-	var invalidErr error
 	var out []any
-	err := s.run(ctx, func(opCtx context.Context, rdb redis.UniversalClient) error {
-		if update.Reset {
-			if e := rdb.Del(opCtx, s.campaignOverridesKey()).Err(); e != nil {
-				return e
-			}
-			var e error
-			out, e = bundleCampaignSnapshotScript.Run(opCtx, rdb, s.globalKeys(), envFrozen).Slice()
-			return e
-		}
-		nowTime, e := rdb.Time(opCtx).Result()
-		if e != nil {
-			return e
-		}
-		nowUTC := nowTime.UTC()
-		if update.PromoExpiresAtUnix != nil {
-			if *update.PromoExpiresAtUnix <= nowUTC.Unix() {
-				invalidErr = fmt.Errorf("%w: promo_expires_at must be in the future", ErrInvalidBundleRequest)
-				return nil
-			}
-			if *update.PromoExpiresAtUnix > nowUTC.Add(MaxCampaignOverrideHorizon).Unix() {
-				invalidErr = fmt.Errorf("%w: promo_expires_at must be within 365 days", ErrInvalidBundleRequest)
-				return nil
-			}
-		}
-		existing, e := rdb.HGetAll(opCtx, s.campaignOverridesKey()).Result()
-		if e != nil {
-			return e
-		}
-		effTasteCap := s.tasteCapMicros
-		if v, perr := strconv.ParseInt(strings.TrimSpace(existing["taste_cap_micros"]), 10, 64); perr == nil && v > 0 {
-			effTasteCap = v
-		}
-		if update.TasteCapMicros != nil {
-			effTasteCap = *update.TasteCapMicros
-		}
-		effTasteDailyCap := s.tasteDailyMicros
-		if v, perr := strconv.ParseInt(strings.TrimSpace(existing["taste_daily_cap_micros"]), 10, 64); perr == nil && v > 0 {
-			effTasteDailyCap = v
-		}
-		if update.TasteDailyCapMicros != nil {
-			effTasteDailyCap = *update.TasteDailyCapMicros
-		}
-		if effTasteDailyCap > effTasteCap {
-			invalidErr = fmt.Errorf("%w: taste_daily_cap_micros (%d) must be <= taste_cap_micros (%d)", ErrInvalidBundleRequest, effTasteDailyCap, effTasteCap)
-			return nil
-		}
-		fields := []any{
-			"reason", reason,
-			"updated_at", nowUTC.Format(time.RFC3339),
-		}
-		if update.PromoCapMicros != nil {
-			fields = append(fields, "promo_cap_micros", strconv.FormatInt(*update.PromoCapMicros, 10))
-		}
-		if update.TasteCapMicros != nil {
-			fields = append(fields, "taste_cap_micros", strconv.FormatInt(*update.TasteCapMicros, 10))
-		}
-		if update.TasteDailyCapMicros != nil {
-			fields = append(fields, "taste_daily_cap_micros", strconv.FormatInt(*update.TasteDailyCapMicros, 10))
-		}
-		if update.PromoExpiresAtUnix != nil {
-			fields = append(fields, "promo_expires_at_sec", strconv.FormatInt(*update.PromoExpiresAtUnix, 10))
-		}
-		if e := rdb.HSet(opCtx, s.campaignOverridesKey(), fields...).Err(); e != nil {
-			return e
-		}
-		out, e = bundleCampaignSnapshotScript.Run(opCtx, rdb, s.globalKeys(), envFrozen).Slice()
+	err = s.run(ctx, func(opCtx context.Context, rdb redis.UniversalClient) error {
+		var e error
+		out, e = bundleSetCampaignLimitsScript.Run(opCtx, rdb, s.globalKeys(), string(specJSON)).Slice()
 		return e
 	})
-	if invalidErr != nil {
-		return BundleCampaignUsageSnapshot{}, invalidErr
-	}
 	if err != nil {
 		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: %v", ErrBundleQuotaUnavailable, err)
 	}
-	snap, err := s.parseCampaignUsageSnapshot(out)
+	if len(out) < 2 {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: invalid set campaign limits reply len %d", ErrBundleQuotaUnavailable, len(out))
+	}
+	status, _ := out[0].(string)
+	if status == "err" {
+		code, _ := out[1].(string)
+		switch code {
+		case "promo_expires_at_past":
+			return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: promo_expires_at must be in the future", ErrInvalidBundleRequest)
+		case "promo_expires_at_horizon":
+			return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: promo_expires_at must be within 365 days", ErrInvalidBundleRequest)
+		case "promo_expires_at_non_monotonic":
+			return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: promo_expires_at cannot be earlier than the existing override (use reset=true first)", ErrInvalidBundleRequest)
+		case "taste_daily_exceeds_taste":
+			return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: taste_daily_cap_micros must be <= taste_cap_micros", ErrInvalidBundleRequest)
+		case "combined_cap_exceeded":
+			return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: promo_cap_micros + taste_cap_micros exceeds max_combined_cap_micros", ErrInvalidBundleRequest)
+		default:
+			return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: %s", ErrInvalidBundleRequest, code)
+		}
+	}
+	if status != "ok" || len(out) != 5 {
+		return BundleCampaignUsageSnapshot{}, fmt.Errorf("%w: unexpected set campaign limits status %q (len %d)", ErrBundleQuotaUnavailable, status, len(out))
+	}
+	snap, err := s.parseCampaignUsageSnapshot(out[1:])
 	if err != nil {
 		return BundleCampaignUsageSnapshot{}, err
 	}
@@ -2039,6 +2050,12 @@ func (s *BundleQuotaStore) parseCampaignUsageSnapshot(out []any) (BundleCampaign
 	if v, perr := strconv.ParseInt(strings.TrimSpace(ovStr["promo_expires_at_sec"]), 10, 64); perr == nil && v > 0 {
 		promoExpOverride = time.Unix(v, 0).UTC().Format(time.RFC3339)
 	}
+	overrideUpdatedAt := ""
+	if v, perr := strconv.ParseInt(strings.TrimSpace(ovStr["updated_at_sec"]), 10, 64); perr == nil && v > 0 {
+		overrideUpdatedAt = time.Unix(v, 0).UTC().Format(time.RFC3339)
+	} else {
+		overrideUpdatedAt = ovStr["updated_at"]
+	}
 	var promoByWeek map[string]BundlePromoWeekUsage
 	for k, v := range camp {
 		if !strings.HasPrefix(k, "promo_week:") {
@@ -2081,7 +2098,7 @@ func (s *BundleQuotaStore) parseCampaignUsageSnapshot(out []any) (BundleCampaign
 		ConfiguredTasteDailyCapMicros: s.tasteDailyMicros,
 		PromoExpiresAtOverride:        promoExpOverride,
 		OverrideReason:                ovStr["reason"],
-		OverrideUpdatedAt:             ovStr["updated_at"],
+		OverrideUpdatedAt:             overrideUpdatedAt,
 		ExpiredUnsettledCount:         camp["expired_unsettled"],
 		PromoFrozen:                   asInt(out[1]) == 1,
 		ComputedAt:                    now.Format(time.RFC3339),
@@ -2211,18 +2228,11 @@ if is_subject_or_org_revoked(spec.subject or '', spec.org_id or '') then
   return {'bundle_revoked', 0, 0, 0, string.format('%.0f', nowMs)}
 end
 
--- 1. Promo expiry check using authoritative Redis TIME (fail closed if unset!).
+-- 1. Promo expiry check using authoritative Redis TIME against the seat's own
+-- promo_expires_at_sec (never blanket-extended by campaign-level overrides).
 if spec.is_promo and not spec.is_taste then
   local seatExp = spec.promo_expires_at_sec or 0
-  if seatExp <= 0 then
-    return {'promo_expired', 0, 0, 0, string.format('%.0f', nowMs)}
-  end
-  local ovExp = hnum(KEYS[9], 'promo_expires_at_sec')
-  local effExp = seatExp
-  if ovExp > effExp then
-    effExp = ovExp
-  end
-  if nowSec >= effExp then
+  if seatExp <= 0 or nowSec >= seatExp then
     return {'promo_expired', 0, 0, 0, string.format('%.0f', nowMs)}
   end
 end
@@ -2417,6 +2427,88 @@ if envFrozen == 1 or is_truthy(redis.call('GET', KEYS[1])) then
   frozen = 1
 end
 return {campArr, frozen, string.format('%.0f', nowMs), ovArr}
+`)
+
+var bundleSetCampaignLimitsScript = redis.NewScript(bundleGlobalLuaCommon + `
+local spec = cjson.decode(ARGV[1])
+local nowSec, nowMs = redis_now_sec_ms()
+sweep_expired_global_holds(nowMs)
+sweep_expired_terminals(KEYS[6], KEYS[7], nowMs)
+local frozen = 0
+if (spec.env_frozen or 0) == 1 or is_truthy(redis.call('GET', KEYS[1])) then
+  frozen = 1
+end
+if spec.reset then
+  redis.call('DEL', KEYS[9])
+  return {'ok', redis.call('HGETALL', KEYS[2]), frozen, string.format('%.0f', nowMs), {}}
+end
+
+local newExp = spec.promo_expires_at_sec or 0
+if newExp > 0 then
+  if newExp <= nowSec then
+    return {'err', 'promo_expires_at_past'}
+  end
+  if newExp > nowSec + (365 * 86400) then
+    return {'err', 'promo_expires_at_horizon'}
+  end
+  local existingExp = hnum(KEYS[9], 'promo_expires_at_sec')
+  if existingExp > 0 and newExp < existingExp then
+    return {'err', 'promo_expires_at_non_monotonic'}
+  end
+end
+
+local effPromoCap = spec.promo_cap_micros or 0
+if effPromoCap <= 0 then
+  effPromoCap = hnum(KEYS[9], 'promo_cap_micros')
+end
+if effPromoCap <= 0 then
+  effPromoCap = spec.default_promo_cap or 0
+end
+
+local effTasteCap = spec.taste_cap_micros or 0
+if effTasteCap <= 0 then
+  effTasteCap = hnum(KEYS[9], 'taste_cap_micros')
+end
+if effTasteCap <= 0 then
+  effTasteCap = spec.default_taste_cap or 0
+end
+
+local effTasteDailyCap = spec.taste_daily_cap_micros or 0
+if effTasteDailyCap <= 0 then
+  effTasteDailyCap = hnum(KEYS[9], 'taste_daily_cap_micros')
+end
+if effTasteDailyCap <= 0 then
+  effTasteDailyCap = spec.default_taste_daily_cap or 0
+end
+
+if effTasteDailyCap > effTasteCap then
+  return {'err', 'taste_daily_exceeds_taste'}
+end
+local maxCombined = spec.max_combined_cap_micros or 0
+if maxCombined > 0 and (effPromoCap + effTasteCap > maxCombined) then
+  return {'err', 'combined_cap_exceeded'}
+end
+
+local fields = {'reason', spec.reason or '', 'updated_at_sec', string.format('%d', nowSec)}
+if (spec.promo_cap_micros or 0) > 0 then
+  table.insert(fields, 'promo_cap_micros')
+  table.insert(fields, string.format('%d', spec.promo_cap_micros))
+end
+if (spec.taste_cap_micros or 0) > 0 then
+  table.insert(fields, 'taste_cap_micros')
+  table.insert(fields, string.format('%d', spec.taste_cap_micros))
+end
+if (spec.taste_daily_cap_micros or 0) > 0 then
+  table.insert(fields, 'taste_daily_cap_micros')
+  table.insert(fields, string.format('%d', spec.taste_daily_cap_micros))
+end
+if newExp > 0 then
+  table.insert(fields, 'promo_expires_at_sec')
+  table.insert(fields, string.format('%d', newExp))
+end
+redis.call('HDEL', KEYS[9], 'updated_at')
+redis.call('HSET', KEYS[9], unpack(fields))
+return {'ok', redis.call('HGETALL', KEYS[2]), frozen, string.format('%.0f', nowMs), redis.call('HGETALL', KEYS[9])}
 `)
 
 // Per-seat helpers: KEYS[1..10] all share {<subject>}.
