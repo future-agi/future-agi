@@ -149,13 +149,30 @@ describe("A2A agent card requests", () => {
     ).toMatch(/ended as failed/);
   });
 
-  it("sends auth as secret references only", () => {
+  it("sends auth as secret references only and adds A2A-Version header for A2A 1.0 cards", () => {
     expect(a2aRequestHeaders({ name: "Authorization", secret: "" })).toEqual(
       [],
     );
     expect(a2aRequestHeaders({ kind: "bearer", secret: "ACME_TOKEN" })).toEqual(
       [{ name: "Authorization", secret_ref: "ACME_TOKEN", scheme: "bearer" }],
     );
+    const v1Card = {
+      name: "Hello A2A 1.0",
+      supportedInterfaces: [
+        { url: "https://hello.a2aregistry.org/rpc", protocolBinding: "JSONRPC" },
+      ],
+    };
+    const v03Card = { name: "Legacy A2A", url: "https://legacy.example/rpc" };
+    expect(a2aRequestHeaders({ kind: "none" }, v1Card)).toEqual([
+      { name: "A2A-Version", value: "1.0" },
+    ]);
+    expect(
+      a2aRequestHeaders({ kind: "bearer", secret: "ACME_TOKEN" }, v1Card),
+    ).toEqual([
+      { name: "Authorization", secret_ref: "ACME_TOKEN", scheme: "bearer" },
+      { name: "A2A-Version", value: "1.0" },
+    ]);
+    expect(a2aRequestHeaders({ kind: "none" }, v03Card)).toEqual([]);
     expect(
       a2aRequestHeaders({ kind: "api_key", header: "X-Key", secret: "K" }),
     ).toEqual([{ name: "X-Key", secret_ref: "K" }]);

@@ -35,12 +35,33 @@ from tfc.utils.tenant_scope import scope_to_caller
 
 def validate_nodes(request, versions):
     """Inspect only previously authorized graph versions in the caller's scope."""
-    version_ids = [version.pk for version in versions]
-    if not version_ids:
+    initial_ids = [version.pk for version in versions]
+    if not initial_ids:
         return
+    seen_version_ids = set(initial_ids)
+    frontier = list(initial_ids)
+    while frontier and len(seen_version_ids) < 100:
+        child_refs = scope_to_caller(
+            Node.no_workspace_objects.filter(
+                graph_version_id__in=frontier,
+                ref_graph_version_id__isnull=False,
+                deleted=False,
+            ),
+            request,
+            organization_field="graph_version__graph__organization",
+            workspace_field="graph_version__graph__workspace",
+        ).values_list("ref_graph_version_id", flat=True)
+        batch = [
+            ref_id
+            for ref_id in child_refs
+            if ref_id is not None and ref_id not in seen_version_ids
+        ]
+        remaining = 100 - len(seen_version_ids)
+        frontier = list(dict.fromkeys(batch))[:remaining]
+        seen_version_ids.update(frontier)
     scoped = scope_to_caller(
         Node.no_workspace_objects.filter(
-            graph_version_id__in=version_ids,
+            graph_version_id__in=seen_version_ids,
             node_template__name__in=(
                 "deterministic_text",
                 "http_request",
@@ -53,7 +74,9 @@ def validate_nodes(request, versions):
         workspace_field="graph_version__graph__workspace",
     )
     for node in scoped:
-        template_name = node.node_template.name if node.node_template_id else ""
+        template_name = (
+            node.node_template.name if node.node_template is not None else ""
+        )
         config = node.config or {}
         if template_name == "deterministic_text":
             validate_config(config)
@@ -77,8 +100,7 @@ def validate_nodes(request, versions):
                 code_node_enabled,
             )
 
-            org_id = str(node.graph_version.graph.organization_id)
-            if not code_node_enabled(org_id):
+            if not code_node_enabled(node.graph_version.graph.organization_id):
                 raise ValueError(CODE_NODE_DISABLED_MESSAGE)
             errors = code_config_errors(config, partial=False)
             if errors:

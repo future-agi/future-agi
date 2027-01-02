@@ -899,7 +899,7 @@ class A2aExperimentSettingsSerializer(_HttpStrictSerializer):
                     )
                 }
             )
-        url, is_v1 = _a2a_jsonrpc_target(data["card"])
+        url, protocol_version = _a2a_jsonrpc_target(data["card"])
         try:
             HttpExperimentSettingsSerializer().validate_url(url)
         except serializers.ValidationError as exc:
@@ -916,7 +916,17 @@ class A2aExperimentSettingsSerializer(_HttpStrictSerializer):
             headers = _a2a_auth_headers(data.get("auth"))
         except serializers.ValidationError as exc:
             raise serializers.ValidationError({"auth": exc.detail}) from exc
-        return {**data, "agent_url": url, "is_v1": is_v1, "headers": headers}
+        if protocol_version and not any(
+            str(h.get("name", "")).lower() == "a2a-version" for h in headers
+        ):
+            headers = [*headers, {"name": "A2A-Version", "value": protocol_version}]
+        return {
+            **data,
+            "agent_url": url,
+            "is_v1": bool(protocol_version),
+            "protocol_version": protocol_version,
+            "headers": headers,
+        }
 
 
 class A2aExperimentEntrySerializer(_HttpStrictSerializer):
@@ -935,16 +945,22 @@ class A2aExperimentEntrySerializer(_HttpStrictSerializer):
         )
 
         settings = data["a2a"]
-        body_template = (
-            A2A_V1_BODY_TEMPLATE if settings.get("is_v1") else A2A_BODY_TEMPLATE
+        protocol_version = settings.get("protocol_version") or (
+            "1.0" if settings.get("is_v1") else None
         )
+        headers = list(settings.get("headers") or [])
+        if protocol_version and not any(
+            str(h.get("name", "")).lower() == "a2a-version" for h in headers
+        ):
+            headers.append({"name": "A2A-Version", "value": protocol_version})
+        body_template = A2A_V1_BODY_TEMPLATE if protocol_version else A2A_BODY_TEMPLATE
         entry = {
             "target_type": "http",
             "http": {
                 "protocol": "a2a",
                 "url": settings["agent_url"],
                 "method": "POST",
-                "headers": settings["headers"],
+                "headers": headers,
                 "body_template": body_template,
                 "output_path": "",
                 "streaming": False,

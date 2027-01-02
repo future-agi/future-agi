@@ -1284,3 +1284,81 @@ def test_invalid_http_request_node_rejected_before_snapshot_creation(
     created, _ = _create(auth_client, settings)
     assert created.status_code == 400
     assert NativeExperimentSnapshot.objects.count() == before_snapshots
+
+
+def test_invalid_http_request_in_referenced_subgraph_rejected_before_snapshot(
+    auth_client, organization, workspace, user, dataset, evaluator
+):
+    from agent_playground.models import Graph, GraphVersion, Node, NodeTemplate
+    from agent_playground.models.choices import (
+        GraphVersionStatus,
+        NodeType,
+        PortMode,
+    )
+
+    child_graph = Graph.no_workspace_objects.create(
+        name="Broken Child Subgraph",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    child_version = GraphVersion.no_workspace_objects.create(
+        graph=child_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    template = NodeTemplate.no_workspace_objects.filter(
+        name="http_request"
+    ).first() or NodeTemplate.no_workspace_objects.create(
+        name="http_request",
+        display_name="API Node",
+        description="API Node",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={"type": "object"},
+    )
+    Node.no_workspace_objects.bulk_create(
+        [
+            Node(
+                graph_version=child_version,
+                node_template=template,
+                type=NodeType.ATOMIC,
+                name="BrokenChildAPI",
+                config={"method": "GET"},
+                position={"x": 0, "y": 0},
+            )
+        ]
+    )
+    parent_graph = Graph.no_workspace_objects.create(
+        name="Parent Graph",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    parent_version = GraphVersion.no_workspace_objects.create(
+        graph=parent_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    Node.no_workspace_objects.create(
+        graph_version=parent_version,
+        ref_graph_version=child_version,
+        type=NodeType.SUBGRAPH,
+        name="CallChild",
+        config={},
+        position={"x": 0, "y": 0},
+    )
+    before_snapshots = NativeExperimentSnapshot.objects.count()
+    settings = _settings(
+        dataset,
+        [
+            {
+                "name": "Parent Graph",
+                "agent_id": str(parent_graph.id),
+                "agent_version": str(parent_version.id),
+            }
+        ],
+        [_metric(evaluator, dataset)],
+    )
+    created, _ = _create(auth_client, settings)
+    assert created.status_code == 400
+    assert NativeExperimentSnapshot.objects.count() == before_snapshots

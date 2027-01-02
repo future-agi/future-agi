@@ -253,7 +253,7 @@ class TestExperimentSerializersSplit:
         assert _a2a_jsonrpc_url(v1_card) == "https://hello.a2aregistry.org/a2a"
         assert _a2a_jsonrpc_target(v1_card) == (
             "https://hello.a2aregistry.org/a2a",
-            True,
+            "1.0",
         )
         assert (
             _a2a_jsonrpc_url(
@@ -272,6 +272,21 @@ class TestExperimentSerializersSplit:
         with pytest.raises(ValidationError):
             _a2a_jsonrpc_url({"name": "Bad", "supportedInterfaces": 123})
 
+        s_v1 = A2aExperimentSettingsSerializer(
+            data={"card": v1_card, "text_column": col_uuid}
+        )
+        assert s_v1.is_valid(), s_v1.errors
+        headers_v1 = s_v1.validated_data["headers"]
+        assert {"name": "A2A-Version", "value": "1.0"} in headers_v1
+        s_v03 = A2aExperimentSettingsSerializer(
+            data={
+                "card": {"name": "Old A2A", "url": "https://old.example/a2a"},
+                "text_column": col_uuid,
+            }
+        )
+        assert s_v03.is_valid(), s_v03.errors
+        assert s_v03.validated_data["headers"] == []
+
         entry = A2aExperimentEntrySerializer.http_entry(
             {
                 "a2a": {
@@ -283,6 +298,7 @@ class TestExperimentSerializersSplit:
             }
         )
         assert entry["http"]["body_template"] == A2A_V1_BODY_TEMPLATE
+        assert {"name": "A2A-Version", "value": "1.0"} in entry["http"]["headers"]
         assert a2a_reply_text(
             {"result": {"message": {"parts": [{"text": "Hello v1"}]}}}
         ) == ("Hello v1", None)

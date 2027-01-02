@@ -362,46 +362,59 @@ def _is_jsonrpc_transport(value) -> bool:
     )
 
 
-def _a2a_jsonrpc_target(card) -> tuple[str, bool]:
-    """Return ``(url, is_v1)`` for a card's JSON-RPC endpoint (0.3 or 1.0)."""
+def _a2a_jsonrpc_target(card) -> tuple[str, str | None]:
+    """Return ``(url, protocol_version)`` for a card's JSON-RPC endpoint.
+
+    ``protocol_version`` is ``None`` for A2A 0.3 (``message/send``) and ``"1.0"``
+    (or the declared ``1.x`` version) for A2A 1.0 (``SendMessage``).
+    """
     if not isinstance(card, dict):
         raise serializers.ValidationError({"card": "Enter a valid A2A agent card."})
+    top_url = card.get("url")
     if (
         _is_jsonrpc_transport(card.get("preferredTransport") or "JSONRPC")
-        and isinstance(card.get("url"), str)
-        and card["url"].strip()
+        and isinstance(top_url, str)
+        and top_url.strip()
     ):
-        return card["url"].strip(), False
+        return top_url.strip(), None
     additional = card.get("additionalInterfaces")
     if isinstance(additional, list):
         for interface in additional:
+            if not isinstance(interface, dict):
+                continue
+            url = interface.get("url")
             if (
-                isinstance(interface, dict)
-                and _is_jsonrpc_transport(
+                _is_jsonrpc_transport(
                     interface.get("protocolBinding") or interface.get("transport")
                 )
-                and isinstance(interface.get("url"), str)
-                and interface["url"].strip()
+                and isinstance(url, str)
+                and url.strip()
             ):
-                return interface["url"].strip(), False
+                return url.strip(), None
     supported = card.get("supportedInterfaces")
     if isinstance(supported, list):
         for interface in supported:
+            if not isinstance(interface, dict):
+                continue
+            url = interface.get("url")
             if (
-                isinstance(interface, dict)
-                and _is_jsonrpc_transport(
+                _is_jsonrpc_transport(
                     interface.get("protocolBinding") or interface.get("transport")
                 )
-                and isinstance(interface.get("url"), str)
-                and interface["url"].strip()
+                and isinstance(url, str)
+                and url.strip()
             ):
                 version = str(
                     interface.get("protocolVersion")
                     or card.get("protocolVersion")
                     or ""
                 ).strip()
-                is_v1 = not version or version.startswith("1.")
-                return interface["url"].strip(), is_v1
+                protocol_version = (
+                    (version or "1.0")
+                    if (not version or version.startswith("1."))
+                    else None
+                )
+                return url.strip(), protocol_version
     raise serializers.ValidationError(
         {
             "card": (

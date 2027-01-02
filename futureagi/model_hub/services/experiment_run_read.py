@@ -181,7 +181,7 @@ def result_summaries(
             bindings_by_run.get(run_id, {}),
         )
         tries[run_id].append((done, ok, scored, latency_ms))
-    summaries = {}
+    summaries: dict[UUID, dict[str, Any]] = {}
     for run_id, counted in tries.items():
         completed = sum(1 for done, _, _, _ in counted if done)
         scored_any = any(has_q for _, _, has_q, _ in counted)

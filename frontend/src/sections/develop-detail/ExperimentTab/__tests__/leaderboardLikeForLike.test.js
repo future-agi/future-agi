@@ -197,5 +197,23 @@ describe("SDK upload content-equivalent dataset versions", () => {
     expect(noBase?.label).toBe("#1");
     expect(noBase?.rule).toContain("all 3 rows");
     expect(bestLikeForLike([partial, full], rateOf, partial)?.label).toBe("#1");
+
+    // A full native run whose catalog success_rate is null (score comes from
+    // the supplied matrix rateOf) must still beat a 1/1 partial upload.
+    const nativeMatrixScored = run("#2", 0.67, {
+      ordinal: 2,
+      dataset_version: { id: "ver-cur", content_hash: hash },
+      progress: { done: 3, total: 3 },
+      success_rate: null,
+    });
+    const matrixRateOf = (r) =>
+      r.run_id === nativeMatrixScored.run_id
+        ? { rate: 2 / 3 }
+        : r.success_rate
+          ? { rate: r.success_rate.passed / r.success_rate.total }
+          : null;
+    expect(
+      bestLikeForLike([partial, nativeMatrixScored], matrixRateOf, null)?.label,
+    ).toBe("#2");
   });
 });

@@ -219,14 +219,18 @@ export function successPts(run, baseline) {
   return ptsDelta(a.rate, b.rate);
 }
 
-/** Finished = terminal, not stopped / failed, every task done. */
-export function isFinished(run) {
+const isTerminalComplete = (run) => {
   const st = getRunStatus(run);
   if (st.key !== "Completed" && st.key !== "PartialCompleted") return false;
   const p = run?.progress;
   if (p && isNum(p.total) && p.total > 0 && (p.done ?? 0) < p.total)
     return false;
-  return !!successOf(run);
+  return true;
+};
+
+/** Finished = terminal, not stopped / failed, every task done. */
+export function isFinished(run) {
+  return isTerminalComplete(run) && !!successOf(run);
 }
 
 const isActive = (run) => {
@@ -293,7 +297,7 @@ export function bestLikeForLike(runs, rateOf, baseline) {
     (r) =>
       r &&
       r.listed !== false &&
-      isFinished(r) &&
+      isTerminalComplete(r) &&
       !isUnrankedRun(r) &&
       rateOf(r)?.rate != null,
   );

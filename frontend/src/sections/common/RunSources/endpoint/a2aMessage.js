@@ -77,14 +77,14 @@ const isJsonRpcTransport = (v) =>
 
 const a2aJsonRpcTarget = (card) => {
   if (isJsonRpcTransport(card?.preferredTransport || "JSONRPC") && s(card?.url))
-    return { url: s(card.url), isV1: false };
+    return { url: s(card.url), isV1: false, protocolVersion: null };
   for (const iface of list(card?.additionalInterfaces)) {
     if (
       iface &&
       isJsonRpcTransport(iface.protocolBinding || iface.transport) &&
       s(iface.url)
     )
-      return { url: s(iface.url), isV1: false };
+      return { url: s(iface.url), isV1: false, protocolVersion: null };
   }
   for (const iface of list(card?.supportedInterfaces)) {
     if (
@@ -93,7 +93,12 @@ const a2aJsonRpcTarget = (card) => {
       s(iface.url)
     ) {
       const ver = s(iface.protocolVersion || card?.protocolVersion);
-      return { url: s(iface.url), isV1: !ver || ver.startsWith("1.") };
+      const isV1 = !ver || ver.startsWith("1.");
+      return {
+        url: s(iface.url),
+        isV1,
+        protocolVersion: isV1 ? ver || "1.0" : null,
+      };
     }
   }
   return null;
@@ -101,6 +106,10 @@ const a2aJsonRpcTarget = (card) => {
 
 /** Whether the resolved JSON-RPC interface uses the A2A 1.0 SendMessage contract. */
 export const isA2aV1Card = (card) => Boolean(a2aJsonRpcTarget(card)?.isV1);
+
+/** Declared A2A 1.x protocol version header value for A2A 1.0 cards, else null. */
+export const a2aProtocolVersion = (card) =>
+  a2aJsonRpcTarget(card)?.protocolVersion ?? null;
 
 /** The card's JSON-RPC URL, or null (the server refuses such a card). */
 export function agentJsonRpcUrl(card) {
@@ -122,15 +131,23 @@ export function a2aAuthProblem(auth) {
  * Authorization as `Bearer <secret>`, an API key in its header. Null when
  * the auth cannot be sent (a2aAuthProblem).
  */
-export function a2aRequestHeaders(auth) {
+export function a2aRequestHeaders(auth, card = null) {
   if (a2aAuthProblem(auth)) return null;
   const a = authOf(auth);
-  if (a.kind === "none") return [];
-  if (a.kind === "bearer")
-    return [
-      { name: "Authorization", secret_ref: s(a.secret), scheme: "bearer" },
-    ];
-  return [{ name: s(a.header) || "X-Api-Key", secret_ref: s(a.secret) }];
+  const headers =
+    a.kind === "none"
+      ? []
+      : a.kind === "bearer"
+        ? [{ name: "Authorization", secret_ref: s(a.secret), scheme: "bearer" }]
+        : [{ name: s(a.header) || "X-Api-Key", secret_ref: s(a.secret) }];
+  const version = a2aProtocolVersion(card);
+  if (
+    version &&
+    !headers.some((h) => String(h.name ?? "").toLowerCase() === "a2a-version")
+  ) {
+    headers.push({ name: "A2A-Version", value: version });
+  }
+  return headers;
 }
 
 const textOf = (v) =>

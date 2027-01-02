@@ -933,10 +933,12 @@ def project_run(
     result = {
         "success_rate": (
             {"passed": summary["passed"], "total": rate_total}
-            if has_success_rate
+            if summary is not None and has_success_rate
             else None
         ),
-        "latency_p50_ms": summary["median_latency_ms"] if counted else None,
+        "latency_p50_ms": summary["median_latency_ms"]
+        if summary is not None and counted
+        else None,
         "run_id": str(run.id),
         "dataset_id": str(run.dataset_version.dataset_id),
         "experiment_id": str(run.experiment_id) if run.experiment_id else None,
@@ -1236,7 +1238,10 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
 
     progress = progress_by_run(runs)
     counts = _counts_by_run([r.id for r in runs])
-    summaries = result_summaries([r.id for r in runs if r.task_kind == "external"])
+    summaries = result_summaries(
+        [r.id for r in runs if r.task_kind == "external"],
+        include_scored_total=True,
+    )
     metrics = catalog_metrics(runs) if "metrics" in include else {}
     chosen = None
     if baseline_id:
@@ -1263,6 +1268,7 @@ def list_results_runs(request, dataset_id, query, *, include_unrecorded=False):
             counts=counts.get(chosen.id),
             metrics=chosen_metrics,
             progress=progress.get(baseline_id),
+            summary=summaries.get(chosen.id),
             prompt_versions=prompt_versions,
             graph_versions=graph_versions,
         )

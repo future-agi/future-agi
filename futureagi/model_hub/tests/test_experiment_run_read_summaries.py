@@ -453,3 +453,81 @@ def test_result_summaries_excludes_unscored_completions_from_mixed_scored_pass_r
     assert summary["completed"] == 2
     assert summary["total"] == 2
     assert summary["scored"] is True
+
+
+@pytest.mark.django_db
+def test_results_runs_list_matches_project_run_for_mixed_scored_and_unscored_items(
+    auth_client, organization, workspace, user
+):
+    from model_hub.models.experiments import ExperimentRun
+    from model_hub.services import results_catalog
+
+    dataset = make_dataset(organization, workspace, user)
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name="PassFailCheck",
+        template=make_code_eval(
+            organization, workspace, output_type_normalized="boolean"
+        ),
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        config={"mapping": {"output": "output", "expected": dataset.column_order[1]}},
+    )
+    row_ids = list(
+        Row.no_workspace_objects.filter(dataset=dataset)
+        .order_by("order")
+        .values_list("id", flat=True)
+    )[:2]
+    run_id = str(uuid.uuid4())
+    created = auth_client.post(
+        "/model-hub/experiment-runs/",
+        {
+            "run_id": run_id,
+            "dataset_id": str(dataset.id),
+            "expected_items": [{"example_id": str(rid)} for rid in row_ids],
+            "evaluator_metric_ids": [str(metric.id)],
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.data
+    (pin,) = created.data["result"]["evaluator_bindings"]
+    uploaded = auth_client.post(
+        f"/model-hub/experiment-runs/{run_id}/results/",
+        {
+            "items": [
+                {
+                    "example_id": str(row_ids[0]),
+                    "receipt_key": f"m-0-{row_ids[0]}",
+                    "status": "completed",
+                    "output": "ok",
+                    "score_refs": [
+                        {
+                            "metric_id": str(pin["metric_id"]),
+                            "evaluator_version_id": str(pin["evaluator_version_id"]),
+                            "status": "assessed",
+                            "value": True,
+                        }
+                    ],
+                },
+                {
+                    "example_id": str(row_ids[1]),
+                    "receipt_key": f"m-1-{row_ids[1]}",
+                    "status": "completed",
+                    "output": "ok-unscored",
+                },
+            ]
+        },
+        format="json",
+    )
+    assert uploaded.status_code == 200, uploaded.data
+
+    run = ExperimentRun.no_workspace_objects.select_related(
+        "dataset_version__dataset", "experiment"
+    ).get(pk=run_id)
+    single = results_catalog.project_run(run)
+    listed = auth_client.get(f"/model-hub/datasets/{dataset.id}/runs/")
+    assert listed.status_code == 200, listed.data
+    entry = next(r for r in listed.data["result"]["results"] if r["run_id"] == run_id)
+    assert single["success_rate"] == {"passed": 1, "total": 1}
+    assert entry["success_rate"] == single["success_rate"]

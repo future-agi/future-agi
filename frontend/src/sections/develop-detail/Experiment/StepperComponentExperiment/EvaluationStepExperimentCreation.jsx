@@ -80,6 +80,24 @@ import {
 } from "../evalInputs";
 
 const OUTPUT = "output";
+const isBlankThreshold = (v) =>
+  v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+
+export function stripBlankThresholds(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if ((k === "threshold" || k === "pass_threshold") && isBlankThreshold(v)) {
+      continue;
+    }
+    if (k === "run_config" && v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = stripBlankThresholds(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
 // L5 G1: eval keys that read the run's output / the row's reference.
 const OUTPUT_ROLE =
   /^(?:output|response|actual(?:_output)?|completion|generated)$/i;
@@ -1055,38 +1073,13 @@ const EvaluationStepExperimentCreation = ({
       });
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
-    const cleanTemplateConfig = Object.fromEntries(
-      Object.entries(templateConfig).filter(
-        ([k, v]) =>
-          !["threshold", "pass_threshold"].includes(k) ||
-          (v !== null &&
-            v !== undefined &&
-            (typeof v !== "string" || v.trim() !== "")),
-      ),
-    );
+    const cleanTemplateConfig = stripBlankThresholds(templateConfig);
     const codeParams =
       evalConfig.params && Object.keys(evalConfig.params).length > 0
         ? evalConfig.params
         : templateConfig.params && Object.keys(templateConfig.params).length > 0
           ? templateConfig.params
           : undefined;
-    // options-truth L2 G8 (P6): the card re-reads what the editor saved
-    // (threshold, judge model), and the run scores with the same values.
-    const rawThreshold =
-      evalConfig.pass_threshold ??
-      cleanTemplateConfig.pass_threshold ??
-      evalConfig.evalTemplate?.pass_threshold;
-    const trimmedThreshold =
-      typeof rawThreshold === "string" ? rawThreshold.trim() : rawThreshold;
-    const savedThreshold =
-      trimmedThreshold === null ||
-      trimmedThreshold === undefined ||
-      trimmedThreshold === ""
-        ? NaN
-        : Number(trimmedThreshold);
-    const thresholdOf = Number.isFinite(savedThreshold)
-      ? { threshold: savedThreshold, pass_threshold: savedThreshold }
-      : {};
     // L7b G5: the editor's knobs travel on the card's config, and the run
     // scores by them: a composite's per-binding weights, error localization
     // and the eval agent's options (run_config).
@@ -1099,7 +1092,7 @@ const EvaluationStepExperimentCreation = ({
     const errorLocalizer = Boolean(
       evalConfig.errorLocalizer ?? evalConfig.error_localizer_enabled,
     );
-    const runConfig =
+    const rawRunConfig =
       evalConfig.run_config ??
       (evalConfig.agent_mode != null
         ? {
@@ -1110,6 +1103,27 @@ const EvaluationStepExperimentCreation = ({
             data_injection: evalConfig.data_injection ?? null,
           }
         : null);
+    const runConfig = rawRunConfig ? stripBlankThresholds(rawRunConfig) : null;
+    // options-truth L2 G8 (P6): the card re-reads what the editor saved
+    // (threshold, judge model), and the run scores with the same values.
+    const rawThreshold = [
+      evalConfig.pass_threshold,
+      runConfig?.pass_threshold,
+      cleanTemplateConfig.run_config?.pass_threshold,
+      cleanTemplateConfig.pass_threshold,
+      evalConfig.evalTemplate?.pass_threshold,
+    ].find((v) => !isBlankThreshold(v));
+    const trimmedThreshold =
+      typeof rawThreshold === "string" ? rawThreshold.trim() : rawThreshold;
+    const savedThreshold =
+      trimmedThreshold === null ||
+      trimmedThreshold === undefined ||
+      trimmedThreshold === ""
+        ? NaN
+        : Number(trimmedThreshold);
+    const thresholdOf = Number.isFinite(savedThreshold)
+      ? { threshold: savedThreshold, pass_threshold: savedThreshold }
+      : {};
     const knobConfig = {
       ...(weightOverrides
         ? { composite_weight_overrides: weightOverrides }

@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { render } from "src/utils/test-utils";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import { defaultTextColumn } from "../A2aRunForm";
+import { stripBlankThresholds } from "../StepperComponentExperiment/EvaluationStepExperimentCreation";
 import { parseUploadedResults } from "../uploadResultsModel";
 
 vi.mock(
@@ -111,6 +112,50 @@ describe("Experiment live-audit permutation fixes", () => {
         { id: "c3", name: "expected_output", data_type: "text" },
       ]),
     ).toBe("c2");
+
+    // A JSON conversation marked role "input" must not displace a valid text question,
+    // and a leading JSON column must not win over an available text column.
+    expect(
+      defaultTextColumn([
+        { id: "c0", name: "conversation", data_type: "json", role: "input" },
+        { id: "c1", name: "question", data_type: "text" },
+      ]),
+    ).toBe("c1");
+
+    expect(
+      defaultTextColumn([
+        { id: "c0", name: "payload", data_type: "json" },
+        { id: "c1", name: "case_id", data_type: "text" },
+      ]),
+    ).toBe("c1");
+  });
+
+  it("strips blank thresholds from both top-level config and nested run_config", () => {
+    expect(
+      stripBlankThresholds({
+        threshold: "   ",
+        pass_threshold: "",
+        model: "gpt-4o",
+        run_config: {
+          pass_threshold: "  ",
+          threshold: null,
+          agent_mode: "fast",
+        },
+      }),
+    ).toEqual({
+      model: "gpt-4o",
+      run_config: { agent_mode: "fast" },
+    });
+
+    expect(
+      stripBlankThresholds({
+        pass_threshold: 0.75,
+        run_config: { pass_threshold: "0.8", agent_mode: "fast" },
+      }),
+    ).toEqual({
+      pass_threshold: 0.75,
+      run_config: { pass_threshold: "0.8", agent_mode: "fast" },
+    });
   });
 
   it("accepts row_id in UI uploaded JSONL results alongside example_id and id", () => {
