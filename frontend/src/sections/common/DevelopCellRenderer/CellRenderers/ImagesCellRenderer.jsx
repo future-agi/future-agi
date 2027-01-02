@@ -65,6 +65,7 @@ const ImagesCellRenderer = ({
         if (processed === validFiles.length) {
           onCellValueChanged?.({
             ...params,
+            oldValue: params.value,
             newValue: JSON.stringify(newImages),
           });
         }
@@ -107,7 +108,11 @@ const ImagesCellRenderer = ({
 
   const handleDelete = () => {
     try {
-      onCellValueChanged?.({ ...params, newValue: null });
+      onCellValueChanged?.({
+        ...params,
+        oldValue: params.value,
+        newValue: null,
+      });
       setShowDeleteDialog(false);
     } catch (err) {
       logger.error("An error occurred while deleting the images:", err);
