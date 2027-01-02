@@ -110,7 +110,9 @@ func TestUpdateKey_CannotRebindKeyToAnotherOrg(t *testing.T) {
 // TestReservedNamesButOrgIDMatchTheKeyStore keeps it equal to the key store's
 // list.
 var reservedNamesButOrgID = []string{
-	"access_groups", "allow_policy_override", "billing", "budget_limit_usd", "budget_period", "end_users", "id", "internal_service", "is_admin", "key_type", "mcp_personal",
+	"access_groups", "allow_policy_override", "billing", "billing_mode", "budget_limit_usd", "budget_period",
+	"bundle_account_age_days", "bundle_promo", "bundle_promo_expires_at", "bundle_seat_user_id", "bundle_tier",
+	"end_users", "id", "internal_service", "is_admin", "key_type", "mcp_personal",
 	"name", "owner", "role", "scopes", "team", "type", "user_id", "workspace_id",
 }
 

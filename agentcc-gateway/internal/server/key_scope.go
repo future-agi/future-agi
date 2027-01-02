@@ -88,6 +88,9 @@ func (st *keyScopeState) stop(ctx context.Context) {
 // ends: when the upstream reports no usage, on an estimate, as a managed
 // call is (CN22c, R-CN22c-1 and R-CN22c-3).
 func (h *Handlers) keyBudgeted(rc *models.RequestContext) bool {
+	if rc != nil && rc.Metadata[metaBundleTier] != "" {
+		return true
+	}
 	if h.keyStore == nil {
 		return false
 	}

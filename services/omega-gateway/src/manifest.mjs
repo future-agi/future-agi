@@ -11,8 +11,9 @@
 // there, but they are never admitted: EE serves them to direct host clients, never to a browser.
 //
 // A route may carry `credential: "channel"` (its channel token is its only credential,
-// channel-token/serve.mjs), `"channel-mint"` (a key route whose answer is such a token) or
-// `"trigger-signature"` (only on the routes the route policy names); absent means a host key.
+// channel-token/serve.mjs), `"channel-mint"` (a key route whose answer is such a token),
+// `"trigger-signature"` (only on the routes the route policy names), or `"device-auth"`
+// (only the 4 fixed CLI device-auth routes under `/workspace/auth/*`); absent means a host key.
 // channel-token/manifest-credential.mjs holds the rules, the same as EE's.
 //
 // `hidden` names the features the Console does not show; EE's embedded Console reads the same
@@ -25,6 +26,48 @@ import {
 } from "./channel-token/manifest-credential.mjs";
 
 export const CONSOLE_ROUTE_MANIFEST_SCHEMA = "console-route-manifest/v1";
+
+/** The exact 4 unauthenticated/self-authenticated CLI device-auth routes permitted under W2. */
+export const DEVICE_AUTH_ROUTE_IDS = Object.freeze(
+  new Set([
+    "POST /workspace/auth/device/start",
+    "POST /workspace/auth/device/poll",
+    "POST /workspace/auth/token/refresh",
+    "POST /workspace/auth/logout",
+  ]),
+);
+
+const DEVICE_AUTH_PUBLIC_ALIASES = Object.freeze({
+  "/v1/auth/device/start": "/workspace/auth/device/start",
+  "/v1/auth/device/poll": "/workspace/auth/device/poll",
+  "/v1/auth/token/refresh": "/workspace/auth/token/refresh",
+  "/v1/auth/logout": "/workspace/auth/logout",
+});
+
+/**
+ * Maps ONLY the 4 exact public CLI device-auth paths (`POST /v1/auth/*`) to their
+ * W2 `/workspace/auth/*` manifest counterparts; every other path returns `null`.
+ */
+export function resolveDeviceAuthAlias(method, path) {
+  if (
+    String(method || "").toUpperCase() === "POST" &&
+    typeof path === "string" &&
+    Object.hasOwn(DEVICE_AUTH_PUBLIC_ALIASES, path)
+  ) {
+    return DEVICE_AUTH_PUBLIC_ALIASES[path];
+  }
+  return null;
+}
+
+/** True only for the CLI device-auth logout manifest path (which may forward Authorization). */
+export function isDeviceAuthLogoutPath(path) {
+  return path === "/workspace/auth/logout";
+}
+
+/** True for browser-surface `/workspace/*` routes forwarded to EE. */
+export function isWorkspaceRoutePath(path) {
+  return typeof path === "string" && path.startsWith("/workspace/");
+}
 
 /** The methods a manifest route may name; nothing else is ever admitted. */
 export const ROUTE_METHODS = Object.freeze([
@@ -250,6 +293,7 @@ export function compileConsoleRouteManifest(
         surface,
         id,
         triggerSignatureRoutes,
+        DEVICE_AUTH_ROUTE_IDS,
       ),
       surface,
       ...(hiddenBy === undefined ? {} : { hiddenBy }),

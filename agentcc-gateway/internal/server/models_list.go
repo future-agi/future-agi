@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,19 @@ import (
 // license-authorized request, a gateway without keys) lists every configured
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
+	if tuiKey := authpkg.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+		if !tuiKey.IsActive() {
+			models.WriteError(w, models.ErrUnauthorized("TUI session is inactive, expired, or revoked"))
+			return
+		}
+		list, apiErr := h.bundleTUIModelObjects(tuiKey)
+		if apiErr != nil {
+			models.WriteError(w, apiErr)
+			return
+		}
+		writeModelList(w, list)
+		return
+	}
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
 		writeModelList(w, h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)))
 		return
@@ -519,6 +533,28 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if tuiKey := authpkg.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+		if !tuiKey.IsActive() {
+			models.WriteError(w, models.ErrUnauthorized("TUI session is inactive, expired, or revoked"))
+			return
+		}
+		list, apiErr := h.bundleTUIModelObjects(tuiKey)
+		if apiErr != nil {
+			models.WriteError(w, apiErr)
+			return
+		}
+		for _, m := range list {
+			if m.ID == modelID || (m.OwnedBy != "" && m.OwnedBy+"/"+m.ID == modelID) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(m)
+				return
+			}
+		}
+		models.WriteError(w, models.ErrNotFound("model_not_found", "Model '"+modelID+"' not found"))
+		return
+	}
+
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
 		orgModels := h.filterActiveModels(orgCfg, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		for _, m := range orgModels {
@@ -756,6 +792,91 @@ func orgProviderListsModel(pc *tenant.ProviderConfig, model string) bool {
 		}
 	}
 	return false
+}
+
+func bundleModelOwner(spec catalog.BundleModelSpec) string {
+	for _, alias := range spec.Aliases {
+		if vendor, _, ok := strings.Cut(alias, "/"); ok && vendor != "" {
+			return vendor
+		}
+	}
+	return "agentcc"
+}
+
+func bundlePolicyAllowsModelListing(pol catalog.BundleTierPolicy, spec catalog.BundleModelSpec) bool {
+	if !pol.AllowsModel(spec) {
+		return false
+	}
+	if spec.Class == catalog.BundleClassFrontier {
+		return pol.AllowsFrontier()
+	}
+	return pol.IsTasteTier || pol.MonthlyCapMicros(spec) > 0
+}
+
+func bundleAllowedModelIDs(pol catalog.BundleTierPolicy) []string {
+	ids := []string{routing.AutoModelNames[0]}
+	for _, spec := range catalog.BundleModels() {
+		if bundlePolicyAllowsModelListing(pol, spec) {
+			ids = append(ids, spec.CanonicalID)
+		}
+	}
+	return ids
+}
+
+func (h *Handlers) bundleTUIModelObjects(tuiKey *authpkg.APIKey) ([]models.EnrichedModelObject, *models.APIError) {
+	if h.bundlePolicies == nil {
+		return nil, &models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "bundle_tier_unconfigured",
+			Message: "Bundle tier policy catalog is not configured",
+		}
+	}
+	md := tuiKey.Metadata
+	tier := catalog.BundleTier(strings.TrimSpace(md[metaBundleTier]))
+	isPromo := strings.EqualFold(strings.TrimSpace(md[metaBundlePromo]), "true") || strings.TrimSpace(md[metaBundlePromo]) == "1"
+	ageDays, _ := strconv.Atoi(strings.TrimSpace(md["bundle_account_age_days"]))
+	pol, err := h.bundlePolicies.Policy(tier, isPromo, ageDays)
+	if err != nil {
+		return nil, &models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "bundle_tier_unconfigured",
+			Message: "Caller bundle tier is not configured on this gateway",
+		}
+	}
+	db := h.ModelDB()
+	out := []models.EnrichedModelObject{
+		{ID: routing.AutoModelNames[0], Object: "model", OwnedBy: "agentcc", Mode: "chat"},
+	}
+	for _, spec := range catalog.BundleModels() {
+		if !bundlePolicyAllowsModelListing(pol, spec) {
+			continue
+		}
+		owner := bundleModelOwner(spec)
+		em := models.EnrichedModelObject{
+			ID:      spec.CanonicalID,
+			Object:  "model",
+			OwnedBy: owner,
+			Mode:    "chat",
+		}
+		if db != nil {
+			if info, ok := db.ForProvider(owner, spec.CanonicalID); ok && info != nil {
+				enrichModelObject(&em, info)
+			}
+		}
+		if em.Mode == "" {
+			em.Mode = "chat"
+		}
+		if pol.MaxContextTokens > 0 && (em.MaxInputTokens == 0 || em.MaxInputTokens > pol.MaxContextTokens) {
+			em.MaxInputTokens = pol.MaxContextTokens
+		}
+		if pol.MaxOutputTokens > 0 && (em.MaxOutputTokens == 0 || em.MaxOutputTokens > pol.MaxOutputTokens) {
+			em.MaxOutputTokens = pol.MaxOutputTokens
+		}
+		out = append(out, em)
+	}
+	return out, nil
 }
 
 func (h *Handlers) lookupHeaderKey(r *http.Request) *authpkg.APIKey {

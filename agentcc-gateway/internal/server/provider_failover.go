@@ -114,8 +114,13 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	// Honor sticky prompt_cache_key affinity on the primary attempt so
 	// repeated turns hit the warm prompt-cache backend while still failing
 	// over automatically if that provider fails or its circuit opens.
-	if preferred := h.stickyPromptCacheProvider(rc, rc.Model); preferred != "" {
-		ctx = routing.WithPreferredProvider(ctx, preferred)
+	// Skip when OSSRoutingController already ordered the bundle OSS target chain
+	// (it applies sticky affinity within each priority tier so a serverless pin
+	// never overrides a live flip to dedicated hybrid mode).
+	if len(bundleOSSTargetsFromContext(ctx)) == 0 {
+		if preferred := h.stickyPromptCacheProvider(rc, rc.Model); preferred != "" {
+			ctx = routing.WithPreferredProvider(ctx, preferred)
+		}
 	}
 	// permit judges whether the request may use a target at all, whatever its
 	// health or capacity. It returns the instance to call, the refusal of the
@@ -123,6 +128,13 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	permit := func(callCtx context.Context, id, modelOverride string) (providers.Provider, *models.APIError, error) {
 		if !providerAllowedByLock(rc, id) {
 			return nil, nil, routing.ExcludeTarget(routing.ProvidersUnavailableError("provider does not match the accepted provider lock"))
+		}
+		effectiveModel := rc.Model
+		if modelOverride != "" {
+			effectiveModel = modelOverride
+		}
+		if isoErr := h.enforceOSSFailoverIsolation(rc, id, effectiveModel); isoErr != nil {
+			return nil, nil, routing.ExcludeTarget(isoErr)
 		}
 		if err := scheduledTargetAdmission(callCtx, rc.Model, id, modelOverride); err != nil {
 			return nil, nil, err
@@ -154,7 +166,9 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		if over := passesOver(ctx, p, rc.Model); over != nil {
 			return nil, nil, over
 		}
-		if h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
+		bundleAdmitted := (len(bundleOSSTargetsFromContext(callCtx)) > 0 && routing.IsBundleOSSFunding(rc.Metadata[metaBundleFundingSource])) ||
+			(rc.Flags.AdmissionDryRun == nil && models.BundleFunded(rc) && rc.Metadata[metaBundleModel] != "")
+		if !bundleAdmitted && h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
 			return nil, nil, routing.ExcludeTarget(h.unavailableModelError(rc, orgCfg, rc.Model))
 		}
 		// A failover target that overrides the requested model must pass the
@@ -274,6 +288,9 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 				break
 			}
 		}
+	}
+	if err != nil && routing.IsBundleOSSFunding(rc.Metadata[metaBundleFundingSource]) {
+		return nil, ossPoolUnavailableError(err)
 	}
 	if err == nil && res != nil {
 		if hold := holds[res.ProviderID]; hold != nil {

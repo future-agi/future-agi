@@ -237,10 +237,10 @@ func orgIDOf(rc *models.RequestContext) string {
 }
 
 // isManaged reports whether rc is billed to its org's managed credit. A
-// platform-funded key's call never is: the platform pays for it, so it is not
-// held or settled and writes no settlement record.
+// platform-funded key's call or a model-bundle-funded call never is: the bundle
+// quota engine already holds and settles it, preventing bundle double-billing.
 func isManaged(rc *models.RequestContext) bool {
-	return rc.Metadata["billing_mode"] == models.BillingModeManaged && orgIDOf(rc) != "" && !models.PlatformFunded(rc)
+	return rc.Metadata["billing_mode"] == models.BillingModeManaged && orgIDOf(rc) != "" && !models.PlatformFunded(rc) && !models.BundleFunded(rc)
 }
 
 // ownProviderKeyOnly reports whether rc runs only on the caller's own
@@ -260,18 +260,18 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if rc.Flags.AdmissionDryRun != nil {
 		return pipeline.ResultContinue()
 	}
-	if !p.enabled {
+	if !p.enabled || models.BundleFunded(rc) {
 		return pipeline.ResultContinue()
 	}
 	// A managed request with no bound org would skip the hold (isManaged needs
 	// an org): refuse it, so billing never falls back to a header or default org.
 	// This runs before the no-spend pass, so a cleanup delete refuses it too.
-	if rc.Metadata["billing_mode"] == models.BillingModeManaged && !models.PlatformFunded(rc) && orgIDOf(rc) == "" {
+	if rc.Metadata["billing_mode"] == models.BillingModeManaged && !models.PlatformFunded(rc) && !models.BundleFunded(rc) && orgIDOf(rc) == "" {
 		return pipeline.ResultError(errManagedOrgRequired())
 	}
 	// A call that cannot spend, such as a delete, is neither held nor
 	// refused for a balance that has run out.
-	if rc.Flags.NoSpend {
+	if rc.Flags.NoSpend || models.BundleFunded(rc) {
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && isManaged(rc) {
@@ -292,7 +292,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if rc.Flags.AdmissionDryRun != nil {
 		return pipeline.ResultContinue()
 	}
-	if !p.enabled {
+	if !p.enabled || models.BundleFunded(rc) {
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && p.finishManaged(rc) {

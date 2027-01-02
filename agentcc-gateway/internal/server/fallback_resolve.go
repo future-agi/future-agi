@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -56,7 +57,7 @@ func (h *Handlers) resolveFallbackProvider(ctx context.Context, orgID string, or
 		if err != nil {
 			return nil, "", fallbackModel, "", false
 		}
-		if rc.Metadata["billing_mode"] == billingManaged && !models.PlatformFunded(rc) && !h.managedCreditAvailable(orgID) {
+		if rc.Metadata["billing_mode"] == billingManaged && !models.PlatformFunded(rc) && !models.BundleFunded(rc) && !h.managedCreditAvailable(orgID) {
 			rc.Metadata["billing_mode"] = prevBilling
 			return nil, "", fallbackModel, "", false
 		}
@@ -132,7 +133,7 @@ func (h *Handlers) resolveLockedFallbackProvider(ctx context.Context, orgID stri
 		if err != nil {
 			return nil, "", fallbackModel, "", false
 		}
-		if rc.Metadata["billing_mode"] == billingManaged && !models.PlatformFunded(rc) && !h.managedCreditAvailable(orgID) {
+		if rc.Metadata["billing_mode"] == billingManaged && !models.PlatformFunded(rc) && !models.BundleFunded(rc) && !h.managedCreditAvailable(orgID) {
 			rc.Metadata["billing_mode"] = prevBilling
 			return nil, "", fallbackModel, "", false
 		}
@@ -201,6 +202,20 @@ func shouldTryModelFallback(fo *routing.Failover, rc *models.RequestContext, org
 // providerID after an attempt failed (call-order step 14): the hop must be
 // allowed, then take its own hold. A hop it refuses is not dispatched.
 func (h *Handlers) admitFallbackHop(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, selected ...providers.Provider) bool {
+	if h.enforceOSSFailoverIsolation(rc, providerID, model) != nil {
+		return false
+	}
+	// Bundle-funded requests (OSS or all_models_bundle) are strictly pinned to
+	// the model admitted and priced by bundle admission; never permit a fallback
+	// hop to switch to another model (higher-cost or non-bundle) at the admitted
+	// model's rate while skipping the wallet.
+	if models.BundleFunded(rc) {
+		if admitted := rc.Metadata[metaBundleModel]; admitted != "" {
+			if spec, ok := catalog.ClassifyBundleModel(model); !ok || spec.CanonicalID != admitted {
+				return false
+			}
+		}
+	}
 	if !h.fallbackHopAllowed(rc, orgCfg, providerID, model, selected...) {
 		return false
 	}

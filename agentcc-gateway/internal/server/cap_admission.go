@@ -83,7 +83,7 @@ func capPublicDiscovery(method, path string) bool {
 		return false
 	}
 	switch path {
-	case "/v1/models", "/v1/tools", "/v1/key", "/v1/.well-known/agent.json", "/v1/agents":
+	case "/v1/models", "/v1/tools", "/v1/key", "/v1/bundle/usage", "/v1/.well-known/agent.json", "/v1/agents":
 		return true
 	}
 	return false

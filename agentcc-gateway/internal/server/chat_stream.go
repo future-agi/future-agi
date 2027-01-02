@@ -211,6 +211,12 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
 		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
+		// Bundle-funded streams stopped, cut mid-stream, or reaching clean EOF
+		// without complete usage settle at hold so hidden reasoning tokens
+		// cannot leak free.
+		if effectiveUsage.NeedsTokenEstimate() {
+			markBundleDispatchedWithoutUsage(rc)
+		}
 		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,

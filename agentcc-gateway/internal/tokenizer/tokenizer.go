@@ -111,6 +111,188 @@ func MediaTokens(size int) int {
 	return min(max(size/256, MediaPartTokens), maxNonImageMediaTokens)
 }
 
+// MultimodalSummary describes non-text media parts found in a request payload.
+type MultimodalSummary struct {
+	ImageParts      int
+	AudioParts      int
+	FileParts       int
+	VideoParts      int
+	OtherMediaParts int
+	TotalParts      int
+	TotalMediaBytes int
+	PartTypes       []string
+}
+
+// HasMultimodal reports whether the request contains any non-text media parts.
+func (s MultimodalSummary) HasMultimodal() bool {
+	return s.TotalParts > 0
+}
+
+func (s *MultimodalSummary) recordPart(partType string, rawBytes int) {
+	pt := strings.ToLower(strings.TrimSpace(partType))
+	if pt == "" {
+		pt = "unknown_media"
+	}
+	switch pt {
+	case "image", "image_url", "input_image", "computer_screenshot", "screenshot":
+		s.ImageParts++
+	case "audio", "input_audio":
+		s.AudioParts++
+	case "file", "input_file", "document":
+		s.FileParts++
+	case "video", "video_url", "input_video":
+		s.VideoParts++
+	default:
+		s.OtherMediaParts++
+	}
+	s.TotalParts++
+	if rawBytes > 0 {
+		s.TotalMediaBytes += rawBytes
+	}
+	for _, existing := range s.PartTypes {
+		if existing == pt {
+			return
+		}
+	}
+	s.PartTypes = append(s.PartTypes, pt)
+}
+
+func inspectRawPart(rawPart json.RawMessage, summary *MultimodalSummary) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(rawPart, &fields); err != nil || fields == nil {
+		return
+	}
+	var partType string
+	if rawType, ok := fields["type"]; ok {
+		_ = json.Unmarshal(rawType, &partType)
+	}
+	lowerType := strings.ToLower(strings.TrimSpace(partType))
+	switch lowerType {
+	case "text", "input_text", "output_text", "refusal", "thinking", "redacted_thinking", "tool_use":
+		return
+	case "tool_result", "function_call_output", "computer_call_output":
+		// Tool results and Responses function/computer call outputs may nest
+		// multimodal content arrays or screenshot objects under "content" or "output".
+		if nested, ok := fields["content"]; ok {
+			inspectContentRaw(nested, summary)
+		}
+		if nested, ok := fields["output"]; ok {
+			inspectContentRaw(nested, summary)
+		}
+		return
+	case "image", "image_url", "input_image", "computer_screenshot", "screenshot", "input_audio", "audio", "file", "input_file", "document", "video", "video_url", "input_video":
+		summary.recordPart(lowerType, len(rawPart))
+		return
+	}
+	// Detect implicit media fields even when type is omitted or non-standard.
+	for _, mediaKey := range []string{"image_url", "input_image", "computer_screenshot", "input_audio", "audio", "file", "input_file", "document", "video_url", "source"} {
+		if val, ok := fields[mediaKey]; ok && len(val) > 0 && strings.TrimSpace(string(val)) != "null" {
+			kind := mediaKey
+			if kind == "source" {
+				kind = "document"
+			}
+			summary.recordPart(kind, len(rawPart))
+			return
+		}
+	}
+	// Recurse into nested container fields (output, content, parts) on any
+	// non-media wrapper item so multimodal payloads inside nested tool/function
+	// structures can never slip past free/promo gating or paid media holds.
+	for _, containerKey := range []string{"content", "output", "parts"} {
+		if nested, ok := fields[containerKey]; ok && len(nested) > 0 && strings.TrimSpace(string(nested)) != "null" {
+			inspectContentRaw(nested, summary)
+		}
+	}
+}
+
+func inspectContentRaw(raw json.RawMessage, summary *MultimodalSummary) {
+	if len(raw) == 0 {
+		return
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		for _, elem := range arr {
+			inspectRawPart(elem, summary)
+		}
+		return
+	}
+	// Single part object.
+	inspectRawPart(raw, summary)
+}
+
+// InspectChatMultimodal scans OpenAI chat messages for any multimodal content
+// parts (image_url, input_audio, file/PDF, document, video, etc.).
+func InspectChatMultimodal(messages []models.Message) MultimodalSummary {
+	var summary MultimodalSummary
+	for _, msg := range messages {
+		if msg.Content != nil {
+			inspectContentRaw(msg.Content, &summary)
+		}
+	}
+	return summary
+}
+
+// InspectRawMultimodal scans a raw /v1/messages or /v1/responses JSON request
+// body for any multimodal content parts (images, audio, PDFs/documents, files).
+func InspectRawMultimodal(body []byte) MultimodalSummary {
+	var summary MultimodalSummary
+	var payload struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+		System json.RawMessage `json:"system"`
+		Input  json.RawMessage `json:"input"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return summary
+	}
+	for _, m := range payload.Messages {
+		inspectContentRaw(m.Content, &summary)
+	}
+	inspectContentRaw(payload.System, &summary)
+	// Responses API `input` can be a string, an array of message/tool/computer
+	// items (with nested `content` or `output`), or an array of direct content parts.
+	if len(payload.Input) > 0 {
+		var items []json.RawMessage
+		if err := json.Unmarshal(payload.Input, &items); err == nil {
+			for _, item := range items {
+				inspectRawPart(item, &summary)
+			}
+		} else {
+			inspectContentRaw(payload.Input, &summary)
+		}
+	}
+	return summary
+}
+
+// ConservativeMediaHoldTokens returns a conservative bounded pre-flight input
+// token add-on for paid-tier multimodal requests so base64 images, audio, and
+// PDFs never under-reserve pre-flight bundle holds.
+func ConservativeMediaHoldTokens(summary MultimodalSummary) int {
+	if !summary.HasMultimodal() {
+		return 0
+	}
+	// Base conservative per-part floors plus payload-size scaling, bounded per part.
+	perImage := 2048
+	perHeavy := 4096
+	total := summary.ImageParts*perImage +
+		(summary.AudioParts+summary.FileParts+summary.VideoParts+summary.OtherMediaParts)*perHeavy
+	// Add conservative byte-based component (at most maxNonImageMediaTokens per part).
+	byteTokens := summary.TotalMediaBytes / 128
+	maxByteTokens := summary.TotalParts * maxNonImageMediaTokens
+	if byteTokens > maxByteTokens {
+		byteTokens = maxByteTokens
+	}
+	if byteTokens > total {
+		total = byteTokens
+	}
+	return total
+}
+
 // estimateStringTokens estimates tokens from a string using the ~4 chars/token heuristic.
 // This is a reasonable approximation for cl100k_base and o200k_base encodings.
 func estimateStringTokens(s string) int {

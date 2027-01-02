@@ -48,7 +48,7 @@ const CONSOLE_204 = [
   ["cross-origin-resource-policy", "same-site"],
   [
     "permissions-policy",
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    'camera=(), microphone=(), geolocation=(), payment=(self "https://js.stripe.com"), usb=(), interest-cohort=()',
   ],
 ];
 const PREFLIGHT = {

@@ -10,6 +10,9 @@ import (
 // resolve the same sources for endpoints without that step. This observer must
 // not write rc.Privacy: post-response plugins read the context concurrently.
 func (p *Plugin) contentMode(rc *models.RequestContext) models.ContentMode {
+	if rc != nil && (rc.Privacy.LogStorageDisabled() || models.BundleZDR(rc)) {
+		return models.ContentModeNone
+	}
 	if rc.Privacy.ContentMode != "" {
 		return rc.Privacy.ContentMode
 	}

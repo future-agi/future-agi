@@ -345,7 +345,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// budgets or its strict daily caps, so none of these checks refuse them
 	// and no cap is reserved (finishCaps then finds no cap state); its own USD
 	// cap still applies (keyscope).
-	if models.PlatformFunded(rc) {
+	if models.PlatformFunded(rc) || models.BundleFunded(rc) {
 		return pipeline.ResultContinue()
 	}
 	// A call that cannot spend, such as a delete, is not refused, and no cap
@@ -947,7 +947,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	p.finishCaps(rc) // no cap state for a platform-funded call: it returns at once
 	// A platform-funded key's spend is logged with its cost and counted by
 	// its own USD cap, never in the org, key-name, user or global counters.
-	if models.PlatformFunded(rc) {
+	if models.PlatformFunded(rc) || models.BundleFunded(rc) {
 		return pipeline.ResultContinue()
 	}
 	// Durable video settlement reconciles both global and tenant reservations.

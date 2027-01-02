@@ -217,9 +217,16 @@ func (p *Plugin) contentMode(rc *models.RequestContext) models.ContentMode {
 }
 
 // logStorageDisabled reports whether the request's organization has Gateway Log
-// Storage set to OFF (ZDR passthrough).
+// Storage set to OFF (ZDR passthrough), or the request itself enforces ZDR
+// content-free logging (e.g., all ZDR model-bundle requests).
 func (p *Plugin) logStorageDisabled(rc *models.RequestContext) bool {
-	if p.tenantStore == nil || rc == nil {
+	if rc == nil {
+		return false
+	}
+	if rc.Privacy.LogStorageDisabled() || models.BundleZDR(rc) {
+		return true
+	}
+	if p.tenantStore == nil {
 		return false
 	}
 	orgID := rc.Metadata["org_id"]

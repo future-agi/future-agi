@@ -319,6 +319,17 @@ func (of *orgFailover) stampStrategy(rc *models.RequestContext) {
 // customer key's, and key the model the failover's router knows the request
 // by.
 func (h *Handlers) chatFailover(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, effective *routing.Failover) (fo *routing.Failover, of *orgFailover, key string) {
+	// Dual-mode OSS bundle routing: when OSSRoutingController selected ordered
+	// targets (dedicated SGLang -> ZDR serverless spillover/failover, or ZDR
+	// serverless only in serverless mode), ALWAYS enforce that exact target
+	// chain so failover never hits dedicated GPUs in serverless mode or
+	// proprietary providers.
+	if ossTargets := bundleOSSTargetsFromContext(ctx); len(ossTargets) > 0 {
+		if bfo := h.bundleOSSFailover(rc, ossTargets, effective); bfo != nil {
+			return bfo, nil, rc.Model
+		}
+		return nil, nil, ""
+	}
 	// A provider lock or an already-resolved model fallback means only that
 	// provider: no failover re-routes the original model's targets.
 	if rc.ProviderLocked || (rc.Routing.FallbackPolicy != nil && rc.Routing.FallbackPolicy.Disabled) {

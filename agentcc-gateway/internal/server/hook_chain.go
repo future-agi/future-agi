@@ -189,6 +189,7 @@ func (h *Handlers) failChat(w http.ResponseWriter, rc *models.RequestContext, er
 	err = providerFailure(rc, err)
 	setAutoDiagnosticHeaders(w.Header(), rc)
 	setFailedChargeEvidenceHeaders(w, rc)
+	applyBundleResponseHeaders(w.Header(), rc)
 	h.idempotencyFinish(rc, errorStatus(err), w.Header(), nil)
 	models.WriteErrorFromError(w, err)
 }
