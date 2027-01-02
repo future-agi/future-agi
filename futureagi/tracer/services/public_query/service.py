@@ -12,7 +12,6 @@ and the order. ``select`` is deliberately not part of the cursor identity.
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -52,6 +51,7 @@ from tracer.services.public_query.translator import (
     environment_leaf,
 )
 from tracer.utils.media_offload import ResolveBudget, resolve_media
+from tracer.utils.nonfinite_floats import parse_span_content
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
@@ -168,12 +168,7 @@ def _uuid_text(value: Any) -> str | None:
 def _json_or_text(value: Any) -> Any:
     if value is None or value == "":
         return None
-    if not isinstance(value, str):
-        return value
-    try:
-        return json.loads(value)
-    except (TypeError, ValueError):
-        return value
+    return parse_span_content(value)
 
 
 def _tags(value: Any) -> list[Any]:
@@ -188,7 +183,7 @@ def _number(value: Any, cast: type) -> Any:
         return None
     try:
         return cast(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -213,7 +208,7 @@ def _span_payload(row: dict[str, Any]) -> dict[str, Any]:
         "prompt_tokens": _number(row.get("prompt_tokens"), int),
         "completion_tokens": _number(row.get("completion_tokens"), int),
         "total_tokens": _number(row.get("total_tokens"), int),
-        "cost": _number(row.get("cost"), float),
+        "cost": _finite(row.get("cost")),
         "tags": _tags(row.get("tags")),
     }
 
@@ -230,7 +225,7 @@ def _attributes(content: dict[str, Any] | None) -> dict[str, Any]:
         values = content.get(column) or {}
         for key, value in dict(values).items():
             merged[str(key)] = converter(value) if converter else value
-    return merged
+    return cast(dict[str, Any], parse_span_content(merged))
 
 
 def _run_record(row: dict[str, Any], content: dict | None, fields) -> dict:
