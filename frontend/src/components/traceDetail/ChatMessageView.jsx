@@ -3,9 +3,16 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { MessageAttachments } from "src/components/attachments/SpanAttachments";
+import MediaReference, { MediaAwareMarkdown } from "./MediaReference";
+import {
+  DEFAULT_MEDIA_LIMIT,
+  containsMediaRef,
+  countRenderedMediaRefs,
+  extractPartMediaRef,
+  parseMediaRef,
+} from "./mediaRefUtils";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { messageBlockText, serializeMessageValue } from "src/utils/message-text";
 import { nativePartText } from "src/components/traceDetailDrawer/DrawerRightRenderer/nativeGenAIMessages";
@@ -152,6 +159,7 @@ function normalizeMessage(msg) {
   const role = normalizeMessageRole(msg.role);
   // Keep tool calls, name and tool call id only when they are well typed.
   const message = { ...msg, role };
+  delete message.mediaTokens;
   Object.entries(MESSAGE_METADATA).forEach(([key, isValid]) => {
     if (message[key] != null && !isValid(message[key])) delete message[key];
   });
@@ -160,25 +168,71 @@ function normalizeMessage(msg) {
     if (typeof msg.content === "string")
       return { ...message, content: [msg.content] };
     if (Array.isArray(msg.content)) {
+      const content = [];
+      msg.content.forEach((part) => {
+        const token = extractPartMediaRef(part);
+        if (token) {
+          const ownText =
+            part && typeof part === "object"
+              ? Object.getOwnPropertyDescriptor(part, "text")?.value
+              : undefined;
+          if (typeof ownText === "string" && ownText) {
+            content.push(ownText);
+          }
+          content.push(token);
+          return;
+        }
+        content.push(nativePartText(part));
+      });
       return {
         ...message,
-        content: msg.content.map(nativePartText),
+        content,
       };
+    }
+    const singleToken = extractPartMediaRef(msg.content);
+    if (singleToken) {
+      return { ...message, content: [singleToken] };
     }
     return { ...message, content: [serializeMessageValue(msg.content)] };
   }
   // Gemini format: {role, parts: [{text: "..."}]}
   if (msg.parts && Array.isArray(msg.parts)) {
-    const texts = msg.parts.map((p) => {
-      if (typeof p === "string") return p;
-      if (p && Object.hasOwn(p, "text")) return messageBlockText(p);
+    const content = [];
+    msg.parts.forEach((p) => {
+      if (typeof p === "string") {
+        content.push(p);
+        return;
+      }
+      const token = extractPartMediaRef(p);
+      if (token) {
+        const ownText =
+          p && typeof p === "object"
+            ? Object.getOwnPropertyDescriptor(p, "text")?.value
+            : undefined;
+        if (typeof ownText === "string" && ownText) {
+          content.push(ownText);
+        }
+        content.push(token);
+        return;
+      }
+      if (p && Object.hasOwn(p, "text")) {
+        content.push(messageBlockText(p));
+        return;
+      }
       const call = p?.functionCall || p?.function_call;
-      if (call)
-        return `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``;
+      if (call) {
+        content.push(
+          `**Tool call:** \`${messageBlockText(call.name)}\`\n\`\`\`json\n${serializeMessageValue(call.args, 2)}\n\`\`\``,
+        );
+        return;
+      }
       // Native OTel GenAI text parts are {type: "text", content}.
-      return nativePartText(p);
+      content.push(nativePartText(p));
     });
-    return { ...message, content: texts };
+    return {
+      ...message,
+      content,
+    };
   }
   // The JSON body already shows any tool calls; do not render them twice.
   delete message.tool_calls;
@@ -216,6 +270,15 @@ const MessageCard = ({ message, position }) => {
   const toolCalls = message.tool_calls || message.toolCalls;
   const toolCallId = message.tool_call_id || message.toolCallId;
   const name = message.name;
+  const [visibleMediaLimit, setVisibleMediaLimit] =
+    useState(DEFAULT_MEDIA_LIMIT);
+
+  // Preserve original part ordering when a multipart message includes media.
+  const orderedMediaBlocks = useMemo(() => {
+    if (!Array.isArray(content)) return null;
+    const blocks = content.map(messageBlockText).filter(Boolean);
+    return blocks.some((block) => containsMediaRef(block)) ? blocks : null;
+  }, [content]);
 
   // Content can be string, array of strings, array of content parts, or null
   const textContent = useMemo(() => {
@@ -226,6 +289,62 @@ const MessageCard = ({ message, position }) => {
     }
     return serializeMessageValue(content, 2);
   }, [content]);
+
+  const renderOrderedBlocks = () => {
+    let renderedMedia = 0;
+    let hiddenMedia = 0;
+    const nodes = [];
+    orderedMediaBlocks.forEach((block, index) => {
+      if (parseMediaRef(block)) {
+        if (renderedMedia < visibleMediaLimit) {
+          renderedMedia += 1;
+          nodes.push(
+            <MediaReference key={`${index}-${block}`} token={block} />,
+          );
+        } else {
+          hiddenMedia += 1;
+        }
+        return;
+      }
+      if (containsMediaRef(block)) {
+        const blockCount = countRenderedMediaRefs(block);
+        const budget = Math.max(0, visibleMediaLimit - renderedMedia);
+        renderedMedia += Math.min(blockCount, budget);
+        hiddenMedia += Math.max(0, blockCount - budget);
+        nodes.push(
+          <MediaAwareMarkdown
+            key={`block-${index}`}
+            limit={budget}
+            hideShowMore
+          >
+            {block}
+          </MediaAwareMarkdown>,
+        );
+        return;
+      }
+      nodes.push(
+        <MediaAwareMarkdown key={`block-${index}`}>{block}</MediaAwareMarkdown>,
+      );
+    });
+    return (
+      <Stack spacing={1}>
+        {nodes}
+        {hiddenMedia > 0 && (
+          <Button
+            size="small"
+            variant="text"
+            data-search-skip="true"
+            onClick={() =>
+              setVisibleMediaLimit((count) => count + DEFAULT_MEDIA_LIMIT)
+            }
+            sx={{ alignSelf: "flex-start", px: 0, minWidth: 0 }}
+          >
+            {`Show ${hiddenMedia} more media ${hiddenMedia === 1 ? "item" : "items"}`}
+          </Button>
+        )}
+      </Stack>
+    );
+  };
 
   return (
     <Box
@@ -300,8 +419,10 @@ const MessageCard = ({ message, position }) => {
           },
         }}
       >
-        {textContent ? (
-          <Markdown>{textContent}</Markdown>
+        {orderedMediaBlocks ? (
+          renderOrderedBlocks()
+        ) : textContent ? (
+          <MediaAwareMarkdown>{textContent}</MediaAwareMarkdown>
         ) : (
           <Typography
             sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}

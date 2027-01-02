@@ -4,6 +4,7 @@ import { Alert, Box, Collapse, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import ChatMessageView, { isOpenAIMessages } from "./ChatMessageView";
+import { extractPartMediaRef } from "./mediaRefUtils";
 import { getLlmData } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import {
   formatLatency,
@@ -77,7 +78,11 @@ const SmartPreview = ({
             const roleHeading = m.role ? `**${String(m.role)}**\n` : "";
             if (Array.isArray(m.content)) {
               const text = m.content
-                .map((c) => (typeof c === "string" ? c : c?.text || ""))
+                .map((c) =>
+                  typeof c === "string"
+                    ? c
+                    : c?.text || extractPartMediaRef(c) || "",
+                )
                 .filter(Boolean)
                 .join("\n");
               return text ? `${roleHeading}${text}` : "";
