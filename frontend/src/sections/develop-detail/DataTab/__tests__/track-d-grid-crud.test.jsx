@@ -32,8 +32,9 @@ import {
 import { columnTypeProblem } from "src/sections/develop/AddRowDrawer/pasteMapping";
 import BlankGridColumns from "src/sections/develop/AddDatasetDrawer/BlankGridColumns";
 import ManuallyCreateDataset from "src/sections/develop/AddDatasetDrawer/ManuallyCreateDataset";
+import AddColumnDrawer from "../../AddColumn/AddColumnDrawer";
 import useDataGridLayout from "../DataGrid/useDataGridLayout";
-import { useAddColumnDrawerStore } from "../../states";
+import { useAddColumnDrawerStore, useProcessingStore } from "../../states";
 
 vi.mock("src/components/iconify", () => ({
   default: ({ icon, ...props }) => (
@@ -59,10 +60,22 @@ vi.mock("src/sections/common/RowPanel/ShortcutSheet", () => ({
 vi.mock("src/sections/develop/realBackendCaps", () => ({
   gridWritesClassic: () => true,
 }));
+vi.mock("src/pages/dashboard/Develop/Context/DevelopDetailContext", () => ({
+  useDevelopDetailContext: () => ({ setActionSource: vi.fn() }),
+}));
+vi.mock("src/sections/develop-detail/Context/DevelopDetailContext", () => ({
+  useDevelopDetailContext: () => ({ refreshGrid: vi.fn() }),
+}));
+vi.mock("../../AddColumn/Expression/ExpressionColumnDialog", () => ({
+  default: () => null,
+}));
 
 afterEach(() => {
   cleanup();
-  act(() => useAddColumnDrawerStore.setState({ openAddColumnDrawer: false }));
+  act(() => {
+    useAddColumnDrawerStore.setState({ openAddColumnDrawer: false });
+    useProcessingStore.setState({ isProcessingData: false });
+  });
 });
 
 describe("Track D — Grid headers & Add Column", () => {
@@ -84,6 +97,52 @@ describe("Track D — Grid headers & Add Column", () => {
     render(<AddColumnHeader datasetId="ds-1" canAdd={() => false} />);
     fireEvent.click(screen.getByTestId("grid-add-column"));
     expect(useAddColumnDrawerStore.getState().openAddColumnDrawer).toBe(false);
+  });
+
+  it("AddColumnDrawer blocks submission when disabled or processing flips on while open", () => {
+    const postSpy = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { result: { column_id: "c-new" } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    act(() => useAddColumnDrawerStore.setState({ openAddColumnDrawer: true }));
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <AddColumnDrawer disabled={false} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    const nameInput = screen.getByRole("textbox", { name: /Column name/i });
+    fireEvent.change(nameInput, { target: { value: "summary" } });
+    expect(screen.getByRole("button", { name: "Add Column" })).toBeEnabled();
+
+    // Disabled prop flips true (e.g. synthetic generation 40% / as-of / viewer)
+    rerender(
+      <QueryClientProvider client={qc}>
+        <AddColumnDrawer disabled />
+      </QueryClientProvider>,
+    );
+    const submitBtn = screen.getByRole("button", { name: "Add Column" });
+    expect(submitBtn).toBeDisabled();
+    fireEvent.submit(submitBtn.closest("form"));
+    expect(postSpy).not.toHaveBeenCalled();
+
+    // Processing store flips true while prop is false
+    rerender(
+      <QueryClientProvider client={qc}>
+        <AddColumnDrawer disabled={false} />
+      </QueryClientProvider>,
+    );
+    act(() => useProcessingStore.setState({ isProcessingData: true }));
+    const submitBtnWhileProcessing = screen.getByRole("button", {
+      name: "Add Column",
+    });
+    expect(submitBtnWhileProcessing).toBeDisabled();
+    fireEvent.submit(submitBtnWhileProcessing.closest("form"));
+    expect(postSpy).not.toHaveBeenCalled();
+    postSpy.mockRestore();
   });
 
   it("EmptyColumnHeader exposes column menu without expanding", () => {

@@ -154,6 +154,37 @@ class TestValidatorEdgeCases:
         val_l, err_l = validate_and_convert_cell_value(oversized_list, "array")
         assert val_l is None and err_l is not None and "maximum length" in err_l
 
+    def test_compact_valid_json_and_array_length_measured_as_stored(self):
+        # 80,001-char compact "[1,1,...,1]" would expand to ~120,000 chars if
+        # re-dumped with default ", " separators; strictly valid JSON strings
+        # are stored verbatim so 80,001 chars must pass and 100,001 must fail.
+        compact_80k_arr = "[" + ",".join(["1"] * 40_000) + "]"
+        assert len(compact_80k_arr) == 80_001
+        val_ok, err_ok = validate_and_convert_cell_value(compact_80k_arr, "array")
+        assert err_ok is None
+        assert val_ok == compact_80k_arr
+
+        val_json_ok, err_json_ok = validate_and_convert_cell_value(
+            compact_80k_arr, "json"
+        )
+        assert err_json_ok is None
+        assert val_json_ok == compact_80k_arr
+
+        compact_over_100k_arr = "[" + ",".join(["1"] * 50_000) + "]"
+        assert len(compact_over_100k_arr) == 100_001
+        val_bad, err_bad = validate_and_convert_cell_value(
+            compact_over_100k_arr, "array"
+        )
+        assert val_bad is None and err_bad is not None and "maximum length" in err_bad
+        val_json_bad, err_json_bad = validate_and_convert_cell_value(
+            compact_over_100k_arr, "json"
+        )
+        assert (
+            val_json_bad is None
+            and err_json_bad is not None
+            and "maximum length" in err_json_bad
+        )
+
     def test_all_computed_sources_non_editable(self):
         for source in (
             "optimisation",
@@ -766,6 +797,88 @@ class TestUpdateCellValueViewFalsyPreservation:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "maximum length" in str(resp.data)
         assert saved == []
+
+    @pytest.mark.parametrize(
+        "data_type",
+        [DataTypeChoices.ARRAY.value, DataTypeChoices.JSON.value],
+    )
+    def test_accepts_compact_80k_json_string_without_separator_inflation(
+        self, monkeypatch, data_type
+    ):
+        dataset_pk = uuid.uuid4()
+        row_id = uuid.uuid4()
+        column_id = uuid.uuid4()
+        dataset = SimpleNamespace(
+            id=dataset_pk, pk=dataset_pk, organization_id=uuid.uuid4()
+        )
+        column = SimpleNamespace(
+            id=column_id,
+            name="col",
+            data_type=data_type,
+            source=SourceChoices.OTHERS.value,
+        )
+        saved = []
+
+        class FakeCell:
+            def __init__(self):
+                self.id = uuid.uuid4()
+                self.column = column
+                self.dataset = dataset
+                self.value = "old"
+                self.value_infos = "{}"
+                self.status = None
+                self.column_metadata = {}
+
+            def save(self):
+                saved.append(self.value)
+
+        cell = FakeCell()
+
+        class FakeDatasetQS:
+            def filter(self, **kwargs):
+                return self
+
+            def values_list(self, *args):
+                return self
+
+            def first(self):
+                return (dataset_pk, dataset.organization_id)
+
+        class FakeCellQS:
+            def select_related(self, *args):
+                return self
+
+            def filter(self, *args, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return [cell]
+
+        monkeypatch.setattr(
+            views, "_request_dataset_queryset", lambda r: FakeDatasetQS()
+        )
+        monkeypatch.setattr(views, "Cell", SimpleNamespace(objects=FakeCellQS()))
+        monkeypatch.setattr(views, "cell_edit_refusal", lambda *a, **kw: None)
+        monkeypatch.setattr(views, "mark_dataset_updated", lambda pk: None)
+
+        compact_80k = "[" + ",".join(["1"] * 40_000) + "]"
+        assert len(compact_80k) == 80_001
+
+        factory = APIRequestFactory()
+        req: Any = factory.post(
+            "/update_cell/",
+            {
+                "row_id": str(row_id),
+                "column_id": str(column_id),
+                "new_value": compact_80k,
+            },
+            format="json",
+        )
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        force_authenticate(req, user=user)
+        resp = views.UpdateCellValueView.as_view()(req, dataset_id=dataset_pk)
+        assert resp.status_code == status.HTTP_200_OK
+        assert saved == [compact_80k]
 
 
 class TestUpdateRowViewSafety:

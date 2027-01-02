@@ -1663,4 +1663,44 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     await advance(1000);
     expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
   });
+
+  it("keeps + Add column hidden when column_config_only resolves before the first page settles", async () => {
+    let resolvePage;
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
+        });
+      }
+      return new Promise((resolve) => {
+        resolvePage = resolve;
+      });
+    });
+
+    const view = renderGrid(createClient(), { versioned: true });
+    await advance(250);
+    // Columns loaded, first page still pending — `+` must stay hidden.
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+
+    // First page arrives at 40% synthetic generation — `+` stays hidden.
+    await act(async () => {
+      resolvePage({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            synthetic_dataset: true,
+            synthetic_dataset_percentage: 40,
+            is_processing_data: false,
+            table: [],
+            metadata: { total_rows: 0 },
+          },
+        },
+      });
+    });
+    await advance(250);
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+  });
 });

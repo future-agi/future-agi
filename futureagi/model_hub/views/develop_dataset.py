@@ -6495,10 +6495,12 @@ class AddDataRowsView(APIView):
                             strict_valid = False
                             try:
                                 strict_parsed = json.loads(raw_value)
-                                strict_valid = (
-                                    column.data_type != DataTypeChoices.ARRAY.value
-                                    or isinstance(strict_parsed, list)
-                                )
+                                if column.data_type == DataTypeChoices.ARRAY.value:
+                                    strict_valid = isinstance(strict_parsed, list)
+                                else:
+                                    strict_valid = isinstance(
+                                        strict_parsed, (dict, list)
+                                    )
                             except (ValueError, TypeError, json.JSONDecodeError):
                                 strict_valid = False
                             if strict_valid:
@@ -7547,7 +7549,7 @@ class UpdateCellValueView(APIView):
                 # check if the value can be converted to a json
                 try:
                     if isinstance(new_value, list):
-                        array_value = new_value
+                        serialized_array = json.dumps(new_value, ensure_ascii=False)
                     elif isinstance(new_value, str) and new_value.strip().startswith(
                         "["
                     ):
@@ -7556,14 +7558,13 @@ class UpdateCellValueView(APIView):
                             return self._gm.bad_request(
                                 get_error_message("INVALID_ARRAY")
                             )
-                        array_value = parsed_array
+                        serialized_array = new_value
                     else:
                         return self._gm.bad_request(get_error_message("INVALID_ARRAY"))
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(
                         get_error_message("INVALID_ARRAY_VALUE")
                     )
-                serialized_array = json.dumps(array_value, ensure_ascii=False)
                 if len(serialized_array) > MAX_CELL_VALUE_LENGTH:
                     return self._gm.bad_request(
                         f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
@@ -7576,18 +7577,22 @@ class UpdateCellValueView(APIView):
                 # check if the value can be converted to a json
                 try:
                     if isinstance(new_value, (dict, list)):
-                        json_value: Any = new_value
+                        serialized_json = json.dumps(new_value, ensure_ascii=False)
                     elif isinstance(new_value, str) and new_value.strip().startswith(
                         ("{", "[")
                     ):
-                        json_value = json.loads(new_value)
+                        parsed_json = json.loads(new_value)
+                        if not isinstance(parsed_json, (dict, list)):
+                            return self._gm.bad_request(
+                                get_error_message("INVALID_JSON_FORMAT")
+                            )
+                        serialized_json = new_value
                     else:
                         return self._gm.bad_request(
                             get_error_message("INVALID_JSON_FORMAT")
                         )
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(get_error_message("INVALID_JSON_VALUE"))
-                serialized_json = json.dumps(json_value, ensure_ascii=False)
                 if len(serialized_json) > MAX_CELL_VALUE_LENGTH:
                     return self._gm.bad_request(
                         f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"

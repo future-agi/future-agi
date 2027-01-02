@@ -149,6 +149,15 @@ def validate_and_convert_cell_value(value, data_type):
                     f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
                 )
             return serialized_arr, None
+        if isinstance(value, str):
+            try:
+                strict_arr = json.loads(value)
+                if isinstance(strict_arr, list):
+                    # Strictly valid JSON array strings are stored verbatim;
+                    # their length was already checked against MAX_CELL_VALUE_LENGTH.
+                    return value, None
+            except (ValueError, TypeError, json.JSONDecodeError):
+                pass
         parsed, is_valid = parse_json_safely(value)
         if is_valid and isinstance(parsed, list):
             serialized_arr = json.dumps(parsed, ensure_ascii=False)
@@ -172,6 +181,15 @@ def validate_and_convert_cell_value(value, data_type):
                     f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
                 )
             return serialized_json, None
+        if isinstance(value, str):
+            try:
+                strict_json = json.loads(value)
+                if isinstance(strict_json, (dict, list)):
+                    # Strictly valid JSON strings are stored verbatim; their
+                    # length was already checked against MAX_CELL_VALUE_LENGTH.
+                    return value, None
+            except (ValueError, TypeError, json.JSONDecodeError):
+                pass
         parsed, is_valid = parse_json_safely(value)
         if is_valid:
             serialized_json = json.dumps(parsed, ensure_ascii=False)

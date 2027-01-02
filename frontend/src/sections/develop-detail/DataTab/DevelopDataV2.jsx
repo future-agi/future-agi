@@ -462,6 +462,7 @@ export const getDataSource = (
   setFailureReason = () => {},
   onTotalRows = () => {},
   isPollingRun = () => false,
+  onPageResultLoaded = () => {},
 ) => {
   let active = true;
   let destroyed = false;
@@ -712,6 +713,7 @@ export const getDataSource = (
             updateProcessingSyntheticData(syntheticPercentage !== 100);
           }
         }
+        onPageResultLoaded();
 
         // If the backend recorded a failure reason, flip the UI into the
         // failed state and store the reason so DatasetLoader can display it.
@@ -1370,14 +1372,20 @@ const DevelopDataV2 = ({
   const clickTimeout = useRef(null);
   const isProcessingSyntheticData = useRef(false);
   const [isSyntheticProcessing, setIsSyntheticProcessing] = useState(false);
+  const [hasLoadedPageResult, setHasLoadedPageResult] = useState(false);
   const isStoreProcessingData = useProcessingStore((s) => s.isProcessingData);
   const { processingComplete, setProcessingComplete } = useDatasetOriginStore();
   const overlayTimeoutRef = useRef(null);
   const wasProcessingData = useRef(false);
 
+  const handlePageResultLoaded = useCallback(() => {
+    setHasLoadedPageResult(true);
+  }, []);
+
   useEffect(() => {
     isProcessingSyntheticData.current = false;
     setIsSyntheticProcessing(false);
+    setHasLoadedPageResult(false);
     useProcessingStore.getState().setIsProcessingData(false);
   }, [dataset]);
 
@@ -1551,6 +1559,7 @@ const DevelopDataV2 = ({
         setFailureReason,
         setDatasetTotalRows,
         isPollingRun,
+        handlePageResultLoaded,
       );
       activeDataSourceRef.current = dataSource;
       api.setGridOption("serverSideDatasource", dataSource);
@@ -1559,6 +1568,7 @@ const DevelopDataV2 = ({
     [
       dataset,
       destroyActiveDataSource,
+      handlePageResultLoaded,
       isPollingRun,
       queryClient,
       setFailedToGenerateData,
@@ -1727,11 +1737,15 @@ const DevelopDataV2 = ({
         classicWrites,
       });
 
+  const hasInitialStatus = Boolean(
+    hasLoadedPageResult || tableData?.data?.result,
+  );
   const isSyntheticBlocked =
     isSyntheticProcessing ||
     (isSyntheticDataset && !processingComplete) ||
     getResultIsSyntheticGenerating(tableData?.data?.result);
   const canAddColumn =
+    hasInitialStatus &&
     !isViewerRole &&
     !asOf?.isAsOf &&
     !asOfLink.isAsOf &&
@@ -2071,6 +2085,7 @@ const DevelopDataV2 = ({
             isProcessingSyntheticData.current = stillGenerating;
             setIsSyntheticProcessing(stillGenerating);
             setProcessingComplete(!stillGenerating);
+            setHasLoadedPageResult(true);
             api.syntheticDatasetPercentage = percentage;
             // Need one complete purged refresh with fresh data so top rows do not stay in loading state
             if (initialState !== isProcessingSyntheticData.current) {
