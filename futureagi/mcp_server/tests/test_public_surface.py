@@ -301,6 +301,7 @@ def test_a_tool_the_caller_may_not_use_is_neither_listed_nor_found():
         ("how many eval tasks are live", "list_eval_tasks"),
         ("which online evaluations are running right now", "list_eval_tasks"),
         ("show me my simulation environments", "list_harness_environments"),
+        ("show me my sim env", "list_harness_environments"),
     ],
 )
 def test_search_finds_the_tool_for_plain_words(words, wanted):
@@ -343,6 +344,21 @@ def test_model_usage_search_does_not_suggest_starting_an_experiment(query):
     found = run_search(Surface(), ALL_NAMES, {"query": query})
     assert found["tools"]
     assert "create_experiment" not in [tool["name"] for tool in found["tools"]]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("cost by model", "query_dashboard_metrics"),
+        ("model cost", "query_dashboard_metrics"),
+        ("cost per model", "query_dashboard_metrics"),
+    ],
+)
+def test_cost_by_model_ranks_query_dashboard_metrics_first(query, expected):
+    found = run_search(Surface(), ALL_NAMES, {"query": query})
+    names = [tool["name"] for tool in found["tools"]]
+    assert names[0] == expected
+    assert "run_sql" in names[:4]
 
 
 def test_search_adds_the_tool_that_gives_the_id():

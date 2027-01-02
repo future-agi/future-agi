@@ -4751,7 +4751,7 @@
                 "type": "null"
               }
             ],
-            "description": "Issue ID from list_error_clusters; marks the spans that belong to that issue."
+            "description": "Issue ID from list_error_clusters (when Error Feed is enabled); marks the spans that belong to that issue."
           }
         },
         "additionalProperties": false,
@@ -5148,14 +5148,14 @@
     },
     {
       "name": "get_trace_error_analysis",
-      "description": "Return the stored automatic analysis of one trace: a score, the errors it found with evidence, root cause and suggested fix, and scores for grounding, safety and following instructions. It starts no analysis. Many traces were never analysed: analysis_exists false means not analysed, not free of errors. To see what failed in any trace use get_trace; for a problem across traces use list_error_clusters.",
+      "description": "Return the stored automatic analysis of one trace: a score, the errors it found with evidence, root cause and suggested fix, and scores for grounding, safety and following instructions. It starts no analysis. Many traces were never analysed: analysis_exists false means not analysed, not free of errors. To see what failed in any trace use get_trace; for a problem across traces use list_error_clusters if available, or search_traces with its filter for failed runs.",
       "group": "observability",
       "inputSchema": {
         "type": "object",
         "properties": {
           "trace_id": {
             "type": "string",
-            "description": "Full trace_id from search_traces or list_error_cluster_traces."
+            "description": "Full trace_id from search_traces, or from list_error_cluster_traces if Error Feed is enabled."
           }
         },
         "additionalProperties": false,
@@ -22088,7 +22088,7 @@
     },
     {
       "name": "get_debug_failures",
-      "description": "Explain why a finished simulation run failed: the goals that broke, each way they broke with the calls it hit, one-off issues, and example findings with quotes and the layer to fix. Use it before reading calls one by one. Status not_requested means there is no current diagnosis (never started, or calls were re-run); cost then holds the price in credits (100 = $1), and run_debug_failures starts it. A large run lists only some of the calls, with the whole counts beside them. For live traffic, use list_error_clusters.",
+      "description": "Explain why a finished simulation run failed: the goals that broke, each way they broke with the calls it hit, one-off issues, and example findings with quotes and the layer to fix. Use it before reading calls one by one. Status not_requested means there is no current diagnosis (never started, or calls were re-run); cost then holds the price in credits (100 = $1), and run_debug_failures starts it. A large run lists only some of the calls, with the whole counts beside them. For live traffic, use list_error_clusters if available, or search_traces.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -24963,7 +24963,7 @@
     },
     {
       "name": "get_gateway_analytics",
-      "description": "Return totals for the AI gateway in a time range: requests, tokens, cost, average and p95 latency, error rate, cache hit rate and active models, each with its change from the period before. Without start and end it covers the last 24 hours. It has no split by model, user or key; for single requests use list_gateway_request_logs. For the Future AGI bill use get_usage_overview.",
+      "description": "Return totals for the AI gateway in a time range: requests, tokens, cost, average and p95 latency, error rate, cache hit rate and active models, each with its change from the period before. Without start and end it covers the last 24 hours. It has no split by model, user or key; for single requests use list_gateway_request_logs. For the Future AGI bill use get_usage_overview if it is available on this server.",
       "group": "gateway",
       "inputSchema": {
         "type": "object",
@@ -26327,6 +26327,7 @@
       "keywords": [
         "p95 latency",
         "cost trend",
+        "cost by model",
         "error rate",
         "pass rate chart",
         "token volume",
@@ -28961,7 +28962,8 @@
         "p95",
         "slowest",
         "analytics",
-        "breakdown"
+        "breakdown",
+        "cost by model"
       ],
       "tier": "core",
       "rank": 9,
