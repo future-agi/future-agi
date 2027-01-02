@@ -163,6 +163,11 @@ var cancelCensus = map[string]int{
 	// The time limit of the close at the end of a shutdown: no request runs
 	// under it.
 	"server/internal_listener.go Server.shutdownListeners time limit": 1,
+	// Fleet-wide OSS routing mode Redis sync/flip: each time limit bounds a
+	// short Redis GetMode/SetMode store call and never becomes the request or
+	// provider context read by recordProviderSignals, orgFailover, or a breaker.
+	"routing/oss_mode.go OSSRoutingController.SetMode time limit":           1,
+	"routing/oss_mode.go OSSRoutingController.syncModeFromStore time limit": 1,
 }
 
 var cancelCtors = map[string]string{

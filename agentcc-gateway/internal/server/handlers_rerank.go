@@ -86,6 +86,10 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
 		h.peekKeyOrgID(rc)
 	}
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 
 	// Resolve per-org config.
 	orgID, orgCfg := h.resolveOrgConfig(rc)

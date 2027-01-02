@@ -192,6 +192,7 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 		w.Header().Set("x-ratelimit-reset-requests", v)
 	}
 
+	h.finalizeBundleHeadersBeforeWrite(rc)
 	rc.ApplyResponseHeaders(w.Header())
 	setChargeEvidenceHeaders(w, rc)
 }

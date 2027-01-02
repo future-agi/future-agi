@@ -41,6 +41,12 @@ def test_django_and_the_gateway_reserve_the_same_key_metadata():
         "workspace_id",
         "role",
         "billing",
+        "billing_mode",
+        "bundle_account_age_days",
+        "bundle_promo",
+        "bundle_promo_expires_at",
+        "bundle_seat_user_id",
+        "bundle_tier",
         "scopes",
         "budget_limit_usd",
         "is_admin",
@@ -51,6 +57,25 @@ def test_django_and_the_gateway_reserve_the_same_key_metadata():
     gateway = _gateway_reserved_keys()
     if gateway is not None:
         assert gateway == set(RESERVED_KEY_METADATA)
+
+
+def test_bundle_metadata_and_prefix_are_reserved():
+    """Security P0: tenants may never set billing_mode or any bundle_* metadata."""
+    spoofed = {
+        "billing_mode": "bundle_then_wallet",
+        "bundle_tier": "tier_c",
+        "bundle_promo": "true",
+        "bundle_promo_expires_at": "2099-01-01T00:00:00Z",
+        "bundle_seat_user_id": "u-1",
+        "bundle_account_age_days": "999",
+        "bundle_future_spoof": "yes",
+        "env": "prod",
+    }
+    expected_reserved = sorted(k for k in spoofed if k != "env")
+    assert reserved_key_metadata(spoofed) == expected_reserved
+    assert reserved_key_metadata_names(spoofed) == expected_reserved
+    cleaned = platform_key_metadata(spoofed, organization_id="org-1")
+    assert cleaned == {"env": "prod", "org_id": "org-1"}
 
 
 def test_privileged_account_pool_metadata_keys_are_reserved():

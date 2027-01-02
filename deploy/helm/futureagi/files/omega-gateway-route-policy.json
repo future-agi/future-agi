@@ -26,6 +26,8 @@
       { "prefix": "/workspace/approvals", "product": "console" },
       { "prefix": "/workspace/artifacts", "product": "console" },
       { "prefix": "/workspace/audit", "product": "console" },
+      { "prefix": "/workspace/auth", "product": "console" },
+      { "prefix": "/workspace/billing", "product": "console" },
       { "prefix": "/workspace/computer-use", "product": "console" },
       { "prefix": "/workspace/connectors", "product": "console" },
       { "prefix": "/workspace/conversations", "product": "console" },
@@ -85,6 +87,7 @@
     "POST /workspace/api-keys",
     "POST /workspace/api-keys/{id}/rotate",
     "POST /workspace/approvals/{id}",
+    "POST /workspace/auth/device/approve",
     "POST /workspace/conversations/{id}/browser/takeover",
     "POST /workspace/conversations/{id}/computer/channel",
     "POST /workspace/credentials",
@@ -122,6 +125,10 @@
     "PUT /workspace/tool-policy/workspace"
   ],
   "rateClasses": {
+    "POST /workspace/auth/device/start": "device-auth",
+    "POST /workspace/auth/device/poll": "device-auth",
+    "POST /workspace/auth/token/refresh": "device-auth",
+    "POST /workspace/auth/logout": "device-auth",
     "POST /workspace/sandboxes": "sandbox-create",
     "POST /workspace/sandboxes/{sandbox}/exec": "sandbox-exec",
     "POST /workspace/sandboxes/{sandbox}/code": "sandbox-exec",

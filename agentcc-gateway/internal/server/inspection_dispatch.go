@@ -191,7 +191,12 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 		// These are the existing public/separately authenticated surfaces, not
 		// content-capability exemptions. No API-key principal exists on them.
 		_, _, isBatchKey := auth.BatchKeyPrincipal(r.Context())
-		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && !isBatchKey {
+		if tuiKey := auth.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+			if orgID := tuiKey.Metadata["org_id"]; orgID != "" {
+				state.BindPrincipal(orgID, tuiKey.ID)
+			}
+		}
+		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && auth.BundleTUIPrincipal(r.Context()) == nil && !isBatchKey {
 			key, authorization, credErr := inspectionCredential(r, registration.Auth, keys)
 			if key == nil && errors.Is(credErr, auth.ErrAuthStoreUnavailable) {
 				models.WriteError(w, middleware.ErrAuthStoreUnavailable())

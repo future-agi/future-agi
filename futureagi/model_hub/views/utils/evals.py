@@ -945,7 +945,28 @@ def run_eval_func(
             llm_cost, _ = eval_llm_cost(
                 eval_cost, eval_instance, model=model, template=template.name
             )
-            per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
+            base_per_run_fee = (
+                billing_config.get_eval_per_run_fee() if billing_config else 0
+            )
+            fee_waived = False
+            per_run_fee = base_per_run_fee
+            if base_per_run_fee:
+                try:
+                    from ee.usage.services.scoped_credits import (
+                        resolve_eval_per_run_fee_for_org,
+                    )
+
+                    _eval_idem = (
+                        f"model_hub_eval:{api_call_log_row.log_id}"
+                        if api_call_log_row
+                        and getattr(api_call_log_row, "log_id", None)
+                        else ""
+                    )
+                    per_run_fee, fee_waived = resolve_eval_per_run_fee_for_org(
+                        str(org.id), base_per_run_fee, idempotency_key=_eval_idem
+                    )
+                except Exception:  # noqa: BLE001 - waiver lookup must never break eval billing
+                    logger.warning("eval_fee_waiver_lookup_failed", exc_info=True)
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
@@ -1025,9 +1046,13 @@ def run_eval_func(
             )
 
             credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
+                0.0
+                if (fee_waived and actual_cost <= 0)
+                else (
+                    billing_config.calculate_ai_credits(actual_cost)
+                    if billing_config
+                    else 0
+                )
             )
 
             raw_usage_properties = kwargs.get("usage_properties")
@@ -1093,6 +1118,8 @@ def run_eval_func(
                     event_props["raw_cost_usd"] = str(actual_cost)
                     if cost_unknown:
                         event_props.setdefault("pricing_source", "unknown")
+                    if fee_waived:
+                        event_props["eval_fee_waived"] = True
                     emit(
                         UsageEvent(
                             **usage_event_id_kwargs(step_id),

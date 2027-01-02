@@ -80,6 +80,7 @@ import {
 import { createRedisStore } from "./ratelimit-redis.mjs";
 import { decideIdentity, decidePreflight, decideRoute } from "./routes.mjs";
 import { attachConsoleUpgradeRefusal, attachSandboxChannelUpgrade } from "./sandbox-channel-ws.mjs";
+import { resolveDeviceAuthAlias } from "./manifest.mjs";
 import {
   createManifestSource,
   staticManifestSource,
@@ -946,12 +947,24 @@ async function handle(
     }
     return respond(404, { error: "not_found" });
   }
-  let decision = decideRoute(request.method, routePath, manifest);
+  const aliasedDeviceAuthPath = resolveDeviceAuthAlias(
+    request.method,
+    routePath,
+  );
+  const matchPath = aliasedDeviceAuthPath ?? routePath;
+  let decision = decideRoute(request.method, matchPath, manifest);
   if (!decision.allowed && decision.reason === "route_not_in_manifest") {
     const refreshed = refreshManifestOnMiss();
     if (refreshed && (refreshed === true || (await refreshed))) {
-      decision = decideRoute(request.method, routePath, manifest);
+      decision = decideRoute(request.method, matchPath, manifest);
     }
+  }
+  if (
+    aliasedDeviceAuthPath !== null &&
+    decision.allowed &&
+    decision.route.credential !== "device-auth"
+  ) {
+    decision = { allowed: false, reason: "route_not_in_manifest" };
   }
   if (!decision.allowed) {
     const mState = manifestSource?.state?.();
@@ -1096,6 +1109,77 @@ async function handle(
         fetchImpl,
         body,
         headers: base,
+        trackStream: lifecycle.trackStream,
+      });
+    } finally {
+      releaseRef.release();
+    }
+    if (result.error && !response.headersSent)
+      respond(result.status, { error: result.error });
+    return;
+  }
+  if (decision.route.credential === "device-auth") {
+    if (decision.route.hiddenBy !== undefined) return respondHidden();
+    // Unauthenticated/self-authenticated CLI device-auth: NO browser session exchange or
+    // caller-claimed tenant. Strict per-derivedIp + route rate limiting runs BEFORE reading
+    // the bounded JSON body (fail-closed on Redis outage).
+    const deviceRateClass =
+      rateClass === "device-auth" ? rateClass : "device-auth";
+    context.rateClass = deviceRateClass;
+    const limit = await limiter.take(deviceRateClass, {
+      ip: derivedIp,
+      trigger: matchPath,
+    });
+    context.rateStore = limit.store;
+    if (limit.unavailable)
+      return refuse({
+        status: 503,
+        error: "omega_rate_limit_unavailable",
+        reason: "rate_store_unavailable",
+        rateClass: deviceRateClass,
+        retryAfterSeconds: limit.retryAfterSeconds,
+      });
+    if (!limit.allowed)
+      return refuse({
+        status: 429,
+        error: "omega_rate_limited",
+        reason: "rate_limited",
+        rateClass: deviceRateClass,
+        retryAfterSeconds: limit.retryAfterSeconds,
+      });
+    let body;
+    const releaseRef = { release: () => {} };
+    try {
+      const deviceBodyClass =
+        decision.route.body === "none" ? "none" : "json";
+      body = await readBody(request, deviceBodyClass, config, {
+        budget: jsonBodyBudget ?? bodyBudget,
+        budgetKey: `device-auth:${derivedIp}`,
+        releaseRef,
+      });
+    } catch (error) {
+      if (error instanceof BodyRefused)
+        return refuse({ status: 413, error: "request_body_too_large" });
+      if (error instanceof BodyBudgetExceeded)
+        return refuse({ status: 503, error: "omega_body_budget_exceeded" });
+      if (error instanceof BodyReadTimeout)
+        return refuse({ status: 408, error: "request_body_timeout" });
+      return refuse({ status: 400, error: "request_body_unreadable" });
+    }
+    let result;
+    try {
+      result = await forwardToEe({
+        request,
+        response,
+        config,
+        context,
+        route: decision.route,
+        path: matchPath,
+        search: target.search,
+        fetchImpl,
+        body,
+        headers: base,
+        clientIp: derivedIp,
         trackStream: lifecycle.trackStream,
       });
     } finally {
@@ -1636,6 +1720,7 @@ async function handle(
         token: cred.token,
         body,
         headers: base,
+        clientIp: derivedIp,
         trackStream: lifecycle.trackStream,
         // Only retry on 401 (rejected/expired/revoked assertion); genuine 403 permission
         // denials are streamed directly to the caller without wasting a fresh exchange + retry.
