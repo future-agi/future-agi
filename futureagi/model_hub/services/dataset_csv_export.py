@@ -271,21 +271,21 @@ def stream_dataset_csv_chunks(
     ]
     yield _encode_csv_row(headers)
 
-    token = _export_format_options.set((sanitize_cells, persona_ids))
-    try:
-        cursor: tuple[int, uuid.UUID] | None = None
-        has_more = True
-        while has_more:
-            check_csv_disconnect()
+    cursor: tuple[int, uuid.UUID] | None = None
+    has_more = True
+    while has_more:
+        check_csv_disconnect()
+        token = _export_format_options.set((sanitize_cells, persona_ids))
+        try:
             chunk, cursor, has_more = _fetch_csv_batch(
                 dataset, column_ids, cursor, batch_size
             )
-            check_csv_disconnect()
-            if chunk is None:
-                break
-            yield chunk
-    finally:
-        _export_format_options.reset(token)
+        finally:
+            _export_format_options.reset(token)
+        check_csv_disconnect()
+        if chunk is None:
+            break
+        yield chunk
 
 
 class DatasetCSVTooLarge(Exception):

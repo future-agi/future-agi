@@ -306,6 +306,83 @@ def test_stream_dataset_csv_uses_shown_rows_and_formats_cells() -> None:
     ]
 
 
+def test_interleaved_csv_streams_isolate_sanitize_and_persona_options() -> None:
+    col_id = uuid.uuid4()
+    ds_safe = _fake_dataset(id=uuid.uuid4())
+    ds_exact = _fake_dataset(id=uuid.uuid4())
+    row_s1, row_s2 = uuid.uuid4(), uuid.uuid4()
+    row_e1, row_e2 = uuid.uuid4(), uuid.uuid4()
+
+    row_batches_by_ds: dict[Any, Any] = {
+        ds_safe: iter([[(row_s1, 0)], [(row_s2, 1)], []]),
+        ds_exact: iter([[(row_e1, 0)], [(row_e2, 1)], []]),
+    }
+    cells_by_row: dict[uuid.UUID, list[tuple[uuid.UUID, uuid.UUID, str, str]]] = {
+        row_s1: [(row_s1, col_id, "=SUM(A1)", CellStatus.PASS.value)],
+        row_s2: [(row_s2, col_id, "{'role': 'buyer'}", CellStatus.PASS.value)],
+        row_e1: [(row_e1, col_id, "=SUM(A1)", CellStatus.PASS.value)],
+        row_e2: [(row_e2, col_id, "{'role': 'buyer'}", CellStatus.PASS.value)],
+    }
+
+    def make_row_qs(*_args: Any, **kwargs: Any) -> MagicMock:
+        qs = MagicMock()
+        qs.filter.return_value = qs
+        qs.order_by.return_value = qs
+        qs.values_list.return_value = next(row_batches_by_ds[kwargs["dataset"]])
+        return qs
+
+    def make_cell_qs(*_args: Any, **kwargs: Any) -> MagicMock:
+        qs = MagicMock()
+        row_ids = kwargs["row_id__in"]
+        rows_out = [entry for rid in row_ids for entry in cells_by_row[rid]]
+        qs.values_list.return_value = rows_out
+        return qs
+
+    with (
+        patch.object(dataset_csv_export, "shown_rows", side_effect=lambda qs: qs),
+        patch.object(dataset_csv_export.Row.objects, "filter", side_effect=make_row_qs),
+        patch.object(
+            dataset_csv_export.Cell.objects, "filter", side_effect=make_cell_qs
+        ),
+    ):
+        gen_safe = stream_dataset_csv_chunks(
+            ds_safe,
+            [(col_id, "=col")],
+            chunk_size=1,
+            sanitize_cells=True,
+            persona_column_ids={col_id},
+        )
+        gen_exact = stream_dataset_csv_chunks(
+            ds_exact,
+            [(col_id, "=col")],
+            chunk_size=1,
+            sanitize_cells=False,
+            persona_column_ids=frozenset(),
+        )
+
+        safe_chunks: list[bytes] = []
+        exact_chunks: list[bytes] = []
+        for _ in range(3):
+            safe_chunks.append(next(gen_safe))
+            assert dataset_csv_export._export_format_options.get() == (
+                True,
+                frozenset(),
+            )
+            exact_chunks.append(next(gen_exact))
+            assert dataset_csv_export._export_format_options.get() == (
+                True,
+                frozenset(),
+            )
+
+        assert list(gen_safe) == []
+        assert list(gen_exact) == []
+
+    safe_rows = list(csv.reader(io.StringIO(b"".join(safe_chunks).decode("utf-8"))))
+    exact_rows = list(csv.reader(io.StringIO(b"".join(exact_chunks).decode("utf-8"))))
+    assert safe_rows == [["'=col"], ["'=SUM(A1)"], ['{"role": "buyer"}']]
+    assert exact_rows == [["=col"], ["=SUM(A1)"], ["{'role': 'buyer'}"]]
+
+
 def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key() -> None:
     factory = APIRequestFactory()
     ds = _fake_dataset(
