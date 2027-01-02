@@ -556,6 +556,8 @@ def list_page(
         for key in _PAGE_KEYS
         if result["metadata"].get(key) is not None
     }
+    if metadata.get("total_rows_is_lower_bound"):
+        metadata.pop("total_rows", None)
     if window and all(window):
         metadata["searched_from"], metadata["searched_to"] = map(_iso, window)
     note = _empty_page_note(rows, metadata, query)
@@ -634,6 +636,85 @@ def _empty_page_note(
 
 _TRACE_BYTES = 38_000
 _MAX_FAILED = 20
+_PROMPT_NAME_KEYS = (
+    "gen_ai.prompt.template.name",
+    "gen_ai.prompt.name",
+    "fi.prompt.template.name",
+    "fi.prompt.name",
+    "llm.prompt_template.name",
+    "prompt.name",
+    "prompt_name",
+)
+_PROMPT_VERSION_KEYS = (
+    "gen_ai.prompt.template.version",
+    "gen_ai.prompt.version",
+    "fi.prompt.template.version",
+    "fi.prompt.version",
+    "llm.prompt_template.version",
+    "prompt.version",
+    "prompt_version",
+)
+_PROMPT_LABEL_KEYS = (
+    "gen_ai.prompt.template.label",
+    "fi.prompt.template.label",
+    "fi.prompt.label",
+)
+
+
+def _scalar_attr(attrs: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
+    for key in keys:
+        value = attrs.get(key)
+        if value is None or isinstance(value, dict | list):
+            continue
+        if isinstance(value, str):
+            if not value.strip():
+                continue
+            return preview(value, 200)
+        return value
+    return None
+
+
+def _prompt_info(span: Mapping[str, Any]) -> dict[str, Any]:
+    attrs = span.get("span_attributes")
+    if not isinstance(attrs, Mapping):
+        return {}
+    return _without_empty(
+        {
+            "name": _scalar_attr(attrs, _PROMPT_NAME_KEYS),
+            "version": _scalar_attr(attrs, _PROMPT_VERSION_KEYS),
+            "label": _scalar_attr(attrs, _PROMPT_LABEL_KEYS),
+        }
+    )
+
+
+def _parse_metadata_value(value: Any) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped and stripped[0] in '[{"':
+            try:
+                return json.loads(stripped)
+            except ValueError:
+                return value
+    return value
+
+
+def _trace_metadata(trace: Mapping[str, Any], spans: list[dict[str, Any]]) -> Any:
+    direct = _parse_metadata_value(trace.get("metadata"))
+    if not _empty(direct):
+        return preview(direct, 1000)
+    ordered = [span for span in spans if not span.get("parent_span_id")] + [
+        span for span in spans if span.get("parent_span_id")
+    ]
+    for span in ordered:
+        attrs = span.get("span_attributes")
+        for candidate in (
+            span.get("metadata"),
+            attrs.get("metadata") if isinstance(attrs, Mapping) else None,
+        ):
+            parsed = _parse_metadata_value(candidate)
+            if not _empty(parsed):
+                return preview(parsed, 1000)
+    return None
 
 
 def _walk(entries: list[dict[str, Any]]) -> Iterable[dict[str, Any]]:
@@ -719,14 +800,19 @@ def _span_row(
         own = max(limit, 1000) if first else limit
         row["input"] = preview(span.get("input"), own)
         row["output"] = preview(span.get("output"), own)
-    if first:
+    is_llm = str(span.get("observation_type") or "").lower() == "llm"
+    if first or is_llm:
+        cap = 2 * _MAX_NAMES if first else _MAX_NAMES
         names = [
             name
             for name in sorted(span.get("span_attributes") or {})
             if not _STANDARD_ATTRIBUTES.match(name) and not _LIST_ITEM.search(name)
         ]
-        row["attribute_names"] = names[: 2 * _MAX_NAMES]
-        row["attribute_names_left_out"] = len(names[2 * _MAX_NAMES :]) or None
+        row["attribute_names"] = names[:cap]
+        row["attribute_names_left_out"] = len(names[cap:]) or None
+    prompt = _prompt_info(span)
+    if prompt:
+        row["prompt"] = prompt
     row["evals"] = _eval_rows(entry.get("eval_scores") or [], min(limit, 200))
     row["annotations"] = [
         {"name": note.get("label_name"), "value": _score(note.get("value"))}
@@ -744,7 +830,8 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
     """One trace as a flat list of its spans, parents first, with short texts.
 
     The full text, attributes and events of a span are in get_span. Apps record their
-    own facts on the first span, so its attributes are named here.
+    own facts on the first span and LLM spans, so those attributes (and any prompt
+    name, version or label) are named here.
     """
     entries = list(_walk(result.get("observation_spans") or []))
     spans = [entry.get("observation_span") or {} for entry in entries]
@@ -755,7 +842,7 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
     text = {key: trace.pop(key, None) for key in ("input", "output")}
     if not spans:
         trace.update({key: preview(value, 2000) for key, value in text.items()})
-    trace["metadata"] = preview(trace.get("metadata"), 1000)
+    trace["metadata"] = _trace_metadata(trace, spans)
     trace["start_time"] = _iso(began)
     answer: dict[str, Any] = {
         "trace": _without_empty(trace),

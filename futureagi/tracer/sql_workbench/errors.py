@@ -182,6 +182,8 @@ def _unknown_column(name, user_sql):
         listed = f" Columns of {', '.join(datasets)}: {listed}."
         if len(message + listed) <= MAX_MESSAGE:
             message += listed
+        elif len(f"Unknown column or alias `{name}`.{listed}") <= MAX_MESSAGE:
+            message = f"Unknown column or alias `{name}`.{listed}"
     if others:
         message += f" `{name}` is a column of {', '.join(others)}."
     return message

@@ -1239,3 +1239,89 @@ def test_sessions_keep_locale_when_referenced(scope, sql):
 
 def test_direct_bi_session_view_keeps_locale(scope):
     assert "LEFT JOIN" in sources(scope)["sessions"]
+
+
+@pytest.mark.parametrize(
+    "sql, expected_name, expected_hint",
+    [
+        (
+            "SELECT arrayJoin(['a', 'b']) FROM spans",
+            "Function arrayJoin is not in the approved catalog.",
+            "has(arr, value)",
+        ),
+        (
+            "SELECT countDistinct(user_id) FROM spans",
+            "Function countDistinct is not in the approved catalog.",
+            "uniqExact(x)",
+        ),
+        (
+            "SELECT groupUniqArrayArray([tags]) FROM spans",
+            "Function groupUniqArrayArray is not in the approved catalog.",
+            "groupUniqArray(N)(x)",
+        ),
+        (
+            "SELECT arrayExists(x -> x = 'prod', ['prod']) FROM spans",
+            "Function arrayExists is not in the approved catalog.",
+            "has(arr, value)",
+        ),
+        (
+            "SELECT anyIf(model, status = 'ERROR') FROM spans",
+            "Function anyIf is not in the approved catalog.",
+            "minIf(x, cond)",
+        ),
+        (
+            "SELECT quantileIf(0.9)(latency_ms, status = 'OK') FROM spans",
+            "Function quantileIf is not in the approved catalog.",
+            "quantile(p)(x)",
+        ),
+        (
+            "SELECT quantileExactIf(0.95)(latency_ms, status = 'OK') FROM spans",
+            "Function quantileExactIf is not in the approved catalog.",
+            "quantileExact(p)(x)",
+        ),
+        (
+            "SELECT mapFilter((k, v) -> k = 'a', attrs_string) FROM spans",
+            "Function mapFilter is not in the approved catalog.",
+            "mapContains(m, key)",
+        ),
+        (
+            "SELECT stddevPopIf(latency_ms, status = 'OK') FROM spans",
+            "Function stddevPopIf is not in the approved catalog.",
+            "filter rows in WHERE or a CTE and use stddevpop(...)",
+        ),
+    ],
+)
+def test_refused_analytical_functions_name_input_and_give_hint(
+    scope, sql, expected_name, expected_hint
+):
+    with pytest.raises(UnsafeQuery) as exc:
+        compile_query(sql, scope)
+    message = str(exc.value)
+    assert message.startswith(expected_name)
+    assert expected_hint in message
+    assert len(message) <= 300
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT dictGet('secret', 'value', id) FROM spans",
+        "SELECT joinGet('t', 'c', id) FROM spans",
+        "SELECT file('/etc/passwd') FROM spans",
+    ],
+)
+def test_security_blocked_functions_give_no_hint(scope, sql):
+    with pytest.raises(UnsafeQuery) as exc:
+        compile_query(sql, scope)
+    assert "Hint:" not in str(exc.value)
+
+
+def test_spans_source_projects_status_message_tags_and_attrs_bool(scope):
+    compiled = compile_query(
+        "SELECT status_message, tags, attrs_bool['booked'] "
+        "FROM spans WHERE mapContains(attrs_bool, 'booked')",
+        scope,
+    )
+    assert "status_message" in compiled
+    assert "tags" in compiled
+    assert "attrs_bool" in compiled
