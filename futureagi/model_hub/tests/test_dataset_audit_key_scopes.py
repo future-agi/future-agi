@@ -4,6 +4,8 @@ A workspace-bound key reads its workspace's dataset, experiment and workspace
 history. Organization history is for organization-wide keys and signed-in admins.
 """
 
+from unittest.mock import patch
+
 import pytest
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
@@ -20,6 +22,12 @@ pytestmark = [
 ]
 
 URL = "/model-hub/audit/"
+
+
+@pytest.fixture(autouse=True)
+def _audit_logs_licensed():
+    with patch("model_hub.views.dataset_audit.check_audit_log_entitlement"):
+        yield
 
 
 @pytest.fixture

@@ -12,6 +12,7 @@ from accounts.models.workspace import (
     seat_admits_workspace_admin,
 )
 from accounts.permissions import RefusesWorkspaceBoundKey
+from accounts.services.audit_log import check_audit_log_entitlement
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.dataset_audit import (
@@ -159,6 +160,9 @@ class DatasetAuditView(APIView):
                 )
         if obj is None:
             return _gm.not_found(missing)
+        # The history of one dataset or experiment needs no license.
+        if kind not in ("dataset", "experiment"):
+            check_audit_log_entitlement(organization)
         scope = {"kind": kind, "id": str(obj.pk), "name": obj.name}
         try:
             page = audit_page(

@@ -92,8 +92,12 @@ async function chooseFilter(label, option) {
 describe("the workspace an audit read names", () => {
   // The server answers for the workspace in X-Workspace-Id only
   // (model_hub/views/dataset_audit.py), and the tab's own header names the
-  // current workspace, which may be another one.
-  const inWorkspace = { headers: { "X-Workspace-Id": "ws-2" } };
+  // current workspace, which may be another one. The panel shows a missing
+  // license itself, so the API client's toast stays off.
+  const inWorkspace = {
+    headers: { "X-Workspace-Id": "ws-2" },
+    upgradeRefusalHandled: true,
+  };
 
   it("is the audited workspace, on every page", async () => {
     get

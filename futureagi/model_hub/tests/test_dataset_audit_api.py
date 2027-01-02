@@ -2,6 +2,7 @@
 organization history and never crosses the caller's tenant."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.urls import resolve
@@ -24,6 +25,12 @@ from model_hub.views.dataset_audit import DatasetAuditView
 from tfc.middleware.workspace_context import clear_workspace_context
 
 URL = "/model-hub/audit/"
+
+
+@pytest.fixture(autouse=True)
+def _audit_logs_licensed():
+    with patch("model_hub.views.dataset_audit.check_audit_log_entitlement"):
+        yield
 
 
 @pytest.fixture
