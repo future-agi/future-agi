@@ -155,22 +155,34 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
         read_exact_user_system_graph,
     )
     from tracer.services.clickhouse.graph_dispatch import (
+        GRAPH_WALL_DEADLINE_MS,
         fetch_background_raw_system_metric_graph,
+        resolve_graph_bookmarks,
     )
 
     _reauthorize_exact_observe_project(identity)
+    project_id = str(identity["project_id"])
+    observe_type = str(identity.get("observe_type") or "trace")
+    filters = list(identity.get("filters") or [])
     with _exact_observe_analytics() as analytics:
+        bookmarks, _ = resolve_graph_bookmarks(
+            project_id, filters, observe_type, GRAPH_WALL_DEADLINE_MS
+        )
+        # Never publish a changed set under the queued snapshot's old key.
+        if bookmarks.digest != identity.get("bookmark_digest"):
+            raise ValueError("Span bookmarks changed before graph refresh")
+        filters = bookmarks.expand(filters)
         if namespace == "observe-agent-graph":
             return read_exact_agent_graph(
                 analytics=analytics,
-                project_id=str(identity["project_id"]),
-                filters=list(identity.get("filters") or []),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                project_id=project_id,
+                filters=filters,
+                observe_type=observe_type,
             )
         common = {
             "analytics": analytics,
-            "project_id": str(identity["project_id"]),
-            "filters": list(identity.get("filters") or []),
+            "project_id": project_id,
+            "filters": filters,
             "interval": str(identity["interval"]),
         }
         if namespace == "observe-system-graph":
@@ -181,7 +193,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
             return fetch_background_raw_system_metric_graph(
                 **common,
                 metric_id=str(identity.get("metric_id") or ""),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                observe_type=observe_type,
             )
         if namespace == "observe-all-system-graphs":
             return read_exact_all_system_metrics(**common)
@@ -199,7 +211,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
             return read_exact_eval_graph(
                 **common,
                 req_data_config=dict(identity.get("req_data_config") or {}),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                observe_type=observe_type,
                 all_series=namespace == "observe-eval-chart-series",
                 aggregation_context=str(identity.get("aggregation_context") or "trace"),
             )
@@ -207,7 +219,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
             return read_exact_annotation_graph(
                 **common,
                 req_data_config=dict(identity.get("req_data_config") or {}),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                observe_type=observe_type,
                 aggregation_context=str(identity.get("aggregation_context") or "trace"),
             )
         raise ValueError("unsupported exact Observe refresh namespace")

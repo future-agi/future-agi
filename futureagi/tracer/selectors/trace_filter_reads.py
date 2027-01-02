@@ -1190,7 +1190,11 @@ def read_bounded_filter_page(
         and not runtime_cohort
     ):
         raise ValueError("unsafe cursor seeds require an ordered seed builder")
-    if request_start >= request_end:
+    # A resolved empty membership set needs no time slices or continuation.
+    if (
+        request_start >= request_end
+        or getattr(builder, "bounded_filter_scope_empty", False) is True
+    ):
         return BoundedFilterPage(
             rows=[],
             has_more=False,

@@ -560,6 +560,12 @@ def snapshot_cursor_supported(
         partition_span_filter_plans,
         partition_trace_filter_plans,
     )
+    from tracer.services.trace_bookmarks import is_span_bookmark_filter
+
+    if resource == "observe_spans":
+        # The span builder binds this scope after cursor validation. The
+        # original filter still participates in the signed query identity.
+        filters = [item for item in filters if not is_span_bookmark_filter(item)]
 
     partition = {
         "observe_traces": partition_trace_filter_plans,

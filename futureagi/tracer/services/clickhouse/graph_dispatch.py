@@ -39,6 +39,10 @@ from tracer.services.clickhouse.exact_graph_reads import (
     read_exact_eval_graph,
     read_exact_user_system_graph,
 )
+from tracer.services.clickhouse.graph_action_deadline import (
+    graph_action_postgres_budget,
+    graph_action_remaining_ms,
+)
 from tracer.services.clickhouse.graph_metric_statistic import (
     publishes_latency,
     snapshot_names_its_statistic,
@@ -81,6 +85,11 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
 from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
+)
+from tracer.services.trace_bookmarks import (
+    SpanGraphBookmarks,
+    bookmarked_trace_pairs,
+    is_span_bookmark_filter,
 )
 
 logger = structlog.get_logger(__name__)
@@ -301,6 +310,28 @@ _TRACE_TRAFFIC_ROOT_FILTER = {
     },
     "_eval_task_trace_root": True,
 }
+
+
+def resolve_graph_bookmarks(
+    project_id: str,
+    filters: list[dict[str, Any]],
+    observe_type: str,
+    timeout_ms: int,
+) -> tuple[SpanGraphBookmarks, int]:
+    """Bind only after project authorization, charging the reader's budget."""
+    if observe_type != "span":
+        return SpanGraphBookmarks(), timeout_ms
+    # Validate every occurrence, including duplicates after a valid leaf.
+    requested = False
+    for item in filters:
+        if is_span_bookmark_filter(item):
+            requested = True
+    if not requested:
+        return SpanGraphBookmarks(), timeout_ms
+    deadline = ReadDeadline.start(timeout_ms)
+    with graph_action_postgres_budget(deadline):
+        pairs, _ = bookmarked_trace_pairs([project_id])
+    return SpanGraphBookmarks(tuple(pairs)), graph_action_remaining_ms(deadline)
 
 
 def _trace_traffic_filters(
@@ -2741,6 +2772,9 @@ def fetch_system_metric_graph_ch(
     normalized_observe_type = str(observe_type or "trace").strip().lower()
     if normalized_observe_type not in {"trace", "span"}:
         raise ValueError("observe_type must be trace or span")
+    bookmarks, timeout_ms = resolve_graph_bookmarks(
+        project_id, filters, normalized_observe_type, timeout_ms
+    )
     # Scope before route selection and cache identity construction. Old
     # span-grained snapshots must not satisfy a root-grained Traffic request;
     # existing workers understand this private leaf during rolling deploys.
@@ -2779,7 +2813,7 @@ def fetch_system_metric_graph_ch(
         return _fetch_direct_raw_system_metric_graph(
             analytics=analytics,
             project_id=project_id,
-            filters=filters,
+            filters=bookmarks.expand(filters),
             interval=interval,
             metric_id=str(metric_id or ""),
             observe_type=normalized_observe_type,
@@ -2797,6 +2831,7 @@ def fetch_system_metric_graph_ch(
         "interval": interval,
         "metric_id": str(metric_id or ""),
         "observe_type": normalized_observe_type,
+        **bookmarks.identity_fields,
         "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     }
     pending_payload = _pending_graph_payload(str(metric_id or ""))
@@ -2872,7 +2907,7 @@ def fetch_system_metric_graph_ch(
         response = _fetch_direct_raw_system_metric_graph(
             analytics=bounded_analytics,
             project_id=project_id,
-            filters=filters,
+            filters=bookmarks.expand(filters),
             interval=interval,
             metric_id=str(metric_id or ""),
             observe_type=normalized_observe_type,
@@ -2934,6 +2969,13 @@ def fetch_agent_graph_ch(
     # Only span grain is keyed, so every Traces-tab identity stays unchanged.
     if observe_type == "span":
         identity["observe_type"] = "span"
+        bookmarks, _ = resolve_graph_bookmarks(
+            project_id,
+            normalized_filters,
+            observe_type,
+            GRAPH_INTERACTIVE_QUERY_TIMEOUT_MS,
+        )
+        identity.update(bookmarks.identity_fields)
     return _read_or_refresh_exact_graph(
         namespace="observe-agent-graph",
         identity=identity,
@@ -3579,6 +3621,9 @@ def fetch_eval_graph_ch(
     normalized_aggregation_context = str(aggregation_context or "trace").strip().lower()
     if normalized_aggregation_context not in {"trace", "session", "user"}:
         raise ValueError("unsupported eval graph aggregation context")
+    bookmarks, timeout_ms = resolve_graph_bookmarks(
+        project_id, filters, normalized_observe_type, timeout_ms
+    )
     interactive_deadline_ms = min(
         int(timeout_ms),
         GRAPH_INTERACTIVE_QUERY_TIMEOUT_MS,
@@ -3607,6 +3652,7 @@ def fetch_eval_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                **bookmarks.identity_fields,
                 "payload_version": OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(metric_id),
@@ -3621,7 +3667,7 @@ def fetch_eval_graph_ch(
         response = read_exact_eval_graph(
             analytics=bounded_analytics,
             project_id=project_id,
-            filters=filters,
+            filters=bookmarks.expand(filters),
             interval=interval,
             req_data_config=req_data_config,
             observe_type=normalized_observe_type,
@@ -3881,6 +3927,9 @@ def fetch_annotation_graph_ch(
     normalized_aggregation_context = str(aggregation_context or "trace").strip().lower()
     if normalized_aggregation_context not in {"trace", "session", "user"}:
         raise ValueError("unsupported annotation graph aggregation context")
+    bookmarks, timeout_ms = resolve_graph_bookmarks(
+        project_id, filters, normalized_observe_type, timeout_ms
+    )
     interactive_deadline_ms = min(
         int(timeout_ms),
         GRAPH_INTERACTIVE_QUERY_TIMEOUT_MS,
@@ -3914,6 +3963,7 @@ def fetch_annotation_graph_ch(
                 },
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                **bookmarks.identity_fields,
                 "payload_version": OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(label_id),
@@ -3928,7 +3978,7 @@ def fetch_annotation_graph_ch(
         response = read_exact_annotation_graph(
             analytics=bounded_analytics,
             project_id=project_id,
-            filters=filters,
+            filters=bookmarks.expand(filters),
             interval=interval,
             req_data_config=req_data_config,
             observe_type=normalized_observe_type,
@@ -3960,4 +4010,5 @@ __all__ = [
     "fetch_user_system_metric_graph_ch",
     "format_system_metric_graph",
     "normalize_eval_graph_output_type",
+    "resolve_graph_bookmarks",
 ]

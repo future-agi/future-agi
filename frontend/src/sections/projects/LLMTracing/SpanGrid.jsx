@@ -117,9 +117,14 @@ const loadSpanObservePage = (params, signal) =>
         signal,
       }),
     params,
-  }).then((response) =>
-    parseAxiosResult(response, parseSpanObserveListResponse),
-  );
+  }).then((response) => {
+    const parsed = parseAxiosResult(response, parseSpanObserveListResponse);
+    // The generated span parser strips this optional trace-list flag.
+    if (response.data?.result?.metadata?.bookmark_filter_truncated === true) {
+      parsed.data.metadata.bookmark_filter_truncated = true;
+    }
+    return parsed;
+  });
 
 // Skill traces in the span list (SKILL-TRACES §7.1, lane ST9). "Ran after
 // loading" reads the span's own `fi.skills.refs` list through the normal
@@ -407,6 +412,7 @@ const SpanGrid = React.forwardRef(
     const readStateRef = useRef("complete");
     const readMessage = getQueryReadMessage(readState);
     const [readErrorIsBudget, setReadErrorIsBudget] = useState(false);
+    const [bookmarkTruncated, setBookmarkTruncated] = useState(false);
     const [continuationNotice, setContinuationNotice] = useState(null);
     const listScope = useObserveListScope({
       filters,
@@ -791,6 +797,7 @@ const SpanGrid = React.forwardRef(
                 readStateRef.current = "complete";
                 setReadState("complete");
                 setReadErrorIsBudget(false);
+                setBookmarkTruncated(false);
                 setContinuationNotice(null);
               }
 
@@ -869,6 +876,9 @@ const SpanGrid = React.forwardRef(
                 continuationPending = true;
                 return;
               }
+              setBookmarkTruncated(
+                metadata?.bookmark_filter_truncated === true,
+              );
               const nextReadState = getQueryReadState(results.data);
               const visibleListReadState =
                 rows.length > 0 || nextReadState === "sampled"
@@ -1250,6 +1260,11 @@ const SpanGrid = React.forwardRef(
           flexDirection: "column",
         }}
       >
+        {bookmarkTruncated && readState !== "error" && (
+          <Box role="status" sx={{ px: 1.5, py: 0.75, fontSize: 12 }}>
+            Showing spans from the 5,000 most recently bookmarked traces.
+          </Box>
+        )}
         {readMessage && readState !== "error" && (
           <Box
             role="status"

@@ -279,6 +279,7 @@ from tracer.services.simulation_recordings import (
     recording_resource_marks,
     trace_row_metadata,
 )
+from tracer.services.trace_bookmarks import is_span_bookmark_filter
 from tracer.utils.annotations import build_annotation_subqueries
 from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
@@ -4888,6 +4889,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             cursor_has_more = True
 
         metadata = {"total_rows": total_count}
+        if any(is_span_bookmark_filter(item) for item in filters):
+            metadata["bookmark_filter_truncated"] = builder.bookmark_filter_truncated
         if bounded_page is not None:
             public_chunk_complete = bounded_chunk_complete(
                 read_complete=bounded_page.complete,

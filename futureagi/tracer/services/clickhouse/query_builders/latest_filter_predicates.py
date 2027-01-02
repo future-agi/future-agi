@@ -2758,6 +2758,58 @@ def compile_trace_filter_plans(
     return plans
 
 
+def span_bookmark_predicate(
+    keys: tuple[tuple[str, str], ...] | None,
+    *,
+    multi_project: bool,
+    param: str,
+    latest: bool = False,
+) -> tuple[str, dict[str, Any]]:
+    """Match immutable identities on either a span row or its latest state."""
+    if keys is None:
+        raise UnsupportedFilterShapeError("Unresolved span bookmark filter")
+    if not keys:
+        return "0", {}
+    trace = "latest_trace_id" if latest else "trace_id"
+    if not multi_project:
+        return f"{trace} IN %({param})s", {param: tuple(t for _, t in keys)}
+    # Project UUIDs have fixed width. Keep these exact pairs as strings so
+    # the driver can send large sets as external data.
+    project = "grouped_project_id" if latest else "project_id"
+    return (
+        f"concat(toString({project}), ':', {trace}) IN %({param})s",
+        {param: tuple(f"{p}:{t}" for p, t in keys)},
+    )
+
+
+def _span_bookmark_plan(
+    keys: tuple[tuple[str, str], ...] | None, *, index: int, project_ids: Any
+) -> LatestFilterPredicate:
+    multi = not isinstance(project_ids, str)
+    param = f"bookmarked_traces_{index}"
+    predicate, params = span_bookmark_predicate(
+        keys, multi_project=multi, param=param, latest=True
+    )
+    seed = "0"
+    if keys:
+        # The trace index finds candidates. The predicate above checks both
+        # parts of the identity before a row is counted or published.
+        ids = f"bookmarked_ids_{index}" if multi else param
+        seed = f"trace_id IN %({ids})s"
+        if multi:
+            params[ids] = tuple(dict.fromkeys(trace for _, trace in keys))
+    return LatestFilterPredicate(
+        scope="span",
+        aggregates=(),
+        predicate=predicate,
+        seed_predicate=seed,
+        raw_witness_predicate=seed,
+        raw_key_witness_predicate=seed,
+        raw_witness_rank=0,
+        params=params,
+    )
+
+
 def compile_span_filter_plans(
     filters: list[dict[str, Any]],
     *,
@@ -2798,6 +2850,18 @@ def compile_span_filter_plans(
                     plan, post_final_scalar_seed_predicate=plan.seed_predicate
                 )
             plans.append(plan)
+        elif key == "trace_bookmarked" and col_type in {
+            "",
+            "NORMAL",
+            "SYSTEM_METRIC",
+        }:
+            plans.append(
+                _span_bookmark_plan(
+                    item.get("_bookmarked_trace_keys"),
+                    index=index,
+                    project_ids=project_ids,
+                )
+            )
         elif key in _SPAN_COLUMNS:
             column, value_type, nullable = _SPAN_COLUMNS[key]
             plans.append(
@@ -3035,6 +3099,7 @@ def targets_span_filter_domain(filters: list[dict[str, Any]]) -> bool:
                 *ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
                 *ClickHouseFilterBuilder.PROMPT_SYSTEM_METRIC_EXPRS,
             }
+            or key == "trace_bookmarked"
             or key in _SPAN_COLUMNS
             or col_type
             in {
@@ -3069,6 +3134,7 @@ __all__ = [
     "simulation_filter_plan",
     "simulation_row_sql",
     "simulator_call_root_predicate",
+    "span_bookmark_predicate",
     "supports_span_filters",
     "supports_trace_filters",
     "targets_span_filter_domain",
