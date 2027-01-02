@@ -61,6 +61,7 @@ export const PromptWorkbenchContext = React.createContext({
   setLoadingStatusByIndex: (value) => {},
   setLoadingStatus: (value) => {},
   isAddingDraft: false,
+  variableDraftIds: [],
   getStreamingIds: (_a) => {},
   setStreamingIdForVersion: (value, def) => {},
   pushStoppedIds: (id) => {},
