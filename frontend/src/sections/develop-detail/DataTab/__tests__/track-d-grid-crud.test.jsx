@@ -187,12 +187,20 @@ describe("Track D — Grid headers & Add Column", () => {
     );
     expect(screen.getByTestId("column-sort-asc")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "score column menu" }));
+    // E2E contract: the column menu IconButton must remain the FIRST button in the header.
+    const firstButton = screen.getAllByRole("button")[0];
+    expect(firstButton).toBe(
+      screen.getByRole("button", { name: "score column menu" }),
+    );
+    fireEvent.click(firstButton);
     expect(showColumnMenu).toHaveBeenCalledTimes(1);
     expect(progressSort).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("score"));
     expect(progressSort).toHaveBeenCalledWith(false);
+
+    fireEvent.click(screen.getByText("score"), { shiftKey: true });
+    expect(progressSort).toHaveBeenCalledWith(true);
   });
 });
 

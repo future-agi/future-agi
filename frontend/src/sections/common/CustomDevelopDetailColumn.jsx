@@ -1,6 +1,5 @@
 import {
   Box,
-  ButtonBase,
   CircularProgress,
   IconButton,
   Tooltip,
@@ -510,11 +509,9 @@ export const CustomDevelopDetailColumn = (props) => {
     return "background.neutral";
   };
 
-  const labelContainerProps = canSort
+  const labelSortProps = canSort
     ? {
-        component: ButtonBase,
-        type: "button",
-        disableRipple: true,
+        role: "presentation",
         onClick: onHeaderSortClick,
       }
     : {};
@@ -548,7 +545,7 @@ export const CustomDevelopDetailColumn = (props) => {
           }}
         >
           <Box
-            {...labelContainerProps}
+            {...labelSortProps}
             sx={{
               display: "flex",
               alignItems: "center",
@@ -630,7 +627,7 @@ export const CustomDevelopDetailColumn = (props) => {
       }}
     >
       <Box
-        {...labelContainerProps}
+        {...labelSortProps}
         sx={{
           display: "flex",
           alignItems: "center",
