@@ -1523,7 +1523,7 @@ func TestBundleUsage_429WindowExhaustionHeadersAndRetryAfter(t *testing.T) {
 			Subject:        "u-wk-full",
 			Tier:           testTierB,
 			IsPromo:        true,
-			PromoExpiresAt: "2028-02-01T00:00:00Z",
+			PromoExpiresAt: "2028-01-08T00:00:00Z",
 			AuthMethod:     "tui_jwt",
 			Surface:        "omega_tui",
 			Interactive:    true,
