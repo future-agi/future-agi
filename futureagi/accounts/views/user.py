@@ -1,6 +1,7 @@
 # views.py
 import time
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -964,6 +965,125 @@ def _workspace_scope_queryset(
 _CHECK_NAMES = ("keys", "dataset", "evaluation", "experiment", "observe", "invite")
 
 
+def _is_usable_provider_api_key(row) -> bool:
+    if row.auth_failed_at is not None or (row.auth_error_class or "").strip():
+        return False
+    provider = (row.provider or "").strip().lower()
+    if not provider:
+        return False
+    from model_hub.utils.custom_model_credentials import (
+        custom_model_credential_error,
+        disallowed_credential_fields,
+        plain_key_credential_error,
+    )
+
+    try:
+        if row.key:
+            actual_key = row.actual_key
+            return (
+                isinstance(actual_key, str)
+                and plain_key_credential_error(provider, actual_key) is None
+            )
+        actual_json = row.actual_json
+        if isinstance(actual_json, dict) and actual_json:
+            if disallowed_credential_fields(actual_json):
+                return False
+            return custom_model_credential_error(provider, actual_json) is None
+    except (ValueError, TypeError, RuntimeError):
+        return False
+    return False
+
+
+def _effective_provider_api_keys(rows, workspace) -> dict[str, Any]:
+    """Resolve one effective ApiKey per provider with workspace rows shadowing org rows."""
+    workspace_pk = getattr(workspace, "pk", None)
+
+    def _scope_rank(row) -> int:
+        if workspace_pk is not None and row.workspace_id == workspace_pk:
+            return 0
+        if row.workspace_id is not None:
+            return 1
+        return 2
+
+    effective: dict[str, Any] = {}
+    for row in sorted(rows, key=_scope_rank):
+        provider = (row.provider or "").strip().lower()
+        if provider and provider not in effective:
+            effective[provider] = row
+    return effective
+
+
+def _is_usable_gateway_credential(
+    cred, shadowed_providers: frozenset[str] = frozenset()
+) -> bool:
+    raw = getattr(cred, "encrypted_credentials", None)
+    if not raw:
+        return False
+    raw_bytes = bytes(raw)
+    if not raw_bytes.strip():
+        return False
+    extra = cred.extra_config if isinstance(cred.extra_config, dict) else {}
+    if (
+        extra.get("auth_rejected")
+        or extra.get("auth_failed_at")
+        or (
+            isinstance(extra.get("auth_error_class"), str)
+            and extra["auth_error_class"].strip()
+        )
+    ):
+        return False
+    try:
+        from integrations.services.credentials import CredentialManager
+
+        decrypted = CredentialManager.decrypt(raw_bytes)
+    except (ImportError, ValueError, TypeError, RuntimeError):
+        return False
+    if not isinstance(decrypted, dict) or not decrypted:
+        return False
+    from model_hub.services.gateway_provider_keys import (
+        _GATEWAY_TO_MODEL_HUB_PROVIDERS,
+        _canonical_gateway_name,
+        _usable_model_hub_credential,
+    )
+
+    gw_name = _canonical_gateway_name(getattr(cred, "provider_name", ""))
+    if not gw_name:
+        return False
+    for mh_provider in _GATEWAY_TO_MODEL_HUB_PROVIDERS.get(gw_name, (gw_name,)):
+        if mh_provider in shadowed_providers:
+            continue
+        try:
+            plain_key, config_json = _usable_model_hub_credential(
+                mh_provider, cred, decrypted
+            )
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if plain_key or config_json:
+            return True
+    return False
+
+
+def _effective_gateway_credentials(rows, workspace) -> dict[str, Any]:
+    """Resolve one effective gateway credential per provider (workspace wins over org)."""
+    from model_hub.services.gateway_provider_keys import _canonical_gateway_name
+
+    workspace_pk = getattr(workspace, "pk", None)
+
+    def _scope_rank(cred) -> int:
+        if workspace_pk is not None and cred.workspace_id == workspace_pk:
+            return 0
+        if cred.workspace_id is not None:
+            return 1
+        return 2
+
+    effective: dict[str, Any] = {}
+    for cred in sorted(rows, key=_scope_rank):
+        gw_name = _canonical_gateway_name(getattr(cred, "provider_name", ""))
+        if gw_name and gw_name not in effective:
+            effective[gw_name] = cred
+    return effective
+
+
 def get_user_checks(user, *, organization=None, workspace=None):
     if (
         organization is None
@@ -980,31 +1100,63 @@ def get_user_checks(user, *, organization=None, workspace=None):
         return dict.fromkeys(_CHECK_NAMES, False)
     organization_id = organization.pk
 
-    keys_qs = ApiKey.no_workspace_objects.filter(user=user)
+    # Provider keys are organization/workspace credentials (matching
+    # GetProviderStatusView's workspace visibility), not per-user records.
+    # Resolve the effective credential per provider first (workspace rows
+    # shadow org rows), then require that effective credential to be usable
+    # and not auth-rejected.
+    key_order = ("-updated_at", "-created_at", "-id")
+    keys_qs = _workspace_scope_queryset(
+        ApiKey.no_workspace_objects.filter(organization_id=organization_id),
+        workspace,
+        organization_id=organization_id,
+    ).order_by(*key_order)
     datasets_qs = Dataset.no_workspace_objects.filter(user=user)
     evaluations_qs = UserEvalMetric.no_workspace_objects.filter(user=user)
     experiments_qs = ExperimentsTable.no_workspace_objects.filter(user=user)
     observe_qs = Project.no_workspace_objects.filter(trace_type="observe", user=user)
 
     if organization_id:
-        keys_qs = keys_qs.filter(organization_id=organization_id)
         datasets_qs = datasets_qs.filter(organization_id=organization_id)
         evaluations_qs = evaluations_qs.filter(organization_id=organization_id)
         experiments_qs = experiments_qs.filter(dataset__organization_id=organization_id)
         observe_qs = observe_qs.filter(organization_id=organization_id)
 
-    keys_qs = _workspace_scope_queryset(
-        keys_qs, workspace, organization_id=organization_id
+    effective_keys = _effective_provider_api_keys(list(keys_qs), workspace)
+    has_provider_key = any(
+        _is_usable_provider_api_key(row) for row in effective_keys.values()
     )
-    has_provider_key = keys_qs.exists()
     if not has_provider_key and organization_id:
         from agentcc.models.provider_credential import AgentccProviderCredential
 
-        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+        gateway_qs = AgentccProviderCredential.no_workspace_objects.filter(
             organization_id=organization_id,
             is_active=True,
             deleted=False,
-        ).exists()
+        )
+        if workspace is not None:
+            gateway_qs = gateway_qs.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+        else:
+            gateway_qs = gateway_qs.filter(workspace__isnull=True)
+        effective_gateway = _effective_gateway_credentials(
+            list(gateway_qs.order_by(*key_order)), workspace
+        )
+        shadowed_set = set(effective_keys.keys())
+        if workspace is not None:
+            org_level_providers = ApiKey.no_workspace_objects.filter(
+                organization_id=organization_id,
+                workspace__isnull=True,
+            ).values_list("provider", flat=True)
+            shadowed_set.update(
+                (p or "").strip().lower() for p in org_level_providers if p
+            )
+        shadowed_providers = frozenset(shadowed_set)
+        has_provider_key = any(
+            _is_usable_gateway_credential(cred, shadowed_providers=shadowed_providers)
+            for cred in effective_gateway.values()
+        )
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )

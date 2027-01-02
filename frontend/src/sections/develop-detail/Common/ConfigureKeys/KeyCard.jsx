@@ -5,7 +5,7 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Box, Typography, useTheme } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import axios, { endpoints } from "src/utils/axios";
 import { z } from "zod";
@@ -84,6 +84,7 @@ const extractApiKeySaveError = (error) => {
 
 const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const theme = useTheme();
+  const keyInputId = useId();
   // The server's sentence when it marks the stored key as not valid: shown
   // under the provider's name instead of the saved check.
   const configurationError = data?.configurationError;
@@ -187,7 +188,9 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
-      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
+      queryClient.invalidateQueries({
+        queryKey: ["get-started", "first-checks"],
+      });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
       invalidateTopicsPricing(queryClient);
@@ -218,7 +221,9 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
-      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
+      queryClient.invalidateQueries({
+        queryKey: ["get-started", "first-checks"],
+      });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
       invalidateTopicsPricing(queryClient);
@@ -354,24 +359,23 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const inputRowStyles = useMemo(
     () => ({
       display: "flex",
-      gap: theme.spacing(2),
-      alignItems: "center",
-      flexWrap: "wrap",
+      gap: theme.spacing(1.5),
+      alignItems: "flex-start",
+      flexWrap: "nowrap",
     }),
     [theme],
   );
 
   const saveButtonStyles = useMemo(
     () => ({
-      minWidth: "90px",
-      height: theme.spacing(4.75), // 38/8
-      borderRadius: "8px",
+      minWidth: "76px",
       whiteSpace: "nowrap",
-      fontSize: "11px",
-      fontWeight: 500,
+      flexShrink: 0,
     }),
-    [theme],
+    [],
   );
+
+  const isKeyReadOnly = Boolean(!editMode && data?.maskedKey);
 
   return (
     <Box sx={wrapperStyles}>
@@ -499,38 +503,51 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
             <ProviderConfigurationNotice message={configurationError} />
             <GatewayConnectedNotice provider={data} />
 
-            <Box sx={inputRowStyles}>
-              <Box sx={{ flexGrow: 1 }}>
-                <APIKeyForm
-                  control={control}
-                  isJsonKey={false}
-                  onFocusInput={onFocusInput}
-                  onKeyDown={handleEscapeKey}
-                  disabled={Boolean(!editMode && data?.maskedKey)}
-                />
+            <Box sx={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <Typography
+                component="label"
+                htmlFor={keyInputId}
+                variant="body2"
+                fontWeight="fontWeightMedium"
+                color={isKeyReadOnly ? "text.disabled" : "text.primary"}
+              >
+                API Key
+              </Typography>
+              <Box sx={inputRowStyles} data-testid="key-card-input-row">
+                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                  <APIKeyForm
+                    id={keyInputId}
+                    hiddenLabel
+                    control={control}
+                    isJsonKey={false}
+                    onFocusInput={onFocusInput}
+                    onKeyDown={handleEscapeKey}
+                    disabled={isKeyReadOnly}
+                  />
+                </Box>
+                {data?.hasKey && !editMode ? (
+                  <Actions
+                    onEditClick={() => {
+                      setEditMode(true);
+                      onFocusInput();
+                    }}
+                    onDeleteClick={onDeleteClick}
+                  />
+                ) : (
+                  <LoadingButton
+                    variant="contained"
+                    size="medium"
+                    color="primary"
+                    type="submit"
+                    aria-label="save"
+                    loading={isPending || isUpdatingApiKey}
+                    disabled={!isDirty}
+                    sx={saveButtonStyles}
+                  >
+                    {data?.maskedKey ? "Save" : "Add"}
+                  </LoadingButton>
+                )}
               </Box>
-              {data?.hasKey && !editMode ? (
-                <Actions
-                  onEditClick={() => {
-                    setEditMode(true);
-                    onFocusInput();
-                  }}
-                  onDeleteClick={onDeleteClick}
-                />
-              ) : (
-                <LoadingButton
-                  variant="contained"
-                  size="small"
-                  color="primary"
-                  type="submit"
-                  aria-label="save"
-                  loading={isPending || isUpdatingApiKey}
-                  disabled={!isDirty}
-                  sx={saveButtonStyles}
-                >
-                  {data?.maskedKey ? "Save" : "Add"}
-                </LoadingButton>
-              )}
             </Box>
           </Box>
         </form>

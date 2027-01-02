@@ -60,13 +60,15 @@ const renderCard = (props) => {
       mutations: { retry: false },
     },
   });
-  return render(
+  const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={theme}>
         <KeyCard {...props} />
       </ThemeProvider>
     </QueryClientProvider>,
   );
+  return { ...rendered, queryClient, invalidateSpy };
 };
 
 describe("KeyCard provider validation error surfacing", () => {
@@ -140,5 +142,107 @@ describe("KeyCard provider validation error surfacing", () => {
       "Not verified",
     );
     expect(screen.queryByTestId("key-verified-check")).toBeNull();
+  });
+
+  it("invalidates get-started first-checks when creating a provider key", async () => {
+    mocks.post.mockResolvedValueOnce({
+      data: { status: true, result: { verification_status: "verified" } },
+    });
+
+    const { invalidateSpy } = renderCard({
+      data: {
+        provider: "openai",
+        display_name: "OpenAI",
+        type: "text",
+        hasKey: false,
+        maskedKey: "",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    const input = screen.getByLabelText("API Key");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "valid-provider-key-sample" } });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["get-started", "first-checks"],
+      });
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: ["currentLabel"],
+    });
+  });
+
+  it("invalidates get-started first-checks when updating an existing provider key", async () => {
+    mocks.post.mockResolvedValueOnce({
+      data: { status: true, result: { verification_status: "verified" } },
+    });
+
+    const { invalidateSpy } = renderCard({
+      data: {
+        provider: "openai",
+        display_name: "OpenAI",
+        type: "text",
+        hasKey: true,
+        maskedKey: "sk-****1234",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit key" }));
+    const input = screen.getByLabelText("API Key");
+    fireEvent.change(input, { target: { value: "updated-provider-key-sample" } });
+    fireEvent.click(screen.getByRole("button", { name: "save" }));
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["get-started", "first-checks"],
+      });
+    });
+  });
+
+  it("renders the API Key label above the input-and-action row so actions align with the input box", () => {
+    renderCard({
+      data: {
+        provider: "anthropic",
+        display_name: "Anthropic",
+        type: "text",
+        hasKey: false,
+        maskedKey: "",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    const label = screen.getByText("API Key");
+    const input = screen.getByLabelText("API Key");
+    const row = screen.getByTestId("key-card-input-row");
+    expect(label.tagName).toBe("LABEL");
+    expect(row).not.toContainElement(label);
+    expect(row).toContainElement(input);
+    expect(row).toHaveStyle({ alignItems: "flex-start" });
+  });
+
+  it("sizes configured Edit and Delete buttons to 28px to match the API Key input height", () => {
+    renderCard({
+      data: {
+        provider: "openai",
+        display_name: "OpenAI",
+        type: "text",
+        hasKey: true,
+        maskedKey: "sk-****1234",
+      },
+      onDeleteClick: vi.fn(),
+      onKeySaved: vi.fn(),
+    });
+
+    const editBtn = screen.getByRole("button", { name: "Edit key" });
+    const deleteBtn = screen.getByRole("button", { name: "Delete key" });
+    expect(editBtn).toHaveStyle({ height: "28px", width: "28px" });
+    expect(deleteBtn).toHaveStyle({ height: "28px", width: "28px" });
   });
 });

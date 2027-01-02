@@ -16,7 +16,14 @@ const CreateFirstEvaluation = ({ setCurrentLabel }) => {
 
   return (
     <Box>
-      <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 2,
+        }}
+      >
         <HeaderContent
           title="Create your first evaluation"
           description="Create an evaluation to score your model outputs automatically instead of checking each one by hand."
@@ -43,15 +50,17 @@ const CreateFirstEvaluation = ({ setCurrentLabel }) => {
       <Box
         sx={{
           display: "flex",
+          flexDirection: { xs: "column", lg: "row" },
           gap: "16px",
-          // height: "330px",
           marginTop: "20px",
           backgroundColor: "background.paper",
         }}
       >
         <Box
           sx={{
-            width: "500px",
+            width: { xs: "100%", lg: "500px" },
+            maxWidth: "100%",
+            flexShrink: 0,
             height: "100%",
             backgroundColor: "background.neutral",
             borderRadius: "8px",

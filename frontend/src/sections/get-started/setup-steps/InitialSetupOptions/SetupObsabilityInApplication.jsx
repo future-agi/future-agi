@@ -121,7 +121,14 @@ const SetupObsabilityInApplication = ({
 
   return (
     <Box sx={{ width: "100%" }}>
-      <Box sx={{ display: "flex", justifyContent: "space-between" }}>
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 2,
+        }}
+      >
         <HeaderContent
           title="Connect your app"
           description="Send your first trace in about 5 minutes. No model keys or upgrade needed."

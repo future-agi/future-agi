@@ -23,7 +23,7 @@ const SetupStepsView = ({
         // mt:'24px',
         borderRadius: "8px",
         border: "1px solid",
-        borderColor: "background.neutral",
+        borderColor: "divider",
         display: "flex",
         // On a phone the step list sits above the open step, each the full
         // width; side by side the open step was squeezed to a word a line.
