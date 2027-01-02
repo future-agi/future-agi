@@ -1022,6 +1022,17 @@ class AgentLoop:
         consecutive_errors = 0
         budget_exhausted = False
         repetition_warned = set()
+        last_note = ""
+
+        def add_note(text: str) -> None:
+            """Tell the model something behind the tool results.
+
+            As a user message: the gateway joins a system message to the tool results
+            before it, and Gemini refuses a request that ends with both in one turn.
+            """
+            nonlocal last_note
+            messages.append({"role": "user", "content": text})
+            last_note = text
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
@@ -1065,14 +1076,9 @@ class AgentLoop:
                     turn_tokens=turn_tokens,
                     budget_pct=round(budget_used * 100),
                 )
-                messages.append(
-                    {
-                        "role": "system",
-                        "content": (
-                            "Note: You are approaching the token budget for this turn. "
-                            "Finish any in-progress work, then summarize results for the user."
-                        ),
-                    }
+                add_note(
+                    "Note: You are approaching the token budget for this turn. "
+                    "Finish any in-progress work, then summarize results for the user."
                 )
 
             # Send iteration_start event
@@ -1970,33 +1976,22 @@ class AgentLoop:
                 consecutive_errors = 0
 
             if consecutive_errors >= SELF_CORRECTION_THRESHOLD:
-                # Deduplicate: skip if the last system message already has a hint
-                _last_sys = next(
-                    (m for m in reversed(messages) if m.get("role") == "system"),
-                    None,
-                )
-                if _last_sys and "consecutive tool call failures" in _last_sys.get(
-                    "content", ""
-                ):
+                # Deduplicate: skip if the last note already has a hint
+                if "consecutive tool call failures" in last_note:
                     consecutive_errors = 0
                 else:
                     # Build a helpful hint with available tool names
                     available_tools = ", ".join(t.name for t in self.tools[:30])
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": (
-                                "STOP: You have had multiple consecutive tool call failures. "
-                                "You MUST try a DIFFERENT tool or DIFFERENT parameters. "
-                                "Do NOT call the same tool with the same approach again.\n\n"
-                                f"Available tools you can use: {available_tools}\n\n"
-                                "Common tools: list_datasets, list_eval_templates, whoami, "
-                                "list_projects, search_traces, get_usage_overview, "
-                                "list_experiments, list_prompt_templates.\n\n"
-                                "If you cannot complete the task, explain what went wrong "
-                                "and ask the user for help."
-                            ),
-                        }
+                    add_note(
+                        "STOP: You have had multiple consecutive tool call failures. "
+                        "You MUST try a DIFFERENT tool or DIFFERENT parameters. "
+                        "Do NOT call the same tool with the same approach again.\n\n"
+                        f"Available tools you can use: {available_tools}\n\n"
+                        "Common tools: list_datasets, list_eval_templates, whoami, "
+                        "list_projects, search_traces, get_usage_overview, "
+                        "list_experiments, list_prompt_templates.\n\n"
+                        "If you cannot complete the task, explain what went wrong "
+                        "and ask the user for help."
                     )
                     consecutive_errors = 0  # reset after hint
 
@@ -2010,17 +2005,12 @@ class AgentLoop:
                 # (a parallel batch can jump past it).
                 if count >= REPETITION_THRESHOLD and tn not in repetition_warned:
                     repetition_warned.add(tn)
-                    messages.append(
-                        {
-                            "role": "system",
-                            "content": (
-                                f"NOTE: You have called '{tn}' {count} times. "
-                                "Avoid calling the same tool repeatedly — summarize "
-                                "the data you already have and move on. If you need "
-                                "more details, explain what you found so far and ask "
-                                "the user if they want you to continue."
-                            ),
-                        }
+                    add_note(
+                        f"NOTE: You have called '{tn}' {count} times. "
+                        "Avoid calling the same tool repeatedly — summarize "
+                        "the data you already have and move on. If you need "
+                        "more details, explain what you found so far and ask "
+                        "the user if they want you to continue."
                     )
 
             # max_tokens means the model's output was truncated — don't continue the loop
