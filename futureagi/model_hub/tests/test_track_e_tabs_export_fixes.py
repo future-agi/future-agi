@@ -313,9 +313,9 @@ def test_interleaved_csv_streams_isolate_sanitize_and_persona_options() -> None:
     row_s1, row_s2 = uuid.uuid4(), uuid.uuid4()
     row_e1, row_e2 = uuid.uuid4(), uuid.uuid4()
 
-    row_batches_by_ds: dict[Any, Any] = {
-        ds_safe: iter([[(row_s1, 0)], [(row_s2, 1)], []]),
-        ds_exact: iter([[(row_e1, 0)], [(row_e2, 1)], []]),
+    row_batches_by_ds: dict[uuid.UUID, Any] = {
+        ds_safe.id: iter([[(row_s1, 0)], [(row_s2, 1)], []]),
+        ds_exact.id: iter([[(row_e1, 0)], [(row_e2, 1)], []]),
     }
     cells_by_row: dict[uuid.UUID, list[tuple[uuid.UUID, uuid.UUID, str, str]]] = {
         row_s1: [(row_s1, col_id, "=SUM(A1)", CellStatus.PASS.value)],
@@ -328,7 +328,7 @@ def test_interleaved_csv_streams_isolate_sanitize_and_persona_options() -> None:
         qs = MagicMock()
         qs.filter.return_value = qs
         qs.order_by.return_value = qs
-        qs.values_list.return_value = next(row_batches_by_ds[kwargs["dataset"]])
+        qs.values_list.return_value = next(row_batches_by_ds[kwargs["dataset"].id])
         return qs
 
     def make_cell_qs(*_args: Any, **kwargs: Any) -> MagicMock:
