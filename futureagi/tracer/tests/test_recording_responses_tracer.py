@@ -4,9 +4,9 @@ The trace row list and the trace comparison serve a trace row as the trace
 detail serves its header: where its trace is linked, by a span of it or by
 the row's own metadata, to a simulation call whose run keeps no recordings,
 the recordings of every span of the trace and the call's own are left out of
-the row under any key. A row whose trace has no span in the trace store, in
-an organization that has a simulation call, cannot be decided and is served
-with no URL at all. The trace row list decides the traces of its page by
+the row under any key. The trace row list leaves out a row whose trace has
+no span in the trace store, as the trace detail finds no such trace. The
+trace row list decides the traces of its page by
 every span of each, with the evidence read (a size probe, then the evidence
 statement), under a wall of its own: each statement goes to the store with
 its own settings and what is left of the wall as its server-side cap, none is
@@ -172,6 +172,13 @@ class _TraceStore:
         monkeypatch.setattr(
             "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
             _Client,
+        )
+        # The trace row list lists only traces with a span in the store.
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.trace_root_reads.read_live_trace_keys",
+            lambda *, keys, **_: {
+                (str(p), str(t)) for p, t in keys if store.spans.get(str(t))
+            },
         )
 
     def add(self, trace_id, *spans):
@@ -363,39 +370,34 @@ def test_the_trace_row_list_serves_no_recording_of_a_withheld_trace(
     assert_served_as_stored(rows["other"])
 
 
-def test_the_trace_row_list_serves_a_trace_with_no_span_read_with_no_url(
+def test_the_trace_row_list_leaves_out_a_trace_with_no_span(
     auth_client, observe_project, organization, workspace, store
 ):
-    # The organization has a simulation call, so a trace the store holds no
-    # span of may link one: it is served with no URL at all. A trace whose
-    # spans were read and link no call is served as it is stored.
+    # A trace the store holds no span of is not listed: the trace detail
+    # would not find it. A trace whose spans were read and link no call is
+    # served as it is stored.
     linked_call(organization, workspace, "full")
     _add_trace(observe_project, store, "no-span", [])
     _add_trace(observe_project, store, "read", [{"call.status": "ended"}])
 
     rows = _trace_rows(auth_client, observe_project)
 
-    unread = rows["no-span"]
-    assert "://" not in json.dumps(unread, default=str)
-    assert unread["metadata"]["note"] == "kept"
-    assert unread["input"]["transcript"] == "hello"
-    assert "done" in json.dumps(unread["output"], default=str)
+    assert "no-span" not in rows
     assert_served_as_stored(rows["read"])
 
 
-def test_the_trace_row_list_serves_a_trace_with_no_span_as_stored_without_calls(
+def test_the_trace_row_list_leaves_out_a_trace_with_no_span_without_calls(
     auth_client, observe_project, store
 ):
-    # The control of the test above: in an organization with no simulation
-    # call no span can link one, so the trace is served as it is stored. Only
-    # the resource mark probe is sent: it finds no mark, so no evidence read
-    # follows.
+    # The control of the test above: with no simulation call in the
+    # organization the trace is still left out, and with no row left no
+    # evidence statement is sent.
     _add_trace(observe_project, store, "no-span", [])
 
     rows = _trace_rows(auth_client, observe_project)
 
-    assert_served_as_stored(rows["no-span"])
-    assert store.statements() == ["resource_mark"]
+    assert rows == {}
+    assert store.statements() == []
 
 
 def test_the_trace_row_list_serves_a_trace_marked_in_resources_only_without_urls(
@@ -652,11 +654,11 @@ def test_the_trace_row_list_reads_only_the_url_holding_traces_where_none_names_a
     assert [_listed(sent) for sent in store.calls] == [[held], [held]]
 
 
-def test_the_trace_row_list_serves_a_url_holding_row_with_no_span_strict(
+def test_the_trace_row_list_leaves_out_a_url_holding_row_with_no_span(
     auth_client, observe_project, organization, workspace, store
 ):
     # Beside a row that needs no verdict, a URL-holding row whose trace the
-    # store holds no span of still has none: it is served with no URL at all.
+    # store holds no span of is not listed.
     linked_call(organization, workspace, "full")
     free_row = _url_free_row()
     _add_trace(observe_project, store, "free", [{"call.status": "ended"}], free_row)
@@ -664,8 +666,7 @@ def test_the_trace_row_list_serves_a_url_holding_row_with_no_span_strict(
 
     rows = _trace_rows(auth_client, observe_project)
 
-    _assert_no_url(rows["no-span"])
-    assert rows["no-span"]["metadata"]["note"] == "kept"
+    assert "no-span" not in rows
     assert_served_as_stored(rows["free"], free_row)
 
 

@@ -864,11 +864,12 @@ def test_page_of_trace_rows_near_the_bound_is_served_without_503(
     assert_served_as_stored(rows["rows-1"])
 
 
-def test_trace_header_with_a_link_and_no_evidence_row_is_strict(
+def test_trace_header_with_a_link_and_no_evidence_row_is_not_listed(
     auth_client, observe_project, organization, workspace, header_store
 ):
-    # The link names a call that keeps its recordings, so the row's own link
-    # would keep it: it is strict because its trace has no row in the store.
+    # The link names a call that keeps its recordings, but the row's trace has
+    # no row in the store: the trace detail would not find it, so it is not
+    # listed.
     call = _call_with_own_urls(organization, workspace, "full")
     linked = _trace_row()
     linked["metadata"] = {**linked["metadata"], "call_execution_id": str(call.id)}
@@ -879,38 +880,37 @@ def test_trace_header_with_a_link_and_no_evidence_row_is_strict(
 
     rows = header_rows(auth_client, observe_project)
 
-    assert_header_strict(rows["no-rows"])
+    assert "no-rows" not in rows
     # Keep twin: the same header over a trace whose rows were read.
     assert_served_as_stored(rows["read"], linked)
 
 
-def test_trace_header_with_no_link_and_no_evidence_row_is_strict(
+def test_trace_header_with_no_link_and_no_evidence_row_is_not_listed(
     auth_client, observe_project, organization, workspace, header_store
 ):
     # The header names no call and holds recording URLs; the organization has
-    # a call, so a trace the store holds no row of may link one.
+    # a call. A trace the store holds no row of is not listed.
     linked_call(organization, workspace, "full")
     _add_trace(observe_project, header_store, "no-rows", [])
     _add_trace(observe_project, header_store, "read", [{"call.status": "ended"}])
 
     rows = header_rows(auth_client, observe_project)
 
-    assert_header_strict(rows["no-rows"])
+    assert "no-rows" not in rows
     assert_served_as_stored(rows["read"])
 
 
-def test_trace_header_with_no_link_and_no_evidence_row_is_stored_without_calls(
+def test_trace_header_with_no_link_and_no_evidence_row_is_not_listed_without_calls(
     auth_client, observe_project, header_store
 ):
-    # The control of the test above: with no call in the organization only the
-    # resource mark probe is sent, no trace is read, and the header is served
-    # as stored.
+    # The control of the test above: with no call in the organization the
+    # trace is still not listed, and with no row left no statement is sent.
     _add_trace(observe_project, header_store, "no-rows", [])
 
     rows = header_rows(auth_client, observe_project)
 
-    assert_served_as_stored(rows["no-rows"])
-    assert header_store.statements() == ["resource_mark"]
+    assert rows == {}
+    assert header_store.statements() == []
 
 
 def test_resource_mark_probe_cap_overrun_starts_the_read_on_the_trace_row_list(

@@ -9649,6 +9649,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         data = response.data
         rows = data.get("results") if isinstance(data, dict) else data
         try:
+            self._drop_rows_absent_from_clickhouse(rows, read_deadline)
             self._withhold_trace_rows(request, rows, read_deadline=read_deadline)
         except TraceRowRecordingsUnavailable:
             return self._gm.custom_error_response(
@@ -9658,6 +9659,47 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
         _serve_trace_rows_without_attachments(rows)
         return response
+
+    @staticmethod
+    def _drop_rows_absent_from_clickhouse(rows, read_deadline: ReadDeadline):
+        """Keep only rows whose trace has a live span in ClickHouse, the store
+        the trace detail and the other trace lists read, so every listed trace
+        opens. Changes ``rows`` in place.
+
+        shortcut: ``count`` and ``total_pages`` still count the Postgres rows,
+        so a page can hold fewer rows than ``limit``; move the page itself to
+        ClickHouse if callers need exact counts.
+        """
+        from tracer.services.clickhouse.v2.trace_detail_reads import (
+            TraceDetailReadUnavailable,
+        )
+        from tracer.services.clickhouse.v2.trace_root_reads import (
+            read_live_trace_keys,
+        )
+
+        if not rows:
+            return
+        try:
+            live = read_live_trace_keys(
+                analytics=V2AnalyticsQueryService(),
+                keys=[(row.get("project"), row.get("id")) for row in rows],
+                deadline_ms=read_deadline.remaining_ms(
+                    TRACE_LIST_WALL_DEADLINE_MS, floor_ms=1
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
+            if not (
+                isinstance(exc, TraceDetailReadUnavailable)
+                or is_clickhouse_api_read_unavailable_error(exc)
+            ):
+                raise
+            logger.warning(
+                "trace_list_existence_unavailable", error_type=type(exc).__name__
+            )
+            raise TraceRowRecordingsUnavailable("trace existence unavailable") from exc
+        rows[:] = [
+            row for row in rows if (str(row.get("project")), str(row.get("id"))) in live
+        ]
 
     def create(self, request, *args, **kwargs):
         response = super().create(request, *args, **kwargs)
