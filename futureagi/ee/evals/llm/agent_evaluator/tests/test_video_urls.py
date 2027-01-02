@@ -402,3 +402,83 @@ def test_explicit_text_type_keeps_image_url_as_text(media_server):
     assert rendered == f"Assess {url}"
     assert not any(b.get("type") == "image_url" for b in blocks)
     assert requests == []
+
+
+def test_list_valued_extensionless_media_urls_are_fetched_once(monkeypatch):
+    png = _png()
+    fetch_calls = []
+
+    def fake_safe_fetch(url, **kwargs):
+        fetch_calls.append(url)
+        return _fake_safe_response(png, "image/png")
+
+    def forbid_read_media_url(*_args, **_kwargs):
+        raise AssertionError("read_media_url must not be called when kept_media has the body")
+
+    monkeypatch.setattr("agentic_eval.core.utils.functions.safe_fetch", fake_safe_fetch)
+    monkeypatch.setattr(
+        "agentic_eval.core.utils.functions.read_media_url", forbid_read_media_url
+    )
+
+    u1 = "https://media.example.invalid/a"
+    u2 = "https://media.example.invalid/b"
+    kept = {}
+
+    urls, media_types, url_to_key = AgentEvaluator.detect_eval_media(
+        {"gallery": [u1, u2], "dup": [u1]}, kept_media=kept
+    )
+
+    assert urls == [u1, u2]
+    assert media_types == {u1: "image", u2: "image"}
+    assert url_to_key == {u1: "gallery", u2: "gallery"}
+    assert fetch_calls == [u1, u2]
+
+    blocks = _build_openai_media_blocks(
+        urls, media_types, url_to_key, kept_media=kept
+    )
+    assert len(blocks) == 2
+    assert kept == {}
+
+
+def test_detect_eval_media_list_blocks_private_urls_via_safe_fetch(monkeypatch):
+    def forbid_raw_requests(*_args, **_kwargs):
+        raise AssertionError("raw requests.get must not be called")
+
+    monkeypatch.setattr("requests.get", forbid_raw_requests)
+    url = "http://169.254.169.254/latest/meta-data/"
+    kept = {}
+
+    urls, media_types, url_to_key = AgentEvaluator.detect_eval_media(
+        {"gallery": [url]},
+        raise_on_unfetchable=True,
+        kept_media=kept,
+    )
+    assert (urls, media_types, url_to_key) == ([], {}, {})
+    assert kept == {}
+
+
+def test_build_eval_input_blocks_fetches_extensionless_media_once(monkeypatch):
+    png = _png()
+    url = "https://media.example.invalid/single"
+    fetch_calls = []
+
+    def fake_safe_fetch(target_url, **kwargs):
+        fetch_calls.append(target_url)
+        return _fake_safe_response(png, "image/png")
+
+    def forbid_read_media_url(*_args, **_kwargs):
+        raise AssertionError("read_media_url must not be called when kept_media has the body")
+
+    monkeypatch.setattr("agentic_eval.core.utils.functions.safe_fetch", fake_safe_fetch)
+    monkeypatch.setattr(
+        "agentic_eval.core.utils.functions.read_media_url", forbid_read_media_url
+    )
+
+    rendered, blocks = AgentEvaluator.build_eval_input_blocks(
+        "Inspect {{clip}}", {"clip": url}
+    )
+
+    assert rendered == "Inspect {{clip}}"
+    assert fetch_calls == [url]
+    assert len(blocks) == 1
+    assert blocks[0]["type"] == "image_url"
