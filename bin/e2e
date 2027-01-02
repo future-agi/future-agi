@@ -298,19 +298,16 @@ prepare_host_update_status() {
   # publishes its own 0644 file atomically and refuses somebody else's report.
 }
 
-# When `up --wait` fails, Compose names only the first unhealthy dependency, and
-# the CI dump keeps the last 200 lines per container, which can drop a crashed
-# first boot. Print one state line for every container, then, for the
-# dependency services below only, the State JSON (exit code, OOM, health probe
-# output) and the last BOOT_REPORT_LOG_LINES log lines across all restarts.
+# Both failure reports print one state line per container and tail logs only
+# for dependencies. A failed boot also includes dependency health probes and
+# a longer tail to catch a crashed first boot across restarts.
 # Application containers get the state line only: this goes to public CI logs,
 # and their logs and probe output can carry test credentials.
 # Field-specific formats only: a bare `docker inspect` would print .Config.Env.
 # Reporting only: every call is allowed to fail and the caller keeps Compose's
 # exit status.
-BOOT_REPORT_LOG_LINES=300
 
-# Compose services (label com.docker.compose.service) whose logs a failed boot
+# Compose services (label com.docker.compose.service) whose logs CI
 # may print: the Kafka broker and its volume and topic jobs, and the database,
 # cache and object-store services of docker-compose.distributed.yml,
 # e2e/stack/*.yml and docker-compose.yml. Exact names, never patterns:
@@ -329,11 +326,12 @@ boot_report_dependency() {
   esac
 }
 
-boot_failure_report() {
+failure_report() {
+  local phase=$1 lines=$2
   local ids id entry service name status code restarts health oom
   local dependencies=()
   ids=$("${COMPOSE[@]}" ps --all --quiet 2>/dev/null) || return 0
-  echo "=== E2E boot failed: container state ==="
+  echo "=== E2E $phase failed: container state ==="
   for id in $ids; do
     read -r service name status code restarts health oom < <(docker inspect --format \
       '{{with index .Config.Labels "com.docker.compose.service"}}{{.}}{{else}}-{{end}} {{.Name}} {{.State.Status}} {{.State.ExitCode}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.OOMKilled}}' \
@@ -343,10 +341,12 @@ boot_failure_report() {
   done
   for entry in "${dependencies[@]+"${dependencies[@]}"}"; do
     id=${entry%% *} name=${entry#* }
-    echo "=== $name: state and health probes ==="
-    docker inspect --format '{{json .State}}' "$id" 2>&1 || true
-    echo "=== $name: last $BOOT_REPORT_LOG_LINES log lines, all restarts ==="
-    docker logs --timestamps --tail "$BOOT_REPORT_LOG_LINES" "$id" 2>&1 || true
+    if [[ $phase == boot ]]; then
+      echo "=== $name: state and health probes ==="
+      docker inspect --format '{{json .State}}' "$id" 2>&1 || true
+    fi
+    echo "=== $name: last $lines log lines, all restarts ==="
+    docker logs --timestamps --tail "$lines" "$id" 2>&1 || true
   done
   return 0
 }
@@ -355,7 +355,7 @@ boot_failure_report() {
 # fault inside the report from replacing that status.
 boot_failed() {
   local status=$1
-  ( boot_failure_report ) >&2 || true
+  ( failure_report boot 300 ) >&2 || true
   exit "$status"
 }
 
@@ -397,8 +397,9 @@ case "$cmd" in
   test)    (cd "$ROOT/e2e" && yarn playwright test "$@") ;;
   ui)      (cd "$ROOT/e2e" && yarn playwright test --ui "$@") ;;
   report)  (cd "$ROOT/e2e" && yarn playwright show-report) ;;
+  failure-report) failure_report run 200 ;;
   logs)    "${COMPOSE[@]}" logs "$@" ;;
   ps)      "${COMPOSE[@]}" ps "$@" ;;
   compose) "${COMPOSE[@]}" "$@" ;;
-  *) echo "usage: bin/e2e up|down [-v]|build <target>|test [pw args]|ui|report|logs|ps|compose <args>"; exit 2 ;;
+  *) echo "usage: bin/e2e up|down [-v]|build <target>|test [pw args]|ui|report|failure-report|logs|ps|compose <args>"; exit 2 ;;
 esac

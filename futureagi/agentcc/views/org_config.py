@@ -1,4 +1,5 @@
 import copy
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
@@ -8,6 +9,7 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -31,7 +33,11 @@ from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
+    check_managed_switch_access,
+    check_managed_tools_access,
+    check_rollout_access,
     is_gateway_admin,
+    require_credit_admin,
 )
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.guardrail_policy import (
@@ -432,10 +438,22 @@ class AgentccOrgConfigViewSet(
                     )
                 versions = org_config_versions(org)
                 active = lock_active_org_config(org)
+                # A new version replaces routing, even when it is omitted.
+                check_rollout_access(
+                    request,
+                    self,
+                    active.routing if active else {},
+                    data.get("routing", {}),
+                )
                 if reason := tool_policy_switch_error(
                     data.get("tool_policy"), active.tool_policy if active else None
                 ):
                     raise SettingsRefused(reason)
+                proposed = SimpleNamespace(
+                    tools=active.tools if active else {},
+                    tool_policy=data.get("tool_policy", {}),
+                )
+                check_managed_switch_access(request, self, active, proposed)
                 previous = active.guardrails if active else {}
                 # A read shows each guardrail secret as the placeholder; one
                 # sent back keeps the active version's value. The section the
@@ -455,6 +473,8 @@ class AgentccOrgConfigViewSet(
                 mcp = mcp_with_saved_credentials(
                     restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
                 )
+                # This replaces the section. Omitting it drops any vendor policy.
+                check_managed_tools_access(request, self, saved_mcp, mcp)
                 if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
                     raise SettingsRefused(reason)
                 if reason := mcp_managed_servers_write_error(
@@ -744,7 +764,7 @@ class AgentccOrgConfigViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except FeatureUnavailable:
+        except (FeatureUnavailable, PermissionDenied):
             raise
         except UnsupportedRoutingKey as exc:
             response = self._gm.bad_request({"routing": [exc]})
@@ -839,6 +859,22 @@ class AgentccOrgConfigViewSet(
                 if active is not None and active.pk == instance.pk:
                     # Another request put it back since it was read above.
                     return self._gm.success_response(self._activated_data(active))
+                # A rollback can change managed models without a request body.
+                if not AgentccOrgConfigWriteSerializer._same_json_value(
+                    active.managed_models if active else {}, instance.managed_models
+                ):
+                    require_credit_admin(request, self)
+                else:
+                    check_rollout_access(
+                        request,
+                        self,
+                        active.routing if active else {},
+                        instance.routing,
+                    )
+                check_managed_tools_access(
+                    request, self, active.mcp if active else None, instance.mcp
+                )
+                check_managed_switch_access(request, self, active, instance)
                 require_licence_to_turn_on(active, instance)
                 enforce_mcp_server_limit(active, instance, org=org)
                 if caps_enabled(instance) and not caps_enabled(active):
@@ -885,6 +921,8 @@ class AgentccOrgConfigViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except PermissionDenied:
+            raise
         except Http404:
             return self._gm.not_found("Org config not found")
         except (MissingEvalId, MissingGuardrailCredentials) as e:

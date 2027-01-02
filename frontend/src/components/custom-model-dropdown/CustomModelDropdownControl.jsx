@@ -39,22 +39,50 @@ const CustomModelDropdownControl = ({
             <CustomModelDropdown
               {...rest}
               onChange={(e) => {
+                let nextEvent = e;
                 if (rest.multiple) {
-                  // For multiple selection, pass the array directly
-                  onChange(e);
+                  // Preserve existing run identity (runId, ranWith) when adding or
+                  // removing models in experiment Edit mode so unchanged runs stay kept.
+                  const prev = Array.isArray(value) ? value : [];
+                  const nextRaw = e?.target ? e.target.value : e;
+                  if (
+                    Array.isArray(nextRaw) &&
+                    prev.some((m) => m?.runId || m?.ranWith)
+                  ) {
+                    const preserved = nextRaw.map((m) => {
+                      if (m?.runId) return m;
+                      const key = m?.model_name || m?.value;
+                      const had = prev.find(
+                        (p) =>
+                          (p?.runId || p?.ranWith) &&
+                          (p?.value || p?.model_name) === key,
+                      );
+                      return had
+                        ? {
+                            ...m,
+                            ...(had.runId ? { runId: had.runId } : {}),
+                            ...(had.ranWith ? { ranWith: had.ranWith } : {}),
+                          }
+                        : m;
+                    });
+                    nextEvent = e?.target
+                      ? { ...e, target: { ...e.target, value: preserved } }
+                      : preserved;
+                  }
+                  onChange(nextEvent);
                 } else {
-                  const value = {
+                  const nextVal = {
                     target: {
                       ...e.target,
                       value: e?.target?.value?.model_name,
                     },
                   };
-                  onChange(value);
+                  onChange(nextVal);
                 }
                 if (modelObjectKey) {
-                  field?.onChange?.(e);
+                  field?.onChange?.(nextEvent);
                 }
-                rest?.onChange?.(e);
+                rest?.onChange?.(nextEvent);
               }}
               modelRef={ref}
               value={value}

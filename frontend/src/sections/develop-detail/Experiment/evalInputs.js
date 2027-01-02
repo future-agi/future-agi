@@ -98,3 +98,24 @@ export function missingEvalInputs(item) {
   );
   return inputs.some((key) => mapping[key]) ? [] : inputs;
 }
+
+export const isBlankThreshold = (value) =>
+  value === null ||
+  value === undefined ||
+  (typeof value === "string" && value.trim() === "");
+
+export function stripBlankThresholds(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if ((k === "threshold" || k === "pass_threshold") && isBlankThreshold(v)) {
+      continue;
+    }
+    if (k === "run_config" && v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = stripBlankThresholds(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}

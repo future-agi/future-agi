@@ -47,6 +47,9 @@ const CloudProviderCardComponent = ({
       enqueueSnackbar("Config saved successfully", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: ["model-list"] });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({
+        queryKey: ["get-started", "first-checks"],
+      });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
       invalidateTopicsPricing(queryClient);

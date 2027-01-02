@@ -16,7 +16,7 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models import User
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from agentcc.permissions import IsOrganizationAdminOrAbove, RefusesSupportWritesMixin
+from agentcc.permissions import CREDIT_ADMIN_PERMISSIONS, RefusesSupportWritesMixin
 from agentcc.services import managed_tool_usage as usage
 from agentcc.services.config_push import OrgConfigRejected
 from tfc.middleware.workspace_context import get_current_organization
@@ -184,7 +184,12 @@ class ManagedToolSettingsView(RefusesSupportWritesMixin, APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method == "PUT":
-            permissions.append(IsOrganizationAdminOrAbove())
+            # Keep authentication and the support-session refusal first.
+            permissions.extend(
+                permission()
+                for permission in CREDIT_ADMIN_PERMISSIONS
+                if permission is not IsAuthenticated
+            )
         return permissions
 
     @validated_request(

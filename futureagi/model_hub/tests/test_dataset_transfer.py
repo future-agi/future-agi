@@ -310,8 +310,29 @@ def test_preview_describes_a_copy_and_refuses_a_move_without_writing(actors):
 
 
 @pytest.mark.django_db
-def test_copy_persists_rows_and_input_columns_in_the_target(actors):
+@pytest.mark.parametrize("from_file", [True, False])
+def test_copy_persists_rows_and_input_columns_in_the_target(actors, from_file):
     a, _b, target, (client, _) = actors
+    settings = {"schema": {"fields": ["text"]}}
+    before: dict[str, object] = {
+        **settings,
+        "file_media_dispatch_status": "failed",
+        "file_media_dispatch_attempts": 2,
+    }
+    if from_file:
+        before.update(
+            {
+                "file_processing_status": "failed",
+                "file_processing_attempt_id": "last attempt",
+                "file_processing_workflow_id": "old workflow",
+                "file_processing_error": "old error",
+                "file_processing_rows_written": 2,
+                "file_processing_failed_at": "yesterday",
+            }
+        )
+    Dataset.no_workspace_objects.filter(pk=a["dataset"].pk).update(
+        dataset_config=before
+    )
     response = post(
         client, a["dataset"], target, "copy", new_dataset_name="  moved copy "
     )
@@ -319,6 +340,13 @@ def test_copy_persists_rows_and_input_columns_in_the_target(actors):
     result = response.data["result"]
     assert result["dry_run"] is False and result["dataset_name"] == "moved copy"
     copy = Dataset.no_workspace_objects.get(pk=result["dataset_id"])
+    if from_file:
+        assert copy.dataset_config == {
+            **settings,
+            "file_processing_status": "completed",
+        }
+    else:
+        assert copy.dataset_config == settings
     assert (copy.organization_id, copy.workspace_id, copy.user_id) == (
         a["org"].id,
         target.id,
@@ -335,6 +363,7 @@ def test_copy_persists_rows_and_input_columns_in_the_target(actors):
     ) == ["transfer-a-value-0", "transfer-a-value-1"]
     assert not {c.row_id for c in a["cells"]} & {r.id for r in rows}
     a["dataset"].refresh_from_db()
+    assert a["dataset"].dataset_config == before
     assert a["dataset"].workspace_id == a["workspace"].id
     assert Row.no_workspace_objects.filter(dataset=a["dataset"]).count() == 2
     assert result["dataset_id"] not in listed_ids(client)

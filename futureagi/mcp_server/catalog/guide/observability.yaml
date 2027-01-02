@@ -77,7 +77,7 @@ get_trace:
   params:
     id: 'trace_id from search_traces or an issue. 32 hex digits from OpenTelemetry work too.'
     project_id: 'Only needed when the same trace ID exists in more than one project.'
-    cluster_id: 'Issue ID from list_error_clusters; marks the spans that belong to that issue.'
+    cluster_id: 'Issue ID from list_error_clusters (when Error Feed is enabled); marks the spans that belong to that issue.'
     test_execution_id: 'Only for a trace of a simulation run: the ID of that run. Not with call_execution_id.'
     call_execution_id: 'Only for a trace of one simulated call: the ID of that call. Not with test_execution_id.'
 
@@ -171,10 +171,10 @@ get_trace_error_analysis:
     Return the stored automatic analysis of one trace: a score, the errors it found with evidence, root cause and
     suggested fix, and scores for grounding, safety and following instructions. It starts no analysis. Many traces
     were never analysed: analysis_exists false means not analysed, not free of errors. To see what failed in any
-    trace use get_trace; for a problem across traces use list_error_clusters.
+    trace use get_trace; for a problem across traces use list_error_clusters if available, or search_traces with its filter for failed runs.
   keywords: [root cause, hallucination, why wrong answer, suggested fix, Error Feed]
   params:
-    trace_id: Full trace_id from search_traces or list_error_cluster_traces.
+    trace_id: Full trace_id from search_traces, or from list_error_cluster_traces if Error Feed is enabled.
 list_trace_properties:
   title: List filterable properties
   description: >

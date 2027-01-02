@@ -9,10 +9,14 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
-import { paths } from "src/routes/paths";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
-import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
+import {
+  isOmegaLandingAvailable,
+  readStoredRedirectUrl,
+  resolveSectionLandingPath,
+} from "src/sections/omega/shell/products";
 
 // The one definition of the deployment-info entry: every observer of the key
 // (this hook, useSdkUrls) caches the same response and reads it the same way.
@@ -56,10 +60,15 @@ export function useDeploymentMode() {
 
 export function usePostLoginPath() {
   const { isOSS } = useDeploymentMode();
+  const { user } = useAuthContext() || {};
 
-  const stored = localStorage.getItem("redirectUrl");
+  const stored = readStoredRedirectUrl();
   const returnTo = resolvePostLoginTarget(stored, { isOSS });
   if (returnTo) return returnTo;
-  if (isOmegaConsoleEnabled()) return paths.dashboard.omegaLanding;
-  return isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
+
+  return resolveSectionLandingPath({
+    isOSS,
+    userId: user?.id,
+    omegaEnabled: isOmegaLandingAvailable(),
+  });
 }

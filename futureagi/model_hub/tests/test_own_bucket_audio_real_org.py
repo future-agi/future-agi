@@ -456,7 +456,8 @@ def test_update_cell_value_view_reads_own_bucket_audio_for_real_dataset_org(
             assert refused_resp.status_code == status.HTTP_400_BAD_REQUEST
             env.storage_client.get_object.assert_not_called()
             unlinked_cell.refresh_from_db()
-            assert unlinked_cell.status == CellStatus.ERROR.value
+            assert unlinked_cell.value == upload_url
+            assert unlinked_cell.status == CellStatus.PASS.value
     finally:
         clear_workspace_context()
 

@@ -11,7 +11,7 @@ import pandas as pd
 import structlog
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import CreateAPIView
@@ -52,8 +52,11 @@ from model_hub.services.file_import_state import (
     ACTIVE_FILE_IMPORT_STATUSES,
     IMPORT_DISPATCH_ERROR_MESSAGE,
     IMPORT_INTERRUPTED_ERROR_MESSAGE,
+    IMPORT_PARTIAL_DATA_ERROR_MESSAGE,
+    has_existing_import_data,
+    import_rows_written,
+    is_tracked_file_import,
     mark_file_import_failed,
-    purge_incomplete_import_data,
     record_file_import_workflow_id,
     refresh_file_import_status,
 )
@@ -358,8 +361,35 @@ def download_file_from_minio(file_url, original_filename=None, *, organization_i
         raise
 
 
-def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
-    """Handle bulk creation of cells for all columns - gevent-safe version"""
+def _is_active_import_attempt(dataset_id: uuid.UUID | str, attempt_id: str) -> bool:
+    config = (
+        Dataset.no_workspace_objects.using("default")
+        .filter(id=dataset_id)
+        .values_list("dataset_config", flat=True)
+        .first()
+    )
+    return (
+        isinstance(config, dict)
+        and config.get("file_processing_status") not in ("completed", "failed")
+        and attempt_id == config.get("file_processing_attempt_id")
+    )
+
+
+def handle_columns_bulk(
+    dataset_id, data, column_mapping, row_mapping, *, attempt_id: str | None = None
+) -> tuple[int, int]:
+    """Handle bulk creation of cells for all columns - gevent-safe version."""
+
+    def can_write() -> bool:
+        if attempt_id is None or _is_active_import_attempt(dataset_id, attempt_id):
+            return True
+        logger.info(
+            "dataset_import_attempt_superseded_during_cells",
+            dataset_id=str(dataset_id),
+            attempt_id=attempt_id,
+        )
+        return False
+
     try:
         close_old_connections()
 
@@ -492,6 +522,8 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
             batch_size = 1000
             for i in range(0, len(cells_to_create), batch_size):
                 batch = cells_to_create[i : i + batch_size]
+                if not can_write():
+                    return 0, 0
                 Cell.objects.bulk_create(batch, batch_size=batch_size)
                 logger.info(
                     f"Created batch {i // batch_size + 1} of {(len(cells_to_create) + batch_size - 1) // batch_size}"
@@ -499,11 +531,15 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
 
         # Update column statuses
         if completed_columns:
+            if not can_write():
+                return 0, 0
             Column.objects.filter(id__in=list(completed_columns)).update(
                 status=StatusType.COMPLETED.value
             )
 
         if error_columns:
+            if not can_write():
+                return 0, 0
             Column.objects.filter(id__in=list(error_columns)).update(
                 status=StatusType.PARTIAL_EXTRACTED.value
             )
@@ -588,16 +624,19 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             if dataset_config.get("file_processing_status") == "completed":
                 _resume_import_media_dispatch(dataset)
                 return
-            purged = purge_incomplete_import_data(dataset.id)
-            if any(purged.values()):
-                logger.warning(
-                    "dataset_import_retry_purged_partial_data",
-                    dataset_id=str(dataset_id),
-                    attempt_id=attempt_id,
-                    purged_cells=purged["cells"],
-                    purged_rows=purged["rows"],
-                    purged_columns=purged["columns"],
-                )
+            # Before this import writes, existing data on a tracked upload can
+            # belong to the user. Older untracked imports have no write marker.
+            must_preserve_and_stop = (
+                import_rows_written(dataset_config)
+                if is_tracked_file_import(dataset_config)
+                else has_existing_import_data(dataset.id)
+            )
+            if must_preserve_and_stop:
+                if dataset_config.get("file_processing_status") != "failed":
+                    mark_file_import_failed(
+                        dataset.id, error_message=IMPORT_PARTIAL_DATA_ERROR_MESSAGE
+                    )
+                return
             dataset_config.update(
                 {
                     "file_processing_status": "processing",
@@ -612,16 +651,7 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             dataset_config.pop("file_processing_error", None)
             dataset_config.pop("file_processing_failed_at", None)
             dataset.dataset_config = dataset_config
-            dataset.column_order = []
-            dataset.column_config = {}
-            dataset.save(
-                update_fields=[
-                    "dataset_config",
-                    "column_order",
-                    "column_config",
-                    "updated_at",
-                ]
-            )
+            dataset.save(update_fields=["dataset_config", "updated_at"])
 
         # Download file from Minio to temporary location
         temp_file_path = download_file_from_minio(
@@ -736,7 +766,27 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                         attempt_id=attempt_id,
                     )
                     return
-                purge_incomplete_import_data(locked_dataset.id)
+                if locked_config.get("file_processing_status") == "failed":
+                    return
+                if import_rows_written(locked_config):
+                    return
+
+                # Keep additions made while the file was queued or downloading.
+                max_order = (
+                    Row.all_objects.using("default")
+                    .filter(dataset_id=dataset_id)
+                    .aggregate(max_order=Max("order"))["max_order"]
+                )
+                order_offset = 0 if max_order is None else max_order + 1
+                for i, row in enumerate(rows_to_create):
+                    row.order = order_offset + i
+                merged_column_order = (
+                    list(locked_dataset.column_order or []) + column_order
+                )
+                merged_column_config = {
+                    **(locked_dataset.column_config or {}),
+                    **column_config,
+                }
                 Column.objects.bulk_create(columns_to_create)
                 Row.objects.bulk_create(rows_to_create)
 
@@ -745,11 +795,12 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                     dataset_id,
                     {
                         "file_processing_status": "creating_cells",
+                        "file_processing_rows_written": True,
                         "total_rows": len(data),
                         "total_columns": len(data.columns),
                     },
-                    column_order=column_order,
-                    column_config=column_config,
+                    column_order=merged_column_order,
+                    column_config=merged_column_config,
                 )
                 if saved is None:
                     logger.info(
@@ -761,7 +812,11 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             # Process cells in bulk
             completed_cols, error_cols = handle_columns_bulk(
-                str(dataset.id), data.to_dict(), column_mapping, row_mapping
+                str(dataset.id),
+                data.to_dict(),
+                column_mapping,
+                row_mapping,
+                attempt_id=attempt_id,
             )
 
             media_column_types = [
@@ -808,6 +863,8 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 )
                 if dataset_config.get("file_processing_status") == "completed":
                     _resume_import_media_dispatch(locked_dataset)
+                    return
+                if dataset_config.get("file_processing_status") == "failed":
                     return
                 if dataset_config.get("file_processing_attempt_id") != attempt_id:
                     logger.info(

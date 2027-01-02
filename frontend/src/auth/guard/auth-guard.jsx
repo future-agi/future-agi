@@ -23,6 +23,12 @@ import {
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
 import {
+  PRODUCT,
+  isOmegaLandingAvailable,
+  readLastProduct,
+  resolveSectionLandingPath,
+} from "src/sections/omega/shell/products";
+import {
   consumeStoredReturnTo,
   isFalconRoute,
   resolvePostLoginTarget,
@@ -53,6 +59,26 @@ const SSO_URL_PARAMS = ["sso_code", "sso_token", "is_new_user"];
 
 function readHandoffParam(hashParams, queryParams, name) {
   return hashParams.get(name) ?? queryParams.get(name);
+}
+
+function normalizeRoutePathname(pathname = "") {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+function parseInAppTarget(target) {
+  try {
+    const parsed = new URL(target, window.location.origin);
+    return {
+      pathname: normalizeRoutePathname(parsed.pathname),
+      href: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+    };
+  } catch {
+    return {
+      pathname: normalizeRoutePathname(target),
+      href: target,
+    };
+  }
 }
 
 // ----------------------------------------------------------------------
@@ -211,8 +237,25 @@ function Container({ children }) {
 
       router.replace(href);
     } else {
+      const rawHere = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       replaceLocationWithout(SSO_URL_PARAMS);
       const pathname = window.location.pathname;
+      const currentPathname = normalizeRoutePathname(pathname);
+      const replaceOrSettle = (target) => {
+        const parsedTarget = parseInAppTarget(target);
+        if (parsedTarget.href === rawHere) {
+          setChecked(true);
+          return;
+        }
+        router.replace(target);
+        // React Router's useNavigate() stays referentially stable when only
+        // query, hash, or trailing slash changes on the same pathname, so
+        // check() will not re-run; settle checked here so AuthGuard never
+        // hangs on the splash screen.
+        if (parsedTarget.pathname === currentPathname) {
+          setChecked(true);
+        }
+      };
       if (isWaitlistGated(user)) {
         if (!isGatedAllowedPath(pathname)) {
           // Splash stays up; fai_saml_next and redirectUrl stay for after grant.
@@ -236,7 +279,26 @@ function Container({ children }) {
         sessionStorage.removeItem("fai_saml_next");
         const samlNext = resolvePostLoginTarget(storedSamlNext, { isOSS });
         if (samlNext) {
-          router.replace(samlNext);
+          const rememberedProduct = readLastProduct(user?.id);
+          if (
+            samlNext === "/dashboard/develop" &&
+            (rememberedProduct === PRODUCT.AI_GATEWAY ||
+              rememberedProduct === PRODUCT.OMEGA_CONSOLE)
+          ) {
+            const sectionTarget = resolveSectionLandingPath({
+              isOSS,
+              userId: user?.id,
+              omegaEnabled: isOmegaLandingAvailable(),
+            });
+            try {
+              localStorage.setItem("initial-render", "done");
+            } catch {
+              /* ignore storage errors */
+            }
+            replaceOrSettle(sectionTarget);
+            return;
+          }
+          replaceOrSettle(samlNext);
           return;
         }
       }
@@ -245,8 +307,35 @@ function Container({ children }) {
         sessionStorage.removeItem("fai_oauth_handoff");
         const returnTo = consumeStoredReturnTo({ isOSS });
         if (returnTo) {
-          localStorage.setItem("initial-render", "done");
-          router.replace(returnTo);
+          try {
+            localStorage.setItem("initial-render", "done");
+          } catch {
+            /* ignore storage errors */
+          }
+          replaceOrSettle(returnTo);
+          return;
+        }
+        const rememberedProduct = readLastProduct(user?.id);
+        const isOAuthDefaultPath =
+          currentPathname === "/" ||
+          currentPathname === "/dashboard" ||
+          currentPathname === "/dashboard/develop";
+        if (
+          isOAuthDefaultPath &&
+          (rememberedProduct === PRODUCT.AI_GATEWAY ||
+            rememberedProduct === PRODUCT.OMEGA_CONSOLE)
+        ) {
+          const sectionTarget = resolveSectionLandingPath({
+            isOSS,
+            userId: user?.id,
+            omegaEnabled: isOmegaLandingAvailable(),
+          });
+          try {
+            localStorage.setItem("initial-render", "done");
+          } catch {
+            /* ignore storage errors */
+          }
+          replaceOrSettle(sectionTarget);
           return;
         }
       }

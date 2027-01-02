@@ -3,7 +3,6 @@ the file or asking the user to try again later."""
 
 import base64
 import io
-import json
 import wave
 from unittest.mock import MagicMock, patch
 
@@ -65,6 +64,7 @@ def test_audio_cell_without_ffmpeg_returns_400_naming_ffmpeg(
     """An image built with FFMPEG_FLAVOR=none and the `audio` extra: PyAV
     reads the duration, then format detection needs ffmpeg."""
     dataset, row, column, cell = audio_cell
+    original_value_infos = cell.value_infos
     monkeypatch.setenv("PATH", str(tmp_path))
     fake_av = MagicMock()
     fake_av.open.return_value = MagicMock(duration=500_000)
@@ -82,8 +82,9 @@ def test_audio_cell_without_ffmpeg_returns_400_naming_ffmpeg(
     assert "try again later" not in message.lower()
     client.assert_not_called()
     cell.refresh_from_db()
-    assert cell.status == CellStatus.ERROR.value
-    assert json.loads(cell.value_infos)["reason"] == message
+    assert cell.value is None
+    assert cell.status == CellStatus.PASS.value
+    assert cell.value_infos == original_value_infos
 
 
 def test_audio_cell_without_audio_extra_names_the_extra(auth_client, audio_cell):

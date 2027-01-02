@@ -28,8 +28,8 @@ def _install_fake_v2_billing(
     monkeypatch,
     *,
     org_plans: dict[str, str],
-    sandbox_vcpu_usd: float = 0.030,
-    sandbox_ram_usd: float = 0.008,
+    sandbox_vcpu_usd: float = 0.0014,
+    sandbox_ram_usd: float = 0.0011,
     text_usd: float = 0.000002,
     model_credit_usd: float = 1.0,
 ):
@@ -107,7 +107,7 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
     """Under Pricing V2, separate per-minute voice simulation pricing is retired:
     voice_sim_minutes resolves to $0 across Developer/Team/Business (never falling
     back to legacy tariffs), and hosted voice runs price uniformly via active
-    sandbox compute ($0.030/vCPU-hr + $0.008/GiB-hr)."""
+    sandbox compute ($0.0014/vCPU-hr + $0.0011/GiB-hr)."""
     from accounts.models import Organization, Workspace
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -129,8 +129,8 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
             str(organization.id): "developer",
             str(business_org.id): "business",
         },
-        sandbox_vcpu_usd=0.030,
-        sandbox_ram_usd=0.008,
+        sandbox_vcpu_usd=0.0014,
+        sandbox_ram_usd=0.0011,
         text_usd=0.000002,
     )
 
@@ -141,7 +141,7 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         "voice_sim_minutes", org_id=str(business_org.id)
     ) == Decimal("0")
 
-    # 1 hour of 2 vCPU + 4 GiB RAM = 2 * $0.030 + 4 * $0.008 = $0.0920
+    # 1 hour of 2 vCPU + 4 GiB RAM = 2 * $0.0014 + 4 * $0.0011 = $0.0072
     sandbox_runtime = {
         "billable_seconds": 3600,
         "billed_vcpus": 2,
@@ -201,24 +201,24 @@ def test_provisional_batch_and_native_sim_usd_use_uniform_v2_simulation_pricing(
         sandbox_runtime=sandbox_runtime,
     )
 
-    # dev_job: 10,000 text tokens ($0.0200) + 1 hr sandbox ($0.0920) = $0.1120;
+    # dev_job: 10,000 text tokens ($0.0200) + 1 hr sandbox ($0.0072) = $0.0272;
     # voice_call per-minute rate is $0 under V2.
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
     biz_usd, _ = harness_usage.provisional_sim_usd(biz_job)
-    assert dev_usd == Decimal("0.1120")
-    assert biz_usd == Decimal("0.0920")
+    assert dev_usd == Decimal("0.0272")
+    assert biz_usd == Decimal("0.0072")
 
     batch = harness_usage.provisional_sim_usd_batch([dev_job, biz_job])
-    assert batch[dev_job.id][0] == Decimal("0.1120")
-    assert batch[biz_job.id][0] == Decimal("0.0920")
+    assert batch[dev_job.id][0] == Decimal("0.0272")
+    assert batch[biz_job.id][0] == Decimal("0.0072")
 
     dev_rated = harness_usage.rated_run_cost(dev_job, provisional=True)
     biz_rated = harness_usage.rated_run_cost(biz_job, provisional=True)
     assert dev_rated["sim_only_usd"] == Decimal("0.0200")
-    assert dev_rated["sandbox_usd"] == Decimal("0.0920")
-    assert dev_rated["sim_usd"] == Decimal("0.1120")
+    assert dev_rated["sandbox_usd"] == Decimal("0.0072")
+    assert dev_rated["sim_usd"] == Decimal("0.0272")
     assert biz_rated["sim_only_usd"] == Decimal("0.0000")
-    assert biz_rated["sim_usd"] == Decimal("0.0920")
+    assert biz_rated["sim_usd"] == Decimal("0.0072")
 
     # Native voice execution tracks voice_sim_minutes telemetry AND prices its
     # simulator component provider cost (STT + LLM + TTS) as model credits under V2.
@@ -355,7 +355,7 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
     monkeypatch, organization, workspace, user
 ):
     """Voice simulation run limits and in-flight RUN_CREDIT_LIMIT checks stay
-    priced under uniform sandbox compute pricing ($0.030/vCPU-hr + $0.008/GiB-hr)
+    priced under uniform sandbox compute pricing ($0.0014/vCPU-hr + $0.0011/GiB-hr)
     and enforce identically across Developer and Business plans."""
     from accounts.models import Organization, Workspace
 
@@ -386,8 +386,8 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
             str(organization.id): "developer",
             str(business_org.id): "business",
         },
-        sandbox_vcpu_usd=0.030,
-        sandbox_ram_usd=0.008,
+        sandbox_vcpu_usd=0.0014,
+        sandbox_ram_usd=0.0011,
         text_usd=0.000002,
     )
 
@@ -401,9 +401,9 @@ def test_check_harness_usage_and_run_limits_use_uniform_simulation_pricing(
     )
     assert resolved_limit == Decimal("10")
 
-    # 1 hour of 2 vCPU + 4 GiB RAM = $0.092 -> 0.09 credits ($1/credit).
+    # 12 hours of 2 vCPU + 4 GiB RAM = $0.0864 -> 0.09 credits ($1/credit).
     sandbox_runtime = {
-        "billable_seconds": 3600,
+        "billable_seconds": 12 * 3600,
         "billed_vcpus": 2,
         "billed_ram_gib": 4,
     }
@@ -488,7 +488,7 @@ def _set_v2_first(monkeypatch, answer):
 
 @pytest.fixture
 def long_text_run(monkeypatch, organization, workspace):
-    """A running text job, limited to $1.00, whose sandbox has been up 3.5 hours."""
+    """A running text job, limited to $0.25, whose sandbox has been up 6 hours."""
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
     monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
     monkeypatch.setattr(
@@ -513,7 +513,7 @@ def long_text_run(monkeypatch, organization, workspace):
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=Decimal("1.00"),
+        max_credits=Decimal("0.25"),
         payload={"max_turns": 200, "metadata": {"simulation_only": True}},
     )
     HostedHarnessAttempt.no_workspace_objects.create(
@@ -525,7 +525,7 @@ def long_text_run(monkeypatch, organization, workspace):
                 {"action": "text_call", "amount": 100000, "outcome": "completed"}
             ]
         },
-        # 6 hours of 4 vCPU and 8 GiB are $1.1040 on Pricing V2 ($0.03/vCPU-hr, $0.008/GiB-hr).
+        # 6 hours of 4 vCPU and 8 GiB are $0.0864, taking $0.20 of text over the cap.
         sandbox_runtime={
             "billable_seconds": 21600,
             "billed_vcpus": 4,
@@ -578,10 +578,10 @@ def test_sandbox_compute_row_reports_vcpu_and_memory_on_pricing_v2(
         row for row in detail["by_action"] if row["action"] == "sandbox compute"
     )
     assert sandbox["quantity"] == pytest.approx(24.0)
-    assert sandbox["rate_credits"] == pytest.approx(0.03)
+    assert sandbox["rate_credits"] == pytest.approx(0.0014)
     assert sandbox["memory_gib_hours"] == pytest.approx(48.0)
-    assert sandbox["memory_rate_credits"] == pytest.approx(0.008)
-    assert sandbox["credits"] == pytest.approx(1.10)
+    assert sandbox["memory_rate_credits"] == pytest.approx(0.0011)
+    assert sandbox["credits"] == pytest.approx(0.09)
 
 
 @pytest.mark.django_db
@@ -701,10 +701,10 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=Decimal("0.10"),
+        max_credits=Decimal("0.03"),
         payload={},
     )
-    # 10,000 text tokens = $0.0200; 1 hour of 2 vCPU + 4 GiB RAM = $0.0920 on V2.
+    # 10,000 text tokens = $0.0200; 3 hours of 2 vCPU + 4 GiB RAM = $0.0216 on V2.
     attempt = HostedHarnessAttempt.no_workspace_objects.create(
         job=job,
         attempt_number=1,
@@ -715,7 +715,7 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
             ]
         },
         sandbox_runtime={
-            "billable_seconds": 3600,
+            "billable_seconds": 10800,
             "billed_vcpus": 2,
             "billed_ram_gib": 4,
         },
@@ -724,7 +724,7 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
     usd, usage = harness_usage.provisional_sim_usd(job)
     assert usd == Decimal("0.0200")
     # The time is still measured and shown.
-    assert usage["sandbox_vcpu_hours"] == Decimal("2")
+    assert usage["sandbox_vcpu_hours"] == Decimal("6")
     assert harness_usage.provisional_sim_usd_batch([job])[job.id][0] == Decimal(
         "0.0200"
     )
@@ -738,9 +738,9 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
     assert job.cancel_requested_at is None
 
     on_v2_plan = True
-    assert harness_usage.provisional_sim_usd(job)[0] == Decimal("0.1120")
+    assert harness_usage.provisional_sim_usd(job)[0] == Decimal("0.0416")
     assert harness_usage.provisional_sim_usd_batch([job])[job.id][0] == Decimal(
-        "0.1120"
+        "0.0416"
     )
     decision = harness_usage.check_harness_usage(attempt, "text_call")
     assert decision["error_code"] == "RUN_CREDIT_LIMIT"

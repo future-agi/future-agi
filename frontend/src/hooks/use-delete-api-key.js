@@ -53,6 +53,9 @@ export const useDeleteApiKey = () => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({
+        queryKey: ["get-started", "first-checks"],
+      });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
       invalidateTopicsPricing(queryClient);
@@ -73,6 +76,9 @@ export const useDeleteApiKey = () => {
         });
         queryClient.invalidateQueries({ queryKey: ["customModals"] });
         queryClient.invalidateQueries({ queryKey: ["model-list"] });
+        queryClient.invalidateQueries({
+          queryKey: ["get-started", "first-checks"],
+        });
         setOpenDeleteModal(null);
       },
       onError: showFallbackWhenAppIsSilent(DELETE_MODAL_TYPE.CUSTOM),

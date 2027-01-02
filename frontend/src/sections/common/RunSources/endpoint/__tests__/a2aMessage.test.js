@@ -52,6 +52,14 @@ describe("A2A agent card requests", () => {
       },
     ]);
     expect(isAgentCard(card)).toBe(true);
+    expect(
+      isAgentCard({
+        name: "Hello A2A 1.0",
+        supportedInterfaces: [
+          { url: "https://hello.a2aregistry.org/a2a", protocolBinding: "JSONRPC" },
+        ],
+      }),
+    ).toBe(true);
     expect(isAgentCard({ error: "not found" })).toBe(false);
     expect(isAgentCard([])).toBe(false);
   });
@@ -69,6 +77,14 @@ describe("A2A agent card requests", () => {
         ],
       }),
     ).toBe("https://acme.test/jsonrpc");
+    expect(
+      agentJsonRpcUrl({
+        name: "Hello A2A 1.0",
+        supportedInterfaces: [
+          { url: "https://hello.a2aregistry.org/rpc", protocolBinding: "JSON-RPC" },
+        ],
+      }),
+    ).toBe("https://hello.a2aregistry.org/rpc");
     expect(
       agentJsonRpcUrl({ preferredTransport: "GRPC", url: "https://x.test" }),
     ).toBeNull();
@@ -89,15 +105,74 @@ describe("A2A agent card requests", () => {
         configuration: { blocking: true },
       },
     });
+    const v1Card = {
+      name: "Hello A2A 1.0",
+      supportedInterfaces: [
+        { url: "https://hello.a2aregistry.org/rpc", protocolBinding: "JSONRPC" },
+      ],
+    };
+    expect(JSON.parse(a2aMessageBody("hi", "r2", v1Card))).toEqual({
+      jsonrpc: "2.0",
+      id: "r2",
+      method: "SendMessage",
+      params: {
+        message: {
+          role: "ROLE_USER",
+          messageId: "r2",
+          parts: [{ text: "hi" }],
+        },
+        configuration: { returnImmediately: false },
+      },
+    });
+    expect(
+      a2aReplyOf({
+        result: { message: { parts: [{ text: "Hello from 1.0" }] } },
+      }),
+    ).toMatchObject({ text: "Hello from 1.0", error: null });
+    expect(
+      a2aReplyOf({
+        result: {
+          task: {
+            id: "t1",
+            status: { state: "TASK_STATE_COMPLETED" },
+            artifacts: [{ parts: [{ text: "Task done" }] }],
+          },
+        },
+      }),
+    ).toMatchObject({ text: "Task done", error: null, state: "completed" });
+    expect(
+      a2aReplyOf({
+        result: {
+          task: { id: "t2", status: { state: "TASK_STATE_FAILED" } },
+        },
+      }).error,
+    ).toMatch(/ended as failed/);
   });
 
-  it("sends auth as secret references only", () => {
+  it("sends auth as secret references only and adds A2A-Version header for A2A 1.0 cards", () => {
     expect(a2aRequestHeaders({ name: "Authorization", secret: "" })).toEqual(
       [],
     );
     expect(a2aRequestHeaders({ kind: "bearer", secret: "ACME_TOKEN" })).toEqual(
       [{ name: "Authorization", secret_ref: "ACME_TOKEN", scheme: "bearer" }],
     );
+    const v1Card = {
+      name: "Hello A2A 1.0",
+      supportedInterfaces: [
+        { url: "https://hello.a2aregistry.org/rpc", protocolBinding: "JSONRPC" },
+      ],
+    };
+    const v03Card = { name: "Legacy A2A", url: "https://legacy.example/rpc" };
+    expect(a2aRequestHeaders({ kind: "none" }, v1Card)).toEqual([
+      { name: "A2A-Version", value: "1.0" },
+    ]);
+    expect(
+      a2aRequestHeaders({ kind: "bearer", secret: "ACME_TOKEN" }, v1Card),
+    ).toEqual([
+      { name: "Authorization", secret_ref: "ACME_TOKEN", scheme: "bearer" },
+      { name: "A2A-Version", value: "1.0" },
+    ]);
+    expect(a2aRequestHeaders({ kind: "none" }, v03Card)).toEqual([]);
     expect(
       a2aRequestHeaders({ kind: "api_key", header: "X-Key", secret: "K" }),
     ).toEqual([{ name: "X-Key", secret_ref: "K" }]);

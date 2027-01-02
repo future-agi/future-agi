@@ -168,10 +168,10 @@ const sandboxHours = (used, free, billed, allowance = 10) => ({
   current_usage_raw: used,
   projected_usage: used,
   free_allowance: allowance,
-  estimated_cost: 2.67,
+  estimated_cost: billed * 0.0014,
   tier_breakdown: [
     { range: "First 10 vcpu_hour", rate: "$0.00", usage: free, cost: 0 },
-    { range: "Above 10 vcpu_hour", rate: "$0.048", usage: billed, cost: 2.67 },
+    { range: "Above 10 vcpu_hour", rate: "$0.0014", usage: billed, cost: billed * 0.0014 },
   ].filter((row) => row.usage > 0),
 });
 
@@ -199,7 +199,7 @@ it.each([
 
     expect(await screen.findByText("Over free tier")).toBeInTheDocument();
     expect(document.body).toHaveTextContent(split);
-    expect(savings()).toMatch(/\$0\.48(?!\d)/);
+    expect(savings()).toMatch(/\$0\.01(?!\d)/);
   },
 );
 
@@ -211,7 +211,7 @@ it("takes the free hours of closed months from the rows, not from the rounded to
 
   expect(await screen.findByText("last 3 months")).toBeInTheDocument();
   expect(document.body).toHaveTextContent("(30 free + 234.6666 billed)");
-  expect(savings()).toMatch(/\$1\.44(?!\d)/);
+  expect(savings()).toMatch(/\$0\.04(?!\d)/);
 });
 
 it.each([0.00007, -0.00007])(

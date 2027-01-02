@@ -118,6 +118,7 @@ const FileCellRenderer = ({
     if (typeof file === "string") {
       onCellValueChanged({
         ...params,
+        oldValue: params.value,
         newValue: file,
         fileName: file,
       });
@@ -135,6 +136,7 @@ const FileCellRenderer = ({
       const base64String = reader.result;
       onCellValueChanged({
         ...params,
+        oldValue: params.value,
         newValue: base64String,
         fileName: file?.name,
       });
@@ -174,7 +176,7 @@ const FileCellRenderer = ({
 
   const handleDelete = () => {
     try {
-      onCellValueChanged({ ...params, newValue: null });
+      onCellValueChanged({ ...params, oldValue: params.value, newValue: null });
       setShowDeleteDialog(false);
     } catch (err) {
       logger.error("An error occurred while deleting the file:", err);

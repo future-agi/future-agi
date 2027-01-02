@@ -8,7 +8,17 @@ import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
 import { setSession } from "src/auth/context/jwt/utils";
-import { usePostLoginPath } from "src/hooks/useDeploymentMode";
+import {
+  useDeploymentMode,
+  usePostLoginPath,
+} from "src/hooks/useDeploymentMode";
+import {
+  isOmegaLandingAvailable,
+  readSessionUserId,
+  readStoredRedirectUrl,
+  resolveSectionLandingPath,
+} from "src/sections/omega/shell/products";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 import axiosInstance, { endpoints } from "src/utils/axios";
 import {
@@ -37,7 +47,8 @@ import {
 
 export default function TwoFactorVerifyView() {
   const { login } = useAuthContext();
-  const postLoginPath = usePostLoginPath();
+  const { isOSS } = useDeploymentMode();
+  const defaultPostLoginPath = usePostLoginPath();
   const router = useRouter();
   const navigate = useNavigate();
   const location = useLocation();
@@ -112,6 +123,20 @@ export default function TwoFactorVerifyView() {
     // login() expects a response-shaped object with { status, data }, and
     // records the refresh cookie the API set.
     await login({ status: 200, data });
+
+    const storedReturnTo = resolvePostLoginTarget(readStoredRedirectUrl(), {
+      isOSS,
+    });
+    const signedInUserId = readSessionUserId();
+    const postLoginPath =
+      storedReturnTo ||
+      (signedInUserId &&
+        resolveSectionLandingPath({
+          isOSS,
+          userId: signedInUserId,
+          omegaEnabled: isOmegaLandingAvailable(),
+        })) ||
+      defaultPostLoginPath;
 
     localStorage.setItem("initial-render", "done");
     router.push(data?.new_org ? paths.auth.jwt.setup_org : postLoginPath);

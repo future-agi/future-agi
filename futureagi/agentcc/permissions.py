@@ -5,7 +5,11 @@ from rest_framework import status
 from rest_framework.exceptions import ErrorDetail, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 
-from accounts.permissions import RefusesSupportSession
+from accounts.permissions import (
+    RefusesMcpKey,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+)
 from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.services.gateway_client import (
     AGENTCC_ADMIN_TOKEN,
@@ -13,7 +17,6 @@ from agentcc.services.gateway_client import (
 )
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
-from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.permissions.utils import (
     VIEWER_READ_ONLY_CODE,
     is_operator,
@@ -24,10 +27,6 @@ from tfc.utils.refusals import RefusalError
 
 GATEWAY_ADMIN_MESSAGE = (
     "Only an organization Owner or Admin can change the gateway's configuration."
-)
-GATEWAY_ADMIN_SCOPE_MESSAGE = (
-    "Sign in as an organization Owner or Admin, or use an organization-wide "
-    "API key with that role."
 )
 
 
@@ -47,21 +46,87 @@ def is_gateway_admin(request) -> bool:
 
 
 class IsOrgGatewayAdmin(BasePermission):
-    """Require an Owner or Admin with organization-wide credentials.
-
-    Reads and writes can both return organization-wide data, even when
-    the route names one workspace.
-    """
+    """Allow organization Owners and Admins to modify gateway configuration."""
 
     message = GATEWAY_ADMIN_MESSAGE
 
-    def has_permission(self, request, view) -> bool:
-        if not is_gateway_admin(request):
-            return False
-        if _is_workspace_bound_key(request):
-            self.message = GATEWAY_ADMIN_SCOPE_MESSAGE
-            return False
-        return True
+    def has_permission(self, request, view):
+        return is_gateway_admin(request)
+
+
+_CREDIT_SIGN_IN_MESSAGE = "Sign in as an organization Owner or Admin."
+
+
+class _RefusesWorkspaceBoundCreditKey(RefusesWorkspaceBoundKey):
+    message = _CREDIT_SIGN_IN_MESSAGE
+
+
+class _RefusesMcpCreditKey(RefusesMcpKey):
+    message = _CREDIT_SIGN_IN_MESSAGE
+
+
+CREDIT_ADMIN_PERMISSIONS = [
+    IsAuthenticated,
+    IsOrgGatewayAdmin,
+    _RefusesWorkspaceBoundCreditKey,
+    _RefusesMcpCreditKey,
+]
+
+
+def require_credit_admin(request, view) -> None:
+    """Apply credit permissions to billing changes in a config write."""
+    for permission_class in CREDIT_ADMIN_PERMISSIONS:
+        permission = permission_class()
+        if not permission.has_permission(request, view):
+            view.permission_denied(
+                request,
+                message=getattr(permission, "message", None),
+                code=getattr(permission, "code", None),
+            )
+
+
+def check_rollout_access(request, view, before, after) -> None:
+    """Changing traffic to a managed candidate also requires credit access."""
+    from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
+    from agentcc.services.config_push import managed_rollouts
+
+    if not AgentccOrgConfigWriteSerializer._same_json_value(
+        managed_rollouts(before), managed_rollouts(after)
+    ):
+        require_credit_admin(request, view)
+
+
+def check_managed_tools_access(
+    request, view, before_mcp: object, after_mcp: object
+) -> None:
+    """Protect the full vendor policy, including removal of an explicit block."""
+    from agentcc.contracts import gateway_admin as contract
+    from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
+    from agentcc.services.config_push import field_input_names
+
+    names = field_input_names(contract.MCPOrgConfig, "managed_tools")
+
+    def sections(mcp: object) -> dict[str, object]:
+        if not isinstance(mcp, dict):
+            return {}
+        # Keep both spellings and distinguish explicit null from omission.
+        return {key: mcp[key] for key in names if key in mcp}
+
+    if not AgentccOrgConfigWriteSerializer._same_json_value(
+        sections(before_mcp), sections(after_mcp)
+    ):
+        require_credit_admin(request, view)
+
+
+def check_managed_switch_access(request, view, before, after) -> None:
+    """A rollback or legacy policy removal can also change the paid switch."""
+    from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
+    from agentcc.services.config_push import stored_managed_tools
+
+    if not AgentccOrgConfigWriteSerializer._same_json_value(
+        stored_managed_tools(before), stored_managed_tools(after)
+    ):
+        require_credit_admin(request, view)
 
 
 if TYPE_CHECKING:

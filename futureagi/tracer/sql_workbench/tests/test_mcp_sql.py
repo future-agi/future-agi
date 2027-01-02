@@ -100,7 +100,7 @@ def test_run_cancel_and_catalog_tools_keep_job_and_scope_metadata(tenants):
     catalog = executor.execute_sync(
         registry.get("get_sql_catalog"), {"project_id": str(project.id)}, context
     )
-    assert catalog["version"] == 1 and catalog["datasets"]
+    assert catalog["version"] == 2 and catalog["datasets"]
     assert all(
         registry.get(name).response["unwrap"] is None
         for name in ["run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"]

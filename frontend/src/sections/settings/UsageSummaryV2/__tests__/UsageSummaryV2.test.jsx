@@ -554,7 +554,7 @@ describe("UsageSummaryV2", () => {
           current_usage_raw: 15,
           free_allowance: 10,
           projected_usage: 20,
-          estimated_cost: 0.24,
+          estimated_cost: 0.007,
           tier_breakdown: [
             {
               range: "First 10 vcpu_hour (included)",
@@ -564,9 +564,9 @@ describe("UsageSummaryV2", () => {
             },
             {
               range: "Above 10 vcpu_hour",
-              rate: "$0.048",
+              rate: "$0.0014",
               usage: 5,
-              cost: 0.24,
+              cost: 0.007,
             },
           ],
         },
@@ -634,7 +634,7 @@ describe("UsageSummaryV2", () => {
         current_usage: 20,
         projected_usage: 25,
         free_allowance: 10,
-        estimated_cost: 0.48,
+        estimated_cost: 0.014,
         tier_breakdown: [],
       },
       {
@@ -690,8 +690,8 @@ describe("UsageSummaryV2", () => {
 
     mockUsageOverview({
       ...BASE_OVERVIEW,
-      total_estimated_cost: 3.49,
-      total_with_platform: 3.49,
+      total_estimated_cost: 3.024,
+      total_with_platform: 3.024,
       dimensions: dims,
     });
 

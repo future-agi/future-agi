@@ -102,7 +102,7 @@ export function parseUploadedResults(rawText) {
       };
 
     let row = null;
-    const directId = rec.example_id ?? rec.id;
+    const directId = rec.example_id ?? rec.row_id ?? rec.id;
     if (typeof directId === "string" && UUID_RE.test(directId.trim())) {
       row = { id: directId.trim().toLowerCase() };
     } else if (Number.isSafeInteger(rec.number) && rec.number >= 1) {

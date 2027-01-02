@@ -74,8 +74,10 @@ import {
   remapReference,
 } from "../readsOnSampleModel";
 import {
+  isBlankThreshold,
   missingEvalInputs,
   needsEvalInputs,
+  stripBlankThresholds,
   withEvalInputs,
 } from "../evalInputs";
 
@@ -1055,20 +1057,13 @@ const EvaluationStepExperimentCreation = ({
       });
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const cleanTemplateConfig = stripBlankThresholds(templateConfig);
     const codeParams =
       evalConfig.params && Object.keys(evalConfig.params).length > 0
         ? evalConfig.params
         : templateConfig.params && Object.keys(templateConfig.params).length > 0
           ? templateConfig.params
           : undefined;
-    // options-truth L2 G8 (P6): the card re-reads what the editor saved
-    // (threshold, judge model), and the run scores with the same values.
-    const savedThreshold = Number(
-      evalConfig.pass_threshold ?? templateConfig.pass_threshold,
-    );
-    const thresholdOf = Number.isFinite(savedThreshold)
-      ? { threshold: savedThreshold, pass_threshold: savedThreshold }
-      : {};
     // L7b G5: the editor's knobs travel on the card's config, and the run
     // scores by them: a composite's per-binding weights, error localization
     // and the eval agent's options (run_config).
@@ -1081,7 +1076,7 @@ const EvaluationStepExperimentCreation = ({
     const errorLocalizer = Boolean(
       evalConfig.errorLocalizer ?? evalConfig.error_localizer_enabled,
     );
-    const runConfig =
+    const rawRunConfig =
       evalConfig.run_config ??
       (evalConfig.agent_mode != null
         ? {
@@ -1092,6 +1087,27 @@ const EvaluationStepExperimentCreation = ({
             data_injection: evalConfig.data_injection ?? null,
           }
         : null);
+    const runConfig = rawRunConfig ? stripBlankThresholds(rawRunConfig) : null;
+    // options-truth L2 G8 (P6): the card re-reads what the editor saved
+    // (threshold, judge model), and the run scores with the same values.
+    const rawThreshold = [
+      evalConfig.pass_threshold,
+      runConfig?.pass_threshold,
+      cleanTemplateConfig.run_config?.pass_threshold,
+      cleanTemplateConfig.pass_threshold,
+      evalConfig.evalTemplate?.pass_threshold,
+    ].find((v) => !isBlankThreshold(v));
+    const trimmedThreshold =
+      typeof rawThreshold === "string" ? rawThreshold.trim() : rawThreshold;
+    const savedThreshold =
+      trimmedThreshold === null ||
+      trimmedThreshold === undefined ||
+      trimmedThreshold === ""
+        ? NaN
+        : Number(trimmedThreshold);
+    const thresholdOf = Number.isFinite(savedThreshold)
+      ? { threshold: savedThreshold, pass_threshold: savedThreshold }
+      : {};
     const knobConfig = {
       ...(weightOverrides
         ? { composite_weight_overrides: weightOverrides }
@@ -1115,7 +1131,7 @@ const EvaluationStepExperimentCreation = ({
         ? { passThreshold: savedThreshold }
         : {}),
       config: {
-        ...templateConfig,
+        ...cleanTemplateConfig,
         ...thresholdOf,
         ...knobConfig,
         mapping: translated,
