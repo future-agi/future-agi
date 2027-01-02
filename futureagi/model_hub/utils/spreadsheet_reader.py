@@ -38,6 +38,10 @@ class SpreadsheetError(ValueError):
         self.public_message = message
 
 
+class SpreadsheetLimitError(SpreadsheetError):
+    """Raised when a workbook exceeds a configured size, structure, row, or cell limit."""
+
+
 def _column_index_from_coord(coord: str | None) -> int:
     if not coord:
         return 0
@@ -89,22 +93,37 @@ def _check_zip_directory_bounds(file_obj) -> None:
                             total_entries = struct.unpack_from("<Q", z64, 32)[0]
                             cd_size = struct.unpack_from("<Q", z64, 40)[0]
         if total_entries > MAX_ZIP_PARTS:
-            raise SpreadsheetError(_TOO_MANY_PARTS_ERROR)
+            raise SpreadsheetLimitError(_TOO_MANY_PARTS_ERROR)
         if cd_size > MAX_CENTRAL_DIR_BYTES:
-            raise SpreadsheetError(_EXPANDED_SIZE_ERROR)
+            raise SpreadsheetLimitError(_EXPANDED_SIZE_ERROR)
     finally:
         file_obj.seek(pos)
 
 
-def _check_part(stream, part):
+def _check_part(
+    stream,
+    part,
+    *,
+    max_shared_strings_bytes: int | None = None,
+    max_rows: int | None = None,
+    max_cells: int | None = None,
+):
     """Bound XML structures before the workbook reader materializes them."""
+    row_limit = MAX_ROWS if max_rows is None else max_rows
+    cell_limit = MAX_CELLS if max_cells is None else max_cells
     lower_name = part.filename.lower()
     named_xml = lower_name.endswith((".xml", ".rels"))
     sheet_path = part.filename.startswith("xl/worksheets/")
     shared_strings_path = lower_name == "xl/sharedstrings.xml"
+    if (
+        shared_strings_path
+        and max_shared_strings_bytes is not None
+        and part.file_size > max_shared_strings_bytes
+    ):
+        raise SpreadsheetLimitError(_EXPANDED_SIZE_ERROR)
     oversized = part.file_size > MAX_METADATA_BYTES
     if named_xml and oversized and not sheet_path and not shared_strings_path:
-        raise SpreadsheetError(_METADATA_ERROR)
+        raise SpreadsheetLimitError(_METADATA_ERROR)
 
     stack: list[Element] = []
     root = None
@@ -120,7 +139,7 @@ def _check_part(stream, part):
                     if element.tail:
                         metadata_bytes += len(element.tail.encode("utf-8"))
                     if metadata_bytes > MAX_METADATA_BYTES:
-                        raise SpreadsheetError(_METADATA_ERROR)
+                        raise SpreadsheetLimitError(_METADATA_ERROR)
                 if in_row and len(stack) == 3:
                     in_row = False
                 stack.pop()
@@ -134,9 +153,9 @@ def _check_part(stream, part):
                 is_sheet_root = sheet_path and root == _SHEET
                 is_sst_root = shared_strings_path and root == _SHARED_STRINGS
                 if oversized and not (is_sheet_root or is_sst_root):
-                    raise SpreadsheetError(_METADATA_ERROR)
+                    raise SpreadsheetLimitError(_METADATA_ERROR)
             if len(stack) >= 128:
-                raise SpreadsheetError(_METADATA_ERROR)
+                raise SpreadsheetLimitError(_METADATA_ERROR)
             if (
                 root == _SHEET
                 and len(stack) == 2
@@ -145,36 +164,38 @@ def _check_part(stream, part):
             ):
                 in_row = True
                 rows += 1
-                if rows > MAX_ROWS:
-                    raise SpreadsheetError("Excel file exceeds the row limit.")
+                if rows > row_limit:
+                    raise SpreadsheetLimitError("Excel file exceeds the row limit.")
                 row_cells = row_elements = 0
             elif in_row:
                 row_elements += 1
                 if row_elements > MAX_ROW_ELEMENTS:
-                    raise SpreadsheetError(_METADATA_ERROR)
+                    raise SpreadsheetLimitError(_METADATA_ERROR)
                 # Each direct child occupies a cell, even without a coordinate.
                 if len(stack) == 3:
                     cells += 1
                     row_cells += 1
                     col_idx = _column_index_from_coord(element.attrib.get("r"))
                     if (
-                        cells > MAX_CELLS
+                        cells > cell_limit
                         or row_cells > MAX_COLUMNS
                         or col_idx > MAX_COLUMNS
                     ):
-                        raise SpreadsheetError("Excel file exceeds the cell limit.")
+                        raise SpreadsheetLimitError(
+                            "Excel file exceeds the cell limit."
+                        )
             elif not (shared_strings_path and root == _SHARED_STRINGS):
                 # Includes styles and all non-row sheet metadata sections.
                 metadata_elements += 1
                 if metadata_elements > MAX_METADATA_ELEMENTS:
-                    raise SpreadsheetError(_METADATA_ERROR)
+                    raise SpreadsheetLimitError(_METADATA_ERROR)
                 metadata_bytes += len(element.tag.rsplit("}", 1)[-1].encode("utf-8"))
                 for attr_k, attr_v in element.attrib.items():
                     metadata_bytes += len(attr_k.encode("utf-8")) + len(
                         attr_v.encode("utf-8")
                     )
                 if metadata_bytes > MAX_METADATA_BYTES:
-                    raise SpreadsheetError(_METADATA_ERROR)
+                    raise SpreadsheetLimitError(_METADATA_ERROR)
             stack.append(element)
     except ParseError:
         # Packages may also contain binary parts such as thumbnails.
@@ -183,36 +204,65 @@ def _check_part(stream, part):
 
 
 @contextmanager
-def open_upload_workbook(file_obj):
+def open_upload_workbook(
+    file_obj,
+    *,
+    max_expanded_bytes: int | None = None,
+    max_shared_strings_bytes: int | None = None,
+    max_rows: int | None = None,
+    max_cells: int | None = None,
+):
     """Bound every workbook part, including metadata read before the first row."""
+    expanded_limit = (
+        MAX_EXPANDED_BYTES if max_expanded_bytes is None else max_expanded_bytes
+    )
     try:
         _check_zip_directory_bounds(file_obj)
         with SpooledTemporaryFile(max_size=1024 * 1024) as checked:
             with ZipFile(file_obj) as source, ZipFile(checked, "w") as target:
                 parts = source.infolist()
                 if len(parts) > MAX_ZIP_PARTS:
-                    raise SpreadsheetError(_TOO_MANY_PARTS_ERROR)
-                if sum(part.file_size for part in parts) > MAX_EXPANDED_BYTES:
-                    raise SpreadsheetError(_EXPANDED_SIZE_ERROR)
+                    raise SpreadsheetLimitError(_TOO_MANY_PARTS_ERROR)
+                if sum(part.file_size for part in parts) > expanded_limit:
+                    raise SpreadsheetLimitError(_EXPANDED_SIZE_ERROR)
                 # Read in bounded chunks; give the XML reader only stored members
                 # whose sizes were measured while copying, not supplied by the upload.
-                remaining = MAX_EXPANDED_BYTES
+                remaining = expanded_limit
                 for part in parts:
                     if part.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
                         raise SpreadsheetError("Unsupported Excel file compression.")
+                    is_shared_strings = part.filename.lower() == "xl/sharedstrings.xml"
+                    if (
+                        is_shared_strings
+                        and max_shared_strings_bytes is not None
+                        and part.file_size > max_shared_strings_bytes
+                    ):
+                        raise SpreadsheetLimitError(_EXPANDED_SIZE_ERROR)
+                    part_bytes = 0
                     with (
                         source.open(part) as src,
                         target.open(part.filename, "w") as dst,
                     ):
                         while chunk := src.read(64 * 1024):
                             remaining -= len(chunk)
-                            if remaining < 0:
-                                raise SpreadsheetError(_EXPANDED_SIZE_ERROR)
+                            part_bytes += len(chunk)
+                            if remaining < 0 or (
+                                is_shared_strings
+                                and max_shared_strings_bytes is not None
+                                and part_bytes > max_shared_strings_bytes
+                            ):
+                                raise SpreadsheetLimitError(_EXPANDED_SIZE_ERROR)
                             dst.write(chunk)
             with ZipFile(checked) as archive:
                 for part in archive.infolist():
                     with archive.open(part) as stream:
-                        _check_part(stream, part)
+                        _check_part(
+                            stream,
+                            part,
+                            max_shared_strings_bytes=max_shared_strings_bytes,
+                            max_rows=max_rows,
+                            max_cells=max_cells,
+                        )
             checked.seek(0)
             with closing(
                 load_workbook(checked, read_only=True, data_only=True, keep_links=False)
@@ -224,14 +274,21 @@ def open_upload_workbook(file_obj):
         raise SpreadsheetError("Invalid Excel file format") from exc
 
 
-def bounded_rows(sheet):
+def bounded_rows(
+    sheet,
+    *,
+    max_rows: int | None = None,
+    max_cells: int | None = None,
+):
     """Count the rectangular import area, including gaps between populated cells."""
+    row_limit = MAX_ROWS if max_rows is None else max_rows
+    cell_limit = MAX_CELLS if max_cells is None else max_cells
     sheet.reset_dimensions()
     width = 0
     for count, row in enumerate(sheet.iter_rows(values_only=True), start=1):
-        if count > MAX_ROWS:
-            raise SpreadsheetError("Excel file exceeds the row limit.")
+        if count > row_limit:
+            raise SpreadsheetLimitError("Excel file exceeds the row limit.")
         width = max(width, len(row))
-        if width > MAX_COLUMNS or count * width > MAX_CELLS:
-            raise SpreadsheetError("Excel file exceeds the cell limit.")
+        if width > MAX_COLUMNS or count * width > cell_limit:
+            raise SpreadsheetLimitError("Excel file exceeds the cell limit.")
         yield row

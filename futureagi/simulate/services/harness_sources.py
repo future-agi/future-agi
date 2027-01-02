@@ -24,6 +24,12 @@ from model_hub.services.kb_snapshot import (
     capture_knowledge_base_selection,
 )
 from model_hub.utils.kb_download import authorized_knowledge_base_file
+from model_hub.utils.spreadsheet_reader import (
+    SpreadsheetError,
+    SpreadsheetLimitError,
+    bounded_rows,
+    open_upload_workbook,
+)
 from simulate.services.alk_source_bridge import execute_source_request
 from simulate.services.harness_source_preview import (
     STATEMENT_PREVIEW_LIMIT,
@@ -38,6 +44,12 @@ from simulate.services.harness_versioning import archives, drafts, versions
 from simulate.services.hosted_harness import HostedHarnessError
 
 IMPORT_REF_MAX_AGE_SECONDS = 30 * 60
+MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024
+# Environment workbooks allow up to 100,000 data rows plus header and 25 MiB of CSV output.
+ENVIRONMENT_WORKBOOK_MAX_ROWS = 100_001
+ENVIRONMENT_WORKBOOK_MAX_CELLS = 2_000_000
+ENVIRONMENT_WORKBOOK_MAX_EXPANDED_BYTES = 128 * 1024 * 1024
+ENVIRONMENT_WORKBOOK_MAX_SHARED_STRINGS_BYTES = 32 * 1024 * 1024
 REQUEST_VERSION = "environment-sources.request.v1"
 STAGING_PREFIX = "environment-source-imports"
 SNAPSHOT_PREFIX = "environment-source-snapshots"
@@ -354,6 +366,39 @@ def prepare_upload_import(
     )
 
 
+def _source_file_error(
+    code: str,
+    reason: str,
+    *,
+    status_code: int,
+    file_name: str = "",
+    source_id: str | None = None,
+    unnamed_reason: str | None = None,
+    extra_details: dict[str, Any] | None = None,
+) -> HostedHarnessError:
+    message = (
+        f"We couldn't read {file_name}. {reason}"
+        if file_name
+        else (unnamed_reason or reason)
+    )
+    payload: dict[str, str] = {}
+    if source_id:
+        payload["source_id"] = source_id
+    if file_name:
+        payload["file_name"] = file_name
+    details: dict[str, Any] = {}
+    if payload:
+        details["details"] = payload
+    if extra_details:
+        details.update(extra_details)
+    return HostedHarnessError(
+        code,
+        message,
+        status_code=status_code,
+        details=details or None,
+    )
+
+
 def capture_uploads(
     uploaded, purpose: str | None
 ) -> tuple[CapturedKnowledgeBaseSource, ...]:
@@ -379,19 +424,23 @@ def capture_uploads(
     captured = []
     total_bytes = 0
     for index, item in enumerate(uploads, start=1):
-        original = item.read(25 * 1024 * 1024 + 1)
-        if len(original) > 25 * 1024 * 1024:
-            raise HostedHarnessError(
+        file_name = str(getattr(item, "name", "") or "").strip()
+        original = item.read(MAX_UPLOAD_FILE_BYTES + 1)
+        if len(original) > MAX_UPLOAD_FILE_BYTES:
+            raise _source_file_error(
                 "source_limit_exceeded",
-                "An upload exceeds the 25 MiB Environment import limit.",
+                "It exceeds the 25 MiB Environment import limit.",
+                unnamed_reason="An upload exceeds the 25 MiB Environment import limit.",
                 status_code=413,
+                file_name=file_name,
             )
         total_bytes += len(original)
         if total_bytes > MAX_SELECTION_BYTES:
-            raise HostedHarnessError(
+            raise _source_file_error(
                 "source_limit_exceeded",
                 "Uploads exceed the 200 MiB Environment import limit.",
                 status_code=413,
+                file_name=file_name,
             )
         suffix = PurePath(item.name).suffix.lower()
         if suffix not in defaults:
@@ -445,15 +494,44 @@ def capture_documents(
         workspace_id=owner.workspace_id,
         allow_duplicate_names=True,
     )
+    if (
+        sum(1 for doc in staged if not doc.content_type.startswith("audio/"))
+        > MAX_SELECTION_FILES
+    ):
+        raise HostedHarnessError(
+            "source_limit_exceeded",
+            "Upload at most 100 files in one Environment import.",
+            status_code=413,
+        )
     purposes = purposes or {}
     captured = []
     unreadable: list[tuple[str, str, int, str]] = []
+    total_original_bytes = 0
+    total_converted_bytes = 0
     for document in staged:
         # Audio is not parsed here: it is handed to the sandbox as uploaded.
         if document.content_type.startswith("audio/"):
             continue
+        remaining_original = MAX_SELECTION_BYTES - total_original_bytes
+        remaining_converted = MAX_SELECTION_BYTES - total_converted_bytes
         source_id = f"src_{document.id.hex}"
         file_name = str(getattr(document, "name", "") or "").strip()
+        suffix = PurePath(document.name).suffix.lower()
+        if (
+            document.size > remaining_original
+            or (remaining_converted <= 0 and document.size > 0)
+            or (
+                suffix in {".pdf", ".txt", ".md", ".csv", ".json"}
+                and document.size > remaining_converted
+            )
+        ):
+            raise _source_file_error(
+                "source_limit_exceeded",
+                "Uploads exceed the 200 MiB Environment import limit.",
+                status_code=413,
+                file_name=file_name,
+                source_id=source_id,
+            )
         try:
             original = raw = read_private(document.object_key)
             if (
@@ -462,7 +540,6 @@ def capture_documents(
             ):
                 raise ValueError("Uploaded source digest mismatch")
             name = document.name
-            suffix = PurePath(name).suffix.lower()
             if suffix in {".docx", ".rtf", ".md"}:
                 raw = (
                     extract_document_text(raw, name, preserve_lines=True).encode()
@@ -487,10 +564,37 @@ def capture_documents(
                 )
                 suffix = ".json"
             elif suffix == ".xlsx":
-                raw, suffix = _spreadsheet_as_csv(raw), ".csv"
+                raw, suffix = (
+                    _spreadsheet_as_csv(
+                        raw,
+                        max_bytes=min(MAX_UPLOAD_FILE_BYTES, remaining_converted),
+                        file_name=file_name,
+                        source_id=source_id,
+                    ),
+                    ".csv",
+                )
+            if len(raw) > MAX_UPLOAD_FILE_BYTES:
+                raise _source_file_error(
+                    "source_limit_exceeded",
+                    "It exceeds the 25 MiB Environment import limit.",
+                    unnamed_reason="An upload exceeds the 25 MiB Environment import limit.",
+                    status_code=413,
+                    file_name=file_name,
+                    source_id=source_id,
+                )
+            if len(raw) > remaining_converted:
+                raise _source_file_error(
+                    "source_limit_exceeded",
+                    "Uploads exceed the 200 MiB Environment import limit.",
+                    status_code=413,
+                    file_name=file_name,
+                    source_id=source_id,
+                )
             normalized = io.BytesIO(raw)
             normalized.name = f"document{suffix}"
             parsed = capture_uploads(normalized, purposes.get(str(document.id)))[0]
+            total_original_bytes += len(original)
+            total_converted_bytes += len(parsed.content)
             captured.append(
                 CapturedKnowledgeBaseSource(
                     source_id=source_id,
@@ -569,64 +673,98 @@ def capture_documents(
     return tuple(captured)
 
 
-def _spreadsheet_as_csv(raw: bytes) -> bytes:
-    from xml.etree.ElementTree import ParseError
-    from zipfile import BadZipFile
-
-    from lxml.etree import XMLSyntaxError
-    from openpyxl import load_workbook
-    from openpyxl.utils.exceptions import InvalidFileException
-
+def _spreadsheet_as_csv(
+    raw: bytes,
+    *,
+    max_bytes: int = MAX_UPLOAD_FILE_BYTES,
+    file_name: str = "",
+    source_id: str | None = None,
+) -> bytes:
+    error: HostedHarnessError | None = None
+    chunks: list[bytes] = []
     try:
-        workbook = load_workbook(
-            io.BytesIO(raw), read_only=True, data_only=True, keep_links=False
-        )
-    except (
-        BadZipFile,
-        InvalidFileException,
-        KeyError,
-        OSError,
-        ParseError,
-        XMLSyntaxError,
-        ValueError,
-    ):
-        raise HostedHarnessError(
-            "source_workbook_invalid",
-            "The workbook could not be read. Upload a valid .xlsx or CSV.",
-            status_code=422,
+        with open_upload_workbook(
+            io.BytesIO(raw),
+            max_expanded_bytes=ENVIRONMENT_WORKBOOK_MAX_EXPANDED_BYTES,
+            max_shared_strings_bytes=ENVIRONMENT_WORKBOOK_MAX_SHARED_STRINGS_BYTES,
+            max_rows=ENVIRONMENT_WORKBOOK_MAX_ROWS,
+            max_cells=ENVIRONMENT_WORKBOOK_MAX_CELLS,
+        ) as workbook:
+            if len(workbook.worksheets) != 1:
+                error = _source_file_error(
+                    "source_workbook_needs_repair",
+                    "Save each worksheet you want to include as a separate CSV, then upload those files together.",
+                    status_code=422,
+                    file_name=file_name,
+                    source_id=source_id,
+                    extra_details={
+                        "diagnostics": [
+                            {
+                                "code": "source_workbook_multiple_sheets",
+                                "severity": "blocking",
+                                "span": {"source_id": source_id} if source_id else {},
+                            }
+                        ]
+                    },
+                )
+            elif workbook.active is None:
+                error = _source_file_error(
+                    "source_workbook_invalid",
+                    "Upload a valid .xlsx or CSV.",
+                    unnamed_reason="The workbook could not be read. Upload a valid .xlsx or CSV.",
+                    status_code=422,
+                    file_name=file_name,
+                    source_id=source_id,
+                )
+            else:
+                row_buf = io.StringIO()
+                row_writer = csv.writer(row_buf)
+                written_bytes = 0
+                for row in bounded_rows(
+                    workbook.active,
+                    max_rows=ENVIRONMENT_WORKBOOK_MAX_ROWS,
+                    max_cells=ENVIRONMENT_WORKBOOK_MAX_CELLS,
+                ):
+                    row_buf.seek(0)
+                    row_buf.truncate(0)
+                    row_writer.writerow(row)
+                    encoded = row_buf.getvalue().encode("utf-8")
+                    written_bytes += len(encoded)
+                    if written_bytes > max_bytes:
+                        limit_reason = (
+                            "Uploads exceed the 200 MiB Environment import limit."
+                            if max_bytes < MAX_UPLOAD_FILE_BYTES
+                            else "It exceeds the 25 MiB Environment import limit."
+                        )
+                        error = _source_file_error(
+                            "source_limit_exceeded",
+                            limit_reason,
+                            status_code=413,
+                            file_name=file_name,
+                            source_id=source_id,
+                        )
+                        break
+                    chunks.append(encoded)
+    except SpreadsheetLimitError as exc:
+        raise _source_file_error(
+            "source_limit_exceeded",
+            exc.public_message,
+            status_code=413,
+            file_name=file_name,
+            source_id=source_id,
         ) from None
-    try:
-        if len(workbook.worksheets) != 1:
-            raise HostedHarnessError(
-                "source_workbook_needs_repair",
-                "Save each worksheet you want to include as a separate CSV, then upload those files together.",
-                status_code=422,
-                details={
-                    "diagnostics": [
-                        {
-                            "code": "source_workbook_multiple_sheets",
-                            "severity": "blocking",
-                            "span": {},
-                        }
-                    ]
-                },
-            )
-        output = io.StringIO()
-        rows = workbook.active.iter_rows(values_only=True)
-        output_rows = csv.writer(output)
-        for row in rows:
-            output_rows.writerow(row)
-            if output.tell() > 25 * 1024 * 1024:
-                raise ValueError("Workbook output limit")
-        return output.getvalue().encode()
-    except (BadZipFile, KeyError, ParseError, XMLSyntaxError, OSError):
-        raise HostedHarnessError(
+    except (SpreadsheetError, OSError):
+        raise _source_file_error(
             "source_workbook_invalid",
-            "The workbook could not be read. Upload a valid .xlsx or CSV.",
+            "Upload a valid .xlsx or CSV.",
+            unnamed_reason="The workbook could not be read. Upload a valid .xlsx or CSV.",
             status_code=422,
+            file_name=file_name,
+            source_id=source_id,
         ) from None
-    finally:
-        workbook.close()
+    if error is not None:
+        raise error
+    return b"".join(chunks)
 
 
 def _require_import_basis(

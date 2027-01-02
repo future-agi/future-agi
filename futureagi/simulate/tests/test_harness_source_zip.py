@@ -1,10 +1,16 @@
 import io
+import struct
 import zipfile
+import zlib
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from simulate.services.harness_source_zip import unpack_source_zip
+from simulate.services.harness_source_zip import (
+    _BoundedZipMember,
+    _ReadBudget,
+    unpack_source_zip,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 
 
@@ -14,6 +20,27 @@ def source_zip(entries, *, filename="repo.zip"):
         for path, contents in entries:
             archive.writestr(path, contents)
     return SimpleUploadedFile(filename, body.getvalue())
+
+
+def _zip_with_mismatched_declared_size(
+    path: str,
+    payload: bytes,
+    declared_size: int,
+    *,
+    match_prefix_crc: bool = False,
+) -> SimpleUploadedFile:
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(path, payload)
+    raw = bytearray(body.getvalue())
+    cd_offset = raw.rfind(b"PK\x01\x02")
+    struct.pack_into("<I", raw, 22, declared_size)
+    struct.pack_into("<I", raw, cd_offset + 24, declared_size)
+    if match_prefix_crc:
+        crc = zlib.crc32(payload[:declared_size]) & 0xFFFFFFFF
+        struct.pack_into("<I", raw, 14, crc)
+        struct.pack_into("<I", raw, cd_offset + 16, crc)
+    return SimpleUploadedFile("repo.zip", bytes(raw))
 
 
 def test_zip_matches_directory_layout_and_excludes_secrets():
@@ -41,9 +68,10 @@ def test_zip_rejects_invalid_paths(entry):
 
 
 def test_zip_bounds_uncompressed_bytes():
-    with pytest.raises(HostedHarnessError, match="unpacked ZIP"):
+    with pytest.raises(HostedHarnessError, match="unpacked ZIP") as refused:
         with unpack_source_zip(source_zip([("agent.py", "a" * 8192)]), 4096, 10):
             pytest.fail("Oversized archive accepted")
+    assert "agent.py" in refused.value.message
 
 
 def test_zip_refuses_conflicting_file_and_directory():
@@ -181,3 +209,123 @@ def test_zip_excludes_root_build_and_dist_before_limits_and_single_root_strip():
     )
     with unpack_source_zip(oversized_root_dist, 1024, 2) as (_, paths, _):
         assert paths == ["main.py"]
+
+
+@pytest.mark.parametrize("match_prefix_crc", [False, True])
+def test_zip_member_read_stops_before_unpacking_past_stated_size(
+    monkeypatch, match_prefix_crc
+):
+    payload = b"\x00" * (2 * 1024 * 1024)
+    archive = _zip_with_mismatched_declared_size(
+        "agent.py", payload, declared_size=100, match_prefix_crc=match_prefix_crc
+    )
+    real_decompressobj = zipfile.zlib.decompressobj
+    unpacked_bytes = 0
+
+    class CountingDecompressor:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def decompress(self, data, max_length=0):
+            nonlocal unpacked_bytes
+            out = self._inner.decompress(data, max_length)
+            unpacked_bytes += len(out)
+            return out
+
+        def flush(self, *args, **kwargs):
+            nonlocal unpacked_bytes
+            out = self._inner.flush(*args, **kwargs)
+            unpacked_bytes += len(out)
+            return out
+
+        @property
+        def eof(self):
+            return self._inner.eof
+
+        @property
+        def unconsumed_tail(self):
+            return self._inner.unconsumed_tail
+
+        @property
+        def unused_data(self):
+            return self._inner.unused_data
+
+    monkeypatch.setattr(
+        zipfile.zlib,
+        "decompressobj",
+        lambda *args, **kwargs: CountingDecompressor(
+            real_decompressobj(*args, **kwargs)
+        ),
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        with unpack_source_zip(archive, 1024 * 1024, 10) as (files, _, _):
+            files[0].read()
+
+    assert refused.value.code == "source_zip_invalid"
+    assert "agent.py" in refused.value.message
+    assert unpacked_bytes <= 64 * 1024
+
+
+def test_zip_member_read_rejects_short_stream_when_stated_size_is_larger():
+    archive = _zip_with_mismatched_declared_size(
+        "agent.py", b"x" * 50, declared_size=100, match_prefix_crc=False
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        with unpack_source_zip(archive, 4096, 10) as (files, _, _):
+            files[0].read()
+
+    assert refused.value.code == "source_zip_invalid"
+    assert "agent.py" in refused.value.message
+
+
+def test_zip_rejects_stored_member_with_mismatched_sizes():
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("agent.py", b"x" * 500)
+    raw = bytearray(body.getvalue())
+    cd_offset = raw.rfind(b"PK\x01\x02")
+    struct.pack_into("<I", raw, 22, 100)
+    struct.pack_into("<I", raw, cd_offset + 24, 100)
+    crc = zlib.crc32(b"x" * 100) & 0xFFFFFFFF
+    struct.pack_into("<I", raw, 14, crc)
+    struct.pack_into("<I", raw, cd_offset + 16, crc)
+    upload = SimpleUploadedFile("repo.zip", bytes(raw))
+
+    with pytest.raises(HostedHarnessError) as refused:
+        with unpack_source_zip(upload, 4096, 10) as (files, _, _):
+            files[0].read()
+
+    assert refused.value.code == "source_zip_invalid"
+    assert "agent.py" in refused.value.message
+
+
+def test_zip_reads_multi_chunk_stored_and_empty_members_in_steps():
+    large = b"line\n" * 40_000
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w") as archive:
+        archive.writestr("large.py", large, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr("stored.py", b"stored-body", compress_type=zipfile.ZIP_STORED)
+        archive.writestr("empty.py", b"", compress_type=zipfile.ZIP_DEFLATED)
+    upload = SimpleUploadedFile("repo.zip", body.getvalue())
+
+    with unpack_source_zip(upload, len(large) + 1024, 10) as (files, paths, _):
+        assert paths == ["large.py", "stored.py", "empty.py"]
+        chunks = []
+        while part := files[0].read(16_384):
+            chunks.append(part)
+        assert b"".join(chunks) == large
+        assert files[1].read() == b"stored-body"
+        assert files[2].read() == b""
+
+
+def test_bounded_zip_member_stops_at_remaining_total_budget():
+    stream = io.BytesIO(b"a" * 500)
+    reader = _BoundedZipMember(stream, stated_size=500, budget=_ReadBudget(120))
+
+    with pytest.raises(HostedHarnessError) as refused:
+        reader.read()
+
+    assert refused.value.code == "source_zip_invalid"
+    assert stream.tell() == 121

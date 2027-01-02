@@ -361,6 +361,7 @@ def _check_batch(captured) -> None:
         len(captured) > sources.MAX_SELECTION_FILES
         or sum(len(item.original_content) for item in captured)
         > sources.MAX_SELECTION_BYTES
+        or sum(len(item.content) for item in captured) > sources.MAX_SELECTION_BYTES
     ):
         raise HostedHarnessError(
             "source_limit_exceeded",
