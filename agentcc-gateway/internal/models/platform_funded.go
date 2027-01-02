@@ -37,3 +37,39 @@ func PlatformKey(rc *RequestContext) bool {
 func HonouredKeyBilling() []string {
 	return []string{BillingPlatformFunded}
 }
+
+// MetadataKeyBundleFundingSource records the active model-bundle funding lane
+// set exclusively by gateway bundle admission (caller_metadata.go drops every
+// caller-supplied "bundle_" key).
+const MetadataKeyBundleFundingSource = "bundle_funding_source"
+
+// MetadataKeyBundleZDR marks a request admitted under a ZDR model bundle path
+// so gateway logs and traces enforce strict content-free redaction/omission.
+const MetadataKeyBundleZDR = "bundle_zdr"
+
+// BundleFunded reports whether rc is funded and settled by the model-bundle
+// quota engine (oss_bundle, all_models_bundle, slow_lane_fallback, or
+// bundle-managed paid_wallet), so the separate managed-credit wallet plugin
+// must not double-reserve or double-bill the same request.
+func BundleFunded(rc *RequestContext) bool {
+	if rc == nil || rc.Metadata == nil {
+		return false
+	}
+	switch rc.Metadata[MetadataKeyBundleFundingSource] {
+	case "oss_bundle", "all_models_bundle", "slow_lane_fallback", "paid_wallet", "free_taste":
+		return true
+	default:
+		return false
+	}
+}
+
+// BundleZDR reports whether rc requires strict ZDR content-free logging.
+func BundleZDR(rc *RequestContext) bool {
+	if rc == nil {
+		return false
+	}
+	if BundleFunded(rc) {
+		return true
+	}
+	return rc.Metadata != nil && rc.Metadata[MetadataKeyBundleZDR] == "true"
+}

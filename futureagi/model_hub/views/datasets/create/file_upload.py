@@ -428,8 +428,13 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                 )
 
                             elif column.data_type == DataTypeChoices.IMAGES.value:
-                                # Store the raw comma-separated image URLs - will be processed later
-                                cell_value = str(value)
+                                # Preserve native list/tuple values (e.g. JSONL imports)
+                                # as valid JSON arrays so parse_image_urls never sees
+                                # Python repr strings with single quotes.
+                                if isinstance(value, (list, tuple)):
+                                    cell_value = json.dumps(list(value))
+                                else:
+                                    cell_value = str(value)
                                 status = CellStatus.RUNNING.value
                                 value_infos["note"] = (
                                     "Multiple images upload will be processed separately to avoid threading conflicts"

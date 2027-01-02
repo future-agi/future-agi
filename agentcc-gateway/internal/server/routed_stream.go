@@ -205,6 +205,11 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if unanswered || (err != nil && sent.sent() && callerStoppedStream(ctx, false)) {
 			markUnfinishedStream(ctx, rc, attemptID, false, false)
 		}
+		// Bundle-funded streams settle at hold once written upstream if cut by
+		// client cancel, timeout, or transport failure before usage arrives.
+		if err != nil && usage.NeedsTokenEstimate() && models.BundleFunded(rc) && sent.sent() && (callerStoppedStream(ctx, false) || sent.unanswered(beginCtx, err)) {
+			markBundleDispatchedWithoutUsage(rc)
+		}
 		if err != nil {
 			if known == nil {
 				h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started)-answer.Waited(attemptCtx, started), answered)

@@ -82,7 +82,14 @@ describe("real dataset list metadata columns", () => {
         catalog
           .filter((column) => column.defaultVisible !== false)
           .map((column) => column.id),
-      ).toEqual(["name", "numberOfDatapoints", "createdAt", "updatedAt"]);
+      ).toEqual([
+        "name",
+        "numberOfDatapoints",
+        "numberOfExperiments",
+        "owner",
+        "updatedAt",
+        "createdAt",
+      ]);
     }
   });
 

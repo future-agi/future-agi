@@ -248,10 +248,10 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A key's authority is set once, when it is created, by the platform:
-	// org_id, and allow_policy_override on its playground key. The other
-	// reserved names never come through this API (PUT refuses a change to
-	// any of them), so a create that sends one is refused whole.
-	if names := auth.NotPlatformSetMetadata(req.Metadata); len(names) > 0 {
+	// org_id, and allow_policy_override on its playground key. Bundle entitlement
+	// (bundle_*) and billing_mode may NEVER be supplied on key creation (only via
+	// control-plane key sync), and PUT refuses any change to reserved names.
+	if names := auth.NotCreateSettableMetadata(req.Metadata); len(names) > 0 {
 		models.WriteError(w, models.ErrBadRequest("reserved_metadata", fmt.Sprintf(
 			"metadata %s cannot be set when a key is created here: org_id and allow_policy_override are the only reserved names this API takes",
 			strings.Join(names, ", "))))

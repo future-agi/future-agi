@@ -165,8 +165,8 @@ func main() {
 	var redisCreditStore *redisstate.CreditStore
 	var redisDurability *redisstate.DurabilityReport
 	redisPrefix := redisKeyPrefix(cfg)
-	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
-	stores := redisstate.DependentStores(cfg.Video.Enabled)
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore || (cfg.IsHosted() && cfg.OSSBundleActive())
+	stores := redisstate.DependentStoresWithBundle(cfg.Video.Enabled, cfg.OSSBundleActive())
 	if !cfg.Redis.Enabled {
 		if requireDurable {
 			slog.Error("shared redis state initialization failed", "error", fmt.Sprintf("durable Redis state store required for [%s], but redis.enabled is false", joinComma(stores)))

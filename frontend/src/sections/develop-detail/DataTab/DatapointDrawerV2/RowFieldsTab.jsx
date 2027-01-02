@@ -32,6 +32,9 @@ import { useGetDatasetDetail } from "src/api/develop/develop-detail";
 import { useAuthContext } from "src/auth/hooks";
 import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { useChangeSetStore } from "../Versions/changeSetStore";
+import { MEDIA_TYPES } from "../Versions/versionedCellEdit";
+import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
+import { useEditCellStore } from "../../states";
 import { notify } from "src/sections/common/ux/toast";
 import FieldCollabMenu from "src/sections/common/Collab/FieldCollabMenu";
 import CorrectExpectedField from "./CorrectExpectedField";
@@ -186,6 +189,7 @@ const RowFieldsTab = ({
   const [compareWith, setCompareWith] = useState({});
   const { mode, diffOn, asOf, collapseTick = 0 } = view;
   const { dataset: datasetId } = useParams();
+  const { gridApi } = useDevelopDetailContext();
   // The server refuses a workspace Viewer's correction. A Member who may only
   // view this dataset can still suggest one, so `edit.canEdit` doesn't decide.
   const { role } = useAuthContext();
@@ -281,9 +285,39 @@ const RowFieldsTab = ({
   }, [edit.editingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const latest = row?.row_meta?.change?.latest_values ?? null;
+  const openMediaFieldEditor = (f) => {
+    const api = gridApi?.current;
+    const id = f.column.id;
+    const col = api?.getColumn?.(id);
+    const node = row?.row_id ? api?.getRowNode?.(row.row_id) : null;
+    if (!api || !col || !node) return;
+    useEditCellStore.getState().setEditCell({
+      api,
+      node,
+      column: col,
+      colDef: col.getColDef(),
+      data: node.data ?? row,
+      value: f.value,
+      oldValue: f.value,
+    });
+  };
   const userField = (f) => {
     const id = f.column.id;
-    const editing = edit.editingId === id;
+    const isMediaField = MEDIA_TYPES.includes(f.column.data_type);
+    const canOpenMediaModal =
+      isMediaField &&
+      f.column.data_type !== "persona" &&
+      Boolean(gridApi?.current && row?.row_id);
+    const fieldEditable =
+      edit.canEdit && (!isMediaField || canOpenMediaModal);
+    const startFieldEdit = () => {
+      if (isMediaField) {
+        openMediaFieldEditor(f);
+        return;
+      }
+      edit.start(id);
+    };
+    const editing = !isMediaField && edit.editingId === id;
     const diffLatest =
       diffOn && asOf && latest && Object.hasOwn(latest, id)
         ? latest[id]
@@ -334,12 +368,13 @@ const RowFieldsTab = ({
         dataType={f.column.data_type}
         originType={f.column.origin_type}
         value={f.value}
+        valueInfos={row?.[id]?.value_infos}
         mode={mode}
-        editable={edit.canEdit}
+        editable={fieldEditable}
         edited={f.edited}
         previous={f.edited ? f.original : undefined}
         clampLines={8}
-        onEdit={() => edit.start(id)}
+        onEdit={startFieldEdit}
         onRevert={() => edit.revert(id)}
         expanded={!folded(id) || editing}
         actions={
@@ -395,7 +430,11 @@ const RowFieldsTab = ({
         ) : diffLatest !== undefined ? (
           <TextDiff from={f.value} to={diffLatest} />
         ) : emptyField ? (
-          <EmptyBody field={f} canEdit={edit.canEdit} onEdit={edit.start} />
+          <EmptyBody
+            field={f}
+            canEdit={fieldEditable}
+            onEdit={() => startFieldEdit()}
+          />
         ) : mode !== "raw" && isConversationValue(f.value) ? (
           // IT-R3 G5 P2: a conversation reads as the chat (JSON on Raw).
           <ConversationField

@@ -354,6 +354,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 		h.notCharged(rc)
 	case unanswered:
 		markDispatchedWithoutUsage(rc, attemptID)
+		markBundleDispatchedWithoutUsage(rc)
 	case resp == nil:
 		h.notCharged(rc)
 	}

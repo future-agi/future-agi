@@ -1,7 +1,7 @@
 {
   "schema": "connector-logo-coverage-report/v2",
-  "catalog_version": "2027.01.01.0",
-  "catalog_sha256": "830611b00ed73c5c39cb13895302526bcc0e108c8cd6deb1d7808d8534b0d610",
+  "catalog_version": "2027.01.01.1",
+  "catalog_sha256": "be9ce8f11054f3f5c7329dca327126129bc446bf26c9c0b889a40c06dc9a3d4d",
   "bundled_registry_entries": 808,
   "svg_asset_files": 858,
   "broken_svg_count": 0,

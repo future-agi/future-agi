@@ -79,6 +79,10 @@ func (h *Handlers) Rerank(w http.ResponseWriter, r *http.Request) {
 
 	// Peek key org_id before resolving org config.
 	h.peekKeyOrgID(rc)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 
 	// Resolve per-org config.
 	orgID, orgCfg := h.resolveOrgConfig(rc)

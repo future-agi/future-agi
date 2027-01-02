@@ -550,7 +550,6 @@ const BaseCellRender = (props) => {
           formattedValueReason={formattedValueReason}
           originType={originType}
           metadata={cellData?.metadata}
-          setImageUrl={setImageUrl}
           onEditCell={(extra) =>
             props.colDef?.cellRendererParams?.onEditCell?.({
               ...props,

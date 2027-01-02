@@ -316,6 +316,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
 
   const handleImageChange = (event) => {
     const files = Array.from(event?.target?.files || []);
+    if (event?.target) event.target.value = "";
     if (files.length > 0) {
       processFiles(files);
     }
