@@ -97,3 +97,35 @@ def test_structured_actions_are_distinct_from_json_strings(catalog):
     assert result["score"] == sdk["result"] == 0.0
     assert "private" not in result["reason"]
     assert "private" not in sdk["reason"]
+
+
+def _openai_call(call_id, name, arguments="{}"):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
+@pytest.mark.parametrize("mode", ["strict", "unordered", "subset", "superset"])
+@pytest.mark.parametrize(
+    ("actual", "expected", "score"),
+    [
+        # The id is new on every run, so it must not decide the match.
+        ([_openai_call("call_1", "search")], [_openai_call("call_2", "search")], 1.0),
+        ([_openai_call("call_1", "search")], ["search"], 1.0),
+        ([_openai_call("call_1", "search")], [_openai_call("call_1", "book")], 0.0),
+        # A top-level name or action still wins.
+        ([{"name": "search", "function": {"name": "book"}}], ["search"], 1.0),
+        ([{"action": "search", "function": {"name": "book"}}], ["search"], 1.0),
+        # Without a usable function name the whole item is compared, as before.
+        ([{"function": {"name": ""}}], [str({"function": {"name": ""}})], 1.0),
+        ([{"function": {}}], [str({"function": {}})], 1.0),
+        ([{"function": "search"}], [str({"function": "search"})], 1.0),
+        ([{"function": "search"}], ["search"], 0.0),
+    ],
+)
+def test_openai_calls_match_by_function_name(catalog, mode, actual, expected, score):
+    result = catalog(None, json.dumps(actual), json.dumps(expected), None, mode=mode)
+    sdk = trajectory_match(actual, expected, mode=mode)
+    assert result["score"] == sdk["result"] == score

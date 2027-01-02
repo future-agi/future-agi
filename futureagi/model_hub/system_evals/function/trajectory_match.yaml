@@ -25,7 +25,7 @@ config:
       type: option
       default: strict
   config_params_desc:
-    output: 'Actual trajectory (JSON array of action names or objects with "name" field)'
+    output: 'Actual trajectory (JSON array of action names or objects with "name" or OpenAI "function.name")'
     expected: 'Expected trajectory (same format)'
     mode: 'Matching mode: strict (same order), unordered, subset, superset'
   config_params_option:
@@ -51,7 +51,10 @@ config:
                 r = []
                 for item in val:
                     if isinstance(item, dict):
-                        r.append(item.get("name", item.get("action", str(item))))
+                        # OpenAI calls keep the name under "function", next to a random id.
+                        call = item.get("function")
+                        name = call.get("name") if isinstance(call, dict) else None
+                        r.append(item.get("name", item.get("action", name or str(item))))
                     else:
                         r.append(str(item))
                 return r

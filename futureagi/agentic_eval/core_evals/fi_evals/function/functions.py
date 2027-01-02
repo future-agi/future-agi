@@ -4371,7 +4371,12 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
             result = []
             for item in val:
                 if isinstance(item, dict):
-                    result.append(item.get("name", item.get("action", str(item))))
+                    # OpenAI calls keep the name under "function", next to a random id.
+                    call = item.get("function")
+                    name = call.get("name") if isinstance(call, dict) else None
+                    result.append(
+                        item.get("name", item.get("action", name or str(item)))
+                    )
                 else:
                     result.append(str(item))
             return result
