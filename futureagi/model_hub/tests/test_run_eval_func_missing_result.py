@@ -271,3 +271,36 @@ def test_a_run_counts_the_credits_its_plan_is_billed(
     else:
         booked = event.amount
     assert counted == [pytest.approx(booked)]
+
+
+@pytest.mark.parametrize("booked", [False, True], ids=["no-text", "bad-answer"])
+def test_a_run_without_its_knowledge_base_is_not_booked(
+    template, organization, workspace, harness, monkeypatch, booked
+):
+    """Most of them end before the first call of a model."""
+    from agentic_eval.core_evals.fi_utils.exceptions import KB_WITHOUT_TEXT
+    from ee.evals.llm.agent_evaluator.evaluator import (
+        GradingError,
+        KnowledgeBaseNotReadError,
+    )
+
+    error = (
+        GradingError("invalid_output")
+        if booked
+        else KnowledgeBaseNotReadError(KB_WITHOUT_TEXT)
+    )
+
+    def run(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(harness.evaluator, "run", run)
+
+    with pytest.raises(type(error)):
+        _run(template, organization, workspace)
+
+    [row] = harness.rows
+    assert harness.usage == []
+    assert harness.refunds == ([] if booked else [row])
+    assert row.status == APICallStatusChoices.ERROR.value
+    reason = json.loads(row.config)["output"]["reason"]
+    assert (reason == KB_WITHOUT_TEXT) is not booked

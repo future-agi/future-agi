@@ -8,6 +8,9 @@ the pieces of an upload one by one, and a removal can overtake an upload.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from django.utils import timezone
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
@@ -24,6 +27,9 @@ _IN_WORK = frozenset(
         StatusType.PROCESSING.value,
     }
 )
+# One run reads files in for an hour at most, after it has waited ten minutes for
+# their upload. What is in work for longer was given up, and nobody will finish it.
+_READING_IN_ENDS_AFTER = timedelta(hours=3)
 # How many files that could not be read are named, and how much of a long name.
 _MAX_NAMED = 5
 _MAX_NAME_CHARS = 80
@@ -112,26 +118,31 @@ class Found:
     contents: Contents
 
 
+def _in_work(status: str, since: datetime) -> bool:
+    return status in _IN_WORK and timezone.now() - since < _READING_IN_ENDS_AFTER
+
+
 def contents_of(kb_id: str) -> tuple[KnowledgeBaseFile | None, Contents]:
     """Knowledge base ``kb_id`` and what it holds now. Without rights: the caller has
     checked that it may be read."""
     kb = KnowledgeBaseFile.no_workspace_objects.filter(pk=kb_id, deleted=False).first()
     if kb is None:
         return None, Contents()
-    files = list(kb.files.filter(deleted=False).values_list("pk", "name", "status"))
+    files = list(
+        kb.files.filter(deleted=False).values_list("pk", "name", "status", "updated_at")
+    )
     return kb, Contents(
-        ready=tuple(str(pk) for pk, _, status in files if status == _COMPLETED),
-        in_work=sum(status in _IN_WORK for _, _, status in files),
+        ready=tuple(str(pk) for pk, _, status, _ in files if status == _COMPLETED),
+        in_work=sum(_in_work(status, since) for _, _, status, since in files),
         failed=tuple(
             name
-            for _, name, status in files
-            if status not in _IN_WORK | {_COMPLETED, _DELETING}
+            for _, name, status, since in files
+            if status not in (_COMPLETED, _DELETING) and not _in_work(status, since)
         ),
         # Without files the status of the knowledge base is the one of its rows.
         rows=bool(files)
         or kb.status in (_COMPLETED, StatusType.PARTIAL_COMPLETED.value),
-        filling=not files
-        and shown_knowledge_base_status(kb) == StatusType.PROCESSING.value,
+        filling=not files and _in_work(shown_knowledge_base_status(kb), kb.updated_at),
     )
 
 

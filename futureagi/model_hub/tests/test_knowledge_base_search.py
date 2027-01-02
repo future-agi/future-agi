@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
@@ -260,6 +262,27 @@ def test_what_a_base_holds_is_told_by_its_files(organization):
     assert contents.missing == (
         "Not searched, because it could not be read in: scan.pdf."
     )
+
+
+def test_a_file_that_was_given_up_does_not_block_the_base_for_ever(organization):
+    """Its run has died and will not come back to it."""
+    kb = _base(organization)
+    _file(kb)
+    old = _file(kb, PROCESSING, name="given-up.pdf")
+    _file(kb, PROCESSING)
+    Files.objects.filter(pk=old.pk).update(
+        updated_at=timezone.now() - timedelta(hours=4)
+    )
+
+    _, contents = contents_of(str(kb.pk))
+
+    assert (contents.in_work, contents.failed) == (1, ("given-up.pdf",))
+
+    empty = _base(organization, PROCESSING)
+    KnowledgeBaseFile.no_workspace_objects.filter(pk=empty.pk).update(
+        size=900, updated_at=timezone.now() - timedelta(hours=4)
+    )
+    assert contents_of(str(empty.pk))[1] == Contents()
 
 
 @pytest.mark.parametrize(

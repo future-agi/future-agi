@@ -26,7 +26,10 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
-from evaluations.api_call_log import record_eval_call_error
+from evaluations.api_call_log import (
+    record_eval_call_error,
+    without_a_knowledge_base,
+)
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.billing import (
     OWN_KEY_EVENT_PROPERTIES,
@@ -1220,7 +1223,7 @@ def run_eval_func(
         # The ledger already records RATE_LIMITED with no charge.
         raise
     except Exception as e:
-        if isinstance(e, MissingEvalResult):
+        if isinstance(e, MissingEvalResult) or without_a_knowledge_base(e):
             # No result: record the error and reverse the reservation, so
             # nothing is charged for an evaluation that produced no verdict.
             record_eval_call_error(api_call_log_row, e)
