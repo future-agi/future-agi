@@ -778,6 +778,38 @@ def test_stop_endpoint_transitions_running_run_via_scoped_lock(
     assert run.status == OptimizeDataset.StatusType.CANCELLED
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "body,content_type",
+    [
+        ("{not json", "application/json"),
+        ('{"name": "x"}', "application/x-www-form-urlencoded"),
+        ("stop", "text/plain"),
+    ],
+)
+def test_a_body_that_cannot_be_read_still_stops_the_run(
+    auth_client, output_column, user_eval_metric, body, content_type
+):
+    run = create_optimization_run(
+        output_column,
+        status=OptimizeDataset.StatusType.RUNNING,
+    )
+    run.user_eval_template_ids.add(user_eval_metric)
+
+    with patch(
+        "model_hub.views.dataset_optimization.cancel_dataset_optimization",
+        return_value=True,
+    ):
+        response = auth_client.post(
+            f"/model-hub/dataset-optimization/{run.id}/stop/",
+            body,
+            content_type=content_type,
+        )
+    assert response.status_code == status.HTTP_200_OK
+    run.refresh_from_db()
+    assert run.status == OptimizeDataset.StatusType.CANCELLED
+
+
 # ==================== create: deprecated model guard ====================
 #
 # Regression: the guard used to read ``optimizer_config.model_name``, but the

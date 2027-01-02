@@ -421,7 +421,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         request_serializer=EmptyRequestSerializer,
         responses={200: DatasetOptimizationStopApiResponseSerializer},
         # A body is ignored: refusing it would let the paid run go on.
-        strict_request_validation=False,
+        reads_body=False,
     )
     @action(detail=True, methods=["post"])
     def stop(self, request, *args, **kwargs):

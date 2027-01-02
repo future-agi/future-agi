@@ -359,6 +359,7 @@ def validated_request(
     read_post=False,
     responses=None,
     request_methods=None,
+    reads_body=True,
     strict_request_validation=True,
     strict_response_validation=False,
     partial_request_validation=False,
@@ -378,6 +379,9 @@ def validated_request(
     development. Set ``strict_response_validation=True`` only for compact,
     deterministic endpoints where a response mismatch should fail the request in
     production too.
+
+    ``reads_body=False`` only documents ``request_serializer``. The body is never
+    parsed, so one that cannot be read does not stop the view.
     """
     request_method_set = (
         {method.upper() for method in request_methods} if request_methods else None
@@ -471,9 +475,13 @@ def validated_request(
                 request.validated_query_data = serializer.validated_data
                 request.validated_query_serializer = serializer
 
-            should_validate_body = request_serializer is not None and (
-                request_method_set is None
-                or request.method.upper() in request_method_set
+            should_validate_body = (
+                reads_body
+                and request_serializer is not None
+                and (
+                    request_method_set is None
+                    or request.method.upper() in request_method_set
+                )
             )
             if should_validate_body:
                 serializer, errors, is_valid = _validate_serializer(
