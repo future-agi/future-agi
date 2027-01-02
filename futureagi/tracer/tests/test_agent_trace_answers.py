@@ -1574,6 +1574,7 @@ def test_compact_trace_rejects_deep_surrogate_and_nonfinite_values():
                             "fi.prompt.version": float("inf"),
                             "prompt.version": False,
                             "fi.prompt.label": 0,
+                            "custom.bad\ud800key": "v",
                         },
                     },
                     "children": [],
@@ -1587,6 +1588,7 @@ def test_compact_trace_rejects_deep_surrogate_and_nonfinite_values():
         "version": False,
         "label": 0,
     }
+    assert surrogate_answer["spans"][0]["attribute_names"] == ["custom.bad\ufffdkey"]
     json.dumps(surrogate_answer, allow_nan=False).encode("utf-8")
 
     # Non-finite JSON constants and Python float values remain strict JSON.

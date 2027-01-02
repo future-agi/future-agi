@@ -664,10 +664,11 @@ _PROMPT_LABEL_KEYS = (
 
 _MAX_METADATA_JSON_CHARS = 16_384
 _MAX_METADATA_DEPTH = 32
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 def _safe_utf8(text: str) -> str:
-    return text.encode("utf-8", "replace").decode("utf-8")
+    return _SURROGATE.sub("\ufffd", text)
 
 
 def _is_utf8_safe(text: str) -> bool:
@@ -710,15 +711,16 @@ def _is_safe_metadata_value(
 
 def _bounded_text(value: Any, limit: int) -> str:
     try:
-        text = _safe_utf8(_text(value))
+        text = _text(value)
     except RecursionError:
         return ""
     if len(text) <= limit:
-        return text
+        return _safe_utf8(text)
     half = limit // 2
-    return (
+    clipped = (
         f"{text[:half]}… [{len(text) - 2 * half} characters left out] …{text[-half:]}"
     )
+    return _safe_utf8(clipped)
 
 
 def _scalar_attr(attrs: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
@@ -727,14 +729,14 @@ def _scalar_attr(attrs: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
         if isinstance(value, str):
             if not value.strip():
                 continue
-            cleaned = _safe_utf8(value)
-            if len(cleaned) <= 200:
-                return cleaned
+            if len(value) <= 200:
+                return _safe_utf8(value)
             half = 100
-            return (
-                f"{cleaned[:half]}… [{len(cleaned) - 2 * half} characters left out] …"
-                f"{cleaned[-half:]}"
+            clipped = (
+                f"{value[:half]}… [{len(value) - 2 * half} characters left out] …"
+                f"{value[-half:]}"
             )
+            return _safe_utf8(clipped)
         if isinstance(value, bool | int):
             return value
         if isinstance(value, float) and math.isfinite(value):
@@ -894,7 +896,7 @@ def _span_row(
             for name in sorted(span.get("span_attributes") or {})
             if not _STANDARD_ATTRIBUTES.match(name) and not _LIST_ITEM.search(name)
         ]
-        row["attribute_names"] = names[:cap]
+        row["attribute_names"] = [_safe_utf8(name) for name in names[:cap]]
         row["attribute_names_left_out"] = len(names[cap:]) or None
     prompt = _prompt_info(span)
     if prompt:
