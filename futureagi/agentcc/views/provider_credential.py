@@ -43,6 +43,7 @@ from agentcc.serializers.provider_credential import (
 )
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
+    enqueue_org_config_sync_retry,
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
@@ -50,6 +51,7 @@ from agentcc.services.config_push import (
     measure_org_payload,
     provider_write_error,
     push_org_config,
+    reconcile_pending_org_config_sync,
 )
 from agentcc.services.credential_manager import (
     SECRET_FIELD_SPELLINGS,
@@ -638,6 +640,9 @@ class AgentccProviderCredentialViewSet(
     @validated_request(responses={200: AgentccProviderCredentialListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
+            org = getattr(request, "organization", None)
+            if org is not None:
+                reconcile_pending_org_config_sync(org.id)
             queryset = self.get_queryset()
             serializer = AgentccProviderCredentialSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
@@ -651,6 +656,7 @@ class AgentccProviderCredentialViewSet(
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            reconcile_pending_org_config_sync(instance.organization_id)
             return self._gm.success_response(
                 AgentccProviderCredentialSerializer(instance).data
             )
@@ -871,7 +877,10 @@ class AgentccProviderCredentialViewSet(
                     update_fields.append("encrypted_credentials")
                 instance.save(update_fields=update_fields)
                 if reason := provider_write_error(
-                    instance.organization_id, before, instance
+                    instance.organization_id,
+                    before,
+                    instance,
+                    allow_legacy_unsupported="credentials" not in data,
                 ):
                     transaction.set_rollback(True)
                     return self._gm.bad_request(reason)
@@ -1619,10 +1628,13 @@ class AgentccProviderCredentialViewSet(
         """Returns True if gateway was updated, False if push failed."""
         try:
             get_or_create_org_config(org)
-            synced, _ = push_active_org_config(org, push_org_config)
+            synced, version = push_active_org_config(org, push_org_config)
+            if not synced and version is None:
+                enqueue_org_config_sync_retry(org.id)
             return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)
             )
+            enqueue_org_config_sync_retry(org.id)
             return False

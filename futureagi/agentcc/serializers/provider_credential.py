@@ -16,6 +16,7 @@ from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.contracts import MAX_PROVIDER_LIMIT
 from agentcc.services.credential_manager import (
+    LEGACY_CREDENTIAL_NAMES,
     NON_SECRET_CREDENTIAL_SETTINGS,
     SECRET_CREDENTIAL_FIELDS,
     SECRET_FIELD_SPELLINGS,
@@ -165,6 +166,82 @@ def allows_keyless_system_one(provider_name, api_format, base_url):
     )
 
 
+def _provider_text_fields_errors(attrs):
+    """Field-keyed UTF-8 and NUL errors for provider text/model fields."""
+    errors = {}
+    for field in (
+        "provider_name",
+        "display_name",
+        "base_url",
+        "api_format",
+        "models_list",
+    ):
+        if field not in attrs:
+            continue
+        value = attrs[field]
+        reason = unencodable_text_error(value, field) or nul_character_error(
+            value, field
+        )
+        if reason:
+            errors[field] = reason
+    return errors
+
+
+def _assembled_provider_config_error(attrs, *, instance=None):
+    """Validate the assembled gateway ProviderConfig shape up-front.
+
+    Returns a secret-free validation error message (field names only) or None.
+    """
+    if attrs.get("is_active") is False:
+        return None
+    if instance is not None and not attrs.get(
+        "is_active", getattr(instance, "is_active", True)
+    ):
+        return None
+    extra = attrs.get("extra_config")
+    raw: dict[str, object] = {}
+    if isinstance(extra, Mapping):
+        for key, value in extra.items():
+            if key in _PROVIDER_SETTING_NAMES and key not in _PUSH_SET_SETTING_NAMES:
+                raw[key] = value
+    creds = attrs.get("credentials")
+    if isinstance(creds, Mapping):
+        for key, value in creds.items():
+            if (
+                isinstance(key, str)
+                and key in STORED_CREDENTIAL_FIELDS
+                and value not in (None, "")
+            ):
+                canonical = LEGACY_CREDENTIAL_NAMES.get(key, key)
+                if key == canonical or canonical not in raw:
+                    raw[canonical] = value
+    for attr_name, contract_name in (
+        ("base_url", "base_url"),
+        ("api_format", "api_format"),
+        ("models_list", "models"),
+        ("default_timeout_seconds", "timeout"),
+        ("max_concurrent", "max_concurrent"),
+        ("conn_pool_size", "conn_pool_size"),
+    ):
+        if attr_name in attrs:
+            raw[contract_name] = attrs[attr_name]
+        elif instance is not None and hasattr(instance, attr_name):
+            raw[contract_name] = getattr(instance, attr_name)
+    if reason := unencodable_text_error(raw, "provider config"):
+        return reason
+    if reason := out_of_range_error(raw, "provider config"):
+        return reason
+    try:
+        ProviderConfig.model_validate(raw)
+    except ContractValidationError as e:
+        fields = sorted({str(error["loc"][0]) for error in e.errors() if error["loc"]})
+        return (
+            "The gateway cannot accept this provider configuration for "
+            f"{', '.join(fields) or 'its config'}."
+        )
+    return None
+
+
 class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     provider_name = serializers.CharField(max_length=100)
     display_name = serializers.CharField(max_length=255, required=False, default="")
@@ -196,6 +273,8 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         # Checked as sent: the field trims each value, and an older mask can
         # end in a space or line break that the trimmed value has lost.
+        if text_errors := _provider_text_fields_errors(attrs):
+            raise serializers.ValidationError(text_errors)
         if format_reason := cohere_compatibility_format_error(
             attrs.get("api_format"), attrs.get("base_url")
         ):
@@ -208,6 +287,8 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
         )
         if reason:
             raise serializers.ValidationError({"credentials": reason})
+        if config_reason := _assembled_provider_config_error(attrs):
+            raise serializers.ValidationError(config_reason)
         return attrs
 
 
@@ -1187,6 +1268,8 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
+        if text_errors := _provider_text_fields_errors(attrs):
+            raise serializers.ValidationError(text_errors)
         if "api_format" in attrs or "base_url" in attrs:
             effective_format = attrs.get(
                 "api_format",
@@ -1227,20 +1310,23 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
             and "credentials" not in attrs
             and self.instance.api_format in ("systemone", "typesafe")
         ):
-            credentials = CredentialManager.decrypt(
-                bytes(self.instance.encrypted_credentials)
-            )
-            api_key = credentials.get("api_key")
-            if not isinstance(api_key, str) or not api_key.strip():
-                if not allows_keyless_system_one(
-                    self.instance.provider_name,
-                    attrs.get("api_format", self.instance.api_format),
-                    attrs.get("base_url", self.instance.base_url),
-                ):
-                    raise serializers.ValidationError(
-                        "A keyless provider must remain a Generic System One endpoint "
-                        "with a valid explicit base URL. Add an API key before changing it."
-                    )
+            credentials = saved_credentials(self.instance)
+            if credentials is not None:
+                api_key = credentials.get("api_key")
+                if not isinstance(api_key, str) or not api_key.strip():
+                    if not allows_keyless_system_one(
+                        self.instance.provider_name,
+                        attrs.get("api_format", self.instance.api_format),
+                        attrs.get("base_url", self.instance.base_url),
+                    ):
+                        raise serializers.ValidationError(
+                            "A keyless provider must remain a Generic System One endpoint "
+                            "with a valid explicit base URL. Add an API key before changing it."
+                        )
+        if config_reason := _assembled_provider_config_error(
+            attrs, instance=self.instance
+        ):
+            raise serializers.ValidationError(config_reason)
         return attrs
 
 
