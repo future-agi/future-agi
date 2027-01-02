@@ -636,6 +636,12 @@ def get_audio_duration(audio_bytes: bytes) -> float:
 
             finally:
                 container.close()
+    except ImportError:
+        logger.warning(
+            "audio_duration_unavailable_missing_av",
+            missing_extra="audio",
+        )
+        return 0.0
     except Exception as e:
         logger.warning(f"[Audio] Failed to determine duration with PyAV: {e}")
         return 0.0

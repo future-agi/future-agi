@@ -14,8 +14,6 @@ def parse_image_urls(value: str | list[Any] | tuple[Any, ...]) -> list[str]:
     """
     if isinstance(value, (list, tuple)):
         return [str(p).strip() for p in value if p is not None and str(p).strip()]
-    if not isinstance(value, str):
-        return []
     value = value.strip()
     if value.startswith("["):
         try:

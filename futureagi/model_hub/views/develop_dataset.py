@@ -7745,6 +7745,17 @@ class UpdateCellValueView(APIView):
 
             if is_sparse_cell:
                 with transaction.atomic():
+                    locked_column = (
+                        Column.objects.select_for_update()
+                        .filter(id=column_id, dataset_id=dataset_pk, deleted=False)
+                        .first()
+                    )
+                    if locked_column is None:
+                        return self._gm.not_found(get_error_message("CELL_NOT_FOUND"))
+                    if locked_column.data_type != column_data_type:
+                        return self._gm.bad_request(
+                            "Column data type changed while saving cell. Please retry."
+                        )
                     locked_row = (
                         Row.objects.select_for_update()
                         .filter(id=row_id, dataset_id=dataset_pk, deleted=False)
@@ -7780,6 +7791,7 @@ class UpdateCellValueView(APIView):
                                 get_error_message("CELL_NOT_FOUND")
                             )
                         cell.row = locked_row
+                        cell.column = locked_column
                         cell.save()
             else:
                 cell.save()

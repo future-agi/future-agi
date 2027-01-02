@@ -7,6 +7,7 @@ import json
 import uuid
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -670,7 +671,8 @@ class TestUpdateCellValueHelpersAndBehavior:
             cell.save.assert_not_called()
 
         # Explicit clear for images (`[]` and `"[]"`) still succeeds
-        for clear_val in ([], "[]"):
+        clear_values: list[Any] = [[], "[]"]
+        for clear_val in clear_values:
             resp, cell = self._run_update(
                 DataTypeChoices.IMAGES.value,
                 clear_val,
@@ -754,6 +756,8 @@ class TestUpdateCellValueHelpersAndBehavior:
 
         locked_row_qs = MagicMock()
         locked_row_qs.filter.return_value.first.return_value = fake_row
+        locked_col_qs = MagicMock()
+        locked_col_qs.filter.return_value.first.return_value = fake_col
 
         view = UpdateCellValueView()
         with (
@@ -778,6 +782,10 @@ class TestUpdateCellValueHelpersAndBehavior:
                 return_value=MagicMock(first=MagicMock(return_value=fake_col)),
             ),
             patch(
+                "model_hub.views.develop_dataset.Column.objects.select_for_update",
+                return_value=locked_col_qs,
+            ) as mock_col_lock,
+            patch(
                 "model_hub.views.develop_dataset.Cell",
                 mock_cell_cls,
             ),
@@ -790,6 +798,7 @@ class TestUpdateCellValueHelpersAndBehavior:
             resp = inspect.unwrap(view.post)(view, req, str(dataset_id))
 
         assert resp.status_code == status.HTTP_200_OK
+        mock_col_lock.assert_called_once()
         mock_row_lock.assert_called_once()
         mock_cell_cls.assert_called_once()
         assert created_cell.value == "hello sparse"
@@ -848,6 +857,8 @@ class TestUpdateCellValueHelpersAndBehavior:
 
         locked_row_qs = MagicMock()
         locked_row_qs.filter.return_value.first.return_value = fake_row
+        locked_col_qs = MagicMock()
+        locked_col_qs.filter.return_value.first.return_value = fake_col
 
         view = UpdateCellValueView()
         with (
@@ -872,6 +883,10 @@ class TestUpdateCellValueHelpersAndBehavior:
                 return_value=MagicMock(first=MagicMock(return_value=fake_col)),
             ),
             patch(
+                "model_hub.views.develop_dataset.Column.objects.select_for_update",
+                return_value=locked_col_qs,
+            ),
+            patch(
                 "model_hub.views.develop_dataset.Cell",
                 mock_cell_cls,
             ),
@@ -887,6 +902,114 @@ class TestUpdateCellValueHelpersAndBehavior:
         created_cell.save.assert_not_called()
         assert winner_cell.value == "second write"
         winner_cell.save.assert_called_once()
+
+    def test_sparse_cell_rejects_stale_write_when_column_type_changed_concurrently(
+        self,
+    ):
+        dataset_id = uuid.uuid4()
+        org_id = uuid.uuid4()
+        row_id = uuid.uuid4()
+        col_id = uuid.uuid4()
+        fake_row = SimpleNamespace(id=row_id, dataset_id=dataset_id, deleted=False)
+        initial_col = SimpleNamespace(
+            id=col_id,
+            name="asset",
+            dataset_id=dataset_id,
+            data_type=DataTypeChoices.IMAGE.value,
+            source="OTHERS",
+            source_id=None,
+            deleted=False,
+        )
+        converted_col = SimpleNamespace(
+            id=col_id,
+            name="asset",
+            dataset_id=dataset_id,
+            data_type=DataTypeChoices.INTEGER.value,
+            source="OTHERS",
+            source_id=None,
+            deleted=False,
+        )
+        created_cell = MagicMock()
+        created_cell.column = initial_col
+        winner_cell = MagicMock()
+        winner_cell.dataset_id = dataset_id
+        winner_cell.value = "42"
+
+        req = SimpleNamespace(
+            validated_data={
+                "row_id": row_id,
+                "column_id": col_id,
+                "new_value": "https://cdn.example.com/pic.png",
+            },
+            data={"new_value": "https://cdn.example.com/pic.png"},
+            FILES={},
+            organization=SimpleNamespace(id=org_id),
+        )
+        qs = MagicMock()
+        qs.filter.return_value.values_list.return_value.first.return_value = (
+            dataset_id,
+            org_id,
+        )
+        empty_matches = MagicMock()
+        empty_matches.filter.return_value.order_by.return_value.__getitem__.return_value = []
+        no_conflict = MagicMock()
+        no_conflict.exists.return_value = False
+
+        mock_cell_cls = MagicMock(return_value=created_cell)
+        mock_cell_cls.objects.select_related.return_value = empty_matches
+        mock_cell_cls.objects.filter.return_value = no_conflict
+        winner_qs = MagicMock()
+        winner_qs.filter.return_value.order_by.return_value.first.return_value = (
+            winner_cell
+        )
+        mock_cell_cls.objects.select_for_update.return_value = winner_qs
+
+        locked_col_qs = MagicMock()
+        locked_col_qs.filter.return_value.first.return_value = converted_col
+
+        view = UpdateCellValueView()
+        with (
+            patch(
+                "model_hub.views.develop_dataset._request_dataset_queryset",
+                return_value=qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.transaction.atomic",
+                side_effect=lambda: nullcontext(),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.upload_image_to_s3",
+                return_value="https://storage.test/images/ds/new.png",
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Row.objects.filter",
+                return_value=MagicMock(first=MagicMock(return_value=fake_row)),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Column.objects.filter",
+                return_value=MagicMock(first=MagicMock(return_value=initial_col)),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Column.objects.select_for_update",
+                return_value=locked_col_qs,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.Cell",
+                mock_cell_cls,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.cell_edit_refusal",
+                return_value=None,
+            ),
+            patch("model_hub.views.develop_dataset.mark_dataset_updated") as mock_mark,
+        ):
+            resp = inspect.unwrap(view.post)(view, req, str(dataset_id))
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert winner_cell.value == "42"
+        winner_cell.save.assert_not_called()
+        created_cell.save.assert_not_called()
+        mock_mark.assert_not_called()
 
 
 class TestColumnTypeValidationAndConversionMedia:
