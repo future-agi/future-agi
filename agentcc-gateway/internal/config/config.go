@@ -608,6 +608,10 @@ type MCPConfig struct {
 	K2AppsEnabled         bool `yaml:"k2_apps_enabled" json:"k2_apps_enabled"`
 	CatalogEnabled        bool `yaml:"catalog_enabled" json:"catalog_enabled"`
 	VirtualServersEnabled bool `yaml:"virtual_servers_enabled" json:"virtual_servers_enabled"`
+	// InteractiveElicitation opts in to translating held MCP tool approvals
+	// into interactive MCP 2025 elicitation/create prompts. Off by default:
+	// all approvals require ApprovalManager unless explicitly enabled.
+	InteractiveElicitation bool `yaml:"interactive_elicitation" json:"interactive_elicitation"`
 
 	OAuth         MCPOAuthConfig         `yaml:"oauth" json:"oauth"`
 	OAuthAdapters MCPOAuthAdaptersConfig `yaml:"oauth_adapters" json:"oauth_adapters"`
@@ -3072,6 +3076,7 @@ func loadFromEnv(cfg *Config) {
 		"AGENTCC_MCP_K2_APPS_ENABLED":         &cfg.MCP.K2AppsEnabled,
 		"AGENTCC_MCP_CATALOG_ENABLED":         &cfg.MCP.CatalogEnabled,
 		"AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED": &cfg.MCP.VirtualServersEnabled,
+		"AGENTCC_MCP_INTERACTIVE_ELICITATION": &cfg.MCP.InteractiveElicitation,
 		"AGENTCC_MCP_LOCAL_LIMITS":            &cfg.MCP.RateLimit.Local,
 	} {
 		if value, present := os.LookupEnv(name); present {

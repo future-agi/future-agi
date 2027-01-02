@@ -327,7 +327,7 @@ func approvalBinding(cc *CallContext, argsHash string) string {
 		Org, VS, Server, Tool, Account, Revision, Args, Run, Owner string
 		EndUser                                                    string `json:",omitempty"`
 	}{
-		cc.Principal.OrgID, cc.VirtualServer, cc.Upstream.ServerID, cc.Tool.UpstreamName, cc.Credential.Ref, cc.Tool.Revision, argsHash, run, approvalOwner(cc.Principal),
+		cc.Principal.OrgID, cc.VirtualServer, cc.Upstream.ServerID, cc.Tool.UpstreamName, approvalCredentialRef(cc), cc.Tool.Revision, argsHash, run, approvalOwner(cc.Principal),
 		cc.EndUserHeader,
 	})
 	return approvalHash(raw)
@@ -341,13 +341,25 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 		policy = vs.Approval
 	}
 	if policy.Require == "" || policy.Require == "none" {
-		return policy, false, nil
+		if cc.PolicyApproval == "" {
+			return policy, false, nil
+		}
+		if policy.Validity == "" {
+			policy.Validity = "once"
+		}
+		if policy.TTLSeconds <= 0 {
+			policy.TTLSeconds = 900
+		}
+		return policy, true, nil
 	}
 	if policy.Validity != "once" && policy.Validity != "ttl" {
 		return policy, false, errors.New("unsupported approval validity")
 	}
 	if policy.TTLSeconds <= 0 || int64(policy.TTLSeconds) > int64((time.Duration(1<<63-1)-approvalRetention)/time.Second) {
 		return policy, false, errors.New("invalid approval TTL")
+	}
+	if cc.PolicyApproval != "" {
+		return policy, true, nil
 	}
 	// "write" and "destructive" go by what a tool says about itself, so they have a
 	// list of their own for tools that wait beside it. A Tools list there has never
@@ -477,4 +489,14 @@ func constInputRefusal(schema, canonical json.RawMessage) *Denial {
 				"; the call was not made. Send "+string(quoted)+" with that value so the approval shows it.")
 	}
 	return nil
+}
+
+func approvalCredentialRef(cc *CallContext) string {
+	if cc == nil {
+		return ""
+	}
+	if cc.preCredRefSet {
+		return cc.preCredRef
+	}
+	return cc.Credential.Ref
 }

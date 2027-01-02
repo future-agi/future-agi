@@ -300,3 +300,60 @@ func (m *ApprovalManager) claim(cc *CallContext, id, binding, validity string) *
 	}
 	return approvalUnavailable()
 }
+
+// RecordElicitedApproval persists a decided ("used") audit record when an
+// explicitly opted-in interactive MCP 2025 elicitation approves a tool call.
+func (m *ApprovalManager) RecordElicitedApproval(cc *CallContext, canonical []byte, argsHash, ruleLabel, note string) (ApprovalRecord, error) {
+	if m == nil || m.store == nil || m.codec == nil {
+		return ApprovalRecord{}, ErrApprovalUnavailable
+	}
+	policy, _, err := approvalPolicy(cc)
+	if err != nil {
+		return ApprovalRecord{}, err
+	}
+	ttl := time.Duration(policy.TTLSeconds) * time.Second
+	if ttl <= 0 {
+		ttl = 15 * time.Minute
+	}
+	now := m.now().UTC()
+	p := approvalID{Org: cc.Principal.OrgID, Nonce: ulid.Make().String()}
+	payload, _ := json.Marshal(p)
+	id, err := m.codec.Seal(StatePurposeApproval, payload, ttl+approvalRetention)
+	if err != nil {
+		return ApprovalRecord{}, ErrApprovalUnavailable
+	}
+	decidedAt := now
+	decidedBy := "elicitation:" + approvalOwner(cc.Principal)
+	if note == "" && ruleLabel != "" {
+		note = "elicitation:" + ruleLabel
+	}
+	rec := ApprovalRecord{
+		ID:              id,
+		OrgID:           p.Org,
+		VirtualServerID: cc.VirtualServer,
+		Tool:            cc.Upstream.ServerID + "/" + cc.Tool.UpstreamName,
+		ArgsHash:        argsHash,
+		AgentRunID:      cc.Agent.RunID,
+		Principal:       approvalPrincipal(cc.Principal),
+		EndUser:         cc.EndUser,
+		Status:          "used",
+		RequestedAt:     now,
+		ExpiresAt:       now.Add(ttl),
+		DecidedBy:       decidedBy,
+		DecidedAt:       &decidedAt,
+		Note:            note,
+	}
+	state := approvalState{
+		Record:    rec,
+		Binding:   approvalBinding(cc, argsHash),
+		Owner:     approvalOwner(cc.Principal),
+		Validity:  policy.Validity,
+		Review:    approvalReview(cc, canonical),
+		BoundHost: approvalBoundHost(cc),
+	}
+	raw, _ := json.Marshal(state)
+	if err := m.store.Create(cc.Context(), "mapr:{"+p.Org+"}:"+p.Nonce, approvalIndex(p.Org), raw, ttl+approvalRetention); err != nil {
+		return ApprovalRecord{}, ErrApprovalUnavailable
+	}
+	return rec, nil
+}

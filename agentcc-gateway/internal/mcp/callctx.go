@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,6 +70,17 @@ type CallContext struct {
 	// PolicyApproval is the id of the tool-policy rule that pre-approved
 	// the call, or "".
 	PolicyApproval string
+	// ApprovalGranted is true once an approval (async or explicitly opted-in
+	// interactive elicitation) has been verified for this call.
+	ApprovalGranted bool
+	// ApprovedArgsHash is the canonical SHA-256 args hash bound by the verified
+	// approval; any post-approval argument rewrite that changes the hash is rejected.
+	ApprovedArgsHash string
+	// preCredRef records cc.Credential.Ref captured at step 10 (before step 13
+	// resolveCredential) so flow-control approvals created at step 16 bind the
+	// exact same credential reference that step 10 verifies on retry.
+	preCredRef    string
+	preCredRefSet bool
 	// Evidence holds optional record fields by name (identity, account_label,
 	// policy, flow, shaped). The meter writes each entry as the
 	// same-named mcp-tool-call-v1 field. Set it with SetEvidence.
@@ -225,6 +238,50 @@ type GuardrailState struct {
 	Blocked []string
 	Masked  []string
 	Shadow  []string
+
+	inResultPhase bool
+	resultHits    []string
+}
+
+// MarkPreScanComplete transitions GuardrailState into the post-call result scan
+// phase so result-phase detections are tracked in resultHits independently of
+// pre-call deduplication in Blocked/Masked/Shadow.
+func (g *GuardrailState) MarkPreScanComplete() {
+	if g == nil {
+		return
+	}
+	g.inResultPhase = true
+}
+
+func (g *GuardrailState) recordResultHit(name string) {
+	if g == nil || !g.inResultPhase || name == "" {
+		return
+	}
+	if !slices.Contains(g.resultHits, name) {
+		g.resultHits = append(g.resultHits, name)
+	}
+}
+
+// ResultPhaseHits returns guardrail check tags recorded during the post-call
+// result scan phase. When MarkPreScanComplete was called (tools/call chain),
+// it returns resultHits recorded independently of pre-call deduplication;
+// otherwise (resources/read, prompts/get, or direct unit calls), all recorded
+// hits belong to the result phase.
+func (g *GuardrailState) ResultPhaseHits() []string {
+	if g == nil {
+		return nil
+	}
+	if g.inResultPhase {
+		if len(g.resultHits) == 0 {
+			return nil
+		}
+		return append([]string(nil), g.resultHits...)
+	}
+	var out []string
+	out = append(out, g.Blocked...)
+	out = append(out, g.Masked...)
+	out = append(out, g.Shadow...)
+	return out
 }
 
 // CallTimings are the call's clock readings; a zero time was not reached.
@@ -297,11 +354,87 @@ func (cc *CallContext) Context() context.Context {
 	return cc.ctx
 }
 
+// SetContext attaches a context to the call context (for tests).
+func (cc *CallContext) SetContext(ctx context.Context) {
+	if cc != nil {
+		cc.ctx = ctx
+	}
+}
+
 // Request is the HTTP request the call arrived on, or nil.
 func (cc *CallContext) Request() *http.Request { return cc.req }
 
 // Message is the JSON-RPC message of the call, or nil.
 func (cc *CallContext) Message() *Message { return cc.msg }
+
+// Session is the MCP session the call arrived on, or nil.
+func (cc *CallContext) Session() *Session {
+	if cc == nil {
+		return nil
+	}
+	return cc.session
+}
+
+// SetSession attaches an MCP session to the call context (for tests and wiring).
+func (cc *CallContext) SetSession(sess *Session) {
+	if cc != nil {
+		cc.session = sess
+	}
+}
+
+// ClientSupportsElicitation reports whether the caller's MCP session declared
+// client elicitation capability during initialize (MCP 2025).
+func (cc *CallContext) ClientSupportsElicitation() bool {
+	if cc == nil || cc.session == nil {
+		return false
+	}
+	raw := bytes.TrimSpace(cc.session.Capabilities.Elicitation)
+	return len(raw) > 0 && !bytes.Equal(raw, []byte("null")) && !bytes.Equal(raw, []byte("false"))
+}
+
+// SetArgs replaces the call's raw arguments JSON and keeps legacy.arguments
+// synchronized (used when pre-call redaction or a webhook override rewrites args).
+func (cc *CallContext) SetArgs(raw json.RawMessage) error {
+	if cc == nil {
+		return nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		cc.Args = nil
+		cc.legacy.arguments = nil
+		return nil
+	}
+	var obj map[string]interface{}
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return err
+	}
+	cc.Args = append(json.RawMessage(nil), trimmed...)
+	cc.legacy.arguments = obj
+	return nil
+}
+
+// SetResult replaces the call's raw result JSON and keeps legacy.toolResult
+// synchronized (used when post-call redaction, webhook override, or result
+// shaping rewrites the result).
+func (cc *CallContext) SetResult(raw json.RawMessage) {
+	if cc == nil {
+		return
+	}
+	trimmed := bytes.TrimSpace(raw)
+	cc.Result = append(json.RawMessage(nil), trimmed...)
+	if len(trimmed) > 0 {
+		var updated ToolCallResult
+		if json.Unmarshal(trimmed, &updated) == nil {
+			cc.IsError = updated.IsError
+			if cc.legacy.toolResult != nil {
+				updated.Raw = cc.Result
+				cc.legacy.toolResult = &updated
+			}
+		} else if cc.legacy.toolResult != nil {
+			cc.legacy.toolResult.Raw = cc.Result
+		}
+	}
+}
 
 // SetEvidence stores v as JSON under name, for the tool-call record field of
 // that name. A json.RawMessage is stored as it is; a value that does not

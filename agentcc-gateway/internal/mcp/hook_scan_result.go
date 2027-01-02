@@ -20,12 +20,35 @@ const (
 //
 // Default: today's guard post-check. Refusal: tool_result_blocked.
 // Keep observeHook as its first statement.
-func scanResult(s *Server, cc *CallContext) *Denial {
-	observeHook(cc, hookScanResult)
-	return s.Deps().Scanner.ScanResult(cc)
+// PolicyRecorder is an optional ToolPolicy extension notified after a tool call
+// executes so 2-tool combo histories only record actually executed tools.
+type PolicyRecorder interface {
+	RecordExecuted(cc *CallContext) *Denial
 }
 
-// scanResource scans every string in a resources/read result.
+func scanResult(s *Server, cc *CallContext) *Denial {
+	observeHook(cc, hookScanResult)
+	if rec, ok := s.Deps().ToolPolicy.(PolicyRecorder); ok {
+		if d := rec.RecordExecuted(cc); d != nil {
+			return d
+		}
+	}
+	if d := s.Deps().Scanner.ScanResult(cc); d != nil {
+		return d
+	}
+	if d := s.Deps().FlowControl.After(cc, cc.Result); d != nil {
+		return d
+	}
+	if len(cc.Result) > 0 {
+		if shaped := s.Deps().ResultShaper.Shape(cc, cc.Result); len(shaped) > 0 && !bytes.Equal(shaped, cc.Result) {
+			cc.SetResult(shaped)
+		}
+	}
+	return nil
+}
+
+// scanResource scans every string in a resources/read result and updates flow
+// taint state so untrusted/PII resource reads taint the run.
 func scanResource(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanResource)
 	if cc.legacy.readResult == nil {
@@ -34,10 +57,14 @@ func scanResource(s *Server, cc *CallContext) *Denial {
 	if cc.legacy.resource != nil {
 		cc.Upstream.ServerID = cc.legacy.resource.Server
 	}
-	return scanOutputPayload(s, cc, "resource_result_blocked")
+	if d := scanOutputPayload(s, cc, "resource_result_blocked"); d != nil {
+		return d
+	}
+	return s.Deps().FlowControl.After(cc, cc.Result)
 }
 
-// scanPrompt scans every string in a prompts/get result.
+// scanPrompt scans every string in a prompts/get result and updates flow taint
+// state so untrusted/PII prompt reads taint the run.
 func scanPrompt(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookScanPrompt)
 	if cc.legacy.promptResult == nil {
@@ -46,7 +73,10 @@ func scanPrompt(s *Server, cc *CallContext) *Denial {
 	if cc.legacy.prompt != nil {
 		cc.Upstream.ServerID = cc.legacy.prompt.Server
 	}
-	return scanOutputPayload(s, cc, "prompt_result_blocked")
+	if d := scanOutputPayload(s, cc, "prompt_result_blocked"); d != nil {
+		return d
+	}
+	return s.Deps().FlowControl.After(cc, cc.Result)
 }
 
 // scanOutputPayload scans every decoded JSON string in a resource or prompt
