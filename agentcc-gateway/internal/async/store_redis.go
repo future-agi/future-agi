@@ -97,6 +97,8 @@ type storedJob struct {
 	// A record without them decodes to a job that has none.
 	CallerMetadataKeys []string               `json:"caller_metadata_keys,omitempty"`
 	Routing            *models.RoutingOptions `json:"routing,omitempty"`
+	// FallbackPolicy is Routing's, which leaves it out of its own JSON.
+	FallbackPolicy *models.RequestFallbackPolicy `json:"fallback_policy,omitempty"`
 }
 
 func sanitizeMetadataForRedis(m map[string]string) map[string]string {
@@ -136,7 +138,19 @@ func encodeStoredJob(j *Job) ([]byte, error) {
 		CallerMetadataKeys: j.CallerMetadataKeys,
 		Routing:            j.Routing,
 	}
+	if j.Routing != nil {
+		rec.FallbackPolicy = j.Routing.FallbackPolicy
+	}
 	return json.Marshal(rec)
+}
+
+// endedJob is j, which has ended, without what its run needed: the request, its options and
+// the metadata. Whose job it is, its times and its result stay, which is all that
+// ToResponse reads.
+func endedJob(j *Job) *Job {
+	ended := *j
+	ended.Request, ended.Metadata, ended.CallerMetadataKeys, ended.Routing = nil, nil, nil, nil
+	return &ended
 }
 
 // storedRouting returns r, decoded from a record, with its unset raw JSON fields
@@ -161,6 +175,9 @@ func decodeStoredJob(raw string) (*Job, error) {
 	var rec storedJob
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 		return nil, err
+	}
+	if rec.Routing != nil {
+		rec.Routing.FallbackPolicy = rec.FallbackPolicy
 	}
 	return &Job{
 		ID:             rec.ID,
@@ -771,7 +788,7 @@ func (b *redisBackend) reapExpiredLeases(now time.Time) (int, error) {
 		}
 		job.ExpiresAt = completedAt.Add(ttl)
 
-		payload, err := encodeStoredJob(job)
+		payload, err := encodeStoredJob(endedJob(job))
 		if err != nil || len(payload) > b.payloadLimit() {
 			continue
 		}

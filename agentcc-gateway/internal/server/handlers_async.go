@@ -571,6 +571,7 @@ func hasJobRoutingOptions(r *models.RoutingOptions) bool {
 		r.Preset != "" ||
 		len(r.Caching) > 0 ||
 		r.SessionID != "" ||
+		r.FallbackPolicy != nil ||
 		r.Effective.ZDR ||
 		r.Effective.DataCollection != ""
 }

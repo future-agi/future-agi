@@ -520,11 +520,60 @@ func (w *Worker) processSharedJob(jobID string) {
 	}
 	snap.ExpiresAt = completedAt.Add(ttl)
 
-	if finishErr := w.store.redis.finishLease(lease, snap); finishErr != nil && !errors.Is(finishErr, ErrLeaseLost) {
-		slog.Warn("failed to persist async job completion", "job_id", jobID, "error", finishErr)
+	// A record that is too large gives up first what only the run needed, and then the result.
+	snap.Request = nil
+	finishErr := w.store.redis.finishLease(lease, snap)
+	if errors.Is(finishErr, ErrPayloadTooLarge) {
+		snap = endedJob(snap)
+		finishErr = w.store.redis.finishLease(lease, snap)
+	}
+	if errors.Is(finishErr, ErrPayloadTooLarge) {
+		if callErr == nil {
+			snap.Status, snap.Response, snap.Error = StatusFailed, nil, errResultTooLarge()
+			callErr = snap.Error
+		} else {
+			snap.Error = shortJobError(snap.Error)
+		}
+		finishErr = w.store.redis.finishLease(lease, snap)
 	}
 
-	logAsyncOutcome(ctx, jobID, callErr)
+	switch {
+	case finishErr == nil:
+		logAsyncOutcome(ctx, jobID, callErr)
+	case errors.Is(finishErr, ErrLeaseLost): // deleted, or taken for interrupted
+		slog.Debug("async job outcome was not saved: its lease was lost", "job_id", jobID)
+	default:
+		slog.Warn("failed to persist async job completion", "job_id", jobID, "error", finishErr)
+	}
+}
+
+// errResultTooLarge is the error of a job that ran, with an answer that the
+// shared store has no room for.
+func errResultTooLarge() *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusInsufficientStorage,
+		Type:    models.ErrTypeServer,
+		Code:    "result_too_large",
+		Message: "The job ran, but its result is larger than this gateway can store. Ask for a shorter answer, or send the request without async.",
+	}
+}
+
+// maxStoredErrorText is how many characters of each text shortJobError keeps.
+const maxStoredErrorText = 1024
+
+// shortJobError is apiErr, a provider's error that the shared store has no room for, with
+// its texts cut and its details left out. What a caller acts on stays: status, type, code
+// and when to try again. Credentials go first, since half of one no longer reads as one.
+func shortJobError(apiErr *models.APIError) *models.APIError {
+	short := *apiErr
+	for _, text := range []*string{&short.Message, &short.Type, &short.Code, &short.RetryAfter} {
+		whole := models.RedactForCaller(*text)
+		if *text = models.TruncateRunes(whole, maxStoredErrorText); *text != whole {
+			*text += "..."
+		}
+	}
+	short.Param, short.Metadata = nil, nil
+	return &short
 }
 
 func (w *Worker) processJob(jobID string) {
