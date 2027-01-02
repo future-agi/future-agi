@@ -229,6 +229,22 @@ jobs:
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
       - name: Scale checker gates, baselines and drain adapter on constructed run bundles
         run: python3 -I -m unittest discover -s load/scale_check -p 'test_*.py' -v
+      - name: Setup Node.js for scale probe tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18"
+      - name: Scale Locust journeys, runner lifecycle, and browser probe unit tests
+        run: |
+          python3 -I -m unittest discover -s load/locustfiles -p 'test_*.py' -v
+          python3 -I -m unittest discover -s load/scale_runner -p 'test_*.py' -v
+          node --test load/scale_probes/probe.test.mjs
+      - name: Scale real Locust FastHttpUser client test against pinned requirements
+        run: |
+          venv_dir="$(mktemp -d)"
+          trap 'rm -rf "$venv_dir"' EXIT
+          python3 -m venv "$venv_dir"
+          "$venv_dir/bin/pip" install --no-cache-dir -r load/scale_runner/requirements.txt
+          "$venv_dir/bin/python" -m unittest load/locustfiles/real_locust_client_test.py -v
 
   changes:
     needs: queue-pool

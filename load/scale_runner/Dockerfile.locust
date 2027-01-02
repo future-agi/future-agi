@@ -1,0 +1,19 @@
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/scale \
+    GPG_KEY="" \
+    PYTHON_GET_PIP_URL=""
+
+WORKDIR /opt/scale
+
+COPY load/scale_runner/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm -f /tmp/requirements.txt
+
+COPY load/locustfiles /opt/scale/load/locustfiles
+
+RUN useradd --create-home --uid 10001 locustuser
+USER locustuser
+
+ENTRYPOINT ["locust"]

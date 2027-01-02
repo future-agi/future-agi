@@ -324,10 +324,10 @@ class Collect(unittest.TestCase):
         out = drain.collect(
             "j4",
             [ORG_A],
-            FakeFetch(infra={"kafka_lag_error_feed_trace_available": 12, "default": 0}),
+            FakeFetch(infra={"kafka_lag_observed_attributes": 12, "default": 0}),
         )
         values = {i["name"]: i["value"] for i in out["details"]["infra"]}
-        self.assertEqual(values["kafka_lag_error_feed_trace_available"], 12)
+        self.assertEqual(values["kafka_lag_observed_attributes"], 12)
 
     def test_unknown_journey_is_refused(self):
         with self.assertRaises(drain.DrainError):

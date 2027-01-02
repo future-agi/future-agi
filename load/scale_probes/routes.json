@@ -1,0 +1,153 @@
+{
+  "j1": {
+    "label": "Harness Environments list",
+    "route": "/dashboard/simulate/environments",
+    "ready_selectors": [
+      "[data-testid='harness-environments-list']",
+      "main table tbody tr",
+      "main [role='grid']",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "main button:not([disabled])",
+      "main [role='tab']",
+      "main a[href]"
+    ]
+  },
+  "j2": {
+    "label": "Run Results / Epoch view",
+    "route": "/dashboard/simulate/improvements",
+    "ready_selectors": [
+      "[data-testid='epochs-list']",
+      "main table tbody tr",
+      "main [role='grid']",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "main button:not([disabled])",
+      "main [role='tab']",
+      "main a[href]"
+    ]
+  },
+  "j3": {
+    "label": "Scenarios grid",
+    "route": "/dashboard/simulate/scenarios",
+    "ready_selectors": [
+      "[data-testid='scenarios-grid']",
+      ".ag-root-wrapper",
+      "main table tbody tr",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "main button:not([disabled])",
+      "main [role='tab']",
+      "main a[href]"
+    ]
+  },
+  "j4": {
+    "label": "Error Feed / Trace Investigations list",
+    "route": "/dashboard/error-feed",
+    "ready_selectors": [
+      "[data-testid='error-feed-list']",
+      "main table tbody tr",
+      "main [role='grid']",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "main button:not([disabled])",
+      "main [role='tab']",
+      "main a[href]"
+    ]
+  },
+  "j5": {
+    "label": "Home shell + active runs",
+    "route": "/dashboard",
+    "ready_selectors": [
+      "[data-testid='dashboard-shell']",
+      "nav",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "nav a[href]",
+      "main button:not([disabled])",
+      "main a[href]"
+    ]
+  },
+  "j6": {
+    "label": "Traces / Gateway Logs list",
+    "route": "/dashboard/gateway/logs",
+    "ready_selectors": [
+      "[data-testid='gateway-logs-list']",
+      "main table tbody tr",
+      "main [role='grid']",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "main button:not([disabled])",
+      "main [role='tab']",
+      "main a[href]"
+    ]
+  },
+  "j7": {
+    "label": "RL / Harness Environment detail view",
+    "route": "/dashboard/simulate/environments/{environment_id}",
+    "fallback_route": "/dashboard/simulate/rl-training",
+    "ready_selectors": [
+      "[data-testid='rl-training-view']",
+      "[data-testid='harness-environment-detail']",
+      "main table tbody tr",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "main [role='tab']",
+      "main button:not([disabled])",
+      "main a[href]"
+    ]
+  },
+  "smoke": {
+    "label": "Home shell",
+    "route": "/dashboard",
+    "ready_selectors": [
+      "[data-testid='dashboard-shell']",
+      "nav",
+      "main"
+    ],
+    "skeleton_selectors": [
+      ".MuiSkeleton-root",
+      "[data-testid='skeleton']"
+    ],
+    "click_selectors": [
+      "nav a[href]",
+      "main button:not([disabled])",
+      "main a[href]"
+    ]
+  }
+}

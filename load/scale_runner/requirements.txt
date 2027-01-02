@@ -1,0 +1,4 @@
+locust==2.32.10
+gevent==24.11.1
+geventhttpclient==2.3.9
+urllib3==2.3.0
