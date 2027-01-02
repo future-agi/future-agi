@@ -156,11 +156,11 @@ describe("Unified Master Pricing V2 constants", () => {
         storageGbMonths: 10,
       }),
     ).toEqual({
-      cpuUsd: 0.0028,
-      ramUsd: 0.0044,
+      cpuUsd: 0,
+      ramUsd: 0,
       egressUsd: 0,
       storageUsd: 0.5,
-      totalUsd: 0.5072,
+      totalUsd: 0.5,
     });
 
     expect(
@@ -168,6 +168,40 @@ describe("Unified Master Pricing V2 constants", () => {
         egressGb: 3.5,
       }).egressUsd,
     ).toBe(0.225);
+  });
+
+  it("shares CPU and RAM in Standard, Performance, then deployment order", () => {
+    const computeUsage = {
+      deployment_vcpu_hours: 2,
+      deployment_ram_gib_hours: 4,
+      sandbox_perf_vcpu_hours: 6,
+      sandbox_perf_ram_gib_hours: 12,
+      sandbox_vcpu_hours: 6,
+      sandbox_ram_gib_hours: 12,
+    };
+    // Performance pays for 2 CPU + 4 GiB hours, deployments pay in full.
+    expect(calculateHostedSandboxCost({ computeUsage })).toMatchObject({
+      cpuUsd: 0.069,
+      ramUsd: 0.04,
+      totalUsd: 0.109,
+    });
+    const monthly = estimateMonthlySpend({ computeUsage });
+    expect(monthly.gibHours).toBe(28);
+    expect(monthly.lines.computeUsd).toBe(0.11);
+    expect(monthly.totalUsd).toBe(0.11);
+  });
+
+  it("carries unused RAM to deployments even when CPU is exhausted", () => {
+    expect(
+      calculateHostedSandboxCost({
+        computeUsage: {
+          sandbox_vcpu_hours: 10,
+          sandbox_perf_ram_gib_hours: 18,
+          deployment_vcpu_hours: 1,
+          deployment_ram_gib_hours: 3,
+        },
+      }),
+    ).toMatchObject({ cpuUsd: 0.03, ramUsd: 0.008 });
   });
 
   it("applies per-plan free egress allowances (1 / 10 / 100 GB for Developer / Team / Business)", () => {
@@ -212,8 +246,8 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(
       calculateHostedSandboxCost({
         computeTier: "performance",
-        vcpuHours: 2,
-        gibHours: 4,
+        vcpuHours: 12,
+        gibHours: 24,
       }).totalUsd,
     ).toBe(0.017);
   });
@@ -226,9 +260,9 @@ describe("estimateMonthlySpend pure math", () => {
     expect(idle.recommendedPlanKey).toBe("developer");
     expect(idle.billedUsd).toBe(0);
 
-    // 100 vCPU-h => 100 * 0.0014 ($0.14) + 200 GiB-h * 0.0011 ($0.22) = $0.36
+    // After allowances: 90 vCPU-h + 180 GiB-h = $0.324, rounded to $0.32
     // + 4 GB raw logs ($2.00) + 120K BYO MCP (20K billable * $0.24 = $4.80)
-    // + 2M memory ingest ($3.00) = $10.16 <= $29 Team min
+    // + 2M memory ingest ($3.00) = $10.12 <= $29 Team min
     const light = estimateMonthlySpend({
       vcpuHours: 100,
       logMode: "raw",
@@ -237,19 +271,19 @@ describe("estimateMonthlySpend pure math", () => {
       mcpCallsK: 120,
       memoryIngestMTokens: 2,
     });
-    expect(light.lines.computeUsd).toBe(0.36);
+    expect(light.lines.computeUsd).toBe(0.32);
     expect(light.lines.logsUsd).toBe(2);
     expect(light.lines.mcpUsd).toBe(4.8);
     expect(light.lines.memoryUsd).toBe(3);
-    expect(light.totalUsd).toBe(10.16);
+    expect(light.totalUsd).toBe(10.12);
     expect(light.recommendedPlanKey).toBe("team");
     expect(light.coveredByMinimum).toBe(true);
     expect(light.billedUsd).toBe(29);
-    expect(light.headroomUsd).toBe(18.84);
+    expect(light.headroomUsd).toBe(18.88);
   });
 
   it("switches to Business at $150 ($135 annual) and Enterprise at $2,500/mo", () => {
-    // 25,000 vCPU-h ($90) + 20h H100 ($69.80) + 10 GB indexed logs ($10) = $169.80
+    // 24,990 billable vCPU-h ($89.96) + 20h H100 ($69.80) + 10 GB indexed logs ($10) = $169.76
     const biz = estimateMonthlySpend({
       vcpuHours: 25000,
       gpuTierId: "h100",
@@ -260,10 +294,10 @@ describe("estimateMonthlySpend pure math", () => {
       mcpCallsK: 100, // fully covered by 100K free allowance
     });
     expect(biz.lines.mcpUsd).toBe(0);
-    expect(biz.totalUsd).toBe(169.8);
+    expect(biz.totalUsd).toBe(169.76);
     expect(biz.recommendedPlanKey).toBe("business");
-    expect(biz.billedUsd).toBe(169.8);
-    expect(biz.overMinimumUsd).toBe(19.8);
+    expect(biz.billedUsd).toBe(169.76);
+    expect(biz.overMinimumUsd).toBe(19.76);
 
     // $140 sits below monthly Business ($150) but above annual Business ($135)
     const annualBiz = estimateMonthlySpend({
