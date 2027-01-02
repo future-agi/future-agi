@@ -1213,6 +1213,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "design_review",
             "design_edits",
             "suggested_evals",
+            "url_gym",
             # Written only by the build; they name stored archives and its seed.
             "authoring_object_key",
             "authoring_uncertified",

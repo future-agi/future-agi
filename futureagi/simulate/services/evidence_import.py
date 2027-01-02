@@ -21,6 +21,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models.workspace import Workspace
 from model_hub.models.develop_dataset import Dataset
 from simulate.models import (
     EvidenceImport,
@@ -100,6 +101,27 @@ FAILING_CASE_REPRODUCE_TRIALS = 1
 FAILING_CASE_VARIATIONS = 3
 
 
+def effective_production_scenarios_allowed(environment: HostedHarnessJob) -> bool:
+    """Return whether scenarios from production are enabled for ``environment``.
+
+    Uses the environment's workspace when set, falling back to the organization's
+    default workspace when the environment has no workspace.
+    """
+    workspace = environment.workspace
+    if workspace is not None:
+        return bool(workspace.allow_production_scenarios)
+    default_allowed = (
+        Workspace.objects.filter(
+            organization_id=environment.organization_id,
+            is_default=True,
+            is_active=True,
+        )
+        .values_list("allow_production_scenarios", flat=True)
+        .first()
+    )
+    return True if default_allowed is None else bool(default_allowed)
+
+
 def require_production_scenarios_allowed(
     environment: HostedHarnessJob,
     *,
@@ -114,8 +136,7 @@ def require_production_scenarios_allowed(
     Failing cases, Simulator projects, and non-production datasets/transcripts remain
     allowed.
     """
-    workspace = environment.workspace
-    if workspace is None or workspace.allow_production_scenarios:
+    if effective_production_scenarios_allowed(environment):
         return
     is_prod_source = (
         source_kind

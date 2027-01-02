@@ -618,7 +618,7 @@ class RlEvaluationsView(_EvaluationView):
         organization = rl_sessions.request_organization(request)
         api_key = getattr(request, "org_api_key", None)
         workspace = rl_training_runs.resolve_key_workspace(
-            api_key, organization=organization
+            api_key, organization=organization, request=request
         )
         env_name = request.validated_data.get("env_name") or request.headers.get(
             "X-Deployment"

@@ -132,8 +132,9 @@ class RlEvaluation(BaseModel):
         db_table = "simulate_rl_evaluation"
         constraints = [
             models.UniqueConstraint(
-                fields=["organization", "idempotency_key"],
+                fields=["organization", "workspace", "idempotency_key"],
                 condition=~Q(idempotency_key=""),
+                nulls_distinct=False,
                 name="uq_rleval_idempotency",
             ),
         ]
