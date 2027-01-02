@@ -429,8 +429,10 @@ value wins either way, so `false` turns it off on Cloud.
 
 A Future AGI Cloud region has per-run keys configured once `RL_METERING_PLATFORM_ORG_ID`,
 `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` or `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is set. With none
-of them set, no per-run key is minted there and builds, runs and chats use
-`AGENTCC_HARNESS_API_KEY`.
+of them set, builds, runs and chats mint no per-run key there and use
+`AGENTCC_HARNESS_API_KEY`. RL sessions on Cloud always mint their own per-session key and
+answer HTTP `503` when it cannot be minted, unless `AGENTCC_SANDBOX_EPHEMERAL_KEYS` or
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` is explicitly set to `false`.
 
 Turn `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` on for multi-tenant self-hosted installs, where
 sandboxes run code you do not control and must never hold the long-lived platform key. Set it

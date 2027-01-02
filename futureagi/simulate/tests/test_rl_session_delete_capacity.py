@@ -37,8 +37,7 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
     dispatched: list[tuple[list[str], str]] = []
     warnings: list[tuple[str, dict[str, Any]]] = []
     updated: list[dict[str, Any]] = []
-    revoked_ephemeral: list[str] = []
-    revoked_metering: list[Any] = []
+    revoked_ephemeral: list[tuple[str, str | None]] = []
     evicted: list[tuple[str, int]] = []
 
     class _FakeQS:
@@ -70,7 +69,9 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
         tasks_mod = types.ModuleType("simulate.tasks.rl_sessions")
         tasks_mod.delete_rl_session_sandbox = task_obj
         ephem_mod = types.ModuleType("simulate.services.sandbox_ephemeral_key")
-        ephem_mod.revoke_ephemeral_sandbox_key = revoked_ephemeral.append
+        ephem_mod.revoke_ephemeral_sandbox_key = lambda run_id, key_id=None: (
+            revoked_ephemeral.append((run_id, key_id))
+        )
         sys.modules["temporalio.common"] = t_mod
         sys.modules["simulate.tasks.rl_sessions"] = tasks_mod
         sys.modules["simulate.services.sandbox_ephemeral_key"] = ephem_mod
@@ -92,7 +93,6 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
                     "timezone": SimpleNamespace(
                         now=lambda: datetime(2026, 12, 18, tzinfo=UTC)
                     ),
-                    "_revoke_metering_key": revoked_metering.append,
                     "emit_interrupted_usage": lambda _s: None,
                     "logger": SimpleNamespace(
                         warning=lambda event, **kw: warnings.append((event, kw))
@@ -100,7 +100,10 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
                 },
             )
             session = SimpleNamespace(
-                id="sess-42", provider_ref=provider_ref, finished_at=None
+                id="sess-42",
+                provider_ref=provider_ref,
+                finished_at=None,
+                metering_gateway_key_id="gk-sess-42",
             )
             ns["close_session"](session)
         finally:
@@ -120,8 +123,7 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
     _run_with_task(_Task(fail=False), provider_ref="sb-1")
     assert dispatched == [(["sess-42"], "rl-session-delete-sess-42")]
     assert evicted == [("sb-1", 8080)]
-    assert revoked_ephemeral == ["rl-session-sess-42"]
-    assert revoked_metering == ["sess-42"]
+    assert revoked_ephemeral == [("rl-session-sess-42", "gk-sess-42")]
 
     _run_with_task(_Task(fail=True), provider_ref="sb-1")
     assert any(ev == "rl_session_delete_schedule_failed" for ev, _ in warnings)
@@ -210,10 +212,7 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
             "_end_lapsed": lambda _now: (0, 0),
             "cancel_sessions": lambda _qs, _reason: 0,
             "timezone": SimpleNamespace(now=lambda: datetime(2026, 12, 18, tzinfo=UTC)),
-            "rl_gateway_metering": SimpleNamespace(
-                revoke_ended_session_keys=lambda _t: (0, 0)
-            ),
-            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: None,
+            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: (0, 0),
             "hosted_sandbox": SimpleNamespace(get_sandbox_provider=lambda: _Provider()),
             "SandboxNotFoundError": KeyError,
             "_delete_sandbox": sentinel_delete,
@@ -299,10 +298,7 @@ def test_sweep_single_session_delete_failure_updates_retry_timestamp():
             "_end_lapsed": lambda _now: (0, 0),
             "cancel_sessions": lambda _qs, _reason: 0,
             "timezone": SimpleNamespace(now=lambda: datetime(2026, 12, 18, tzinfo=UTC)),
-            "rl_gateway_metering": SimpleNamespace(
-                revoke_ended_session_keys=lambda _t: (0, 0)
-            ),
-            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: None,
+            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: (0, 0),
             "_delete_sandbox": lambda _sid, **_kw: False,
             "_DEFAULT_DELETE_SANDBOX": sentinel_delete,
         },

@@ -68,7 +68,6 @@ class _FakeEphemeralGatewayAdmin:
 def ephemeral_gateway(monkeypatch):
     fake = _FakeEphemeralGatewayAdmin()
     sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()
-    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
     cache.clear()
     monkeypatch.setattr(
         sandbox_ephemeral_key, "_resolve_registry_redis_client", lambda: None
@@ -84,7 +83,6 @@ def ephemeral_gateway(monkeypatch):
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
     yield fake
     sandbox_ephemeral_key._ACTIVE_KEY_IDS.clear()
-    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
     cache.clear()
 
 
@@ -142,7 +140,7 @@ def test_sweep_revokes_ephemeral_key_when_worker_stops_before_recording_sandbox(
     assert session.provider_ref == ""
     assert ephemeral_gateway.revoked == [key_id]
     assert key_id not in sandbox_ephemeral_key.list_tracked_sandbox_keys()
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+    assert session.metering_gateway_key_id == key_id
 
 
 def test_sweep_leaves_live_session_ephemeral_key_active(lock, ephemeral_gateway):
@@ -181,20 +179,30 @@ def test_sweep_retries_ephemeral_key_revoke_after_gateway_failure(
     tracked = sandbox_ephemeral_key.list_tracked_sandbox_keys()
     assert key_id in tracked
     assert tracked[key_id]["revoke_requested"] is True
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
+    session.refresh_from_db()
+    assert session.metering_gateway_key_id == key_id
 
     ephemeral_gateway.revoke_down = False
     rl_sessions.sweep_sessions()
 
     assert ephemeral_gateway.revoked == [key_id]
     assert key_id not in sandbox_ephemeral_key.list_tracked_sandbox_keys()
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+    session.refresh_from_db()
+    assert session.metering_gateway_key_id == key_id
 
 
 def test_sweep_preserves_key_id_for_interrupted_usage_when_sandbox_delete_pending(
     lock, ephemeral_gateway, monkeypatch
 ):
+    from accounts.models import Organization
     from agentcc.models import AgentccRequestLog
+
+    platform_org = Organization.objects.create(name="RL Sweep Platform Org")
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_resolve_platform_org_id",
+        lambda: str(platform_org.id),
+    )
 
     session = _create_rl_session(
         lock,
@@ -204,8 +212,7 @@ def test_sweep_preserves_key_id_for_interrupted_usage_when_sandbox_delete_pendin
     )
     key_id = _mint_ephemeral_key(session)
     AgentccRequestLog.no_workspace_objects.create(
-        organization=session.organization,
-        workspace=session.workspace,
+        organization=platform_org,
         api_key_id=key_id,
         session_id="tampered-client-session",
         provider="vertex_ai",
@@ -222,7 +229,8 @@ def test_sweep_preserves_key_id_for_interrupted_usage_when_sandbox_delete_pendin
     assert counts["expired"] == 1
     assert counts["delete_failures"] == 1
     assert ephemeral_gateway.revoked == [key_id]
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
+    session.refresh_from_db()
+    assert session.metering_gateway_key_id == key_id
     usage = rl_sessions._resolve_platform_gateway_usage(session)
     assert usage.total_tokens == 165
     assert usage.request_count == 1

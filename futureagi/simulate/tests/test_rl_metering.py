@@ -422,27 +422,27 @@ def test_sandbox_cannot_underreport_amount_or_forge_customer_funding_on_ephemera
 
     session = _session(lock)
     key_id = f"ephem-key-{session.id}"
-    rl_sessions._remember_rl_gateway_key_id(session.id, key_id)
-    try:
-        AgentccRequestLog.no_workspace_objects.create(
-            organization=session.organization,
-            workspace=session.workspace,
-            request_id=f"req-ephem-{session.id}",
-            api_key_id=key_id,
-            model="gpt-4o",
-            total_tokens=12400,
-        )
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        metering_gateway_key_id=key_id
+    )
+    session.metering_gateway_key_id = key_id
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        request_id=f"req-ephem-{session.id}",
+        api_key_id=key_id,
+        model="gpt-4o",
+        total_tokens=12400,
+    )
 
-        with django_capture_on_commit_callbacks(execute=True):
-            _finished(session, _record(1, funding="customer"), graded=True)
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(1, funding="customer"), graded=True)
 
-        assert len(charges) == 1
-        event = charges[0]
-        assert event.amount == 12400
-        assert event.properties["funding"] == "platform"
-        assert event.properties["metering_source"] == "gateway_ledger"
-    finally:
-        rl_sessions._forget_rl_gateway_key_id(session.id)
+    assert len(charges) == 1
+    event = charges[0]
+    assert event.amount == 12400
+    assert event.properties["funding"] == "platform"
+    assert event.properties["metering_source"] == "gateway_ledger"
 
 
 def test_aborted_sandbox_with_gateway_calls_is_still_billed_via_interrupted_usage(
@@ -546,7 +546,7 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
     monkeypatch.setattr(
         sandbox_ephemeral_key,
         "revoke_ephemeral_sandbox_key",
-        lambda *, run_id: revoked_runs.append(run_id) or True,
+        lambda *, run_id, key_id=None: revoked_runs.append((run_id, key_id)) or True,
     )
 
     sim_env = {
@@ -606,8 +606,9 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
     assert charges[0].properties["metering_source"] == "gateway_ledger"
 
     rl_sessions._revoke_rl_ephemeral_gateway_key(session.id)
-    assert revoked_runs == [rl_sessions._rl_gateway_run_id(session.id)]
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+    assert revoked_runs == [(rl_sessions._rl_gateway_run_id(session.id), key_id)]
+    session.refresh_from_db()
+    assert session.metering_gateway_key_id == key_id
 
 
 def test_bind_rl_ephemeral_gateway_key_mints_on_platform_org_not_customer_org(
@@ -719,7 +720,8 @@ def test_rl_session_keeps_the_shared_key_when_no_platform_org_resolves(
     assert sim_env["AGENTCC_API_KEY"] == "sk-remote-virtual-key"
     assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-remote-virtual-key"
     assert minted == []
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+    session.refresh_from_db()
+    assert session.metering_gateway_key_id == ""
 
 
 def test_ephemeral_platform_key_ingested_logs_enforce_gateway_billing_floor(
@@ -879,9 +881,13 @@ def test_ephemeral_platform_key_settle_uses_stored_owning_org_after_platform_org
     }
     key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
     assert key_id == f"gw-stored-org-{change_mode}-{session.id}"
+    session.refresh_from_db()
+    assert session.metering_gateway_organization_id == str(platform_org_a.id)
 
-    # Clear process-local map so settle must recover (key_id, key_org_id) from cache too
-    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
+    # Clear cache so settle must rely strictly on the stored columns.
+    from django.core.cache import cache
+
+    cache.clear()
 
     AgentccRequestLog.no_workspace_objects.create(
         organization=platform_org_a,
@@ -911,39 +917,6 @@ def test_ephemeral_platform_key_settle_uses_stored_owning_org_after_platform_org
     assert charges[0].amount == 3100
     assert charges[0].properties["funding"] == "platform"
     assert charges[0].properties["metering_source"] == "gateway_ledger"
-
-
-def test_rl_gateway_key_cache_keeps_plain_string_key_id_and_separate_org_key(lock):
-    """Rolling-deploy compatibility: the existing Redis cache key must remain a
-    plain string key_id so older pods still read it, while the owning org id is
-    stored under a companion :org cache key and both are deleted on forget."""
-    import uuid
-
-    from django.core.cache import cache
-
-    session = _session(lock)
-    org_id = str(uuid.uuid4())
-    key_id = f"gw-compat-{session.id}"
-
-    rl_sessions._remember_rl_gateway_key_id(session.id, key_id, organization_id=org_id)
-
-    raw_key = cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}")
-    raw_org = cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}:org")
-    assert isinstance(raw_key, str)
-    assert raw_key == key_id
-    assert isinstance(raw_org, str)
-    assert raw_org == org_id
-
-    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
-    assert rl_sessions._lookup_rl_gateway_key(session.id) == (key_id, org_id)
-    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
-
-    rl_sessions._forget_rl_gateway_key_id(session.id)
-    assert cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}") is None
-    assert (
-        cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}:org") is None
-    )
-    assert rl_sessions._lookup_rl_gateway_key(session.id) == (None, None)
 
 
 @pytest.mark.parametrize(
