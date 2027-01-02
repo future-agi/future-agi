@@ -302,7 +302,6 @@ def test_each_redirect_hop_is_checked(dns, monkeypatch):
     assert connected == [PUBLIC_IP]
 
 
-# A public IPv6 answer sorts before PUBLIC_IP, so it is dialled first.
 PUBLIC_IPV6 = "2606:2800:220:1:248:1893:25c8:1946"
 
 

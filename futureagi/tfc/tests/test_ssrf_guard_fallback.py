@@ -11,7 +11,6 @@ from tfc.utils import ssrf_guard
 from tfc.utils.ssrf_guard import safe_fetch
 
 PUBLIC_IP = "93.184.216.34"
-# A public IPv6 answer sorts before PUBLIC_IP, so it is dialled first.
 PUBLIC_IPV6 = "2606:2800:220:1:248:1893:25c8:1946"
 
 
@@ -107,7 +106,7 @@ def _refuse_every_dial(monkeypatch):
 
 
 def test_safe_fetch_dials_at_most_four_checked_addresses(monkeypatch):
-    addresses = [f"93.184.216.{n}" for n in range(30, 36)]
+    addresses = [f"93.184.216.{n}" for n in range(35, 29, -1)]
     monkeypatch.setattr(
         ssrf_guard.socket,
         "getaddrinfo",
@@ -116,7 +115,24 @@ def test_safe_fetch_dials_at_most_four_checked_addresses(monkeypatch):
     dialled = _refuse_every_dial(monkeypatch)
     with pytest.raises(ValueError, match="Cannot access URL"):
         _fetch("https://public.example/page")
-    assert dialled == sorted(addresses)[:4]
+    assert dialled == addresses[:4]
+
+
+def test_safe_fetch_keeps_the_order_of_the_resolver(monkeypatch):
+    # An IPv4-only server and a site with four IPv4 and eight IPv6 addresses:
+    # the resolver puts the reachable ones first. Sorted as text, "2606:..."
+    # came before "93...." and no reachable address was among the first four.
+    v4 = [f"93.184.216.{n}" for n in (34, 31, 33, 32)]
+    v6 = [f"2606:2800:220:1::{n}" for n in range(1, 9)]
+    monkeypatch.setattr(
+        ssrf_guard.socket,
+        "getaddrinfo",
+        lambda *a, **k: [(0, 1, 6, "", (ip, 0)) for ip in [*v4, *v4[:1], *v6]],
+    )
+    dialled = _refuse_every_dial(monkeypatch)
+    with pytest.raises(ValueError, match="Cannot access URL"):
+        _fetch("https://public.example/page")
+    assert dialled == v4
 
 
 def test_safe_fetch_without_a_deadline_does_not_fall_back(lookups, monkeypatch):

@@ -243,7 +243,8 @@ def _validated_ips(
 ) -> list[str]:
     """Return the entire answer only if every address is allowed.
     ``refused`` names addresses that no record may be, whatever their class."""
-    resolved_ips = sorted(set(ips))
+    # The resolver's order: it puts addresses this machine has a route to first.
+    resolved_ips = list(dict.fromkeys(ips))
     if not resolved_ips:
         raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
     for ip_str in resolved_ips:
