@@ -37,6 +37,16 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
+    useCapabilities: () => ({
+      data: {
+        display_mode: "enterprise",
+        features: {
+          error_feed: {
+            allowed: mockAllowedCapabilities.has(CAPABILITY.ERROR_FEED),
+          },
+        },
+      },
+    }),
     useFeatureAllowed: (cap) => {
       if (mockCapabilityOverrides.has(cap)) {
         return mockCapabilityOverrides.get(cap);
@@ -325,19 +335,26 @@ describe("Native observability and alerting integrations availability", () => {
     expect(screen.getByText("Google Pub/Sub")).toBeInTheDocument();
   });
 
-  it("hides Linear in StepPlatformSelect when ERROR_FEED capability is denied", () => {
+  it("hides Linear and locks Slack when Error Feed is denied", () => {
     mockAllowedCapabilities.delete(CAPABILITY.ERROR_FEED);
+    const onSelectInstall = vi.fn();
     try {
       renderWithProviders(
         <StepPlatformSelect
           data={{ platform: "" }}
           onUpdate={vi.fn()}
           onNext={vi.fn()}
-          onSelectInstall={vi.fn()}
+          onSelectInstall={onSelectInstall}
           langfuseImportSupported
         />,
       );
 
+      const slack = screen.getByText("Slack").closest('[role="button"]');
+      expect(slack).toHaveAttribute("aria-disabled", "true");
+      expect(slack).toHaveTextContent(/Error Feed is locked/);
+      fireEvent.click(slack);
+      fireEvent.keyDown(slack, { key: "Enter" });
+      expect(onSelectInstall).not.toHaveBeenCalled();
       expect(screen.queryByText("Linear")).toBeNull();
       expect(screen.getByText("Langfuse")).toBeInTheDocument();
       expect(screen.getByText("Datadog")).toBeInTheDocument();

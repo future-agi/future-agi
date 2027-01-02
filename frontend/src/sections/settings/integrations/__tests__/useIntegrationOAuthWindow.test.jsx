@@ -81,6 +81,9 @@ beforeEach(() => {
   mockStartSlackInstall.mockReset();
   mockStartGitHubInstall.mockReset();
   queryClient = new QueryClient();
+  queryClient.setQueryData(["capabilities"], {
+    data: { display_mode: "cloud" },
+  });
   refetchSpy = vi
     .spyOn(queryClient, "refetchQueries")
     .mockResolvedValue(undefined);
@@ -99,6 +102,18 @@ afterEach(() => {
 });
 
 describe("useIntegrationOAuthWindow", () => {
+  it("rejects a Slack reconnect before opening a window when locked", () => {
+    queryClient.setQueryData(["capabilities"], {
+      data: { display_mode: "oss", features: { error_feed: { allowed: false } } },
+    });
+    const { result } = renderHook(() => useIntegrationOAuthWindow(), {
+      wrapper,
+    });
+    act(() => result.current.open("slack", { connectionId: "connection" }));
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(mockStartSlackInstall).not.toHaveBeenCalled();
+  });
+
   it("opens Slack auth in a separate window, refreshes integrations on completion, and closes the popup", () => {
     const popup = makeFakePopup();
     openSpy.mockReturnValue(popup);

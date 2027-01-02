@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
@@ -35,7 +36,9 @@ afterEach(() => {
   post.mockRestore();
 });
 
-const openWith = async (settings) => {
+const openWith = async (settings, capabilities = { display_mode: "cloud" }) => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(["capabilities"], { data: capabilities });
   detail.data = {
     id: "proj-1",
     name: "Demo Project",
@@ -54,6 +57,7 @@ const openWith = async (settings) => {
       refreshGrid={vi.fn()}
       onClose={vi.fn()}
     />,
+    { queryClient },
   );
   const update = screen.getByRole("button", { name: "update-project" });
   await waitFor(() => expect(update).toBeEnabled());
@@ -68,6 +72,54 @@ const savedPayload = async (update) => {
 };
 
 const redactionSwitch = () => screen.getByLabelText("Redact PII in new traces");
+
+describe("ConfigureProject Error Feed sampling", () => {
+  it.each(["oss", "oss_locked", "enterprise"])(
+    "omits sampling but still saves other settings when denied on %s",
+    async (display_mode) => {
+      const update = await openWith(
+        { sampling_contact_attribute: "contact_id" },
+        { display_mode, features: { error_feed: { allowed: false } } },
+      );
+      expect(screen.getByText(/Error Feed is locked/)).toHaveTextContent(
+        /license that includes Error Feed/,
+      );
+      expect(screen.queryByText(/credits/i)).toBeNull();
+      expect(screen.getByRole("slider")).toBeDisabled();
+      for (const name of ["0%", "100%"]) {
+        expect(screen.getByRole("button", { name })).toBeDisabled();
+      }
+      fireEvent.click(redactionSwitch());
+      const payload = await savedPayload(update);
+      expect(payload).not.toHaveProperty("sampling_rate");
+      expect(payload.sampling_contact_attribute).toBe("contact_id");
+      expect(payload.pii_redaction_enabled).toBe(true);
+    },
+  );
+
+  it.each([
+    ["enterprise", true],
+    ["cloud", false],
+  ])("keeps sampling editable on %s", async (display_mode, allowed) => {
+    const update = await openWith(
+      { sampling_rate: 0.25 },
+      { display_mode, features: { error_feed: { allowed } } },
+    );
+    expect(screen.getByRole("slider")).toBeEnabled();
+    const claim = screen.queryByText(/uses very few credits/);
+    if (display_mode === "cloud") expect(claim).toBeInTheDocument();
+    else expect(claim).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    expect((await savedPayload(update)).sampling_rate).toBe(1);
+  });
+
+  it("does not infer a license denial from a missing capability", async () => {
+    const update = await openWith({}, { display_mode: "oss" });
+    expect(screen.getByText(/Could not verify Error Feed access/)).toBeInTheDocument();
+    expect(screen.getByRole("slider")).toBeDisabled();
+    expect(await savedPayload(update)).not.toHaveProperty("sampling_rate");
+  });
+});
 
 describe("ConfigureProject redaction settings", () => {
   it("saves the switch without sending unchanged rules", async () => {

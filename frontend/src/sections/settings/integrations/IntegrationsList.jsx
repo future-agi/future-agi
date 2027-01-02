@@ -104,6 +104,8 @@ export default function IntegrationsList() {
   // null = wizard closed, "" = wizard open (no platform), "langfuse" = wizard open with platform
   const [selectedPlatform, setSelectedPlatform] = useState(null);
 
+  const lockReason = (platform) =>
+    platform === "slack" && oauthWindow.slackLockReason;
   const wizardOpen = selectedPlatform !== null;
   const connections = Array.isArray(data) ? data : [];
 
@@ -235,6 +237,7 @@ export default function IntegrationsList() {
 
   const startInstall = useCallback(
     (platformId, { sameTab = false } = {}) => {
+      if (platformId === "slack" && oauthWindow.slackLockReason) return;
       const flow = INSTALL_FLOWS[platformId];
       setInstallMessage(null);
       const returnTo = safeInAppPath(
@@ -283,6 +286,9 @@ export default function IntegrationsList() {
       !isLoading &&
       !autoStartedInstall.current
     ) {
+      // A direct link can arrive before the capabilities response. Leave it
+      // pending until Slack can actually start, without storing a return path.
+      if (platformId === "slack" && oauthWindow.slackLockReason) return;
       autoStartedInstall.current = true;
       if (!canConnect(platformId)) {
         setInstallMessage({
@@ -293,7 +299,13 @@ export default function IntegrationsList() {
       }
       startInstall(platformId, { sameTab: true });
     }
-  }, [startInstall, isLoading, location.search, canConnect]);
+  }, [
+    startInstall,
+    isLoading,
+    location.search,
+    canConnect,
+    oauthWindow.slackLockReason,
+  ]);
 
   const selectPlatform = (platformId) => {
     if (INSTALL_FLOWS[platformId]) startInstall(platformId);
@@ -545,7 +557,11 @@ export default function IntegrationsList() {
             <Section
               variant="panel"
               fillBody
-              disabled={settled(platform.id) || !canConnect(platform.id)}
+              disabled={
+                settled(platform.id) ||
+                !canConnect(platform.id) ||
+                !!lockReason(platform.id)
+              }
               onClick={() => selectPlatform(platform.id)}
               sx={{ display: "flex", flexDirection: "column", height: "100%" }}
             >
@@ -582,7 +598,7 @@ export default function IntegrationsList() {
                   <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
                     {platform.id === "github" && githubRequested
                       ? `Waiting for a GitHub organization owner to approve. Requested ${fToNow(githubRequest.requested_at)}.`
-                      : platform.description}
+                      : lockReason(platform.id) || platform.description}
                   </Typography>
                   {platform.id === "github" &&
                     githubRequested &&
@@ -603,7 +619,7 @@ export default function IntegrationsList() {
                       </Button>
                     )}
                 </Box>
-                {!settled(platform.id) && (
+                {!settled(platform.id) && !lockReason(platform.id) && (
                   <Iconify
                     icon="solar:alt-arrow-right-linear"
                     width={14}
