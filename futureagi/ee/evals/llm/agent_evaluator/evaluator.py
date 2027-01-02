@@ -369,24 +369,6 @@ def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
     return {m.group(1) for m in _AUTO_CONTEXT_PATTERN.finditer(rule_prompt)}
 
 
-def _coerce_kb_ids(value) -> list[str]:
-    """Coerce a knowledge_bases value into a clean list[str].
-
-    Pydantic enforces list[str] on the public API, but run_config overrides
-    and direct ORM writes can leak other shapes in. Naively running
-    ``list(value)`` over a string id explodes it character-by-character.
-    """
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [value] if value else []
-    if isinstance(value, dict):
-        return [str(k) for k, v in value.items() if v]
-    if isinstance(value, (list, tuple, set)):
-        return [str(v) for v in value if v]
-    return []
-
-
 def _coerce_connector_ids(tools_config) -> list[str]:
     """Extract MCP connector UUIDs from canonical ``{internet, connectors[]}``
     or legacy ``{uuid: true}`` shape so dirty rows pre-TH-5276 still work."""
