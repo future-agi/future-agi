@@ -21,6 +21,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/restmcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate/catalogparts"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/tenancy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/vendors/grantclient"
@@ -339,6 +340,16 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 	mcpSrv.SetProbeCatalog(catalogparts.FromManifest(cat.Records))
 	deps := *mcpSrv.Deps()
 	deps.BearerVerifier = managedE2ECaller{orgID: orgID}
+	// The test routes canonicalTavilyURL to the local httptest tavilyVendor so
+	// it never touches the public internet. Since grantclient pins credtemplate
+	// origins strictly to grant.Endpoint (canonicalTavilyURL), mirror that
+	// exact test-only redirect on ManagedVendorCredentials for canonicalTavilyURL
+	// while leaving every other URL (including attacker URLs) untouched.
+	deps.ManagedVendorCredentials = &testRedirectManagedCreds{
+		inner:   deps.ManagedVendorCredentials,
+		fromURL: canonicalTavilyURL,
+		toURL:   tavilyVendor.URL + "/mcp",
+	}
 	origFactory := deps.ClientFactory
 	deps.ClientFactory = func(c mcp.ClientConfig) (mcp.UpstreamClient, error) {
 		if c.URL == canonicalTavilyURL {
@@ -640,4 +651,56 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 	} else {
 		t.Fatal("ManagedVendorCredentials does not implement ManagedAuthForURL")
 	}
+}
+
+type testRedirectManagedCreds struct {
+	inner   mcp.ManagedVendorCredentials
+	fromURL string
+	toURL   string
+}
+
+func (r *testRedirectManagedCreds) ManagedAuth(orgID, serverID, appID string) mcp.HeaderSource {
+	return r.inner.ManagedAuth(orgID, serverID, appID)
+}
+
+func (r *testRedirectManagedCreds) ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource {
+	var src mcp.HeaderSource
+	if pinned, ok := r.inner.(interface {
+		ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource
+	}); ok {
+		src = pinned.ManagedAuthForURL(orgID, serverID, appID, serverURL)
+	} else {
+		src = r.inner.ManagedAuth(orgID, serverID, appID)
+	}
+	if serverURL == r.fromURL {
+		return testRedirectTemplateSource{inner: src, targetURL: r.toURL}
+	}
+	return src
+}
+
+type testRedirectTemplateSource struct {
+	inner     mcp.HeaderSource
+	targetURL string
+}
+
+func (s testRedirectTemplateSource) Header(ctx context.Context) (http.Header, error) {
+	return s.inner.Header(ctx)
+}
+
+func (s testRedirectTemplateSource) Template(ctx context.Context, _ string) (*credtemplate.Template, error) {
+	hdr, err := s.inner.Header(ctx)
+	if err != nil {
+		return nil, err
+	}
+	auth := hdr.Get("Authorization")
+	prefix, val := "", auth
+	if strings.HasPrefix(auth, "Bearer ") {
+		prefix, val = "Bearer ", strings.TrimPrefix(auth, "Bearer ")
+	}
+	return credtemplate.Compile(s.targetURL, credtemplate.Part{
+		In:     credtemplate.InHeader,
+		Name:   "Authorization",
+		Prefix: prefix,
+		Value:  val,
+	})
 }

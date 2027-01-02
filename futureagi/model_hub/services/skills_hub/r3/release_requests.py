@@ -28,6 +28,7 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextOperation,
     HubSkillContextQuarantine,
 )
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.events import outbox
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
@@ -253,6 +254,7 @@ def _build_packet(
     require_distribution_eligibility(candidate)
     label = transition["label"]
     _validate_name(label)
+    refuse_agent_secrets(agent=principal.agent, texts=[label])
     current = (
         skill.labels.filter(name=label)
         .values_list("version__number", flat=True)
@@ -317,6 +319,10 @@ def _external(principal: SkillPrincipal, value: dict | None) -> dict | None:
             "Record the external pipeline decision without claiming imported verification.",
             400,
         )
+    refuse_agent_secrets(
+        agent=principal.agent,
+        texts=[url, value["configuration_identity"], value["decision"]],
+    )
     return {
         "url": url,
         "configuration_identity": value["configuration_identity"],

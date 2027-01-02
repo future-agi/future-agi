@@ -1,0 +1,517 @@
+# Simulation 2 of 3: drafts, versions, scenarios, readiness, single calls and offers to rebuild.
+#
+# Two families of agent version tools. Which one works depends on who owns the agent
+# (`managed_by_environment` in list_agents and get_agent):
+#   false: change_, retry_, discard_agent_version and set_production_version.
+#   true:  create_, retry_, discard_environment_agent_version and
+#          set_environment_default_version.
+
+run_environment:
+  title: Run a simulation
+  description: >
+    Start a run of a built environment: simulated users talk to the agent and each scenario is graded. It calls models
+    and may incur usage charges. Without a selection every scenario runs. Returns test_execution_id at once; poll
+    list_run_calls with it, then open single trials with get_call_execution. To repeat only what failed, send
+    source_run_id with only. get_environment_run_plan shows cost and blockers without starting; stop_simulation_run stops
+    a run that is going.
+  keywords:
+    [simulate, test agent, launch, kick off, rerun failed, regression, voice test, persona, caller]
+  # A copied 1 would override the trials of the run that source_run_id repeats.
+  no_default: [trials]
+  params:
+    id: &env "Environment ID (UUID): id from list_harness_environments, or job.job_id from create_environment_build."
+    scenario_ids: "scenario_key values from list_harness_scenarios (not id or scenario_id), for example [\"refund-late\", \"refund-partial\"]. Leave out to run all; an empty list is refused."
+    exclude_scenario_ids: "scenario_key values to leave out of a full run. Not together with scenario_ids or split."
+    split: "train or test part of a locked version (lock_environment_versions). Leave out otherwise."
+    trials: "Times to run each scenario, 1 to 20. Left out: 1, or with source_run_id as many as that run had. More trials show flaky scenarios and cost more."
+    seed: "Whole number as text, for example \"42\". The same seed draws the same personas and variations; list_run_calls gives a run's seed as execution.seed. Left out, it is random."
+    source_run_id: "A finished run of this environment (its test_execution_id) to repeat on its pinned versions. Must be sent together with only."
+    only: "failed: scenarios with no passing trial. flaky: scenarios where some trials passed. Must be sent together with source_run_id."
+    agent_version_id: "Agent version to test: agent[].id from list_environment_versions. Leave out for the environment's default."
+    environment_version_id: &env_version "Environment version: environment[].id from list_environment_versions. Leave out for the default."
+    suite_version_id: &suite_version "Suite (scenario set) version: suite[].id from list_environment_versions. Leave out for the default."
+    max_credits: "Stops the run at this many credits; 100 credits are $1 here, so 500 is $5. A value above the workspace's own maximum is refused."
+    persona_id: "ID of one saved persona to use in every call. No tool lists personas; the ID comes from the app. Its channel must match the agent."
+    idempotency_key: "Any unique text. The same key and arguments return the run already started; a new run needs a new key."
+
+get_call_execution:
+  title: Open one simulated call
+  description: >
+    Read one trial of a run: the transcript, tool calls with arguments and results, the outcome and why, and each
+    evaluation. trial_state shows what the agent really changed in the test world, so it answers why a trial failed
+    and whether the agent did what it said. For an app of several agents get_call_workers shows which one did what;
+    for the agent's own traces of the call use get_run_call_traces.
+  keywords: [conversation, why did it fail, failed call, errored, example, what was said, tool errors, went wrong]
+  params:
+    call_execution_id: &call "Call ID (UUID): id of a row in list_run_calls. It is not the run's test_execution_id."
+
+get_call_workers:
+  title: Which sub-agent did what
+  description: >
+    For one trial of an app with several agents, show which one (worker) did what: hand-offs, tool calls, how each ended
+    and where a failed check belongs. Read from the traces the app sent. An answer with only pending and next_read_at
+    means the traces are still being collected; read again at that time. An empty answer means no hand-off was seen.
+  keywords: [multi-agent, delegation, subagent, orchestrator, coordinator]
+  params:
+    call_execution_id: *call
+    attempt: "An earlier attempt of the call: earlier_attempts[].attempt from get_call_execution. Leave out for the current one."
+
+get_environment_run_plan:
+  title: Preview a run and its cost
+  description: >
+    Show what a run would do without starting it: agent, environment and suite versions, number of calls, warnings,
+    blockers and a cost estimate in credits (100 credits = $1). A run can start when runnable is true, blockers is empty and calls is not above
+    max_executions. For the reasons single scenarios are held back use get_environment_readiness.
+  keywords: [how much, dry run, will it start, credits, before running, price]
+  params:
+    id: *env
+    agent_version_id: &agent_version "Agent version: agent[].id from list_environment_versions. Leave out for the environment's default."
+    environment_version_id: *env_version
+    suite_version_id: *suite_version
+    scenario_keys: "scenario_key values in one text, separated by commas, for example \"refund-late,refund-partial\". Leave out for all."
+    exclude_scenario_keys: "scenario_key values to leave out, separated by commas. Not together with scenario_keys or split."
+    split: "train or test part of a locked version. Leave out otherwise."
+    trials: "Trials per scenario to count, 1 to 20, default 1."
+
+list_harness_scenarios:
+  title: List an environment's scenarios
+  description: >
+    List the test scenarios of an environment, 10 per page, with instruction, persona, sub-goals, tags and recent
+    results. scenario_key is what run_environment and the other scenario tools take. Shows unsaved edits when there
+    are any. group_by "" gives a flat list. To change scenarios use amend_environment_scenarios; for gaps in what is
+    tested use get_scenario_coverage; for an older saved set use list_suite_version_members.
+  keywords: [environment scenarios, test cases, tests, situations, personas, suite, what do we test, simulated callers, duplicates, scenario key]
+  drop:
+    - named_suite_id
+    - tags_not
+    - name
+    - name_not
+    - name__not_contains
+    - name__starts_with
+    - use_case_not
+    - instruction
+    - instruction_not
+    - instruction__not_contains
+    - instruction__starts_with
+    - persona.name_not
+    - persona.accent_not
+    - persona.languages_not
+    - persona.age_group_not
+    - persona.gender_not
+    - persona.location_not
+    - persona.personality_not
+    - persona.communication_style_not
+    - background_noise_not
+    - actors_not
+    - coverage.overlay_not
+    - coverage.overlay_intensity_not
+    - coverage.task_not
+    - sub_goals_not
+    - keywords
+    - keywords_not
+    - status_not
+  params:
+    id: *env
+    search: "Words that must all appear in the name, key, instruction, use case or branch, for example \"partial refund\"."
+    lifecycle: "Keep one state: draft, validated, active, archived, source_changed or kept_as_written."
+    must_pass: "true: only scenarios marked as must pass. false: only the others."
+    tags: "Tag, or a list of which any may match. list_environment_scenario_tags has the values."
+    use_case: "Exact use case, or a list. The values are in fields of the answer."
+    name__contains: "Text in the scenario's name, any case, for example refund."
+    instruction__contains: "Text in the instruction the simulated person follows, any case."
+    sub_goals: "Exact name of a sub-goal the scenario checks, or a list."
+    actors: "Name of an actor that takes part, or a list."
+    background_noise: "Background sound of a voice scenario, or a list."
+    quality_review: "Keep scenarios a person marked unreviewed, looks_good, flagged or set_aside."
+    status: "Status of the scenario's newest call, or authored when it never ran."
+    ordering: "number, name or use_case, with - for descending, for example -number."
+    group_by: "goal (default), sub_goal, persona, accent, age, attack, task, suite, tag, batch, source or added_by; \"\" for a flat list."
+    page: "Page number, starting at 1, or \"last\"."
+    limit: "Scenarios per page, 1 to 100, default 10. More than 15 may not fit in one answer."
+    agent_version_id: "Reads lifecycle for this agent version. It does not change which scenarios are listed."
+    environment_version_id: "Reads lifecycle for this environment version. It does not change which scenarios are listed."
+    suite_version_id: "Reads lifecycle for this suite version. For the scenarios of an older version use list_suite_version_members."
+
+archive_environment_scenario:
+  title: Take a scenario out of runs
+  description: >
+    Take one scenario out of all future runs, at once and without a save. Its past runs and evidence stay, and
+    restore_environment_scenario brings it back. It also leaves the named suites it was in, and a restore does not put it
+    back there. A scenario that was never saved is refused.
+  keywords: [remove scenario, pull test case, disable, skip, shelve, duplicate, retire, keep history, get rid of]
+  params:
+    id: *env
+    key: &scenario "scenario_key from list_harness_scenarios, not its id or scenario_id."
+    reason: "Optional note, at most 255 characters."
+
+restore_environment_scenario:
+  title: Bring back an archived scenario
+  description: >
+    Bring an archived scenario back. live true means it runs again at once; live false means it went to the unsaved
+    changes, so save_environment_drafts has to save it. Find archived ones with list_harness_scenarios and lifecycle
+    archived.
+  keywords: [undo archive, unarchive, enable, put back]
+  params:
+    id: *env
+    key: *scenario
+
+list_scenario_revisions:
+  title: When a scenario changed
+  description: >
+    Show when one scenario changed over the saved suite versions, newest first, and which fields changed. It gives
+    the names of the changed fields, not their old and new text. At most 50 revisions.
+  keywords: [history, who changed, edit log, previous wording]
+  params:
+    id: *env
+    key: *scenario
+
+get_scenario_records:
+  title: Browse rows of the test world
+  description: >
+    Return up to 50 seeded rows of one table in an environment's test world, to pick a record for
+    rework_scenario_starting_record. An unknown table name also returns no rows; the names are in world.tables of
+    get_harness_environment. available false means the records live only in the agent's own service.
+  keywords: [seed data, database rows, fake customers, sample data]
+  params:
+    id: *env
+    key: "Any scenario_key of this environment. It is needed but does not change the answer."
+    table: "Table name exactly as in world.tables, for example orders."
+
+validate_environment_scenarios:
+  title: Prove scenarios can be passed
+  description: >
+    Prove in a sandbox that an environment's scenarios can be solved and graded on its versions. By default only
+    scenarios without a proof; keys picks named ones and reprove_all takes all. It calls models and may incur usage
+    charges. state validating comes with a job_id for get_scenario_validation; ready means nothing is left to prove. A
+    validation already running is returned instead of a second one.
+  keywords: [check scenarios, solvable, broken test cases, verify suite, draft]
+  params: &pair_check
+    id: *env
+    agent_version_id: *agent_version
+    environment_version_id: *env_version
+    suite_version_id: *suite_version
+    keys: "1 to 50 scenario_key values. On versions never checked together all scenarios are proved anyway."
+    reprove_all: "true proves every scenario again. Default false: only those without a proof."
+    if_fresh: "true starts nothing when the last proof is newer than the last change. Ignored with keys."
+
+get_scenario_validation:
+  title: Check a scenario validation
+  description: >
+    Report one scenario validation: state (validating, finished, failed or unavailable) and how many of total are proved.
+    finished with proofs_recorded false means nothing was saved and it has to run again. Each scenario's result is in
+    lifecycle of list_harness_scenarios. Without a job_id use get_running_scenario_validation.
+  keywords: [progress, is it finished, proof status, job]
+  params:
+    id: *env
+    job_id: "job_id from validate_environment_scenarios or get_running_scenario_validation."
+
+get_running_scenario_validation:
+  title: Is a validation running
+  description: >
+    Return the job_id of the scenario validation that is running on an environment's default versions, or null, and
+    to_prove, how many scenarios have no proof yet. Its progress is in get_scenario_validation.
+  keywords: [spinning, in progress, stuck, unproved]
+  params:
+    id: *env
+
+get_environment_readiness:
+  title: Why a run or scenarios are blocked
+  description: >
+    Explain why a run is refused or scenarios are held back, with the reason and fix for each capability. It covers
+    one combination of agent, environment and suite version and counts the scenarios that are eligible, blocked,
+    stale or untested. Each list names the first 10; list_environment_readiness_cases has all. For cost and a quick yes or no use
+    get_environment_run_plan.
+  keywords: [run button greyed out, won't start, wont let me run, blocking, holding back, skipped, refusing, prerequisites, not eligible]
+  params: &pair_read
+    id: *env
+    agent_version_id: *agent_version
+    environment_version_id: *env_version
+    suite_version_id: *suite_version
+    keys: &keys "scenario_key values to look at, one or a list of at most 200. Leave out for all scenarios."
+    exclude_keys: &exclude_keys "scenario_key values to leave out, at most 200. Not together with keys."
+    trials: "Trials per scenario that are planned, 1 to 20, default 1."
+
+list_environment_readiness_cases:
+  title: List blocked scenarios
+  description: >
+    List the scenarios behind one number of get_environment_readiness, 50 per page, each with the reason that put it
+    there. Filter by bucket, by row, or both. The answer's next, as a whole number, is the cursor of the next page.
+  keywords: [held back, which ones, not eligible, stale, untested]
+  params:
+    <<: *pair_read
+    bucket: "eligible, blocked, stale or untested."
+    row: "One capability of the readiness report that holds scenarios back, for example tool_routing."
+    cursor: "next of the previous page as a whole number: \"50\" becomes 50."
+
+recheck_environment_readiness:
+  title: Check a version pairing again
+  description: >
+    Check again that an agent, environment and suite version work together, without a run and without changing a default.
+    A pairing never certified uses a sandbox and models and may incur usage charges. validation.state validating means it
+    started, so poll get_environment_readiness; unavailable means nothing started. To prove scenarios use
+    validate_environment_scenarios.
+  keywords: [revalidate, failed check, retry, certify]
+  params:
+    id: *env
+    agent_version_id: *agent_version
+    environment_version_id: *env_version
+    suite_version_id: *suite_version
+
+list_certified_pairings:
+  title: List certified version combinations
+  description: >
+    List the exact agent, environment and suite versions that were certified together on an environment, newest first, 50
+    per page. It is a record of the past; whether the current versions can run is in get_environment_readiness.
+  keywords: [attestation, audit, passed together, release record]
+  params:
+    id: *env
+    cursor: "next of the previous page as a whole number."
+
+list_environment_versions:
+  title: List an environment's versions
+  description: >
+    List the saved agent, environment and suite (scenario set) versions of one environment, and which ones are the
+    default. The id values, not labels such as v3, are what run_environment, get_environment_version_diff and
+    set_environment_default_version take. Also lists locked_versions. A field without a value is left out. For all
+    versions of an agent use list_agent_versions.
+  keywords: [history, suite version, benchmark lock, changes, older]
+  params:
+    id: *env
+
+get_environment_version_diff:
+  title: What changed in a version
+  description: >
+    Show what one version changed against the version before, or against another one. suite: scenarios added, removed and
+    changed. environment: tools, rules, use cases, files and actors. agent: only whether source or prompt changed and
+    which variable names did; for code lines use compare_agent_version_code.
+  keywords: [compare, changelog, difference, between versions]
+  params:
+    id: *env
+    piece: &piece "Which part of the environment the version belongs to: agent, environment or suite."
+    version_id: &saved_version "Version ID (UUID) from list_environment_versions. A label such as v3 is refused."
+    against: "ID of another version of the same piece to compare with. Leave out for the version before."
+  enum:
+    piece: [agent, environment, suite]
+
+set_environment_default_version:
+  title: Choose or roll back a default version
+  description: >
+    Make a saved agent, environment or suite version the one future runs of the environment use; an older version rolls
+    it back. An agent version that must first be checked with this environment moves when that check passes, which may
+    incur usage charges. For an agent of the Agents page, set_production_version releases it everywhere and
+    set_environment_agent_policy decides whether this environment follows. Scenarios that an older or newer suite lacks
+    also leave their named suites, and switching back does not put them back there.
+  keywords: [rollback, revert, switch version, activate, previous scenarios]
+  params:
+    id: *env
+    piece: *piece
+    version_id: *saved_version
+    expected_default_id: "ID of the version of this piece that has is_default true now, or null when there is none. Refused if it moved since."
+  enum:
+    piece: [agent, environment, suite]
+
+list_suite_version_members:
+  title: Scenarios of a saved suite version
+  description: >
+    List the scenarios that one saved suite version holds, 50 per page: scenario_key, number, name, use_case and the
+    Error Feed issue it came from; total counts all. For the current scenarios with all their details use
+    list_harness_scenarios.
+  keywords: [old suite, previous scenarios, snapshot, which test cases]
+  drop: [split, agent_version_id, environment_version_id]
+  params:
+    id: *env
+    version_id: "ID (UUID) of a suite version: suite[].id from list_environment_versions."
+    search: "Text in the scenario key, name or use case, any case, for example refund."
+    limit: "Scenarios per page, 1 to 200, default 50."
+    cursor: "next of the previous page as a whole number."
+
+get_environment_source_changes:
+  title: Rules changed under scenarios
+  description: >
+    List the rules and files that changed in an environment version and the scenarios that still cite the old ones.
+    Each has the text before and after, and cited_by, the scenario keys that may now test the wrong thing. Prove
+    those again with validate_environment_scenarios. At most 200 changes.
+  keywords: [outdated scenarios, policy changed, stale, affected test cases]
+  params:
+    id: *env
+    version_id: "ID (UUID) of an environment version: environment[].id from list_environment_versions."
+
+create_environment_agent_version:
+  title: New version of an own agent
+  description: >
+    Make a new version of an environment's own agent, with a new prompt, new settings, or both. An own agent is one
+    the environment made for itself (managed_by_environment true in get_agent). The version is checked, which may
+    incur usage charges, and becomes the default when it passes unless make_default is false. Refused with
+    agent_connected for an agent of the Agents page: use change_agent_version. Poll preflight_status in
+    list_environment_versions.
+  keywords: [try new prompt, change instructions, phone number, iterate]
+  params:
+    id: *env
+    prompt: "The whole new system prompt, at most 65,536 characters."
+    agent_payload: "Settings to change, for example {\"config\":{\"phone_number\":\"+14155551234\",\"target_speaks_first\":true}}. config takes phone_number, agent_name and target_speaks_first."
+    archive_artifact_id: "source_id of a folder uploaded through the REST route POST /simulate/api/harness-jobs/sources/. Not together with prompt or agent_payload."
+    make_default: "false only checks the version, so run_environment can test it by agent_version_id first. Default true."
+
+retry_environment_agent_version:
+  title: Retry the check of an own agent version
+  description: >
+    Run the check of a version of an environment's own agent again after it failed or got stuck; may incur usage
+    charges. An own agent is one the environment made for itself (managed_by_environment true in get_agent). Poll
+    preflight_status in list_environment_versions. For an agent of the Agents page use retry_agent_version.
+  keywords: [rerun check, timeout, repeat]
+  params:
+    id: *env
+    version_id: "ID (UUID) of an agent version: agent[].id from list_environment_versions."
+
+discard_environment_agent_version:
+  title: Discard an own agent version
+  description: >
+    Set a version of an environment's own agent aside, so no run can pick it; no tool brings it back. An own agent
+    is one the environment made for itself (managed_by_environment true in get_agent). Refused while it is a default
+    or other environments use it; discardable in list_environment_versions says so before. For an agent of the
+    Agents page use discard_agent_version.
+  keywords: [throw away, delete version, failed version]
+  params:
+    id: *env
+    version_id: "ID (UUID) of an agent version: agent[].id from list_environment_versions."
+
+set_environment_agent_policy:
+  title: Follow production or pin a version
+  description: >
+    Choose which agent version an environment tests from now on: follow moves with the agent's production version, pinned
+    stays on one version. A version that must first be checked with this environment is used once the check passes, which
+    may incur usage charges. To move production itself use set_production_version.
+  keywords: [track prod, stay on version, freeze agent, auto update]
+  params:
+    id: *env
+    policy: "follow or pinned."
+    version_id: "Only with pinned: agent[].id from list_environment_versions. Leave out to pin the version in use now."
+
+preview_environment_lock:
+  title: Can this benchmark be locked
+  description: >
+    Say whether an environment can be frozen as a benchmark now, or why not, and how many scenarios would be held
+    back for the test part. Its environment_version_id and suite_version_id are what lock_environment_versions
+    takes. It gives the counts of the train and test parts, not which scenarios.
+  keywords: [freeze, held-out, train test split, comparable scores, holdout]
+  params:
+    id: *env
+
+lock_environment_versions:
+  title: Freeze a benchmark
+  description: >
+    Freeze an environment's default environment and suite versions with a train and a test part, so that later scores can
+    be compared. Only a workspace admin can unlock it, in the app, and an environment with a lock cannot be deleted. Runs
+    of one part use split in run_environment.
+  keywords: [comparable scores, held-out, train test split, holdout, quarter, baseline]
+  params:
+    id: *env
+    environment_version_id: "environment_version_id from preview_environment_lock."
+    suite_version_id: "suite_version_id from preview_environment_lock."
+
+list_environment_drafts:
+  title: Unsaved changes of an environment
+  description: >
+    Show whether an environment has unsaved changes, how many, and whether they have been validated. There can be
+    two drafts, environment and suite (the scenarios), each with a revision. validation_required true means they
+    must pass validate_environment_drafts before save_environment_drafts. The changes themselves are in
+    review_environment_drafts.
+  keywords: [pending edits, half-edited, did my edits vanish, not saved]
+  params:
+    id: *env
+
+review_environment_drafts:
+  title: Read unsaved changes
+  description: >
+    List every unsaved change of an environment, the scenarios it affects, and whether it was accepted or rejected.
+    affects all means every scenario. review_digest is what validating and saving take. Accept or reject with decide_environment_draft_changes. For
+    counts only use list_environment_drafts.
+  keywords: [diff, what will change, show pending edits, unsaved scenario edits, half-edited, before saving]
+  params:
+    id: *env
+
+validate_environment_drafts:
+  title: Check unsaved changes before saving
+  description: >
+    Test an environment's unsaved changes against its agent in a sandbox and prepare them for saving. It calls models and
+    may incur usage charges. Poll list_environment_drafts: ready or check_unavailable, the candidates can be saved;
+    retry, outdated or superseded, validate again; failed, the agent failed the check; unavailable, save the drafts
+    themselves.
+  keywords: [verify edits, test changes, candidate, pre-save]
+  params:
+    id: *env
+    expected_revisions: "revision per open draft from list_environment_drafts, for example {\"environment\":3,\"suite\":5}. Leave out a piece without a draft."
+    expected_review_digest: "review_digest from review_environment_drafts. Needed once a change was accepted or rejected."
+
+save_environment_drafts:
+  title: Save unsaved changes
+  description: >
+    Save an environment's unsaved changes as its next versions, which future runs use. Exactly one of two bodies: when
+    list_environment_drafts says validation_required false, drafts; after validate_environment_drafts reached ready or
+    check_unavailable, candidates with name and expected_review_digest. Changes that moved since they were read are
+    refused. A scenario dropped here also leaves its named suites, and bringing it back does not put it back there.
+  keywords: [commit edits, publish scenarios, apply changes, new suite version]
+  params:
+    id: *env
+    drafts: "For example [{\"piece\":\"suite\",\"expected_parent_id\":\"<uuid>\",\"expected_revision\":4}], from parent_id and revision in list_environment_drafts. Not together with candidates."
+    candidates: "The candidates object of list_environment_drafts, with environment_version_id and suite_version_id. Not together with drafts; leave it out instead of null."
+    expected_review_digest: "review_digest from review_environment_drafts. Needed with candidates."
+    name: "Name of the new version, at most 80 characters. Needed with candidates."
+    idempotency_key: "Any unique text of letters, digits, _ and -. The same key repeats the same save safely."
+
+set_environment_actor_limits:
+  title: Limit the simulated people
+  description: >
+    Set how much an environment's actors may do: active actors, messages, live turns, seconds per call, and the model that
+    plays them. It replaces the whole block, so a limit left out goes back to its default and null means no limit; the
+    current ones are in list_environment_actors. Runs use it only after save_environment_drafts.
+  keywords: [cap turns, max messages, persona model, cost control]
+  params:
+    id: *env
+    limits: "The whole block, for example {\"max_active\":2,\"max_messages\":40,\"live_turns_per_trial\":10}. actor_seconds_per_call must be above 0; model is one of actor_models."
+    expected_revision: &revision "revision from list_environment_actors. The edit is refused with draft_changed when somebody changed the draft since."
+
+accept_environment_actor_unresolved:
+  title: Accept an open point about actors
+  description: >
+    Mark one policy point that the builder could not turn into an actor as accepted as it is, so it leaves the unresolved
+    list. This is the user's decision. It changes only the unsaved changes; save_environment_drafts saves them.
+  keywords: [ignore warning, open question, dismiss]
+  params:
+    id: *env
+    policy: "The exact text of unresolved[].policy in list_environment_actors."
+    expected_revision: *revision
+
+list_environment_nudges:
+  title: List offers to rebuild
+  description: >
+    List the offers to rebuild an environment or its scenarios after something they depend on changed, usually the
+    agent. Rows have target, state, what changed, summary and error, newest first, at most 100. Answer one with
+    answer_environment_nudge.
+  keywords: [out of date, popup, rebuild question, agent changed, prompt to update]
+  params:
+    id: *env
+    state: "One or more states separated by commas, for example \"pending,failed\". Also answered_no, queued, running, applied, no_change, replaced."
+
+answer_environment_nudge:
+  title: Accept or decline a rebuild
+  description: >
+    Answer an offer from list_environment_nudges. yes starts the rebuild, which calls models and may incur usage charges;
+    on a failed offer it tries again. no declines a pending offer and starts nothing. Unsaved changes
+    that started from an older version are set aside; list_environment_drafts shows them under set_aside. Poll list_environment_nudges until
+    the state is applied, no_change or failed.
+  keywords: [say no, dismiss, update environment, go ahead, popup]
+  params:
+    id: *env
+    nudge_id: &nudge "id of the offer in list_environment_nudges."
+    answer: "yes to rebuild, no to decline."
+
+stop_environment_nudge:
+  title: Stop a rebuild
+  description: >
+    Stop a rebuild that answer_environment_nudge started and that is queued or running. The offer then reads failed with
+    stopped_by_user, and answering yes starts it again. For a first build use cancel_environment_build.
+  keywords: [abort, cancel, halt, unwanted]
+  params:
+    id: *env
+    nudge_id: *nudge

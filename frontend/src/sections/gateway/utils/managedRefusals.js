@@ -121,10 +121,8 @@ export function classify(httpStatus, errorCode, metadata = {}) {
       return mapped(
         "permission",
         "Future AGI credits are off",
-        "Future AGI credits are off for your organization, so the gateway refused this request. Use your own provider key, or ask an Owner or Admin to contact your Future AGI account team to turn them on.",
-        // The console only turns credits off; no page turns them on. Name the
-        // real path, with no link to a control that does not exist.
-        { label: "Ask an Owner or Admin to contact your Future AGI account team" },
+        "Future AGI credits are off for your organization, so the gateway refused this request. Use your own provider key, or ask your gateway administrator to enable model usage balance.",
+        { label: "Use your own provider key or ask your gateway administrator" },
       );
     case "401:invalid_api_key":
       return mapped(

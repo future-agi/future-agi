@@ -31,9 +31,22 @@ const NumCell = ({ value }) => (
   </Typography>
 );
 
-// Shown on row hover or keyboard focus (always, for a starred row's star).
-const onRowHover = (shown) => ({
-  opacity: shown ? 1 : 0,
+// Drag handle: hidden at rest and non-interactive on hover-capable pointers
+// so an invisible handle can never swallow clicks left of Name.
+const dragHandleHoverSx = {
+  opacity: 0,
+  transition: "opacity 120ms",
+  "@media (hover: hover)": { pointerEvents: "none" },
+  ".MuiDataGrid-row:hover &, &:focus-within": {
+    opacity: 1,
+    pointerEvents: "auto",
+  },
+};
+// Star toggle: subtly visible at rest (never an invisible click trap, and
+// directly clickable without pre-hovering), full strength on hover/focus or
+// when starred.
+const starOpacitySx = (starred) => ({
+  opacity: starred ? 1 : 0.35,
   transition: "opacity 120ms",
   ".MuiDataGrid-row:hover &, &:focus-within": { opacity: 1 },
 });
@@ -43,20 +56,22 @@ const stopMouseDown = (e) => e.stopPropagation();
 
 // The drag handle's room at the start of the Name cell, in theme spacing
 // units: its button (a 16 px icon with 2 px padding), pulled into the cell
-// padding, then the gap before the name. The Name header starts after the
-// same room, so the header and the names share one left edge while the
-// handle is hidden (it shows on row hover or focus).
+// padding, then the gap before the name.
 const HANDLE = 2.5;
 const HANDLE_PULL = 0.75;
-const NAME_GAP = 0.25;
+const NAME_GAP = 0.5;
 const HANDLE_ROOM = HANDLE - HANDLE_PULL + NAME_GAP;
+// When the star sits in a steady slot immediately left of the name text,
+// offset the Name header so header and dataset titles share one left edge.
+const STAR_ROOM = 2.5 + NAME_GAP;
 
 /**
  * W9 A4, A6 (M4 mount): the Name cell with a drag handle (move to a folder;
- * editors only) and the per-user star (anyone), each in its own slot so
- * neither covers the name or its tags.
+ * editors only when folders exist) and the per-user star (anyone) sitting
+ * predictably beside the name rather than stranded at the far right edge of
+ * a wide Name cell.
  */
-const NameWithOrg = ({ row, query, draggable, star = true }) => (
+const NameWithOrg = ({ row, query, draggable, star = true, onOpen }) => (
   <Box
     sx={{
       display: "flex",
@@ -76,23 +91,27 @@ const NameWithOrg = ({ row, query, draggable, star = true }) => (
           display: "flex",
           justifyContent: "center",
           flexShrink: 0,
-          ...onRowHover(false),
+          ...dragHandleHoverSx,
         }}
       >
         <DatasetDragHandle row={row} />
       </Box>
     )}
-    <Box sx={{ flex: 1, minWidth: 0 }}>
-      <NameCell row={row} query={query} />
-    </Box>
     {star && (
       <Box
         onMouseDown={stopMouseDown}
-        sx={{ mt: 0.5, flexShrink: 0, ...onRowHover(Boolean(row.starred)) }}
+        sx={{
+          mt: 0.5,
+          flexShrink: 0,
+          ...starOpacitySx(Boolean(row.starred)),
+        }}
       >
         <DatasetStarToggle dataset={row} />
       </Box>
     )}
+    <Box sx={{ flex: 1, minWidth: 0 }}>
+      <NameCell row={row} query={query} onOpen={onOpen} />
+    </Box>
   </Box>
 );
 
@@ -110,19 +129,23 @@ export function datasetListColumns({
   canEdit,
   canDelete,
   draggable = false,
+  starsAvailable = true,
   extra = [],
   real = datasetCaps().real,
 }) {
-  const handle = draggable && datasetCaps(real).listFolders;
+  const caps = datasetCaps(real);
+  const handle = draggable && caps.listFolders;
+  const starShown = caps.listStars && starsAvailable;
+  const headerRoom = (handle ? HANDLE_ROOM : 0) + (starShown ? STAR_ROOM : 0);
   const all = [
     {
       id: "name",
       accessorKey: "name",
       header: "Name",
-      // With the drag handle, the label starts after the handle's room.
-      ...(handle && {
+      // Align the Name header with the start of the dataset name text.
+      ...(headerRoom > 0 && {
         renderHeader: () => (
-          <Box component="span" sx={{ pl: HANDLE_ROOM }}>
+          <Box component="span" sx={{ pl: headerRoom }}>
             Name
           </Box>
         ),
@@ -135,7 +158,8 @@ export function datasetListColumns({
           row={row.original}
           query={query}
           draggable={handle}
-          star={datasetCaps(real).listStars}
+          star={starShown}
+          onOpen={rowActions?.open}
         />
       ),
     },
@@ -228,7 +252,8 @@ export function datasetListColumns({
     {
       id: "owner",
       header: "Owner",
-      size: 130,
+      meta: { flex: 0.65 },
+      minSize: 120,
       enableSorting: false,
       cell: ({ row }) => <OwnerCell row={row.original} />,
     },
@@ -279,11 +304,16 @@ export function datasetListColumns({
     },
   ];
   // L1: the table shows every def it is given, whatever the layout's
-  // catalog holds, so the real backend gets only the columns get-datasets
-  // answers (and the ⋯ column).
+  // catalog holds, so the real backend gets only the columns the active list
+  // route answers (plus any caller-supplied organisation `extra` columns and
+  // the ⋯ column).
   // shared-edit(F44): expose only the independently qualified metadata columns.
   const allowed = realListColumnIds();
+  const extraIds = new Set((extra ?? []).map((c) => c.id));
   return real
-    ? all.filter((c) => c.id === "actions" || allowed.includes(c.id))
+    ? all.filter(
+        (c) =>
+          c.id === "actions" || allowed.includes(c.id) || extraIds.has(c.id),
+      )
     : all;
 }

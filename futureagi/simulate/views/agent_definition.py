@@ -52,6 +52,7 @@ from simulate.serializers.response.agent_definition import (
 from simulate.serializers.response.agent_version import (
     AgentVersionListResponseSerializer,
 )
+from simulate.services.agent_answers import compact_agent, compact_agent_row
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     WebsocketFields,
@@ -558,7 +559,10 @@ class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
                 many=True,
                 context={"environments": env_refs},
             )
-            return paginator.get_paginated_response(serializer.data)
+            rows: Any = serializer.data
+            if getattr(request, "mcp_response", False):
+                rows = [compact_agent_row(row) for row in rows]
+            return paginator.get_paginated_response(rows)
 
         except (NotFound, PageSizeTooLarge):
             raise
@@ -1033,51 +1037,49 @@ class AgentDefinitionDetailView(CallersCreditUnitMixin, APIView):
             agent_kind = getattr(agent, "_agent_kind", None)
             source = getattr(agent, "_source", None)
             managed, connected, found_req = agent_runtime_flags(agent)
-            return Response(
-                {
-                    **agent_data,
-                    "versions": versions_data,
-                    "active_version": active_version_data,
-                    "version_count": len(versions),
-                    "agent_kind": agent_kind,
-                    "source": source,
-                    "environment_count": getattr(agent, "_environment_count", 0),
-                    "tested_by_environment": getattr(
-                        agent, "_tested_by_environment", False
-                    ),
-                    "observability_enabled": observability_on(agent),
-                    "observe_project": observe_project_detail(agent),
-                    "connected": connected,
-                    "managed_by": (
-                        next(iter(env_refs.get(agent.id) or []), None)
-                        if managed
-                        else None
-                    ),
-                    # Whether an environment manages it, even where the page can't name
-                    # that environment: the page then offers no production change.
-                    "managed_by_environment": managed,
-                    "found_check": {
-                        "required": found_req,
-                        "done_at": agent.found_checked_at,
-                    },
-                    "source_checked_at": agent.source_checked_at,
-                    "source_check_interval_seconds": (
-                        poll_interval_seconds() if source == "github" else None
-                    ),
-                    "must_pass_summary": agent_must_pass_summary(
-                        agent,
-                        workspace=workspace,
-                        listed_environments=listed_envs_by_agent.get(agent.id, []),
-                    ),
-                    "tracing_setup": agent_tracing_setup(
-                        agent,
-                        versions=versions,
-                        runtimes=context["runtimes"],
-                        workspace=workspace,
-                    ),
+            detail = {
+                **agent_data,
+                "versions": versions_data,
+                "active_version": active_version_data,
+                "version_count": len(versions),
+                "agent_kind": agent_kind,
+                "source": source,
+                "environment_count": getattr(agent, "_environment_count", 0),
+                "tested_by_environment": getattr(
+                    agent, "_tested_by_environment", False
+                ),
+                "observability_enabled": observability_on(agent),
+                "observe_project": observe_project_detail(agent),
+                "connected": connected,
+                "managed_by": (
+                    next(iter(env_refs.get(agent.id) or []), None) if managed else None
+                ),
+                # Whether an environment manages it, even where the page can't name
+                # that environment: the page then offers no production change.
+                "managed_by_environment": managed,
+                "found_check": {
+                    "required": found_req,
+                    "done_at": agent.found_checked_at,
                 },
-                status=status.HTTP_200_OK,
-            )
+                "source_checked_at": agent.source_checked_at,
+                "source_check_interval_seconds": (
+                    poll_interval_seconds() if source == "github" else None
+                ),
+                "must_pass_summary": agent_must_pass_summary(
+                    agent,
+                    workspace=workspace,
+                    listed_environments=listed_envs_by_agent.get(agent.id, []),
+                ),
+                "tracing_setup": agent_tracing_setup(
+                    agent,
+                    versions=versions,
+                    runtimes=context["runtimes"],
+                    workspace=workspace,
+                ),
+            }
+            if getattr(request, "mcp_response", False):
+                detail = compact_agent(detail)
+            return Response(detail, status=status.HTTP_200_OK)
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")

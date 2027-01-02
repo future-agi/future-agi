@@ -7,8 +7,15 @@ def parse_valdation_error(e):
 
 
 def parse_serialized_errors(serializer):
+    errors = serializer.errors
+    # Some callers consume a list. Only return a field mapping when the
+    # serializer designates a primary error for the API response.
+    primary = getattr(serializer, "structured_error_field", None)
+    if primary is not None and primary in errors:
+        return {primary: errors[primary]}
+
     error_fields = []
-    for field in serializer.errors.items():
+    for field in errors.items():
         error_fields.append(f"{field} is invalid")
 
     return error_fields

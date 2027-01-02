@@ -59,6 +59,20 @@ func hostRule(cp manifest.CredentialPart) *credtemplate.HostRule {
 	}
 }
 
+// ProviderKind returns the provider's manifest kind (e.g. "vendor_mcp", "rest"),
+// or "" when the catalog does not have it.
+func (m manifestCatalog) ProviderKind(app, provider string) string {
+	a := m.c.App(app)
+	if a == nil {
+		return ""
+	}
+	p := a.Provider(provider)
+	if p == nil {
+		return ""
+	}
+	return p.Kind
+}
+
 // VerifyTool is the tool the REST provider declares for checking a key
 // (auth.verify.tool), or "" when it declares none, is of another kind, or the
 // catalog does not have it. A hosted server's own listing answers for its key.

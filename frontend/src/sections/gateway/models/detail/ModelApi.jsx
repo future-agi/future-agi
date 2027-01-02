@@ -371,12 +371,6 @@ function ModelApiContent({
             </Typography>
           </Alert>
         )}
-        {target.managed && !row.managedOn && (
-          <Alert severity="info">
-            Future AGI credits are off for your organization, so the gateway
-            refuses this request.
-          </Alert>
-        )}
         {ownAlso && (
           <Typography typography="s2" color="text.secondary">
             To use your {ownAlso.providerName} key instead, send model{" "}

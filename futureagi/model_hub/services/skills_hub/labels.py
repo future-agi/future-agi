@@ -16,6 +16,7 @@ from model_hub.models.skills_hub import (
 )
 from model_hub.models.skills_hub_v11 import HubSkillJob, HubSkillTestRun
 from model_hub.selectors.skills_hub import scoped_skill
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.consequences import enrol_move_locked
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.events.outbox import enqueue_label_event
@@ -123,6 +124,7 @@ def _set_label_locked(
 ) -> HubSkillLabel:
     """Private mutation seam: caller holds the skill lock and has authorized all moves."""
     _validate_name(name)
+    refuse_agent_secrets(agent=actor.agent, texts=[name, note])
     current = skill.labels.select_related("version").filter(name=name).first()
     version = skill.versions.filter(number=version_number).first()
     if version is None:
@@ -246,6 +248,7 @@ def _remove_label_locked(
     *, skill: HubSkill, actor: Actor, current: HubSkillLabel, note: str = ""
 ) -> None:
     """Private mutation seam: caller holds the skill lock and has authorized the removal."""
+    refuse_agent_secrets(agent=actor.agent, texts=[note])
     previous = current.version.number
     name = current.name
     current.delete()

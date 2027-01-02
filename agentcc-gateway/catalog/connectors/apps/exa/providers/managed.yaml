@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "exa"
 id: "managed"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
@@ -20,6 +20,10 @@ auth:
   billingModel: "managed_mcp_credits"
   requiresUserKey: false
   help: "Instant 1-click Exa connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits."
+  credentialParts:
+  - in: header
+    name: x-api-key
+    secret: true
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"

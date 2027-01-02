@@ -1,0 +1,57 @@
+list_optimization_runs:
+  title: List prompt optimization runs
+  description: >
+    List the runs that search for a better prompt for a dataset column, newest first: id, name,
+    algorithm, model, status, number of trials, baseline_score, best_score and error_message. Use it
+    to see if a run finished or why it failed; pass the id to get_optimization_run for the winning
+    prompt.
+  keywords:
+    [optimizer, optimiser, prompt improver, auto tune, finished, failed, best prompt, improvement]
+  drop: [develop_id]
+  params:
+    dataset_id: Only runs on this dataset. UUID from list_datasets.
+    column_id: Only runs for this prompt column. Column UUID from get_dataset.
+    page: Page number, starting at 1. A page after the last one is an error; metadata.total_rows is the number of runs.
+    limit: Runs per page, default 10.
+
+get_optimization_run:
+  title: Get the best prompt of a run
+  description: >
+    Return one optimization run: status, error_message, baseline_score, best_score, the prompt it
+    started from (baseline_prompt) and a table of at most 50 of its trials with scores. The first
+    row, with is_best=true, holds the best trial's prompt in full; the others are shortened. If its
+    score_percentage_change is 0 or less, no trial beat baseline_prompt. Nothing is changed in the
+    dataset or in saved prompts. While status is pending or running, the result is not final.
+  keywords: [winner, improved prompt, optimizer result, trials, before after, best score]
+  params:
+    id: Run UUID from list_optimization_runs or create_optimization_run.
+  omit: [column_config, provider_logo, parameters, optimizer_model_id]
+
+create_optimization_run:
+  title: Start a prompt optimization
+  description: >
+    Start a search for a better prompt for one run-prompt column of a dataset, scored by evaluations
+    that are already on that dataset. It starts at once and makes paid model calls: every prompt it
+    tries runs on up to 50 rows. It returns the run id; read the result with get_optimization_run. A
+    column without a prompt, or a call without an evaluation, is refused.
+  keywords:
+    [improve prompt automatically, tune wording, optimizer, better prompt, search ideas,
+     tweak]
+  require: [user_eval_template_ids]
+  params:
+    name: Name for the run.
+    column_id: UUID of a run-prompt column from get_dataset. Other columns hold no prompt and are refused.
+    optimizer_algorithm: 'It decides the keys of optimizer_config. protegi: beam_size, num_gradients, errors_per_gradient, prompts_per_gradient, num_rounds. promptwizard: mutate_rounds, refine_iterations, beam_size. The others are listed at optimizer_config.'
+    optimizer_model_id: 'Model name, not a UUID, for example "gpt-4o-mini". It writes the new prompts and also runs them. Default gpt-4o.'
+    optimizer_config: 'Omit for the defaults, or send exactly the keys of the algorithm. random_search: num_variations. bayesian: min_examples, max_examples, n_trials. metaprompt: task_description, num_rounds. gepa: max_metric_calls. Example: {"num_variations":5}.'
+    user_eval_template_ids: At least one id from list_dataset_evaluations with eval_type=user. Not ids from list_eval_templates.
+
+stop_optimization_run:
+  title: Stop a prompt optimization
+  description: >
+    Stop a prompt optimization that is pending or running, so that it makes no more model
+    calls. Trials that are finished stay readable with get_optimization_run. It cannot be
+    continued. A run that has ended is refused.
+  keywords: [cancel optimization, kill, abort, halt, optimizer, burning credits]
+  params:
+    id: Optimization run ID from list_optimization_runs.

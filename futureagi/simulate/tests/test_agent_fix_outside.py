@@ -3469,7 +3469,12 @@ class TestOnlyAPersonShipsOverARefusal:
             format="json",
         )
 
-        assert "fix_override_needs_person" in json.dumps(response.json())
+        # The view refuses a reason; a tool that no longer takes one refuses it first.
+        said = json.dumps(response.json())
+        assert (
+            "fix_override_needs_person" in said
+            or "has no input override_reason" in said
+        )
 
     def test_an_override_only_over_held_back_cases_reads_as_not_allowed(
         self, auth_client, browser_client, planted
@@ -4547,8 +4552,9 @@ class TestAnEpochOnlySignInSubmits:
         fix_run = AgentFixRun.no_workspace_objects.get(id=submitted["id"])
         assert fix_run.request["held_back_scenario_keys"] == []
 
+    @pytest.mark.parametrize("scopes", [EPOCH_ONLY, None], ids=["epoch-only", "full"])
     def test_its_brief_names_the_mcp_tools_and_no_cli(
-        self, user, workspace, both_failing
+        self, user, workspace, key_client, both_failing, scopes
     ):
         source = str(both_failing.test_execution_id)
 
@@ -4556,12 +4562,10 @@ class TestAnEpochOnlySignInSubmits:
             user,
             workspace,
             "get_epoch_coding_agent_brief",
-            EPOCH_ONLY,
+            scopes,
             source_run_id=source,
         )["instructions"]
-        cli = _tool(
-            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
-        )["instructions"]
+        cli = _brief(key_client, both_failing).json()["instructions"]
 
         assert "submit_epoch_attempt" in mcp and "get_epoch_attempt_verdict" in mcp
         assert "Send the exact files you tested." in mcp
@@ -4670,6 +4674,7 @@ READS_OF_NO_CASE = {
     "get_issue_epoch_plan": "the issue's sampled traces by id and a count of its cases",
     "list_issue_epochs": "each job's phase, counts and Epoch state",
     "get_debug_failures": "checked in tracer/tests/test_debug_failures_held_back.py",
+    "get_evidence_import_case": "checked in simulate/tests/test_epoch_agent_answers.py",
 }
 
 

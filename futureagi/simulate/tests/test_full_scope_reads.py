@@ -257,12 +257,12 @@ def test_nondefault_suite_read_still_counts_after_promotion(
     # Nothing sampled from this default could account for the old version's cases.
     _new_default_suite(environment, user, [NAMES[2], "check_balance"])
     assert environment.suite_version_id != old_suite
-    rows = executor.execute_sync(
+    page = executor.execute_sync(
         registry.get("list_suite_version_members"),
         {"id": str(environment.pk), "version_id": str(old_suite)},
         _context(user, workspace),
     )
-    assert {row["scenario_key"] for row in rows} == set(KEYS)
+    assert {row["scenario_key"] for row in page["items"]} == set(KEYS)
     _revert(environment, old_suite)
     with pytest.raises(HostedHarnessError, match="session with full access"):
         start_verify(environment, agent_version_id=uuid4(), trials=1)
@@ -933,6 +933,7 @@ _STREAM_CONSTRUCTORS = {
     "StreamingHttpResponse",
     "IncrementalStreamingHttpResponse",
     "FileResponse",
+    "DatasetCSVFileResponse",
     "_StorageStreamingResponse",
 }
 _STREAM_NEEDLES = (*_STREAM_CONSTRUCTORS, "text/event-stream")

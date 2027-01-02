@@ -158,8 +158,22 @@ from tracer.utils.project_tags import (
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
+from tracer.views.agent_answers import for_agent
 
 logger = structlog.get_logger(__name__)
+
+# One project as an agent reads it: without the column settings of the web tables.
+_AGENT_PROJECT_KEYS = (
+    "id",
+    "name",
+    "trace_type",
+    "trace_count",
+    "run_count",
+    "tags",
+    "source",
+    "created_at",
+    "updated_at",
+)
 
 DUPLICATE_PROJECT_NAME_MESSAGE = "A project with this name already exists."
 
@@ -601,6 +615,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             # Get base queryset
             queryset = self.get_queryset()
+            agent = for_agent(request)
+            if agent:
+                # This list has always accepted tags and ignored them. An agent
+                # would take the full list for the filtered one.
+                for tag in request.query_params.get("tags", "").split(","):
+                    if tag.strip():
+                        queryset = queryset.filter(tags__contains=[tag.strip()])
 
             # Get total count before pagination
             total_count = queryset.count()
@@ -647,8 +668,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 data["run_count"] = project.run_count or 0
 
+            projects = serializer.data
+            if agent:
+                projects = [
+                    {key: row[key] for key in _AGENT_PROJECT_KEYS} for row in projects
+                ]
             return self._gm.success_response(
-                {"projects": serializer.data, "total_count": total_count}
+                {"projects": projects, "total_count": total_count}
             )
 
         except Exception as e:
@@ -740,6 +766,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data["has_voice_calls"] = _project_has_voice_calls(
                 instance, has_traces=has_traces
             )
+        if for_agent(request):
+            # Column settings of the web tables.
+            data = {
+                key: value
+                for key, value in data.items()
+                if key not in {"config", "session_config"}
+            }
 
         return self._gm.success_response(data)
 

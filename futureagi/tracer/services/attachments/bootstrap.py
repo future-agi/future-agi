@@ -27,6 +27,7 @@ from accounts.api_key_policy import is_retired_key
 from accounts.key_scopes import refuse_scoped_key_request
 from accounts.models import OrgApiKey, User
 from accounts.models.workspace import Workspace
+from accounts.services.api_key_user import system_key_user
 from tracer.models.attachment import (
     AttachmentScope,
     AttachmentWriteGrant,
@@ -154,7 +155,11 @@ def _check_identity(writer, workspace, scope=None):
                 or not key.user.can_write_to_workspace(workspace)
             ):
                 raise AttachmentError("permission_denied", 403)
-        elif key.type != "system":
+        elif key.type == "system":
+            # The same rule as REST: the key acts as its organization's user.
+            if system_key_user(key) is None:
+                raise AttachmentError("permission_denied", 403)
+        else:
             raise AttachmentError("credential_scope_unsupported", 403)
     elif writer.kind == "user":
         user = User.objects.filter(pk=writer.id, is_active=True).first()

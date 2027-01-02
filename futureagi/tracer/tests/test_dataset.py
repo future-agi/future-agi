@@ -36,6 +36,7 @@ from model_hub.utils.dataset_limit import DatasetLimitCheck, DatasetLimitOutcome
 from tfc.constants.api_calls import APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.published_contract import assert_documented
 from tfc.utils.error_codes import get_error_message
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -1343,6 +1344,7 @@ class TestAddToExistingDatasetAPI:
         result = get_result(response)
         assert result["dataset_id"] == str(dataset.id)
         assert result["status"] == "processing"
+        assert_documented("post", "/tracer/dataset/add_to_existing_dataset/", response)
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_ch_only_span_ids_without_project(

@@ -2,6 +2,7 @@ from typing import Any
 
 import structlog
 from django.db.models import QuerySet
+from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
@@ -15,6 +16,7 @@ from agentcc.request_log_scope import (
     OrganizationRequestLogScopeMixin,
     reads_organization_request_logs,
 )
+from agentcc.serializers.contracts import GuardrailRulesResponseSerializer
 from agentcc.serializers.request_log import AgentccRequestLogSerializer
 from agentcc.serializers.request_queries import GatewayOverviewQuerySerializer
 from agentcc.services.analytics import (
@@ -38,6 +40,55 @@ from tfc.utils.base_viewset import withholds_workspace_rows
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+class GuardrailRulesQuerySerializer(GatewayOverviewQuerySerializer):
+    """The overview's time range and key filter, without its other options.
+
+    An agent gets a refusal for a value that cannot be read. The web app and
+    direct callers keep the answer for the default range.
+    """
+
+    granularity = None  # type: ignore[assignment]
+    cache_savings = None  # type: ignore[assignment]
+
+    def to_internal_value(self, data):
+        try:
+            return super().to_internal_value(data)
+        except serializers.ValidationError:
+            if getattr(self.context["request"], "mcp_response", False):
+                raise
+            return {}
+
+
+def unseen_traffic_note(request, *, owners_see_it: bool = True) -> dict[str, str]:
+    """``{"note": ...}`` for an MCP answer that cannot show the gateway's traffic.
+
+    Ingestion writes logs and sessions with no workspace, so any workspace but the
+    default one reads none of them (see ``request_log_scope``) and an agent reports
+    "no traffic". The web app gets nothing: its answer stays as it is.
+    """
+    workspace = getattr(request, "workspace", None)
+    if (
+        not getattr(request, "mcp_response", False)
+        or workspace is None
+        or workspace.is_default
+        or (owners_see_it and reads_organization_request_logs(request))
+    ):
+        return {}
+    who = (
+        ", or with an organization-wide API key of an Owner or Admin,"
+        if owners_see_it
+        else ""
+    )
+    return {
+        "note": (
+            "Gateway traffic is stored for the organization, not for a workspace, "
+            "and shows only in the default workspace. This connection uses another "
+            "workspace, so an empty answer or zeros here do not mean there was no "
+            f"traffic. Connect with the default workspace{who} to see it."
+        )
+    }
 
 
 def _parse_int(value, default):
@@ -123,7 +174,7 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
                 period_end,
                 metric_buckets=self.get_metric_buckets(),
             )
-            return self._gm.success_response(result)
+            return self._gm.success_response({**result, **unseen_traffic_note(request)})
         except Exception as e:
             logger.exception("analytics_overview_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -265,14 +316,24 @@ class AgentccAnalyticsViewSet(OrganizationRequestLogScopeMixin, GenericViewSet):
             logger.exception("analytics_guardrail_overview_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    @action(detail=False, methods=["get"], url_path="guardrail-rules")
+    @validated_request(
+        query_serializer=GuardrailRulesQuerySerializer,
+        responses={200: GuardrailRulesResponseSerializer},
+        serializer_context=lambda request: {"request": request},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="guardrail-rules",
+        pagination_class=None,
+    )
     @limit_read_time
     def guardrail_rules(self, request):
-        """Per-rule guardrail trigger breakdown."""
+        """Rules that fired in the time range, with how often each one did."""
         try:
             period_start, period_end, _ = parse_time_range(request.query_params)
             result = get_guardrail_rules(self.get_queryset(), period_start, period_end)
-            return self._gm.success_response(result)
+            return self._gm.success_response({**result, **unseen_traffic_note(request)})
         except Exception as e:
             logger.exception("analytics_guardrail_rules_error", error=str(e))
             return self._gm.bad_request(str(e))

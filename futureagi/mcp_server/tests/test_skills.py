@@ -430,7 +430,7 @@ def test_read_skill_file_reassembles_100kib_through_executor(
     )
     manifest = executor.execute_sync(
         required_tool(registry, "get_skill"),
-        {"name": "large-skill", "include_content": True},
+        {"name": "large-skill"},
         context,
     )
     assert "content" not in manifest["files"][0]

@@ -16,7 +16,6 @@ from ee.falcon_ai.agent import (
     _requires_turn_confirmation,
 )
 from ee.falcon_ai.modes import (
-    _OUTSIDE_ATTEMPT_TOOLS,
     drop_unentitled_tools,
     load_tools_for_mode,
 )
@@ -144,8 +143,17 @@ def test_drop_unentitled_tools_hides_all_entitled_tools_on_service_failure(
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_outside_attempt_tools_follow_feature_flag(monkeypatch, settings, enabled):
-    settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = enabled
+@pytest.mark.parametrize(
+    ("setting", "tool_name"),
+    [
+        ("AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED", "submit_epoch_attempt"),
+        ("HARNESS_VERSIONING_ENABLED", "draft_evidence_import"),
+    ],
+)
+def test_a_tool_follows_the_setting_its_catalog_entry_names(
+    monkeypatch, settings, setting, tool_name, enabled
+):
+    monkeypatch.setattr(settings, setting, enabled)
     monkeypatch.setattr(
         "ee.falcon_ai.modes.check_ee_feature", lambda *_args, **_kwargs: None
     )
@@ -154,9 +162,8 @@ def test_outside_attempt_tools_follow_feature_flag(monkeypatch, settings, enable
         t.name
         for t in drop_unentitled_tools(all_general, SimpleNamespace(id=uuid.uuid4()))
     }
-    for name in _OUTSIDE_ATTEMPT_TOOLS:
-        if registry.get(name) is not None:
-            assert (name in kept_names) is enabled
+    assert tool_name in {t.name for t in all_general}
+    assert (tool_name in kept_names) is enabled
 
 
 @pytest.mark.parametrize(

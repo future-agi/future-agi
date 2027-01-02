@@ -26,13 +26,10 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.tests._simulation_world import (
-    PHYSICAL_HOUR,
-    PHYSICAL_SERVICE,
     REFUSALS,
     REFUSED_STATUS,
     RUN_PARAMETERS,
     SERVES,
-    STARTED,
     _all_hidden,
     _carried,
     _ids,
@@ -42,9 +39,10 @@ from tracer.tests._simulation_world import (
 
 pytestmark = pytest.mark.django_db
 
-# The MCP tool that carries each by-id read. The exact read of one physical span
-# is ``get_span`` with the span reference in its query.
-TOOL = {"trace": "get_trace", "span": "get_span", "physical": "get_span"}
+# The MCP tool that carries each by-id read. ``named`` is ``get_span`` with the
+# project and the trace of the span beside its id, all the tool offers of the span
+# reference; the exact read of one physical span is left to the web.
+TOOL = {"trace": "get_trace", "span": "get_span", "named": "get_span"}
 READS = list(TOOL)
 
 
@@ -98,11 +96,6 @@ def _arguments(read, target, params):
     reference = {
         "project_id": params.pop("project_id", str(target.project.id)),
         "trace_id": target.trace_id,
-        "start_hour": PHYSICAL_HOUR.isoformat(),
-        "observation_type": "llm",
-        "service_name": PHYSICAL_SERVICE,
-        "expected_start_time": STARTED.isoformat(),
-        "expected_version": str(target.version),
     }
     return {"id": target.span_id, **reference, **params}
 
@@ -119,19 +112,19 @@ def _call(read, mcp, target, **params):
 
 def _served_project(read, result):
     if read == "trace":
-        return str(result["observation_spans"][0]["observation_span"]["project"])
+        return str(result["trace"]["project"])
     return str(result["observation_span"]["project"])
 
 
 def _missing_answer(read, mcp, world):  # noqa: F811
     """What the tool answers for a trace that does not exist."""
     nowhere = SimpleNamespace(
-        trace_id=str(uuid4()), span_id=str(uuid4()), project=world.prod, version=1
+        trace_id=str(uuid4()), span_id=str(uuid4()), project=world.prod
     )
     answer = _call(read, mcp, nowhere)
     world.analytics.calls.clear()
     # A schema refusal would carry no body; this is the view's own answer.
-    assert answer[0] == REFUSED_STATUS[read]
+    assert answer[0] == REFUSED_STATUS["trace" if read == "trace" else "span"]
     assert answer[1]
     return answer
 

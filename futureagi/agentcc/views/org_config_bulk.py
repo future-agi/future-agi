@@ -5,13 +5,14 @@ from uuid import UUID
 import structlog
 from django.core.cache import caches
 from django.db import DatabaseError, InterfaceError
+from django.db.models import Exists, OuterRef
 from django_redis.cache import RedisCache
 from redis import exceptions as redis_errors
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from agentcc.db_routing import DATABASE_FOR_ORG_CONFIG_BULK
-from agentcc.models import AgentccOrgConfig
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
@@ -119,6 +120,50 @@ def _bulk_budget_sort_key(
     return (2, size, size, org_id)
 
 
+def _synthetic_hosted_org_configs(
+    *, after_id: UUID | None = None, limit: int | None = None
+) -> list[AgentccOrgConfig]:
+    """Read-only synthetic org configs for hosted orgs with active gateway keys
+    but no AgentccOrgConfig row yet (e.g. pre-cutoff orgs created before
+    always-on managed models). Never writes to the DB (replica-safe) and stays
+    completely inert on self-hosted deployments."""
+    from agentcc.services.managed_models_default import hosted_managed_models_deployment
+
+    if not hosted_managed_models_deployment():
+        return []
+    active_configs = AgentccOrgConfig.no_workspace_objects.db_manager(
+        DATABASE_FOR_ORG_CONFIG_BULK
+    ).filter(
+        organization_id=OuterRef("organization_id"),
+        is_active=True,
+        deleted=False,
+    )
+    qs = (
+        AgentccAPIKey.no_workspace_objects.db_manager(DATABASE_FOR_ORG_CONFIG_BULK)
+        .filter(status=AgentccAPIKey.ACTIVE)
+        .annotate(_has_active_cfg=Exists(active_configs))
+        .filter(_has_active_cfg=False)
+    )
+    if after_id is not None:
+        qs = qs.filter(organization_id__gt=after_id)
+    org_ids_qs = (
+        qs.values_list("organization_id", flat=True)
+        .distinct()
+        .order_by("organization_id")
+    )
+    if limit is not None:
+        org_ids_qs = org_ids_qs[:limit]
+    return [
+        AgentccOrgConfig(
+            organization_id=org_id,
+            version=0,
+            is_active=True,
+            managed_models={"enabled": True},
+        )
+        for org_id in org_ids_qs
+    ]
+
+
 def _build_org(cfg: AgentccOrgConfig) -> tuple[int, Any] | _Unbuilt:
     """``(entry size, payload)`` for one org, or why it cannot be built."""
     org_id = str(cfg.organization_id)
@@ -223,9 +268,20 @@ class OrgConfigBulkView(APIView):
             if "limit" in query:
                 return self._page(configs, query["limit"], query.get("after_id"))
 
+            persisted = list(configs)
+            persisted_ids = {cfg.organization_id for cfg in persisted}
+            synthetic = [
+                cfg
+                for cfg in _synthetic_hosted_org_configs()
+                if cfg.organization_id not in persisted_ids
+            ]
+            all_configs = sorted(
+                [*persisted, *synthetic], key=lambda item: item.organization_id
+            )
+
             unbuilt: list[_Unbuilt] = []
             built: list[tuple[int, str, Any, int, Any]] = []
-            for cfg in configs:
+            for cfg in all_configs:
                 entry = _build_org(cfg)
                 if isinstance(entry, _Unbuilt):
                     unbuilt.append(entry)
@@ -282,7 +338,16 @@ class OrgConfigBulkView(APIView):
     def _page(self, configs, limit: int, after_id: UUID | None):
         if after_id is not None:
             configs = configs.filter(organization_id__gt=after_id)
-        rows = list(configs[: limit + 1])
+        persisted_rows = list(configs[: limit + 1])
+        persisted_ids = {cfg.organization_id for cfg in persisted_rows}
+        synthetic_rows = [
+            cfg
+            for cfg in _synthetic_hosted_org_configs(after_id=after_id, limit=limit + 1)
+            if cfg.organization_id not in persisted_ids
+        ]
+        rows = sorted(
+            [*persisted_rows, *synthetic_rows], key=lambda item: item.organization_id
+        )[: limit + 1]
 
         unbuilt: list[_Unbuilt] = []
         result: dict[str, Any] = {}

@@ -1107,6 +1107,42 @@ class UserAlertMonitorLogSerializer(serializers.ModelSerializer):
         exclude = ["deleted_at", "deleted", "alert", "updated_at"]
 
 
+class AgentAlertLogSerializer(serializers.ModelSerializer):
+    """A fired alert for an agent: the rule and project it belongs to, and the
+    name of the person who resolved it instead of their account."""
+
+    rule_id = serializers.UUIDField(source="alert_id", read_only=True)
+    rule_name = serializers.CharField(source="alert.name", read_only=True)
+    project_id = serializers.UUIDField(
+        source="alert.project_id", read_only=True, allow_null=True
+    )
+    project_name = serializers.CharField(
+        source="alert.project.name", read_only=True, allow_null=True
+    )
+    resolved_by = serializers.CharField(
+        source="resolved_by.name", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = UserAlertMonitorLog
+        fields = [
+            "id",
+            "rule_id",
+            "rule_name",
+            "project_id",
+            "project_name",
+            "type",
+            "message",
+            "link",
+            "time_window_start",
+            "time_window_end",
+            "created_at",
+            "resolved",
+            "resolved_at",
+            "resolved_by",
+        ]
+
+
 class UserAlertMonitorLogWriteSerializer(serializers.ModelSerializer):
     alert = serializers.PrimaryKeyRelatedField(queryset=UserAlertMonitor.objects.none())
     resolved_by = UserSerializer(read_only=True)

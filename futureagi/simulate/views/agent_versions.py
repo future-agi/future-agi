@@ -24,7 +24,8 @@ from simulate.serializers.response.agent_version import (
     AgentVersionValuesResponseSerializer,
 )
 from simulate.services import agent_versions
-from simulate.services.agent_compatibility import environment_compatibility
+from simulate.services.agent_answers import compact_version
+from simulate.services.agent_compatibility import built_from, environment_compatibility
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
@@ -91,6 +92,13 @@ class _AgentVersionView(APIView):
                 "version_not_found", "Agent version not found", status_code=404
             )
         return version
+
+    @staticmethod
+    def _shown(request, data):
+        """A change's answer as its caller reads it: an agent's with the version in short."""
+        if getattr(request, "mcp_response", False):
+            return {**data, "version": compact_version(data["version"])}
+        return data
 
 
 class RemovedAgentVersionDeleteView(_AgentVersionView):
@@ -174,14 +182,15 @@ class AgentVersionChangeView(_AgentVersionView):
                 else 0
             ),
         }
+        data = AgentVersionChangeResponseSerializer(
+            body,
+            context={
+                "request": request,
+                **version_list_context([change.version]),
+            },
+        ).data
         return Response(
-            AgentVersionChangeResponseSerializer(
-                body,
-                context={
-                    "request": request,
-                    **version_list_context([change.version]),
-                },
-            ).data,
+            self._shown(request, data),
             status=status.HTTP_202_ACCEPTED if change.created else status.HTTP_200_OK,
         )
 
@@ -207,12 +216,11 @@ class AgentVersionProductionView(_AgentVersionView):
             "version": version,
             "moved_environment_ids": [str(one) for one in moved],
         }
-        return Response(
-            AgentVersionProductionResponseSerializer(
-                body,
-                context={"request": request, **version_list_context([version])},
-            ).data
-        )
+        data = AgentVersionProductionResponseSerializer(
+            body,
+            context={"request": request, **version_list_context([version])},
+        ).data
+        return Response(self._shown(request, data))
 
 
 class AgentVersionRetryView(_AgentVersionView):
@@ -273,6 +281,23 @@ class AgentVersionCompatibilityView(_AgentVersionView):
         version = self._version(agent, version_id)
         environment_id = request.validated_query_data["environment_id"]
         environment = agent_versions.environment_of(agent, environment_id)
+        # Against another agent's environment every tool would read as removed, which
+        # misleads an agent. Other callers may compare any two they can read.
+        tested = {
+            one.agent_definition_id
+            for one in (built_from(environment), environment.agent_version)
+            if one is not None
+        }
+        if (
+            getattr(request, "mcp_response", False)
+            and tested
+            and agent.id not in tested
+        ):
+            raise HostedHarnessError(
+                "environment_not_found",
+                "This agent has no such environment",
+                status_code=404,
+            )
         body = {"environment_id": str(environment.id), "version_id": str(version.id)}
         body.update(environment_compatibility(environment, version))
         return Response(AgentVersionCompatibilityResponseSerializer(body).data)

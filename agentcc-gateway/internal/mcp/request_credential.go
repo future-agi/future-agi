@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"net/http"
+	"slices"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 )
 
 // requestCredential is intentionally not a HeaderSource. Once constructed it
@@ -79,6 +82,44 @@ func GuardClientAuth(auth AuthConfig, authorize func(context.Context) error) Aut
 	return AuthConfig{requestCredential: &requestCredential{legacy: auth, authorize: authorize}}
 }
 
+// sensitiveHeaders returns header names the egress guard should strip on
+// redirects and redact in logs (always including Authorization). Lives inside
+// request_credential.go so sealed requestCredential payloads stay private.
+func (a AuthConfig) sensitiveHeaders() []string {
+	out := []string{"Authorization"}
+	add := func(name string) {
+		if name == "" {
+			return
+		}
+		canon := http.CanonicalHeaderKey(name)
+		if !slices.Contains(out, canon) {
+			out = append(out, canon)
+		}
+	}
+	var collect func(AuthConfig)
+	collect = func(cfg AuthConfig) {
+		add(cfg.Header)
+		if cfg.Template != nil {
+			for _, name := range cfg.Template.HeaderNames() {
+				add(name)
+			}
+		}
+		if sh, ok := cfg.Source.(SensitiveHeaderSource); ok {
+			for _, name := range sh.SensitiveHeaders() {
+				add(name)
+			}
+		}
+		if cfg.requestCredential != nil {
+			for name := range cfg.requestCredential.bearerHeaders {
+				add(name)
+			}
+			collect(cfg.requestCredential.legacy)
+		}
+	}
+	collect(a)
+	return out
+}
+
 // installRequestCredential is called only by upstreamHTTPClient, shared by
 // HTTP POSTs, notification streams and legacy SSE GET/POSTs. Redials call the
 // same builder with the same opaque capability, not a cached authorization.
@@ -143,13 +184,23 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 			cloned.Header.Set(auth.Header, auth.Key)
 		}
 	}
+	var sourceTpl *credtemplate.Template
 	if auth.Source != nil {
-		headers, err := auth.Source.Header(req.Context())
-		if err != nil {
-			return rejectCredentialRequest(req, err)
-		}
-		for name, values := range headers {
-			cloned.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+		if ts, ok := auth.Source.(RequestTemplateSource); ok {
+			var err error
+			sourceTpl, err = ts.Template(req.Context(), cloned.URL.String())
+			if err != nil {
+				return rejectCredentialRequest(req, err)
+			}
+			recordTemplateScrubber(req.Context(), sourceTpl)
+		} else {
+			headers, err := auth.Source.Header(req.Context())
+			if err != nil {
+				return rejectCredentialRequest(req, err)
+			}
+			for name, values := range headers {
+				cloned.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+			}
 		}
 	}
 	for name, values := range t.sealed.bearerHeaders {
@@ -157,10 +208,14 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	// Recheck after a possibly slow source refresh or template placement and
 	// immediately before the underlying transport. Redirects enter here anew.
-	next := credentialDispatch{next: t.next, check: t.sealed.verify}
+	var next http.RoundTripper = credentialDispatch{next: t.next, check: t.sealed.verify}
+	if sourceTpl != nil {
+		next = sourceTpl.RoundTripper(next)
+	}
 	var resp *http.Response
 	var err error
 	if auth.Template != nil {
+		recordTemplateScrubber(req.Context(), auth.Template)
 		resp, err = auth.Template.RoundTripper(next).RoundTrip(cloned)
 	} else {
 		resp, err = next.RoundTrip(cloned)

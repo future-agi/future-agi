@@ -298,6 +298,7 @@ def get_enabled_tools(connection):
             tool.group in enabled_groups
             and tool.name not in disabled_tools
             and tool.is_available()
+            and tool.is_switched_on()
             and (tool.entitlement is None or has_entitlement(tool.entitlement))
         ):
             enabled_tool_names.add(tool.name)
@@ -327,8 +328,78 @@ REDACTED = "[Filtered]"
 
 # The tool-argument check in the executor starts its error text with this.
 ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
+# What both transports store for a failure on our side; it quotes nothing.
+UNEXPECTED_ERROR = "Tool execution failed"
 # Tools whose ``files`` argument carries whole file texts.
-FILE_TEXT_TOOLS = frozenset({"publish_skill"})
+FILE_TEXT_TOOLS = frozenset({"publish_skill", "submit_epoch_attempt"})
+# Past records are only rewritten for this tool; see scrub_publish_skill_usage_records.
+SCRUBBED_TOOLS = frozenset({"publish_skill"})
+# Arguments that carry what somebody said, wrote or stored: conversations, rows,
+# notes, prompts. A usage record keeps their type, count, size and sha256, at any
+# depth and for every tool.
+CONTENT_KEYS = frozenset(
+    {
+        "arguments",
+        "body_template",
+        "code",
+        "content",
+        "criteria",
+        "diagnosis_override",
+        "instructions",
+        "item_notes",
+        "messages",
+        "new_value",
+        "notes",
+        "openapi_spec",
+        "persona",
+        "prompt",
+        "reason",
+        "rows",
+        "summary",
+        "system_prompt",
+        "task_description",
+        "test_focus",
+        "text",
+        "tool_calls",
+        "transcripts",
+        "user_sim",
+    }
+)
+_ACTOR_CONTENT = frozenset(
+    {
+        "escalate_when",
+        "facts",
+        "fallback",
+        "fallback_arguments",
+        "goal",
+        "may_agree",
+        "private",
+        "role",
+        "stop_when",
+        "style",
+        "where",
+        "words",
+    }
+)
+# The same for names that are ordinary settings in other tools.
+TOOL_CONTENT_KEYS = {
+    "accept_environment_actor_unresolved": frozenset({"policy"}),
+    "add_annotation_queue_items": frozenset({"metadata"}),
+    "amend_environment_scenarios": frozenset({"value"}),
+    "create_environment_actor": _ACTOR_CONTENT,
+    "create_experiment": frozenset({"card", "value"}),
+    "create_prompt_with_text": frozenset({"prompt_config", "variable_names"}),
+    "create_rl_run": frozenset({"task_specs"}),
+    "run_evaluation": frozenset({"mapping", "params"}),
+    "run_prompt": frozenset({"variable_names"}),
+    "submit_annotation": frozenset({"value"}),
+    "test_evaluation": frozenset({"choices", "config"}),
+    "update_environment_actor": _ACTOR_CONTENT,
+    "validate_environment_actor": _ACTOR_CONTENT,
+}
+# Whatever its name, a longer string is stored as its length and sha256.
+MAX_KEPT_CHARS = 500
+_MAX_KEPT_NAME_CHARS = 100
 # Argument names such a tool does not define are never stored, only counted
 # under this key: a name can itself be text or a key.
 FILTERED_NAMES_KEY = "[Filtered names]"
@@ -590,7 +661,7 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     same files, so they are covered too. Neither transport validates the
     arguments before recording, so only the tool's own argument names keep
     their values, and only when the value fits that argument's schema (``note``
-    is free text, kept as sent within its schema's length); any other value is
+    is free text, kept as sent up to MAX_KEPT_CHARS); any other value is
     stored as REDACTED. A name the tool does not define is not stored at all,
     only counted under FILTERED_NAMES_KEY. Each file keeps its path (only a
     valid one, and redacted, as in _file_summary), size and sha256.
@@ -614,6 +685,181 @@ def _keep_file_digests_only(tool_name: str, params: object) -> object:
     return kept
 
 
+def _summary(value: object) -> object:
+    """What a usage record keeps of a text or of a list or map of texts."""
+    if value is None or isinstance(value, bool) or value == REDACTED:
+        return value
+    if isinstance(value, str):
+        kind, text = "string", value
+    else:
+        kinds: dict[type, str] = {list: "list", dict: "object"}
+        kind = kinds.get(type(value), "number")
+        text = json.dumps(value, sort_keys=True)
+    data = text.encode("utf-8", "surrogatepass")
+    summary: dict[str, object] = {"type": kind}
+    if isinstance(value, str | list | dict):
+        summary["count"] = len(value)
+    summary["size_bytes"] = len(data)
+    summary["sha256"] = hashlib.sha256(data).hexdigest()
+    return summary
+
+
+def _nested_schemas(schema: object, definitions: dict, seen: frozenset = frozenset()):
+    """Each (name, schema) of the properties below ``schema``, at any depth."""
+    if not isinstance(schema, dict):
+        return
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref not in seen:
+        target = definitions.get(ref.rsplit("/", 1)[-1])
+        yield from _nested_schemas(target, definitions, seen | {ref})
+    for branch in ("anyOf", "oneOf", "allOf"):
+        for part in schema.get(branch) or ():
+            yield from _nested_schemas(part, definitions, seen)
+    yield from _nested_schemas(schema.get("items"), definitions, seen)
+    for name, child in (schema.get("properties") or {}).items():
+        yield name, child
+        yield from _nested_schemas(child, definitions, seen)
+
+
+def _takes_text(schema: object) -> bool:
+    """Whether a property is itself a string or a list of strings."""
+    if not isinstance(schema, dict):
+        return False
+    if schema.get("type") == "string":
+        return True
+    return any(
+        _takes_text(part)
+        for part in (
+            schema.get("items"),
+            *(schema.get("anyOf") or ()),
+            *(schema.get("oneOf") or ()),
+            *(schema.get("allOf") or ()),
+        )
+    )
+
+
+@lru_cache(maxsize=512)
+def _text_rules(
+    tool_name: str,
+) -> tuple[frozenset[str], dict[str, frozenset[str]] | None, dict[str, frozenset[str]]]:
+    """The content names of a tool, its arguments with their enums, and its mixed
+    arguments.
+
+    A mixed argument holds content beside settings, such as the messages and the
+    model of a prompt. Only the strings under the names it defines are kept, so a
+    text sent under a wrong name or in the wrong place is not stored either.
+    """
+    from mcp_server.generated_registry import registry
+
+    content = CONTENT_KEYS | TOOL_CONTENT_KEYS.get(tool_name, frozenset())
+    tool = registry.get(tool_name)
+    if tool is None:
+        return content, None, {}
+    definitions = tool.input_schema.get("definitions") or {}
+    properties = tool.input_schema.get("properties") or {}
+    mixed = {}
+    for argument, schema in properties.items():
+        nested = list(_nested_schemas(schema, definitions))
+        if any(name in content for name, _ in nested):
+            mixed[argument] = frozenset(
+                name for name, child in nested if _takes_text(child)
+            )
+    arguments = {
+        name: frozenset(
+            value for value in schema.get("enum") or () if isinstance(value, str)
+        )
+        for name, schema in properties.items()
+    }
+    return content, arguments, mixed
+
+
+def _keep_no_texts(tool_name: str, params: object) -> tuple[object, bool]:
+    """``params`` with every text replaced by its summary, and whether any was.
+
+    IDs, names, enums, numbers and filters stay as they are.
+    """
+    content, arguments, mixed = _text_rules(tool_name)
+    replaced = False
+
+    def summarize(value: object) -> object:
+        nonlocal replaced
+        summary = _summary(value)
+        replaced = replaced or summary is not value
+        return summary
+
+    def visit(value: object, name: str, readable: frozenset[str] | None) -> object:
+        """``readable``: the only names whose strings are kept; None for all."""
+        nonlocal replaced
+        if isinstance(value, dict):
+            kept = {}
+            for key, item in value.items():
+                if len(key) > _MAX_KEPT_NAME_CHARS:
+                    replaced = True
+                    digest = hashlib.sha256(key.encode("utf-8", "surrogatepass"))
+                    label = f"[{len(key)} characters, sha256 {digest.hexdigest()}]"
+                else:
+                    label = key
+                kept[label] = (
+                    summarize(item) if key in content else visit(item, key, readable)
+                )
+            return kept
+        if isinstance(value, list):
+            return [visit(item, name, readable) for item in value]
+        if not isinstance(value, str) or value == REDACTED:
+            return value
+        if len(value) > MAX_KEPT_CHARS:
+            return summarize(value)
+        if readable is not None and name not in readable and not _is_uuid_string(value):
+            return summarize(value)
+        if value.lstrip()[:1] in ("{", "["):
+            # Some clients send a map or a list as JSON text.
+            try:
+                decoded = json.loads(value)
+            except (ValueError, RecursionError):
+                return summarize(value)
+            before, replaced = replaced, False
+            visit(decoded, name, readable)
+            holds_text, replaced = replaced, before
+            if holds_text or redact_params(decoded) != decoded:
+                return summarize(value)
+        return value
+
+    if not isinstance(params, dict):
+        return visit(params, "", None), replaced
+    kept: dict[str, object] = {}
+    for key, value in params.items():
+        if key == "files" and tool_name in FILE_TEXT_TOOLS:
+            kept[key] = value  # Already paths, sizes and hashes only.
+        elif (
+            arguments is not None and key not in arguments and key != FILTERED_NAMES_KEY
+        ):
+            # Not an argument of this tool: a wrong name can hold any text.
+            kept.update(visit({key: value}, key, frozenset()))  # type: ignore[call-overload]
+        elif arguments and isinstance(value, str) and value in arguments.get(key, ()):
+            # One of the fixed choices, also under a name that is content elsewhere.
+            kept[key] = value
+        else:
+            kept.update(visit({key: value}, key, mixed.get(key)))  # type: ignore[call-overload]
+    return kept, replaced
+
+
+_ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+
+
+def _error_without_texts(error_msg: str, error_code: str, params: object) -> str:
+    """An error of a call whose texts are not stored: it can quote them."""
+    if error_msg.startswith(ARGUMENT_ERROR_PREFIX):
+        return "Tool call failed; invalid arguments omitted from audit log."
+    if error_msg == UNEXPECTED_ERROR:
+        return error_msg
+    message = "Tool call failed; details omitted from audit log: they can quote the text of the call."
+    if _ERROR_CODE.fullmatch(error_code) and error_code not in json.dumps(
+        params, cls=_UUIDEncoder
+    ):
+        message += f" Code: {error_code}."
+    return message
+
+
 def scrub_publish_skill_usage_records(
     *, using: str = "default", batch_size: int = 500
 ) -> int:
@@ -624,7 +870,7 @@ def scrub_publish_skill_usage_records(
     last_id: uuid.UUID | None = None
     while True:
         qs = MCPUsageRecord._base_manager.using(using).filter(
-            tool_name__in=FILE_TEXT_TOOLS,
+            tool_name__in=SCRUBBED_TOOLS,
         )
         if last_id is not None:
             qs = qs.filter(id__gt=last_id)
@@ -640,7 +886,7 @@ def scrub_publish_skill_usage_records(
             err = row.error_message
             if (
                 err
-                and row.tool_name in FILE_TEXT_TOOLS
+                and row.tool_name in SCRUBBED_TOOLS
                 and err.startswith(ARGUMENT_ERROR_PREFIX)
             ):
                 err = "Tool call failed; invalid arguments omitted from audit log."
@@ -661,9 +907,30 @@ def scrub_publish_skill_usage_records(
     return scrubbed
 
 
-def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):
-    """Record a tool call in MCPUsageRecord."""
+def record_usage(
+    session,
+    tool_name,
+    tool_group,
+    params,
+    status,
+    error_msg,
+    latency_ms,
+    *,
+    error_code="",
+):
+    """Record a tool call in MCPUsageRecord, without the texts it carried."""
     sanitized = _sanitize_params(params)
+    checked = _keep_file_digests_only(tool_name, sanitized)
+    stored, texts_left_out = _keep_no_texts(tool_name, checked)
+    if tool_name in FILE_TEXT_TOOLS and checked != sanitized:
+        # An attempt's refusal can quote its files. A publishing one names the
+        # finding only, but it can quote any other value that was left out.
+        texts_left_out = (
+            texts_left_out
+            or tool_name not in SCRUBBED_TOOLS
+            or not isinstance(checked, dict)
+            or {**checked, "files": None} != {**sanitized, "files": None}
+        )
     # API/provider errors can echo input credentials. Keep these error details
     # in the caller's response, not the persistent analytics record.
     if error_msg and sanitized != json.loads(
@@ -679,6 +946,8 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
     ):
         # Argument validation quotes the offending value, here a file's text.
         error_msg = "Tool call failed; invalid arguments omitted from audit log."
+    elif error_msg and texts_left_out and status != "rate_limited":
+        error_msg = _error_without_texts(error_msg, error_code, params)
     # Calls to the platform's own MCP server are not metered. The BYO MCP
     # meter covers only customer-owned servers proxied through the gateway,
     # so this audit row is the only record a platform call leaves.
@@ -689,7 +958,7 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         user=session.user,
         tool_name=tool_name,
         tool_group=tool_group,
-        request_params=_keep_file_digests_only(tool_name, sanitized),
+        request_params=stored,
         response_status=status,
         error_message=error_msg,
         latency_ms=latency_ms,

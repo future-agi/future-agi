@@ -1,0 +1,11 @@
+get_usage_overview:
+  title: Future AGI bill and plan usage
+  description: >
+    Return how much the organization has used and spent on Future AGI in a month: plan, estimated
+    cost, and per billed item the usage, the free allowance and the projected usage. It covers all
+    workspaces. This is the Future AGI bill, not what your model providers charge: for LLM cost in
+    traces use run_sql, for calls through the AI gateway use get_gateway_analytics.
+  keywords: [spend, billing, invoice, quota, credits, cost this month, plan limit]
+  params:
+    period: 'Month as YYYY-MM, for example "2026-11". Default is the current month.'
+    period_end: 'Last month of a range as YYYY-MM, sent together with period. Example: period "2026-10" and period_end "2026-12".'

@@ -13,6 +13,7 @@ Flow:
 """
 
 import json
+from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
@@ -32,6 +33,24 @@ TOOL_RESULT_BLOCK_LABEL = "tool_result"
 REPLAYED_ASSISTANT_BLOCK_LABEL = "replayed_assistant"
 CONVERSATION_SUMMARY_BLOCK_LABEL = "conversation_summary"
 SUMMARY_HAS_STORED_CONTENT_KEY = "summary_has_stored_content"
+
+
+def is_whole_read(tool_name: str, args: Any) -> bool:
+    """Whether the model needs the whole answer: a text cut in the middle cannot be
+    edited and saved again."""
+    if tool_name == "read_trace_span":
+        return bool((args or {}).get("exact"))
+    return tool_name in ("get_prompt_template", "get_prompt_run")
+
+
+def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
+    arguments = (call.get("function") or {}).get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = None
+    return arguments if isinstance(arguments, dict) else {}
 
 
 def frame_tool_result(text: str) -> str:
@@ -539,18 +558,38 @@ class ContextManager:
         return [msg for msg, _ in self._enrich_history_with_flags(history)]
 
     def truncate_messages(self, messages):
-        """Truncate large tool results in the agent loop's message list."""
+        """Truncate large tool results in the agent loop's message list.
+
+        A whole read keeps the wider budget that it got when it was added.
+        """
+        whole_reads = {
+            call.get("id")
+            for msg in messages
+            if msg.get("role") == "assistant"
+            for call in msg.get("tool_calls") or []
+            if is_whole_read(
+                (call.get("function") or {}).get("name") or "",
+                _call_arguments(call),
+            )
+        }
         open_prefix = f"{block_open(TOOL_RESULT_BLOCK_LABEL)}\n"
         close_suffix = f"\n{block_close(TOOL_RESULT_BLOCK_LABEL)}"
         for msg in messages:
-            if (
-                msg.get("role") == "tool"
-                and len(msg.get("content", "")) > self.MAX_RESULT_CHARS
-            ):
-                content = msg["content"]
-                if content.startswith(open_prefix) and content.endswith(close_suffix):
-                    inner = content[len(open_prefix) : -len(close_suffix)]
-                    msg["content"] = frame_tool_result(self.truncate_result(inner))
-                else:
-                    msg["content"] = self.truncate_result(content)
+            if msg.get("role") != "tool":
+                continue
+            limit = (
+                self.MAX_EXACT_RESULT_CHARS
+                if msg.get("tool_call_id") in whole_reads
+                else self.MAX_RESULT_CHARS
+            )
+            content = msg.get("content", "")
+            if len(content) <= limit:
+                continue
+            if content.startswith(open_prefix) and content.endswith(close_suffix):
+                inner = content[len(open_prefix) : -len(close_suffix)]
+                msg["content"] = frame_tool_result(
+                    self.truncate_result(inner, max_chars=limit)
+                )
+            else:
+                msg["content"] = self.truncate_result(content, max_chars=limit)
         return messages

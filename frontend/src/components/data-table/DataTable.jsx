@@ -127,9 +127,11 @@ export default function DataTable({
   headerHeight: headerHeightProp,
   enableSelection = false,
   // Additive (R3 P1): row class (active/focus ring), right-click per row,
-  // a custom empty overlay node and the grid's accessible name.
+  // opt-in middle-click per row, a custom empty overlay node and the grid's
+  // accessible name.
   getRowClassName,
   onRowContextMenu,
+  onRowAuxClick,
   emptyContent,
   ariaLabel,
   // Additive (one view, ONE-VIEW-SPEC §3.2 / §3.10): `layout` from
@@ -163,6 +165,9 @@ export default function DataTable({
   // also scrolls a cell or control that takes focus into view.
   showScrollbar = false,
   pinnedRight,
+  // Additive: size the grid container to fit short row lists cleanly (capping
+  // at 100% so long lists still scroll internally with sticky headers).
+  fitContent = false,
 }) {
   const theme = useTheme();
   // Inside <ClassicDensity> (projects list) rows, headers and text keep the
@@ -193,6 +198,10 @@ export default function DataTable({
       ),
     };
   }, [layout, columns]);
+  // Frozen columns matter only while the table is wider than its box: then
+  // they stick and end at a line. A table that fits never scrolls sideways,
+  // so it gets no sticky cells, no edge line, and no no-op Freeze actions.
+  const [scrollsX, setScrollsX] = useState(false);
   const hm = useHeaderMenu(
     menuLayout ?? { columns: [], canMoveBy: () => ({ ok: false }) },
     {
@@ -204,6 +213,7 @@ export default function DataTable({
         : undefined,
       group,
       onGroup,
+      canFreeze: scrollsX,
     },
   );
   const menuOn = Boolean(headerMenu && layout);
@@ -435,7 +445,8 @@ export default function DataTable({
   const emptyRef = useRef({ emptyContent, emptyMessage });
   emptyRef.current = { emptyContent, emptyMessage };
   const loadingRef = useRef({ hasRows: false, rowHeight });
-  const hasRows = (gr.rows ?? data ?? []).length > 0;
+  const visibleRows = gr.rows ?? (data || []);
+  const hasRows = visibleRows.length > 0;
   loadingRef.current = { hasRows, rowHeight };
   const slots = useMemo(
     () => ({
@@ -525,18 +536,18 @@ export default function DataTable({
   }, [columns, pinnedRight]);
   const pinRightField = pinRight?.field ?? null;
   const [pinLefts, setPinLefts] = useState({});
-  // Frozen columns matter only while the table is wider than its box: then
-  // they stick and end at a line. A table that fits never scrolls sideways,
-  // so it gets no sticky cells and no line (that read as a stray divider).
-  const [scrollsX, setScrollsX] = useState(false);
   // DataGrid mounts its scroller only after it has measured itself, which is
   // after this effect first runs; the effect runs again once it is there.
   const [scrollerMounts, setScrollerMounts] = useState(0);
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || (!pinnedFields.length && !pinRightField)) {
-      // No frozen columns: keep the same object (no extra render for the
-      // callers that never pass a layout).
+    const hasPins = Boolean(pinnedFields.length || pinRightField);
+    const needsMeasure = Boolean(
+      hasPins || menuOn || fitContent || showScrollbar,
+    );
+    if (!root || !needsMeasure) {
+      // No frozen columns or overflow consumers: keep the same object (no
+      // extra render for callers that never pass a layout).
       setPinLefts((cur) => (Object.keys(cur).length ? {} : cur));
       setScrollsX(false);
       return undefined;
@@ -559,6 +570,7 @@ export default function DataTable({
     // back: a left pin by scrollLeft, a right pin by scrollLeft less the
     // furthest it can scroll (0 at the right end).
     const onScroll = () => {
+      if (!hasPins) return;
       const left = scroller?.scrollLeft ?? 0;
       const max = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
       root.style.setProperty("--fa-scroll-left", `${left}px`);
@@ -574,25 +586,29 @@ export default function DataTable({
       );
     };
     const measure = () => {
-      let left = 0;
-      const next = {};
-      fields.forEach((f) => {
-        const el = root.querySelector(
-          `.MuiDataGrid-columnHeader[data-field="${CSS.escape(f)}"]`,
+      if (fields.length) {
+        let left = 0;
+        const next = {};
+        fields.forEach((f) => {
+          const el = root.querySelector(
+            `.MuiDataGrid-columnHeader[data-field="${CSS.escape(f)}"]`,
+          );
+          next[f] = left;
+          left += el ? el.getBoundingClientRect().width : 0;
+        });
+        setPinLefts((cur) =>
+          JSON.stringify(cur) === JSON.stringify(next) ? cur : next,
         );
-        next[f] = left;
-        left += el ? el.getBoundingClientRect().width : 0;
-      });
-      setPinLefts((cur) =>
-        JSON.stringify(cur) === JSON.stringify(next) ? cur : next,
-      );
+      } else {
+        setPinLefts((cur) => (Object.keys(cur).length ? {} : cur));
+      }
       const box = root.querySelector(".MuiDataGrid-virtualScroller");
       setScrollsX(Boolean(box) && box.scrollWidth - box.clientWidth > 1);
       // A resize changes how far the table can scroll.
       onScroll();
     };
     measure();
-    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    if (hasPins) scroller?.addEventListener("scroll", onScroll, { passive: true });
     const ro =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(measure)
@@ -605,7 +621,7 @@ export default function DataTable({
     );
     if (content) ro?.observe(content);
     return () => {
-      scroller?.removeEventListener("scroll", onScroll);
+      if (hasPins) scroller?.removeEventListener("scroll", onScroll);
       ro?.disconnect();
       waitForScroller?.disconnect();
     };
@@ -614,6 +630,9 @@ export default function DataTable({
     enableSelection,
     muiColumns,
     pinRightField,
+    menuOn,
+    fitContent,
+    showScrollbar,
     scrollerMounts,
     theme.palette.divider,
   ]);
@@ -633,6 +652,7 @@ export default function DataTable({
         right: 0,
         zIndex: 2,
         bgcolor: "background.paper",
+        ...(pinRight.field === "actions" ? { padding: "0px" } : {}),
         ...edge,
       };
       out[`& .MuiDataGrid-row:hover .MuiDataGrid-cell${sel}`] = tint(
@@ -769,6 +789,23 @@ export default function DataTable({
       }
     : undefined;
 
+  const fittedHeight =
+    fitContent && hasRows
+      ? headerHeight +
+        visibleRows.length * rowHeight +
+        (scrollsX && showScrollbar ? SCROLLBAR_SIZE : 0) +
+        2
+      : null;
+
+  const findRowFromEvent = (event) => {
+    const id = event.currentTarget?.getAttribute("data-id");
+    return gr.findRow
+      ? gr.findRow(id)
+      : (data || []).find(
+          (r) => String(getRowId ? getRowId(r) : r.id) === id,
+        );
+  };
+
   return (
     <Box
       ref={rootRef}
@@ -780,10 +817,20 @@ export default function DataTable({
       onContextMenu={onRootContextMenu}
       onKeyDownCapture={onRootKeyDown}
       onFocus={onRootFocus}
-      sx={{ flex: 1, minWidth: 0, minHeight: 0, height: "100%" }}
+      sx={
+        fittedHeight != null
+          ? {
+              flex: "0 1 auto",
+              minWidth: 0,
+              minHeight: 0,
+              height: `${fittedHeight}px`,
+              maxHeight: "100%",
+            }
+          : { flex: 1, minWidth: 0, minHeight: 0, height: "100%" }
+      }
     >
       <DataGrid
-        rows={gr.rows ?? (data || [])}
+        rows={visibleRows}
         columns={[...checkGutter, ...gridColumns]}
         loading={isLoading}
         getRowId={gr.getGridRowId ?? (getRowId || ((row) => row.id))}
@@ -808,10 +855,17 @@ export default function DataTable({
         // Column visibility
         columnVisibilityModel={muiColumnVisibility}
         onColumnVisibilityModelChange={onColumnVisibilityChange}
-        // Row click
+        // Row click (group headers toggle expand/collapse across the whole row;
+        // forwards the mouse event so callers can support Cmd/Ctrl-click new tab)
         onRowClick={
-          onRowClick
-            ? (params) => !params.row.__group && onRowClick(params.row)
+          onRowClick || onToggleGroup
+            ? (params, event) => {
+                if (params.row.__group) {
+                  onToggleGroup?.(params.row.__group.key);
+                  return;
+                }
+                onRowClick?.(params.row, event);
+              }
             : undefined
         }
         // No virtualization — paginated at 50 rows max, plain DOM = no white flash
@@ -840,20 +894,36 @@ export default function DataTable({
         aria-label={ariaLabel}
         slots={slots}
         slotProps={
-          onRowContextMenu
+          onRowContextMenu || onRowAuxClick
             ? {
                 row: {
-                  onContextMenu: (event) => {
-                    const id = event.currentTarget?.getAttribute("data-id");
-                    const row = gr.findRow
-                      ? gr.findRow(id)
-                      : (data || []).find(
-                          (r) => String(getRowId ? getRowId(r) : r.id) === id,
-                        );
-                    if (!row) return;
-                    event.preventDefault();
-                    onRowContextMenu(row, event);
-                  },
+                  ...(onRowContextMenu
+                    ? {
+                        onContextMenu: (event) => {
+                          const row = findRowFromEvent(event);
+                          if (!row) return;
+                          event.preventDefault();
+                          onRowContextMenu(row, event);
+                        },
+                      }
+                    : {}),
+                  ...(onRowAuxClick
+                    ? {
+                        onAuxClick: (event) => {
+                          if (event.button !== 1) return;
+                          if (
+                            event.target?.closest?.(
+                              "a, button, input, [role='checkbox']",
+                            )
+                          )
+                            return;
+                          const row = findRowFromEvent(event);
+                          if (!row || row.__group) return;
+                          event.preventDefault();
+                          onRowAuxClick(row, event);
+                        },
+                      }
+                    : {}),
                 },
               }
             : undefined
@@ -934,17 +1004,26 @@ export default function DataTable({
           ...(!hasRows && {
             "& .MuiDataGrid-overlayWrapper": { minHeight: 200 },
           }),
-          // W9 A3: group header rows: a quiet band, no checkbox.
+          // Actions column owns its full cell hit area so missing ⋮ by 2 px
+          // never navigates away via row click.
+          '& .MuiDataGrid-cell[data-field="actions"]': {
+            padding: "0px",
+          },
+          // W9 A3: group header rows: a quiet band, no checkbox; clicking
+          // anywhere on the row toggles the group when onToggleGroup is wired.
           "& .MuiDataGrid-row.fa-group-row": {
             bgcolor: alpha(theme.palette.text.primary, 0.03),
-            cursor: "default",
+            cursor: onToggleGroup ? "pointer" : "default",
+          },
+          "& .MuiDataGrid-row.fa-group-row .MuiDataGrid-cell": {
+            cursor: onToggleGroup ? "pointer" : "default",
           },
           "& .MuiDataGrid-row.fa-group-row .MuiDataGrid-cellCheckbox > *": {
             visibility: "hidden",
           },
-          // Hover-select: the checkbox column is only as wide as the box, so
-          // the first column starts right after it (no blank gutter, and
-          // showing the box on hover moves nothing).
+          // Hover-select: the checkbox column is only as wide as the box, and
+          // the checkbox root fills the entire 28×rowHeight cell so clicking
+          // above/below the glyph never falls through to row navigation.
           ...(checkGutter.length
             ? {
                 "& .MuiDataGrid-cellCheckbox, & .MuiDataGrid-columnHeaderCheckbox":
@@ -957,16 +1036,20 @@ export default function DataTable({
                 "&& .MuiDataGrid-cellCheckbox .MuiCheckbox-root, && .MuiDataGrid-columnHeaderCheckbox .MuiCheckbox-root":
                   {
                     position: "absolute",
-                    left: 2,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    bgcolor: "background.paper",
-                    borderRadius: "4px",
-                    p: "4px",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    borderRadius: 0,
+                    p: 0,
                   },
               }
             : {}),
           ...pinSx,
+          // Keep actions cell zero padding even when pinnedRight="actions"
+          // applies sticky styles via pinSx under horizontal overflow.
+          '&& .MuiDataGrid-cell[data-field="actions"]': {
+            padding: "0px",
+          },
           ...(Object.keys(scrollerSx).length
             ? { "& .MuiDataGrid-virtualScroller": scrollerSx }
             : {}),

@@ -117,8 +117,48 @@ class PromptRunStatusResponseSerializer(serializers.Serializer):
     result = PromptRunStatusResultSerializer()
 
 
+class PromptVersionLabelSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    type = serializers.CharField()
+
+
+class PromptSetDefaultResultSerializer(PromptHistoryExecutionSerializer):
+    """The new default version. Describes the answer only.
+
+    The stored JSON of a version is a list, an object or null, which the base
+    serializer documents as an object.
+    """
+
+    output = JsonValueField(allow_null=True)
+    prompt_config_snapshot = JsonValueField(allow_null=True)  # type: ignore[assignment]
+    metadata = JsonValueField(allow_null=True)
+    evaluation_results = JsonValueField(allow_null=True)
+    evaluation_configs = JsonValueField(allow_null=True)
+    placeholders = JsonValueField(allow_null=True)
+    labels = PromptVersionLabelSerializer(many=True)  # type: ignore[assignment]
+
+    class Meta(PromptHistoryExecutionSerializer.Meta):
+        # As in PromptCreateDraftResultSerializer: the row already exists.
+        validators: list[Any] = []
+
+
+class PromptSetDefaultResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = PromptSetDefaultResultSerializer()
+
+
+class _FilteredDateTimeField(serializers.DateTimeField):
+    """Described here; ``PromptTemplateFilter`` reads it and refuses a wrong one."""
+
+    def to_internal_value(self, value):
+        return value
+
+
 class PromptTemplateListQuerySerializer(serializers.Serializer):
     modality = serializers.ListField(child=serializers.CharField(), required=False)
+    created_at_after = _FilteredDateTimeField(required=False)
+    created_at_before = _FilteredDateTimeField(required=False)
 
 
 class PromptCreateDraftRequestSerializer(serializers.Serializer):
@@ -154,6 +194,9 @@ class PromptCreateDraftRequestSerializer(serializers.Serializer):
         return value
 
     def validate_variable_names(self, value):
+        # A list of names is saved as sent.
+        if not isinstance(value, dict):
+            return value or {}
         return normalize_prompt_variable_names(value)
 
     def validate(self, attrs):

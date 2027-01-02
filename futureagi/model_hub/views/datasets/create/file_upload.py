@@ -767,7 +767,20 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
 
                             # Handle media data types - skip blank/NaN cells instead of queuing "nan"
                             if is_media_column:
-                                normalized_media = normalize_cell_value(value)
+                                if (
+                                    column.data_type == DataTypeChoices.IMAGES.value
+                                    and isinstance(value, (list, tuple))
+                                ):
+                                    # Preserve native list/tuple values (e.g. JSONL imports)
+                                    # as valid JSON arrays so parse_image_urls never sees
+                                    # Python repr strings with single quotes.
+                                    normalized_media = (
+                                        json.dumps(list(value))
+                                        if len(value) > 0
+                                        else None
+                                    )
+                                else:
+                                    normalized_media = normalize_cell_value(value)
                                 if normalized_media is None:
                                     cell_value = None
                                     status = CellStatus.PASS.value

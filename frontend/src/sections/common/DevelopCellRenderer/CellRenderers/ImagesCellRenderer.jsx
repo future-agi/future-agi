@@ -56,24 +56,32 @@ const ImagesCellRenderer = ({
 
     const newImages = [...imageUrls];
     let processed = 0;
+    let addedCount = 0;
+
+    const finishFile = () => {
+      processed += 1;
+      if (processed === validFiles.length && addedCount > 0) {
+        onCellValueChanged?.({
+          ...params,
+          newValue: JSON.stringify(newImages),
+        });
+      }
+    };
 
     validFiles.forEach((file) => {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        newImages.push(reader.result);
-        processed++;
-        if (processed === validFiles.length) {
-          onCellValueChanged?.({
-            ...params,
-            newValue: JSON.stringify(newImages),
-          });
+      reader.onload = () => {
+        if (reader.result) {
+          newImages.push(reader.result);
+          addedCount += 1;
         }
+        finishFile();
       };
       reader.onerror = () => {
         enqueueSnackbar(`Failed to read file: ${file.name}`, {
           variant: "error",
         });
-        processed++;
+        finishFile();
       };
       reader.readAsDataURL(file);
     });
@@ -250,10 +258,15 @@ const ImagesCellRenderer = ({
                     color="text.primary"
                     textAlign="center"
                   >
-                    <label
-                      htmlFor="file-upload"
-                      style={{
-                        color: "var(--primary-main)",
+                    <Box
+                      component="button"
+                      type="button"
+                      sx={{
+                        border: 0,
+                        p: 0,
+                        bgcolor: "transparent",
+                        font: "inherit",
+                        color: "primary.main",
                         cursor: "pointer",
                       }}
                       onClick={(e) => {
@@ -263,7 +276,7 @@ const ImagesCellRenderer = ({
                       }}
                     >
                       Click here
-                    </label>{" "}
+                    </Box>{" "}
                     to upload images or <br />
                     drop image files here
                   </Typography>
