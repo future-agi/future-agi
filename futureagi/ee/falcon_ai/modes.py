@@ -43,6 +43,8 @@ ALL_CATEGORIES = [
     "annotations",
     "evaluations",
     "tracing",
+    # Eval tasks, alert rules and error issues, which the catalog groups apart.
+    "observability_eval_writes",
     "error_feed",
     "dashboards",
     "experiments",
@@ -75,7 +77,7 @@ MODES = {
         "description": "Dataset management",
     },
     "evaluations": {
-        "categories": ["context", "evaluations", "web"],
+        "categories": ["context", "evaluations", "observability_eval_writes", "web"],
         # 'add evals' / 'run evals' lands here on any page (keyword match), and
         # the prompt points those asks at dataset eval tools, which the catalog
         # files under `datasets`. Tool calls resolve only from the mode's list.
@@ -84,11 +86,23 @@ MODES = {
             "run_dataset_evals",
             "list_dataset_evaluations",
             "list_datasets",
+            # Changing an eval task or an alert rule starts from its ID and state.
+            "list_eval_tasks",
+            "get_eval_task",
+            "list_eval_task_errors",
+            "list_eval_configs",
+            "list_alert_rules",
         ],
         "description": "Evaluation analysis",
     },
     "tracing": {
-        "categories": ["context", "tracing", "error_feed", "dashboards"],
+        "categories": [
+            "context",
+            "tracing",
+            "observability_eval_writes",
+            "error_feed",
+            "dashboards",
+        ],
         "description": "Trace debugging",
     },
     "experiments": {
@@ -303,7 +317,7 @@ def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_to
     scored.sort(key=lambda x: -x[0])
 
     # Take scored candidates to fill remaining slots
-    remaining_slots = max_tools - len(must_include)
+    remaining_slots = max(0, max_tools - len(must_include))
     top_candidates = [t for s, t in scored[:remaining_slots]]
 
     return must_include + top_candidates
@@ -360,22 +374,9 @@ def load_tools_for_mode(mode, active_skill=None, focus=None):
                 tools.append(tool)
                 seen.add(name)
 
-    # Cap tool count to avoid exceeding LLM context limits
-    MAX_TOOLS = 300
-    if len(tools) > MAX_TOOLS:
-        logger.warning("tool_count_exceeded", count=len(tools), max=MAX_TOOLS)
-        tools = tools[:MAX_TOOLS]
-
+    # Not capped: a call by name is resolved from this list, and
+    # filter_tools_for_message picks the few the model gets with each message.
     return tools
-
-
-_OUTSIDE_ATTEMPT_TOOLS: frozenset[str] = frozenset(
-    {
-        "get_epoch_coding_agent_brief",
-        "submit_epoch_attempt",
-        "get_epoch_attempt_verdict",
-    }
-)
 
 
 def drop_unentitled_tools(tools, organization):
@@ -384,14 +385,9 @@ def drop_unentitled_tools(tools, organization):
     The same check the MCP listing and the tool's REST view make, so a tool the
     plan lacks is not offered. A denial, including an entitlement service that
     cannot answer, hides the tool. Without an organization it is hidden too.
-    Outside-attempt tools are also hidden when
-    ``AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED`` is disabled.
+    A tool whose catalog entry names a server setting (``requires_settings``) is
+    hidden while that setting is off, because its view then answers 404.
     """
-    from django.conf import settings
-
-    outside_enabled = bool(
-        getattr(settings, "AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED", False)
-    )
     entitled = {}
 
     def has_entitlement(feature):
@@ -413,9 +409,10 @@ def drop_unentitled_tools(tools, organization):
 
     kept = []
     for tool in tools:
-        if not outside_enabled and getattr(tool, "name", "") in _OUTSIDE_ATTEMPT_TOOLS:
+        generated = getattr(tool, "generated", None)
+        if generated is not None and not generated.is_switched_on():
             continue
-        feature = getattr(getattr(tool, "generated", None), "entitlement", None)
+        feature = getattr(generated, "entitlement", None)
         if feature is None or has_entitlement(feature):
             kept.append(tool)
     return kept

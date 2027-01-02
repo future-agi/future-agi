@@ -23,6 +23,7 @@ from simulate.services.agent_code import (
     _runtime,
     _within,
     archive_index,
+    holds_secrets,
     previous_version,
     safe_path,
     version_code,
@@ -349,8 +350,14 @@ def warm_compare(version: AgentVersion) -> None:
 
 
 def patches(
-    version: AgentVersion, against: AgentVersion, raw_paths: Iterable[str]
+    version: AgentVersion,
+    against: AgentVersion,
+    raw_paths: Iterable[str],
+    *,
+    for_agent: bool = False,
 ) -> dict[str, Any]:
+    """The changed lines of each path; ``for_agent`` leaves out those of a file that
+    holds_secrets under its name now or before."""
     paths = list(dict.fromkeys(safe_path(one) for one in raw_paths))
     if len(paths) > MAX_PATCH_BATCH:
         raise HostedHarnessError(
@@ -369,7 +376,9 @@ def patches(
             continue
         _path, old_path, _status, old, new = pair
         kind = _kind_of(old, new)
-        if kind != KIND_TEXT:
+        if kind != KIND_TEXT or (
+            for_agent and (holds_secrets(path) or holds_secrets(old_path or ""))
+        ):
             found[path] = {"path": path, "kind": kind, "unchanged": False, "hunks": []}
             continue
         hunks = cache.get(_patch_key(old, new))

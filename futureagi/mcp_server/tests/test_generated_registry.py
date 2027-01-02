@@ -80,6 +80,10 @@ def test_registry_filters_tools_by_group():
         "update_prompt_template",
         "run_prompt",
         "get_prompt_run",
+        "create_prompt_with_text",
+        "list_prompt_labels",
+        "set_default_prompt_version",
+        "delete_prompt_template",
     }
 
 
@@ -176,6 +180,27 @@ def test_a_tool_with_a_gated_entitlement_keeps_it():
     tool = dict(_committed_tools()[0], entitlement="fix_my_agent")
 
     assert GeneratedTool.from_dict(tool).entitlement == "fix_my_agent"
+
+
+@pytest.mark.parametrize("names", [["NO_SUCH_SETTING"], [7], "HARNESS_ACTORS_ENABLED"])
+def test_a_tool_that_needs_an_unknown_setting_is_rejected(names):
+    tool = dict(_committed_tools()[0], requires_settings=names)
+
+    with pytest.raises(GeneratedToolRegistryError, match="Unknown required setting"):
+        GeneratedTool.from_dict(tool)
+
+
+def test_a_tool_is_on_only_while_all_its_settings_are(settings):
+    tool = GeneratedTool.from_dict(
+        dict(
+            _committed_tools()[0],
+            requires_settings=["HARNESS_VERSIONING_ENABLED", "HARNESS_ACTORS_ENABLED"],
+        )
+    )
+    for versioning, actors in ((True, True), (True, False), (False, True)):
+        settings.HARNESS_VERSIONING_ENABLED = versioning
+        settings.HARNESS_ACTORS_ENABLED = actors
+        assert tool.is_switched_on() is (versioning and actors)
 
 
 CLOUD_ONLY_TOOLS = {"get_usage_overview"}

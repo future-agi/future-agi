@@ -30,6 +30,7 @@ from model_hub.serializers.contracts import MODEL_HUB_TEXT_ERROR_RESPONSES
 from model_hub.serializers.prompt_label import PromptLabelSerializer
 from model_hub.serializers.prompt_template import (
     PromptTemplateSerializer,
+    prompt_variable_names_answer,
 )
 from model_hub.services.prompt_actor import NO_PERSON, acting_as, request_actor
 from model_hub.services.prompt_label import (
@@ -426,7 +427,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else execution.prompt_config_snapshot
             ),
             "version": execution.template_version,
-            "variable_names": execution.variable_names,
+            "variable_names": prompt_variable_names_answer(execution.variable_names),
             "output": execution.output,
             "is_draft": execution.is_draft,
             "metadata": execution.metadata,

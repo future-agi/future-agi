@@ -89,6 +89,7 @@ def _launch_via_mcp(
         "surfaces": ["prompt"],
         "budget_credits": 500,
         "max_minutes": 30,
+        "locked_paths": [],
     }
     if protected:
         arguments["protected_scenario_keys"] = list(protected)

@@ -5,7 +5,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict, deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
@@ -650,12 +650,15 @@ def source_failures(
     source_run: HostedHarnessJob,
     request: FixRequest,
     variations_run: HostedHarnessJob | None = None,
+    *,
+    clip: Callable[[str], str] | None = None,
 ) -> list[CheckRecord]:
     """The source run's evidence on each target the engine searches: the first trial it
     judged in full that failed a sub-goal, as a check record. A variation's evidence is its
     trial in ``variations_run``, the run that kept it. The engine reads one such trial a
     scenario, so the brief holds at most one record for each. The held-back targets stay
-    out, as they do from everything the engine reads."""
+    out, as they do from everything the engine reads. ``clip`` cuts each whole
+    transcript instead of TRANSCRIPT_CHARS."""
     searched = set(request.target_scenario_keys) - set(request.held_back_scenario_keys)
     variations = searched & set(request.variation_parents)
     runs = Q(job=source_run, source_scenario__scenario_key__in=searched - variations)
@@ -711,7 +714,7 @@ def source_failures(
         )
         if record.status == "ok" and False in record.sub_goals.values():
             found[key] = (execution.call_execution_id, record)
-    transcripts = _transcripts(call_id for call_id, _ in found.values())
+    transcripts = _transcripts((call_id for call_id, _ in found.values()), clip=clip)
     return [
         record.model_copy(update={"transcript": transcripts.get(call_id, "")})
         for call_id, record in found.values()
@@ -1222,9 +1225,12 @@ _USER_TURN_FIRST = Case(
 )
 
 
-def _transcripts(call_ids: Iterable[Any]) -> dict[Any, str]:
+def _transcripts(
+    call_ids: Iterable[Any], *, clip: Callable[[str], str] | None = None
+) -> dict[Any, str]:
     """Each call's conversation as "<role>: <text>" lines, the way the engine reads them: a
-    voice call's CallTranscript rows, else a chat call's ChatMessage rows."""
+    voice call's CallTranscript rows, else a chat call's ChatMessage rows. The engine reads
+    the first TRANSCRIPT_CHARS of each; ``clip`` cuts it another way."""
     ids = list(call_ids)
     lines: dict[Any, list[str]] = {}
     rows = CallTranscript.no_workspace_objects.filter(
@@ -1242,9 +1248,8 @@ def _transcripts(call_ids: Iterable[Any]) -> dict[Any, str]:
             "call_execution_id", "role", "messages", "content", "tool_calls"
         ):
             lines.setdefault(call_id, []).extend(_chat_lines(*row))
-    return {
-        call_id: "\n".join(turns)[:TRANSCRIPT_CHARS] for call_id, turns in lines.items()
-    }
+    cut = clip or (lambda text: text[:TRANSCRIPT_CHARS])
+    return {call_id: cut("\n".join(turns)) for call_id, turns in lines.items()}
 
 
 def _chat_lines(role: str, messages: Any, content: Any, tool_calls: Any) -> list[str]:

@@ -32,6 +32,7 @@ from agentcc.services.session_activity import (
     filter_status,
     with_activity,
 )
+from agentcc.views.analytics import unseen_traffic_note
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_org_membership
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
@@ -128,7 +129,9 @@ class AgentccSessionViewSet(
                 stats = self._get_page_stats(page)
                 for row, session in zip(data, page, strict=True):
                     self._enrich_session_row(row, session, stats[session.pk])
-                return self.get_paginated_response(data)
+                response = self.get_paginated_response(data)
+                response.data.update(unseen_traffic_note(request, owners_see_it=False))
+                return response
             serializer = AgentccSessionSerializer(queryset, many=True)
             data = serializer.data
             stats = self._get_page_stats(queryset)

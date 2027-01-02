@@ -364,7 +364,8 @@ def _apply_filters(
     if severity:
         qs = qs.filter(priority=severity_to_priority(severity))
     if fix_layer:
-        qs = qs.filter(fix_layer=fix_layer)
+        # Stored capitalized (older scans: as written); rows return it in lower case.
+        qs = qs.filter(fix_layer__iexact=fix_layer)
     if source:
         qs = qs.filter(source=source)
     if issue_group:

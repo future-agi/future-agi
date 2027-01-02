@@ -20,6 +20,7 @@ from model_hub.models.skills_hub import (
     HubSkillVersion,
 )
 from model_hub.selectors.skills_hub import scoped_skill, skills_for_request_scope
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.checks import (
     estimate_tokens,
     parse_frontmatter,
@@ -109,7 +110,11 @@ def _validate_note(note: str) -> None:
 
 
 def _checked(
-    files: list[FileInput], *, name: str | None, acknowledge_warnings: bool
+    files: list[FileInput],
+    *,
+    name: str | None,
+    acknowledge_warnings: bool,
+    agent: bool = False,
 ) -> tuple[dict, dict]:
     checks = run_checks(files, expected_name=name)
     if checks["summary"]["errors"]:
@@ -119,6 +124,8 @@ def _checked(
             status=422,
             detail=checks,
         )
+    # Before the warnings: a model would acknowledge them and be refused after.
+    refuse_agent_secrets(agent=agent, files=files, checks=checks)
     if checks["summary"]["warnings"] and not acknowledge_warnings:
         raise SkillsHubError(
             "warnings_unacknowledged",
@@ -138,7 +145,9 @@ def _push_inputs(
     files: list[FileInput],
     note: str,
     tags: object,
+    labels: list[str],
     acknowledge_warnings: bool,
+    agent: bool,
 ) -> tuple[list[str] | None, dict, dict]:
     """Validate a push body in the order shared by publish and its dry run.
 
@@ -156,8 +165,12 @@ def _push_inputs(
         _validate_tags(tags)
         supplied_tags = list(dict.fromkeys(tags))
     checks, frontmatter = _checked(
-        files, name=None, acknowledge_warnings=acknowledge_warnings
+        files,
+        name=None,
+        acknowledge_warnings=acknowledge_warnings,
+        agent=agent,
     )
+    refuse_agent_secrets(agent=agent, texts=[note, *(supplied_tags or ()), *labels])
     return supplied_tags, checks, frontmatter
 
 
@@ -465,6 +478,7 @@ def create_skill(
         tags=tags,
         source=source,
     )
+    refuse_agent_secrets(agent=actor.agent, texts=[name, description, *tags])
     files = get_template_files(
         template_id or "blank", name=name, description=description
     )
@@ -544,6 +558,10 @@ def persist_immutable_version_locked(
         description=description,
         frontmatter=frontmatter,
         checks=checks,
+    )
+    # Every publication and restoration ends here, whichever path it took.
+    refuse_agent_secrets(
+        agent=actor.agent, files=files, texts=[note, description], checks=checks
     )
     hashed = [
         {
@@ -771,7 +789,10 @@ def publish_files(
     """Check and atomically publish content, optionally moving requested labels."""
     _validate_note(note)
     checks, frontmatter = _checked(
-        files, name=skill.name, acknowledge_warnings=acknowledge_warnings
+        files,
+        name=skill.name,
+        acknowledge_warnings=acknowledge_warnings,
+        agent=actor.agent,
     )
     return _publish_checked(
         skill=skill,
@@ -817,6 +838,8 @@ def publish_by_name(
 
     A file may be {path, sha256} instead of {path, content} when the skill already
     holds those bytes. They are expanded first, so everything below sees content.
+
+    A suspected secret is refused when the caller is a model: see agent_secrets.
     """
     source = {"type": "api"} if source is None else source
     expanded, file_refs = expand_file_refs(organization, workspace, files)
@@ -824,7 +847,9 @@ def publish_by_name(
         files=expanded,
         note=note,
         tags=tags,
+        labels=labels,
         acknowledge_warnings=acknowledge_warnings,
+        agent=actor.agent,
     )
     name = frontmatter["name"]
     # A guarded push compares against whoever owns the name once it holds the
@@ -930,7 +955,9 @@ def preview_publish_by_name(
         files=expanded,
         note=note,
         tags=tags,
+        labels=labels,
         acknowledge_warnings=acknowledge_warnings,
+        agent=actor.agent,
     )
     name = frontmatter["name"]
     description = frontmatter["description"]
@@ -1138,6 +1165,7 @@ def restore_version(
 def update_tags(*, skill: HubSkill, actor: Actor, tags: list[str]) -> HubSkill:
     """Change discovery tags without changing any immutable version."""
     _validate_tags(tags)
+    refuse_agent_secrets(agent=actor.agent, texts=tags)
     skill = scoped_skill(skill, lock=True)
     skill.tags = list(dict.fromkeys(tags))
     skill.updated_by = actor.user

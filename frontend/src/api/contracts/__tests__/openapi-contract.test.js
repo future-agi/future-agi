@@ -57,6 +57,28 @@ describe("OpenAPI runtime contract", () => {
     expect(run("12345678901234567890123")).toMatchObject({ ok: true });
   });
 
+  it("accepts the grid filters when all rows go into an existing dataset", () => {
+    const uuid = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
+    expect(
+      validateContractedRequestConfig({
+        url: "/tracer/dataset/add_to_existing_dataset/",
+        method: "post",
+        data: {
+          dataset_id: uuid,
+          select_all: true,
+          project: uuid,
+          filters: [
+            {
+              column_id: "created_at",
+              filter_config: { filter_type: "datetime" },
+            },
+            { column_id: "status", filter_config: null },
+          ],
+        },
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
   it("sends an actor check whatever id was typed, so the check itself says what is wrong with it", () => {
     expect(
       validateContractedRequestConfig({

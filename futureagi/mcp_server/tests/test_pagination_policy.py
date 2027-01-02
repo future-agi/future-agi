@@ -16,13 +16,14 @@ from mcp_server.tool_generation import ToolGenerationError, generate_tool_manife
 PAGE_SIZE_FIELDS = {"limit", "page_size"}
 # Rows that can carry long notes or descriptions keep their REST default as the
 # ceiling, so a full page stays near the 64 KiB MCP response limit.
-TIGHTER_PAGE_SIZE_CEILINGS = {
+OTHER_PAGE_SIZE_CEILINGS = {
     "get_dashboard_filter_values": 50,
     "list_trace_properties": 50,
     "list_skill_versions": 25,
     "list_agent_contexts": 25,
     "list_agent_context_versions": 25,
     "list_agent_runs": 20,
+    "list_suite_version_members": 200,
 }
 PAGINATED_TOOLS = [
     (tool, field)
@@ -38,7 +39,7 @@ PAGINATED_TOOLS = [
 def test_every_page_size_is_bounded(tool, field):
     schema = tool.input_schema["properties"][field]
     validator = Draft7Validator(schema)
-    maximum = TIGHTER_PAGE_SIZE_CEILINGS.get(tool.name, 100)
+    maximum = OTHER_PAGE_SIZE_CEILINGS.get(tool.name, 100)
     assert schema["maximum"] == maximum
     assert validator.is_valid(maximum)
     assert not validator.is_valid(maximum + 1)
@@ -166,6 +167,8 @@ def test_mcp_cap_does_not_change_the_rest_contract(tmp_path):
     catalog = yaml.safe_load(CATALOG_PATH.read_text())
     for entry in catalog["tools"]:
         entry.pop("pagination", None)
+        # The words are in guide/, which this copy of the catalog does not have.
+        entry.setdefault("description", entry["name"])
     catalog_path = tmp_path / "rest-only.json"
     catalog_path.write_text(json.dumps(catalog))
     tools = {
@@ -222,7 +225,6 @@ def _dispatch(name, arguments, user, workspace):
         ("list_agents", "limit", 100),
         ("list_eval_templates", "page_size", 100),
         ("get_dashboard_filter_values", "page_size", 50),
-        ("list_annotation_queues", "page_size", 100),
         ("list_annotation_queues", "limit", 100),
     ],
 )
@@ -240,9 +242,9 @@ def test_executor_sends_the_boundary_value_unchanged(
     assert int(payload[field]) == maximum
     if name == "list_annotation_queues":
         # limit and page_size are aliases with a precedence order in the view;
-        # sending the one the caller did not supply would override their choice.
-        alias = "limit" if field == "page_size" else "page_size"
-        assert alias not in payload
+        # the tool offers one, and sending the other would override it.
+        assert "page_size" not in payload
+        assert "page_size" not in tool.input_schema["properties"]
     assert arguments == original
 
 

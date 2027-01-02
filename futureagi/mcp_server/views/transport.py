@@ -171,11 +171,11 @@ class MCPToolCallView(APIView):
         )
 
         start_time = time.monotonic()
+        error_code: str | None = None
         try:
             data = executor.execute_sync(tool, params, context)
         except APIExecutionError as exc:
             error_msg = exc.public_message
-            error_code: str | None = None
             if exc.status_code < 500:
                 error_code = first_error_code(exc.data, "") or None
             response = Response(
@@ -225,6 +225,7 @@ class MCPToolCallView(APIView):
                     status="error" if is_error else "success",
                     error_msg=error_msg,
                     latency_ms=latency_ms,
+                    error_code=error_code or "",
                 )
         except Exception:
             logger.exception("usage_recording_failed", tool=tool_name)
