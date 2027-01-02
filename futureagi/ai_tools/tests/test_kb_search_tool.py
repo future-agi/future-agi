@@ -562,8 +562,6 @@ def test_more_than_ten_kbs_with_one_name_are_counted(tool_context, search):
 def test_exact_spelling_decides_between_two_kbs(tool_context, search):
     _named("handbook", tool_context, tool_context.workspace)
     wanted = _named("Handbook", tool_context, tool_context.workspace)
-    search.return_value = []
-
     result = _search_by("Handbook", tool_context)
 
     assert result.data["kb_id"] == str(wanted.id)
@@ -615,6 +613,7 @@ def test_passages_are_never_cut_and_the_ones_left_out_are_counted(indexed_kb, se
 
 
 def test_a_base_without_text_and_a_failed_search_are_told_apart(indexed_kb, search):
+    search.return_value = Found([], Contents())
     empty = _search(indexed_kb.kb, indexed_kb.member_b)
     search.side_effect = ConnectionError("http://store:9000 refused")
     failed = _search(indexed_kb.kb, indexed_kb.member_b)

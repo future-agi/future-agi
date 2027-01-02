@@ -290,6 +290,8 @@ class _KnowledgeBaseReads:
         self._searches: list[dict[str, str | None]] = []
         self._passages: dict[str, None] = {}
         self._missing: dict[str | None, str] = {}
+        # Whether the last call asked for a knowledge base this run may not search.
+        self.refused = False
 
     @staticmethod
     def require_read_in(kb_ids: list[str]) -> None:
@@ -308,6 +310,7 @@ class _KnowledgeBaseReads:
         for its end any more."""
         search: dict[str, str | None] = {"kb_id": kb_id, "told": KB_NOT_SEARCHED}
         self._searches.append(search)
+        self.refused = False
         return search
 
     def end(self, search: dict[str, str | None], result: Any) -> None:
@@ -327,11 +330,18 @@ class _KnowledgeBaseReads:
         """The files that the searches could not look into, as sentences."""
         return " ".join(dict.fromkeys(filter(None, self._missing.values())))
 
-    def told(self) -> str | None:
+    def told(self, tool_log: list[dict[str, Any]]) -> str | None:
         """Why there can be no verdict: the last search of a knowledge base
-        brought nothing to read. None when every one was read."""
+        brought nothing to read, or never got as far as the knowledge base. None
+        when every one was read, or none was asked for."""
         last = {search["kb_id"]: search["told"] for search in self._searches}
-        return next((told for told in last.values() if told), None)
+        for told in last.values():
+            if told:
+                return told
+        calls = [c for c in tool_log if c.get("tool_name") == "search_knowledge_base"]
+        if calls and calls[-1].get("status") == "error" and not self.refused:
+            return KB_NOT_SEARCHED
+        return None
 
     def passages(self) -> str:
         """Every passage found, each once and none of them cut."""
@@ -3772,6 +3782,10 @@ class AgentEvaluator:
             # turn, and an earlier turn can hold an interim verdict that the
             # final answer does not repeat.
             agent_result["content"] = agent.final_turn_content
+            if reads is not None and (
+                told := reads.told(agent_result.get("tool_calls") or [])
+            ):
+                raise KnowledgeBaseNotReadError(told)
 
             # Deterministic-failure check: did the L4 budget cascade
             # flag this run as oversized? Two sub-cases:
@@ -3806,9 +3820,6 @@ class AgentEvaluator:
 
             if oversized and not content_str:
                 raise GradingError("input_too_large")
-
-            if reads is not None and (told := reads.told()):
-                raise KnowledgeBaseNotReadError(told)
 
             # A single tools-disabled structured recovery shares the transport
             # retry budget. Never replay the agent or its tool side effects.
@@ -4213,6 +4224,7 @@ class AgentEvaluator:
             def execute(self, params, context) -> ToolResult:
                 kb_id = str(getattr(params, "kb_id", ""))
                 if kb_id not in allowed_ids:
+                    self.reads.refused = True
                     return ToolResult.permission_denied(
                         f"Knowledge base '{kb_id}' is not authorized for this evaluation."
                     )

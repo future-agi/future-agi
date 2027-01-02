@@ -45,11 +45,19 @@ def judge(monkeypatch):
     """Runs one evaluation. A reply is a text, or the IDs of the bases to search."""
 
     def run(
-        replies, results, *, bases=(BASE,), visible=lambda *_: True, holds=Contents()
+        replies,
+        results,
+        *,
+        bases=(BASE,),
+        visible=lambda *_: True,
+        holds=Contents(),
+        breaks=False,
+        oversized=None,
     ):
         calls, results, replies = [], iter(results), iter(replies)
 
-        async def model(_client, messages, tools=None):
+        async def model(client, messages, tools=None):
+            client.last_oversized_attempt = oversized
             calls.append(SimpleNamespace(messages=list(messages), tools=tools))
             reply = next(replies)
             if isinstance(reply, str):
@@ -76,8 +84,12 @@ def judge(monkeypatch):
                 ]
             }
 
+        nobody = ToolContext(user=None, organization=None, workspace=None)
+
         async def execute(_loop, tool, params):
-            return tool.execute(tool.input_model.model_validate(params), None)
+            if breaks:
+                return ToolResult.error("An internal error occurred.")
+            return tool.execute(tool.input_model.model_validate(params), nobody)
 
         search = SimpleNamespace(
             description="Search", category="web", execute=lambda *_: next(results)
@@ -90,7 +102,6 @@ def judge(monkeypatch):
             knowledge_bases=list(bases),
         )
         evaluator.kb_binding = {"approved_kb_ids": list(bases)}
-        nobody = ToolContext(user=None, organization=None, workspace=None)
         with (
             patch.object(FalconLLMClient, "stream_completion", model),
             patch.object(evaluator, "_build_tool_context", return_value=nobody),
@@ -160,6 +171,13 @@ def test_files_that_could_not_be_read_are_named_in_the_reason(judge):
     assert failed_evaluation_reason(error) == f"{KB_WITHOUT_TEXT} {missing}"
 
 
+def test_a_run_that_grew_too_large_ends_without_a_verdict_too(judge):
+    """Its answer is taken as it is, and that must not skip the question."""
+    error, _ = judge([[BASE], VERDICT], [EMPTY], oversized={"tokens": 1})
+
+    assert failed_evaluation_reason(error) == KB_WITHOUT_TEXT
+
+
 def test_a_search_that_works_when_it_is_repeated_counts(judge):
     result, _ = judge([[BASE], [BASE], VERDICT], [FAILED, _found("five days")])
 
@@ -193,11 +211,18 @@ def test_a_base_the_model_made_up_is_refused_and_ends_nothing(judge):
     assert result.eval_results[0]["data"]["result"] == "Pass"
 
 
+def test_a_call_that_breaks_before_the_search_ends_without_a_verdict(judge):
+    """For example when the database connection is lost."""
+    error, _ = judge([[BASE], VERDICT], [], breaks=True)
+
+    assert failed_evaluation_reason(error) == KB_NOT_SEARCHED
+
+
 def test_a_search_nobody_waited_for_counts_as_failed():
     reads = _KnowledgeBaseReads()
-    assert reads.told() is None
+    assert reads.told([]) is None
     reads.begin(BASE)
-    assert reads.told() == KB_NOT_SEARCHED
+    assert reads.told([]) == KB_NOT_SEARCHED
 
 
 def test_the_second_attempt_keeps_every_passage_that_was_found(judge):

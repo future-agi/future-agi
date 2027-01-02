@@ -10,6 +10,11 @@ from ee.agenthub.rag_rank_eval_agent.rag_rank_evaluation_agent_v2 import (
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    KB_NOT_SEARCHED,
+    KB_WITHOUT_TEXT,
+    UpstreamUnavailableError,
+)
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -28,11 +33,6 @@ from ee.agenthub.text_eval_agent.prompts import (
     planning_instructions_generator_prompt,
 )
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core_evals.fi_utils.exceptions import (
-    KB_NOT_SEARCHED,
-    KB_WITHOUT_TEXT,
-    UpstreamUnavailableError,
-)
 from agentic_eval.core.utils.functions import (
     eval_instruction_process_data_format,
     expand_eval_instructions,

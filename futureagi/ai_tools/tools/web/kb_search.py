@@ -280,12 +280,12 @@ class KBSearchTool(BaseTool):
         try:
             kb_id = params.kb_id
             if not kb_visible_to_context(kb_id, context):
-                found, total = knowledge_bases_named(kb_id, context)
-                if not found:
+                named, total = knowledge_bases_named(kb_id, context)
+                if not named:
                     return _none_found(params, context)
-                if len(found) > 1:
-                    return _which_one(params, found, total)
-                kb_id = str(found[0].pk)
+                if len(named) > 1:
+                    return _which_one(params, named, total)
+                kb_id = str(named[0].pk)
 
             from model_hub.services.knowledge_base_search import closest_passages
 
