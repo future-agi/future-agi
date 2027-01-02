@@ -24,6 +24,7 @@ from agentcc.services.config_push import (
     OrgPayloadUnbuildable,
     _build_payload,
     bulk_entry_size,
+    current_sync_token,
     error_log_fields,
     last_bulk_served_sizes,
     log_org_config_unbuilt,
@@ -191,6 +192,7 @@ def _record_and_warn_unbuilt(
     served_org_ids: Iterable[str] = (),
     org_sizes: Mapping[str, int] | None = None,
     record: bool = True,
+    snapshot_token: int | None = None,
 ) -> list[str]:
     """Record the bulk sync snapshot, warn for unbuilt orgs, return skipped ids.
 
@@ -207,7 +209,10 @@ def _record_and_warn_unbuilt(
     # Claim first so marker writes cannot evict this sync's last-sync record.
     # Replace the record even if there were no omissions or the claims failed.
     recorded = not record or remember_last_bulk_sync(
-        served_org_ids, skipped, org_sizes=org_sizes
+        served_org_ids,
+        skipped,
+        org_sizes=org_sizes,
+        snapshot_token=snapshot_token,
     )
     if not recorded or claims is None:
         logger.warning(
@@ -268,6 +273,7 @@ class OrgConfigBulkView(APIView):
             if "limit" in query:
                 return self._page(configs, query["limit"], query.get("after_id"))
 
+            snapshot_token = current_sync_token()
             persisted = list(configs)
             persisted_ids = {cfg.organization_id for cfg in persisted}
             synthetic = [
@@ -325,7 +331,10 @@ class OrgConfigBulkView(APIView):
 
             # The gateway needs every unbuilt ID, even when its warning is quiet.
             skipped = _record_and_warn_unbuilt(
-                unbuilt, served_org_ids=result.keys(), org_sizes=org_sizes
+                unbuilt,
+                served_org_ids=result.keys(),
+                org_sizes=org_sizes,
+                snapshot_token=snapshot_token,
             )
             return self._answer(result, skipped)
         except Exception as e:

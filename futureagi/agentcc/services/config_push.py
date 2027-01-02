@@ -9,10 +9,13 @@ import hashlib
 import json
 import math
 import sys
+import threading
+import time
 import types
 import uuid
 from collections.abc import Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
+from datetime import timedelta
 from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
@@ -929,27 +932,38 @@ def _inject_fi_credentials(checks, org_id):
 def _normalize_provider_credentials(provider_name, decrypted):
     """``(credentials, unsupported)`` for the row's encrypted credentials.
 
-    ``credentials`` holds the credential fields, under the contract's names.
-    A row saved before names were checked can hold provider settings there
-    (base_url, models, timeout, api_path_prefix, ...) or a non-secret setting
-    such as the Google project and location: each is left out, with
-    a log line that names the provider and the field names, never their
-    values, and the push takes it from the row's own column or extra_config
-    instead, so the provider is still sent and its own settings, its path
-    prefix rules included, apply. ``unsupported`` lists, sorted, every other
-    name holding a value (one the gateway has no field for, such as
-    api_secret, or another spelling of a credential field). Such a name may
-    hold the row's only key, so the push leaves the row out
-    (``_assemble_providers``); a write to the row is not refused for it.
-    Nothing is raised here.
+    ``credentials`` holds the credential fields under the contract's canonical
+    snake_case names, normalizing legacy AWS aliases and camelCase contract
+    spellings (``CREDENTIAL_FIELD_SPELLINGS``) with canonical names taking
+    precedence when both are present. A row saved before names were checked can
+    hold provider settings there (base_url, models, timeout, api_path_prefix,
+    ...) or a non-secret setting such as the Google project and location: each
+    is left out, with a log line that names the provider and the field names,
+    never their values, and the push takes it from the row's own column or
+    extra_config instead, so the provider is still sent and its own settings,
+    its path prefix rules included, apply. ``unsupported`` lists, sorted, every
+    other name holding a value that the gateway has no credential field for
+    (such as api_secret). Such a name may hold the row's only key, so the push
+    leaves the row out (``_assemble_providers``); ``provider_row_error``
+    rejects it on new or credential-updating writes while allowing metadata-only
+    updates on legacy rows when ``allow_legacy_unsupported=True``. Nothing is
+    raised here.
     """
     normalized = {}
+    aliased: dict[str, Any] = {}
     ignored = []
     unsupported = []
     for key, value in decrypted.items():
         if key in STORED_CREDENTIAL_FIELDS:
             if value not in (None, ""):
-                normalized[_PROVIDER_CREDENTIAL_ALIASES.get(key, key)] = value
+                canonical = _PROVIDER_CREDENTIAL_ALIASES.get(key, key)
+                if key == canonical:
+                    normalized[canonical] = value
+                else:
+                    aliased.setdefault(canonical, value)
+        elif key in CREDENTIAL_FIELD_SPELLINGS:
+            if value not in (None, ""):
+                aliased.setdefault(CREDENTIAL_FIELD_SPELLINGS[key], value)
         elif (
             key in _PROVIDER_SETTING_FIELDS
             or key in NON_SECRET_CREDENTIAL_SETTINGS
@@ -958,6 +972,8 @@ def _normalize_provider_credentials(provider_name, decrypted):
             ignored.append(str(key))
         else:
             unsupported.append(str(key))
+    for canonical, value in aliased.items():
+        normalized.setdefault(canonical, value)
 
     if ignored:
         logger.warning(
@@ -1047,9 +1063,10 @@ def extra_config_secret_fallback(extra_config, decrypted):
     as the push never sends them.
     """
     held = {
-        _PROVIDER_CREDENTIAL_ALIASES.get(key, key)
+        _PROVIDER_CREDENTIAL_ALIASES.get(key, CREDENTIAL_FIELD_SPELLINGS.get(key, key))
         for key, value in (decrypted or {}).items()
-        if key in STORED_CREDENTIAL_FIELDS and value not in (None, "")
+        if (key in STORED_CREDENTIAL_FIELDS or key in CREDENTIAL_FIELD_SPELLINGS)
+        and value not in (None, "")
     }
     return _extra_config_secrets_for(extra_config, held)
 
@@ -1166,22 +1183,34 @@ PROVIDER_LEFT_OUT_ERROR = (
     "gateway to read."
 )
 
+PROVIDER_UNSUPPORTED_CREDENTIAL_ERROR = (
+    "The gateway cannot accept this provider, so it would be left out of "
+    "every config sent to the gateway: unsupported credential field(s): "
+    "{fields}."
+)
 
-def provider_row_error(cred):
+
+def provider_row_error(cred, *, allow_legacy_unsupported: bool = False):
     """A validation error for a row the push would leave out, or None.
 
     The row is assembled and checked as the push does it. Only an active,
     undeleted row is checked, so a row saved before these checks can still be
     turned off or removed. One whose credentials cannot be decrypted is not
-    checked here: the push skips it, and a new key replaces it. Nor is a
-    credential name the gateway has no field for (``_provider_raw``'s
-    ``unsupported``): the push leaves such a row out, but a write to it is
-    kept, so its other settings can still be changed.
+    checked here: the push skips it, and a new key replaces it. Unsupported
+    credential field names are rejected by default so saves cannot land in an
+    unsynced ``pushed=False`` state; metadata-only updates on pre-existing
+    legacy rows pass ``allow_legacy_unsupported=True`` so non-credential
+    settings can still be edited.
     """
     from integrations.services.credentials import CredentialManager
 
     if not cred.is_active or cred.deleted:
         return None
+    provider_name = getattr(cred, "provider_name", None)
+    if isinstance(provider_name, str):
+        found_name = _undecodable_paths({"provider_name": provider_name})
+        if found_name["unencodable"]:
+            return PROVIDER_LEFT_OUT_ERROR.format(fields="provider_name")
     try:
         # Typed as stored: the blob is JSON, which need not be an object.
         decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
@@ -1192,7 +1221,10 @@ def provider_row_error(cred):
         return None
     if not isinstance(decrypted, dict):
         return None
-    raw, _unsupported = _provider_raw(cred, decrypted)
+    raw, unsupported = _provider_raw(cred, decrypted)
+    if unsupported and not allow_legacy_unsupported:
+        shown = ", ".join(_shown_path(field) for field in unsupported)
+        return PROVIDER_UNSUPPORTED_CREDENTIAL_ERROR.format(fields=shown)
     try:
         _provider_entry(cred.provider_name, raw)
     except ProviderConfigRefused as e:
@@ -2658,20 +2690,264 @@ def validate_org_config(config, *, stored_routing=None):
         raise OrgConfigRejected(budget_err)
 
 
-def _set_org_config(client, org_id, config, payload):
-    """Push payload and return whether the gateway applied it, not kept a newer
-    config of the org."""
+_RETRYABLE_GATEWAY_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_PUSH_RETRY_MAX_ATTEMPTS = 3
+_PUSH_RETRY_BACKOFF_SECONDS = (0.15, 0.3)
+
+_ORG_SYNC_PENDING_KEY_PREFIX = "agentcc:org_config_sync_pending:"
+_ORG_SYNC_PENDING_TTL = 60 * 15
+_ORG_SYNC_RETRY_COOLDOWN_PREFIX = "agentcc:org_config_sync_retry_queued:"
+_ORG_SYNC_RETRY_COOLDOWN_SECONDS = 15
+_ORG_SYNC_DISPATCH_BACKOFF_KEY = "agentcc:org_config_sync_dispatch_backoff"
+_ORG_SYNC_DISPATCH_BACKOFF_SECONDS = 30
+_ORG_SYNC_RECONCILE_LOCK_PREFIX = "agentcc:org_config_sync_reconcile_lock:"
+_ORG_SYNC_RECONCILE_LOCK_SECONDS = 60
+_ORG_SYNC_RECONCILE_TIMEOUT_SECONDS = 2.0
+_SYNC_RETRY_START_DELAY_SECONDS = 5
+_SYNC_RETRY_DISPATCH_TIMEOUT_SECONDS = 1.5
+
+_sync_token_lock = threading.Lock()
+_sync_token_state = [0]
+
+
+def current_sync_token() -> int:
+    """Return a strictly increasing nanosecond timestamp token for sync ordering."""
+    now = time.time_ns()
+    with _sync_token_lock:
+        if now <= _sync_token_state[0]:
+            now = _sync_token_state[0] + 1
+        _sync_token_state[0] = now
+        return now
+
+
+class TransientConfigPushError(RuntimeError):
+    """Retryable gateway sync failure carrying identifiers and status only.
+
+    Never carries provider credentials, config payloads, or raw exception text.
+    """
+
+    def __init__(
+        self,
+        org_id: object,
+        *,
+        status_code: int | None = None,
+        error_type: str = "GatewayClientError",
+    ):
+        self.org_id = str(org_id)
+        self.status_code = status_code
+        self.error_type = error_type
+        suffix = f" (status={status_code})" if isinstance(status_code, int) else ""
+        super().__init__(
+            f"Transient gateway config push failure for org {self.org_id}: "
+            f"{error_type}{suffix}"
+        )
+
+
+def _is_retryable_gateway_error(exc: GatewayClientError) -> bool:
+    """Whether a failed gateway push may succeed on an idempotent retry."""
+    return exc.status_code is None or exc.status_code in _RETRYABLE_GATEWAY_STATUS_CODES
+
+
+def _is_marker_newer(stored: object, before_token: int | None) -> bool:
+    return (
+        before_token is not None
+        and isinstance(stored, int)
+        and not isinstance(stored, bool)
+        and stored > before_token
+    )
+
+
+def mark_org_config_sync_pending(org_id: object) -> int:
+    """Record that ``org_id`` needs an idempotent config sync once reachable."""
+    token = current_sync_token()
+    try:
+        cache.set(
+            f"{_ORG_SYNC_PENDING_KEY_PREFIX}{org_id}", token, _ORG_SYNC_PENDING_TTL
+        )
+    except Exception:  # noqa: BLE001 - best-effort cache marker
+        return token
+    return token
+
+
+def clear_org_config_sync_pending(
+    org_id: object, *, before_token: int | None = None
+) -> None:
+    """Clear pending sync and retry-cooldown markers for ``org_id``.
+
+    When ``before_token`` is supplied, a pending marker written *after*
+    ``before_token`` is preserved so an older push or bulk-sync snapshot never
+    wipes a newer failed write.
+    """
+    org_id_str = str(org_id)
+    pending_key = f"{_ORG_SYNC_PENDING_KEY_PREFIX}{org_id_str}"
+    if before_token is not None:
+        try:
+            stored = cache.get(pending_key)
+        except Exception:  # noqa: BLE001 - best-effort cache check
+            return
+        if _is_marker_newer(stored, before_token):
+            return
+    for key in (
+        pending_key,
+        f"{_ORG_SYNC_RETRY_COOLDOWN_PREFIX}{org_id_str}",
+    ):
+        try:
+            cache.delete(key)
+        except Exception:  # noqa: BLE001 - best-effort cache marker
+            return
+
+
+def _clear_org_config_sync_pending_many(
+    org_ids: Iterable[object], *, before_token: int | None = None
+) -> None:
+    org_id_strs = [str(org_id) for org_id in org_ids]
+    if not org_id_strs:
+        return
+    if before_token is not None:
+        pending_keys = [
+            f"{_ORG_SYNC_PENDING_KEY_PREFIX}{org_id}" for org_id in org_id_strs
+        ]
+        stored_by_key: dict[str, object] = {}
+        try:
+            fetched = cache.get_many(pending_keys)
+            if isinstance(fetched, Mapping):
+                stored_by_key = dict(fetched)
+        except Exception:  # noqa: BLE001 - fallback for minimal cache doubles
+            for key in pending_keys:
+                try:
+                    stored_by_key[key] = cache.get(key)
+                except Exception:  # noqa: BLE001
+                    return
+        org_id_strs = [
+            org_id
+            for org_id in org_id_strs
+            if not _is_marker_newer(
+                stored_by_key.get(f"{_ORG_SYNC_PENDING_KEY_PREFIX}{org_id}"),
+                before_token,
+            )
+        ]
+        if not org_id_strs:
+            return
+    keys = [
+        key
+        for org_id in org_id_strs
+        for key in (
+            f"{_ORG_SYNC_PENDING_KEY_PREFIX}{org_id}",
+            f"{_ORG_SYNC_RETRY_COOLDOWN_PREFIX}{org_id}",
+        )
+    ]
+    try:
+        cache.delete_many(keys)
+    except Exception:  # noqa: BLE001 - fallback for minimal cache doubles
+        for key in keys:
+            try:
+                cache.delete(key)
+            except Exception:  # noqa: BLE001
+                return
+
+
+def is_org_config_sync_pending(org_id: object) -> bool:
+    """Whether ``org_id`` has a pending gateway sync from a transient failure."""
+    try:
+        return bool(cache.get(f"{_ORG_SYNC_PENDING_KEY_PREFIX}{org_id}"))
+    except Exception:  # noqa: BLE001 - best-effort cache lookup
+        return False
+
+
+def enqueue_org_config_sync_retry(org_id: object) -> bool:
+    """Mark ``org_id`` pending and enqueue a deduplicated background re-sync.
+
+    Passes only ``org_id`` (never credentials or config payloads) to Temporal,
+    deduplicated by both a short cache cooldown and deterministic workflow ID.
+    Gracefully degrades on self-hosted installs where Temporal is unavailable:
+    the pending marker still lets subsequent reads and bulk sync self-heal.
+    """
+    org_id_str = str(org_id)
+    mark_org_config_sync_pending(org_id_str)
+    try:
+        if cache.get(_ORG_SYNC_DISPATCH_BACKOFF_KEY):
+            return False
+        if not cache.add(
+            f"{_ORG_SYNC_RETRY_COOLDOWN_PREFIX}{org_id_str}",
+            True,
+            _ORG_SYNC_RETRY_COOLDOWN_SECONDS,
+        ):
+            return False
+    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
+        logger.debug(
+            "org_config_sync_retry_cache_error",
+            org_id=org_id_str,
+            **error_log_fields(e),
+        )
+
+    dispatch_kwargs: dict[str, Any] = {
+        "args": (org_id_str,),
+        "task_id": f"agentcc-org-config-sync-{org_id_str}",
+        "start_delay": timedelta(seconds=_SYNC_RETRY_START_DELAY_SECONDS),
+        "dispatch_timeout_seconds": _SYNC_RETRY_DISPATCH_TIMEOUT_SECONDS,
+    }
+    with suppress(ImportError):
+        from temporalio.common import WorkflowIDConflictPolicy
+
+        dispatch_kwargs["id_conflict_policy"] = WorkflowIDConflictPolicy.USE_EXISTING
+
+    try:
+        push_active_org_config_activity.apply_async(**dispatch_kwargs)
+        logger.info("org_config_sync_retry_enqueued", org_id=org_id_str)
+        return True
+    except Exception as e:  # noqa: BLE001 - Temporal may be absent on self-hosted
+        with suppress(ImportError):
+            from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+            if is_workflow_already_started(e):
+                return True
+        try:
+            cache.set(
+                _ORG_SYNC_DISPATCH_BACKOFF_KEY,
+                True,
+                _ORG_SYNC_DISPATCH_BACKOFF_SECONDS,
+            )
+        except Exception as cache_err:  # noqa: BLE001 - best-effort backoff cache
+            logger.debug(
+                "org_config_sync_dispatch_backoff_cache_error",
+                org_id=org_id_str,
+                **error_log_fields(cache_err),
+            )
+        logger.warning(
+            "org_config_sync_retry_dispatch_failed",
+            org_id=org_id_str,
+            **error_log_fields(e),
+        )
+        return False
+
+
+def _set_org_config(
+    client,
+    org_id,
+    config,
+    payload,
+    *,
+    timeout: float | None = None,
+):
+    """Push payload once and return whether the gateway applied it,
+    not kept a newer config of the org."""
     plain = without_request_tags(payload)
     older = False
+
+    def _send(body):
+        if timeout is not None:
+            return client.set_org_config(org_id, body, timeout=timeout)
+        return client.set_org_config(org_id, body)
+
     try:
-        answer = client.set_org_config(org_id, payload)
+        answer = _send(payload)
     except GatewayClientError as e:
         if plain is None or not refuses_request_tags(e):
             raise
         # A gateway of the release before refuses the whole config for a name that it
         # does not know. Its tag budgets hold what they held before, and model limits
         # without a limit above them hold nothing there.
-        answer, older = client.set_org_config(org_id, plain), True
+        answer, older = _send(plain), True
         logger.info("gateway_does_not_count_request_tags", org_id=org_id)
     if plain is not None:
         remember_older_gateway(org_id, older)
@@ -2682,35 +2958,42 @@ def _set_org_config(client, org_id, config, payload):
     return True
 
 
-def push_org_config(org_id, config, *, replica_only=False):
-    """
-    Push an org config to the gateway.
+def _schedule_retry_outside_tx(org_id: object, *, in_transaction: bool) -> None:
+    """Enqueue an async retry immediately or after the enclosing DB tx commits."""
+    org_id_str = str(org_id)
+    if in_transaction:
+        transaction.on_commit(
+            functools.partial(enqueue_org_config_sync_retry, org_id_str)
+        )
+    else:
+        enqueue_org_config_sync_retry(org_id_str)
 
-    Args:
-        org_id: Organization UUID string
-        config: AgentccOrgConfig instance
-        replica_only: report whether the one replica the push reaches took
-            it or already holds a newer config of the org, for a caller that
-            then uses that replica only (the playground). By default a push
-            counts as synced unless the replica kept a newer config of the
-            org, or the bulk sync leaves the org out of what it sends every
-            other replica.
 
-    Returns:
-        True on success, False on failure.
-    """
+def _push_org_config_impl(
+    org_id,
+    config,
+    *,
+    replica_only: bool = False,
+    max_attempts: int = _PUSH_RETRY_MAX_ATTEMPTS,
+    schedule_retry: bool = True,
+    raise_on_transient: bool = False,
+    timeout: float | None = None,
+) -> bool:
+    in_transaction = transaction.get_connection().in_atomic_block
+    transient_failure: tuple[int | None, str] | None = None
     try:
         client = get_gateway_client()
+        push_token = current_sync_token()
         # A caller that pushes in its save's transaction gets a savepoint: a
         # database error here is answered with False, and the save stays usable.
-        in_transaction = transaction.get_connection().in_atomic_block
         with transaction.atomic() if in_transaction else nullcontext():
             built = _built_for_push(org_id, config)
         if built is None:
             return False
         payload, size = built
-        applied = _set_org_config(client, org_id, config, payload)
+        applied = _set_org_config(client, org_id, config, payload, timeout=timeout)
         if applied:
+            clear_org_config_sync_pending(org_id, before_token=push_token)
             logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
@@ -2736,12 +3019,82 @@ def push_org_config(org_id, config, *, replica_only=False):
         return _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size))
     except GatewayClientError as e:
         logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
-        return False
+        if _is_retryable_gateway_error(e):
+            transient_failure = (e.status_code, type(e).__name__)
     except Exception as e:
         # The payload holds the providers' keys, and a contract validation
         # error's text repeats the value it refused.
         logger.warning("config_push_error", org_id=org_id, **error_log_fields(e))
         return False
+
+    if transient_failure is None:
+        return False
+
+    # Exited the except block cleanly (sys.exc_info() is clear), so follow-up
+    # retries and Temporal dispatch can never chain GatewayClientError details.
+    err_status, err_type = transient_failure
+    attempts = max(1, int(max_attempts))
+    if not in_transaction and attempts > 1:
+        for attempt in range(1, attempts):
+            retry_log: dict[str, Any] = {
+                "org_id": str(org_id),
+                "attempt": attempt,
+                "max_attempts": attempts,
+                "error_type": err_type,
+            }
+            if isinstance(err_status, int):
+                retry_log["status_code"] = err_status
+            logger.warning("config_push_retry", **retry_log)
+            delay = _PUSH_RETRY_BACKOFF_SECONDS[
+                min(attempt - 1, len(_PUSH_RETRY_BACKOFF_SECONDS) - 1)
+            ]
+            if delay > 0:
+                time.sleep(delay)
+            try:
+                # Re-read the latest active config and providers under the org
+                # lock so a retry never overwrites a newer rotation/removal.
+                return bool(
+                    push_active_org_config(
+                        org_id,
+                        max_attempts=1,
+                        replica_only=replica_only,
+                        raise_on_transient=True,
+                        timeout=timeout,
+                    )
+                )
+            except TransientConfigPushError as retry_err:
+                err_status = retry_err.status_code
+                err_type = retry_err.error_type
+
+    if schedule_retry:
+        _schedule_retry_outside_tx(org_id, in_transaction=in_transaction)
+    if raise_on_transient:
+        raise TransientConfigPushError(
+            org_id,
+            status_code=err_status,
+            error_type=err_type,
+        )
+    return False
+
+
+def push_org_config(org_id, config, *, replica_only=False):
+    """
+    Push an org config to the gateway.
+
+    Args:
+        org_id: Organization UUID string
+        config: AgentccOrgConfig instance
+        replica_only: report whether the one replica the push reaches took
+            it or already holds a newer config of the org, for a caller that
+            then uses that replica only (the playground). By default a push
+            counts as synced unless the replica kept a newer config of the
+            org, or the bulk sync leaves the org out of what it sends every
+            other replica.
+
+    Returns:
+        True on success, False on failure.
+    """
+    return _push_org_config_impl(org_id, config, replica_only=replica_only)
 
 
 def _built_for_push(org_id, config):
@@ -2847,6 +3200,7 @@ def remember_last_bulk_sync(
     unbuilt_org_ids: Iterable[object] = (),
     *,
     org_sizes: Mapping[Any, int] | None = None,
+    snapshot_token: int | None = None,
 ) -> bool:
     """Record the last bulk sync snapshot and return whether the write succeeded."""
     record = {
@@ -2863,6 +3217,9 @@ def remember_last_bulk_sync(
     except Exception:  # noqa: BLE001 - cache backend errors vary by backend
         return False
     # LocMemCache returns None on success; django-redis returns a boolean.
+    if written is not False:
+        cutoff = snapshot_token if snapshot_token is not None else current_sync_token()
+        _clear_org_config_sync_pending_many(record["served"], before_token=cutoff)
     return written is not False
 
 
@@ -3059,7 +3416,14 @@ def provider_change_error(before, after, *, key_only=False):
     return ORG_PAYLOAD_GROWTH_ERROR
 
 
-def provider_write_error(org_id, before, cred=None, *, key_only=False):
+def provider_write_error(
+    org_id,
+    before,
+    cred=None,
+    *,
+    key_only=False,
+    allow_legacy_unsupported: bool = False,
+):
     """Why a provider write cannot be kept, as a message or field errors, or ``None``.
 
     Call it inside the write's transaction, after the row is saved, with
@@ -3074,7 +3438,15 @@ def provider_write_error(org_id, before, cred=None, *, key_only=False):
     checked on its own before it is saved, and any other value the push
     leaves out was there before, so replacing the key stays possible.
     """
-    if cred is not None and not key_only and (reason := provider_row_error(cred)):
+    if (
+        cred is not None
+        and not key_only
+        and (
+            reason := provider_row_error(
+                cred, allow_legacy_unsupported=allow_legacy_unsupported
+            )
+        )
+    ):
         return reason
     after = measure_org_payload(org_id)
     if reason := provider_change_error(before, after, key_only=key_only):
@@ -3113,15 +3485,122 @@ def delete_org_config(org_id):
         return False
 
 
-def push_active_org_config(org_id):
+def _try_lock_org_config_writer(org_id_str: str) -> bool:
+    """Non-blocking try-lock matching ``lock_org_config_writer`` for GET catch-up."""
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return True
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-config:{org_id_str}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [lock_id])
+        row = cursor.fetchone()
+    return bool(row and row[0])
+
+
+def push_active_org_config(
+    org_id,
+    *,
+    max_attempts: int = _PUSH_RETRY_MAX_ATTEMPTS,
+    replica_only: bool = False,
+    raise_on_transient: bool = False,
+    non_blocking_lock: bool = False,
+    timeout: float | None = None,
+):
     """Push the org's active AgentccOrgConfig (or a minimal default carrying
-    current retention/privacy settings) to the gateway."""
-    active = AgentccOrgConfig.no_workspace_objects.filter(
-        organization_id=org_id, is_active=True, deleted=False
-    ).first()
-    if active is None:
-        active = AgentccOrgConfig(organization_id=org_id, version=0)
-    return push_org_config(str(org_id), active)
+    current retention/privacy settings) to the gateway under the org writer
+    lock so concurrent retries never overwrite newer active versions."""
+    from agentcc.services.guardrail_sync import lock_org_config_writer
+
+    org_id_str = str(getattr(org_id, "pk", None) or getattr(org_id, "id", org_id))
+    with transaction.atomic():
+        if non_blocking_lock:
+            if not _try_lock_org_config_writer(org_id_str):
+                return False
+            try:
+                active = (
+                    AgentccOrgConfig.no_workspace_objects.filter(
+                        organization_id=org_id_str, is_active=True, deleted=False
+                    )
+                    .select_for_update(nowait=True)
+                    .first()
+                )
+            except DatabaseError:
+                return False
+        else:
+            lock_org_config_writer(org_id_str)
+            active = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id=org_id_str, is_active=True, deleted=False
+                )
+                .select_for_update()
+                .first()
+            )
+        if active is None:
+            active = AgentccOrgConfig(organization_id=org_id_str, version=0)
+        if (
+            max_attempts == _PUSH_RETRY_MAX_ATTEMPTS
+            and not replica_only
+            and not raise_on_transient
+            and not non_blocking_lock
+            and timeout is None
+        ):
+            return push_org_config(org_id_str, active)
+        return _push_org_config_impl(
+            org_id_str,
+            active,
+            replica_only=replica_only,
+            max_attempts=1,
+            schedule_retry=False,
+            raise_on_transient=raise_on_transient,
+            timeout=timeout,
+        )
+
+
+def reconcile_pending_org_config_sync(org_id: object) -> bool:
+    """Best-effort idempotent catch-up sync when a prior transient push failed.
+
+    No-op (one cache lookup) in steady state when nothing is pending. Gives
+    self-hosted installs without Temporal automatic healing once the gateway
+    recovers, using a non-blocking try-lock, short gateway timeout, single
+    attempt, and 60s per-org throttle so GET requests never stall.
+    """
+    org_id_str = str(getattr(org_id, "pk", None) or getattr(org_id, "id", org_id))
+    if not is_org_config_sync_pending(org_id_str):
+        return False
+    try:
+        if not cache.add(
+            f"{_ORG_SYNC_RECONCILE_LOCK_PREFIX}{org_id_str}",
+            True,
+            _ORG_SYNC_RECONCILE_LOCK_SECONDS,
+        ):
+            return False
+    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
+        logger.debug(
+            "org_config_sync_reconcile_lock_cache_error",
+            org_id=org_id_str,
+            **error_log_fields(e),
+        )
+    try:
+        synced = push_active_org_config(
+            org_id_str,
+            max_attempts=1,
+            non_blocking_lock=True,
+            timeout=_ORG_SYNC_RECONCILE_TIMEOUT_SECONDS,
+        )
+        if synced:
+            logger.info("org_config_sync_reconciled", org_id=org_id_str)
+        return bool(synced)
+    except Exception as e:  # noqa: BLE001 - read path must stay resilient
+        logger.warning(
+            "org_config_sync_reconcile_failed",
+            org_id=org_id_str,
+            **error_log_fields(e),
+        )
+        return False
 
 
 def push_all_org_configs():
@@ -3136,11 +3615,13 @@ def push_all_org_configs():
     for cfg in configs:
         org_id = str(cfg.organization_id)
         try:
+            push_token = current_sync_token()
             built = _built_for_push(org_id, cfg)
             if built is None:
                 failed += 1
                 continue
             if _set_org_config(client, org_id, cfg, built[0]):
+                clear_org_config_sync_pending(org_id, before_token=push_token)
                 success += 1
             else:
                 failed += 1
@@ -3164,10 +3645,15 @@ def push_all_org_configs_activity():
     push_all_org_configs()
 
 
-@temporal_activity(max_retries=2, time_limit=60, queue="default")
+@temporal_activity(max_retries=5, retry_delay=5, time_limit=60, queue="default")
 def push_active_org_config_activity(org_id: str):
-    """Re-sync one org's active config to the gateway off the request path."""
-    push_active_org_config(org_id)
+    """Re-sync one org's active config to the gateway off the request path.
+
+    Raises ``TransientConfigPushError`` (carrying only ``org_id`` and error
+    status/type, never secrets) on retryable gateway errors so Temporal backs
+    off and retries until the gateway recovers.
+    """
+    push_active_org_config(org_id, max_attempts=1, raise_on_transient=True)
 
 
 # --- Gateway V2 additive helpers ---

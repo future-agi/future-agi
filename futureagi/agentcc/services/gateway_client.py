@@ -370,13 +370,15 @@ class GatewayClient:
 
     # --- Org Configs (multi-tenant) ---
 
-    def set_org_config(self, org_id, config):
+    def set_org_config(self, org_id, config, *, timeout=DEFAULT_TIMEOUT):
         """Push a per-org config to the gateway."""
         body = GatewayOrgConfig.model_validate(config).model_dump(
             by_alias=True,
             exclude_none=True,
         )
-        return self._request("PUT", f"/-/orgs/{org_id}/config", json_body=body)
+        return self._request(
+            "PUT", f"/-/orgs/{org_id}/config", json_body=body, timeout=timeout
+        )
 
     def delete_org_config(self, org_id):
         """Remove a per-org config from the gateway."""
