@@ -309,8 +309,16 @@ export default function Router() {
   // provisional deployment mode safely, so it paints without waiting on the API.
   // Sign-up waits in OssSetupGuard. Held here, the page would be taken away and
   // mounted anew at every failed answer, and would ask again each time.
+  // Root startup 429/5xx recovery must also bypass this splash guard so
+  // TooManyRequests / ServiceUnavailable still paint if deployment-info is slow
+  // or failing at the same time.
+  const isRootStartupRecovery =
+    location.pathname === "/" &&
+    Boolean(authLoading) &&
+    Boolean(startupWait || startupUnavailable);
   if (
     isDeploymentModeLoading &&
+    !isRootStartupRecovery &&
     location.pathname !== paths.auth.jwt.login &&
     location.pathname !== paths.auth.jwt.register &&
     location.pathname.replace(/\/+$/, "") !== "/auth/jwt/unlock-account"

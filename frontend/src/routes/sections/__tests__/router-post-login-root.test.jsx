@@ -4,8 +4,13 @@ import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  SERVICE_UNAVAILABLE_TITLE,
+  TOO_MANY_REQUESTS_TITLE,
+} from "src/auth/startup-wait";
 import { paths } from "src/routes/paths";
 import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
+import axios from "src/utils/axios";
 import Router from "../index";
 
 // The real Router and the real post-login path hook, fed a cached
@@ -59,7 +64,9 @@ function renderRootAs(mode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  client.setQueryData(["deployment-info"], { data: { result: { mode } } });
+  if (mode !== null) {
+    client.setQueryData(["deployment-info"], { data: { result: { mode } } });
+  }
   return render(
     <QueryClientProvider client={client}>
       <HelmetProvider>
@@ -88,6 +95,7 @@ describe("Router root with a stored post-login path", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   it.each(["/dashboard/falcon-ai", "/Dashboard/Falcon-AI/abc"])(
@@ -146,6 +154,7 @@ describe("Router root with a stored post-login path", () => {
     renderRootAs("cloud");
 
     expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+    expect(screen.getByText(SERVICE_UNAVAILABLE_TITLE)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Retry now" }),
     ).toBeInTheDocument();
@@ -164,8 +173,42 @@ describe("Router root with a stored post-login path", () => {
     renderRootAs("cloud");
 
     expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByText(TOO_MANY_REQUESTS_TITLE)).toBeInTheDocument();
     delete authState.startupWait;
+  });
+
+  it("still shows the 5xx recovery screen at / even while deployment-info is still loading", () => {
+    vi.spyOn(axios, "get").mockImplementation(() => new Promise(() => {}));
+    authState.user = null;
+    authState.authenticated = false;
+    authState.unauthenticated = false;
+    authState.loading = true;
+    authState.startupUnavailable = { waitMs: 5000, retrying: false };
+    authState.retryStartup = vi.fn();
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderRootAs(null);
+
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+    expect(screen.getByText(SERVICE_UNAVAILABLE_TITLE)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Retry now" }),
+    ).toBeInTheDocument();
+  });
+
+  it("still shows the 429 recovery screen at / even while deployment-info is still loading", () => {
+    vi.spyOn(axios, "get").mockImplementation(() => new Promise(() => {}));
+    authState.user = null;
+    authState.authenticated = false;
+    authState.unauthenticated = false;
+    authState.loading = true;
+    authState.startupWait = 5000;
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderRootAs(null);
+
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+    expect(screen.getByText(TOO_MANY_REQUESTS_TITLE)).toBeInTheDocument();
   });
 
   it("sends a signed-out visitor on / directly to sign-in without a default returnTo", async () => {
