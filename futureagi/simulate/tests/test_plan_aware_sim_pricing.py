@@ -701,10 +701,10 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=Decimal("0.025"),
+        max_credits=Decimal("0.03"),
         payload={},
     )
-    # 10,000 text tokens = $0.0200; 1 hour of 2 vCPU + 4 GiB RAM = $0.0072 on V2.
+    # 10,000 text tokens = $0.0200; 3 hours of 2 vCPU + 4 GiB RAM = $0.0216 on V2.
     attempt = HostedHarnessAttempt.no_workspace_objects.create(
         job=job,
         attempt_number=1,
@@ -715,7 +715,7 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
             ]
         },
         sandbox_runtime={
-            "billable_seconds": 3600,
+            "billable_seconds": 10800,
             "billed_vcpus": 2,
             "billed_ram_gib": 4,
         },
@@ -724,7 +724,7 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
     usd, usage = harness_usage.provisional_sim_usd(job)
     assert usd == Decimal("0.0200")
     # The time is still measured and shown.
-    assert usage["sandbox_vcpu_hours"] == Decimal("2")
+    assert usage["sandbox_vcpu_hours"] == Decimal("6")
     assert harness_usage.provisional_sim_usd_batch([job])[job.id][0] == Decimal(
         "0.0200"
     )
@@ -738,9 +738,9 @@ def test_sandbox_time_costs_nothing_on_a_plan_whose_invoice_has_no_line_for_it(
     assert job.cancel_requested_at is None
 
     on_v2_plan = True
-    assert harness_usage.provisional_sim_usd(job)[0] == Decimal("0.0272")
+    assert harness_usage.provisional_sim_usd(job)[0] == Decimal("0.0416")
     assert harness_usage.provisional_sim_usd_batch([job])[job.id][0] == Decimal(
-        "0.0272"
+        "0.0416"
     )
     decision = harness_usage.check_harness_usage(attempt, "text_call")
     assert decision["error_code"] == "RUN_CREDIT_LIMIT"
