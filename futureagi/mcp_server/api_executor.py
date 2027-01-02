@@ -579,15 +579,22 @@ class DjangoAPIExecutor:
                     "detail": RefusesSupportSession.message,
                 },
             )
+        earlier = None
         try:
             tool.validator.validate(arguments)
         except ValidationError as exc:
-            earlier = with_earlier_inputs(tool, arguments)
+            # The in-app agent always has the present inputs. Only a caller from
+            # outside can hold a call that is older than the server.
+            if context.api_key is not None or context.oauth_scopes is not None:
+                earlier = with_earlier_inputs(tool, arguments)
             if earlier is None:
                 raise APIExecutionError(
                     f"{ARGUMENT_ERROR_PREFIX}{_argument_error(tool, exc)}",
                     status_code=400,
                 ) from exc
+        if earlier is not None:
+            # Outside the handler: the text of a validation error holds every
+            # argument, and would be logged with any failure of the view.
             return with_notice(
                 self.execute_sync(earlier, arguments, context),
                 earlier_inputs_notice(tool, arguments),

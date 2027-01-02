@@ -1,8 +1,15 @@
 """Calls that were right in v1.68.3 still run, and the answer says what to change."""
 
+from unittest.mock import Mock
+
 import pytest
 from asgiref.sync import sync_to_async
 
+from mcp_server.api_executor import (
+    APIExecutionError,
+    DjangoAPIExecutor,
+    MCPRequestContext,
+)
 from mcp_server.earlier_inputs import (
     earlier_inputs,
     earlier_inputs_notice,
@@ -25,7 +32,13 @@ def test_every_entry_is_a_tool_whose_inputs_changed(name):
     before, now = earlier["inputSchema"], tool.input_schema
     gone = set(before["properties"]) - set(now["properties"])
     required = set(now.get("required", ())) - set(before.get("required", ()))
-    assert gone or required
+    narrowed = {
+        field
+        for field, schema in now["properties"].items()
+        if "enum" in schema
+        and schema["enum"] != before["properties"].get(field, {}).get("enum")
+    }
+    assert gone or required or narrowed
     sent = {field for fields in earlier["parameters"].values() for field in fields}
     assert sent <= set(before["properties"])
     # The path is the one of today, so both must fill the same parts of it.
@@ -49,8 +62,14 @@ def test_every_entry_is_a_tool_whose_inputs_changed(name):
         ),
         (
             "list_trace_properties",
-            {"source": "users", "page_size": 50, "cursor_mode": True},
-            "use the values that the tool lists now",
+            {"source": "users", "workflow": "observability"},
+            "leave out workflow, send cursor_mode, page_size and change source to what "
+            "the tool takes now",
+        ),
+        (
+            "list_test_executions",
+            {"status": ""},
+            "change status to what the tool takes now",
         ),
     ],
 )
@@ -59,9 +78,15 @@ def test_the_notice_names_what_to_change(name, arguments, change):
     assert not tool.validator.is_valid(arguments)
     assert with_earlier_inputs(tool, arguments) is not None
     assert earlier_inputs_notice(tool, arguments) == (
-        f"This call fits the inputs that {name} had in v1.68.3. It still ran, but a "
-        f"later release will refuse it. To keep it working, {change}."
+        f"This call fits the inputs that {name} had in v1.68.3. It was accepted, but "
+        f"a later release will refuse it. To keep it working, {change}."
     )
+
+
+def test_the_notice_says_that_a_prompt_did_not_run():
+    notice = earlier_inputs_notice(registry.get("run_prompt"), {"id": UUID})
+    assert "send is_run." in notice
+    assert "nothing was run, only saved" in notice
 
 
 def test_a_call_that_was_wrong_before_stays_wrong():
@@ -78,7 +103,31 @@ def test_the_notice_keeps_the_answer_and_its_other_notes():
         "_mcp": {"truncated": True, "notice": "Change it."},
     }
     assert answer == {"items": [1], "_mcp": {"truncated": True}}
+    assert with_notice("Saved.", "Change it.") == "Saved. Change it."
     assert with_notice([1, 2], "Change it.") == [1, 2]
+
+
+def test_the_in_app_agent_must_use_the_present_inputs():
+    with pytest.raises(APIExecutionError, match="list_projects has no input sort_by"):
+        DjangoAPIExecutor().execute_sync(
+            registry.get("list_projects"),
+            {"sort_by": "name"},
+            MCPRequestContext(None, None, None),
+        )
+
+
+def test_a_failure_of_the_view_does_not_carry_the_arguments(monkeypatch):
+    """A log of the failure prints the errors it came from, with their texts."""
+    monkeypatch.setattr(
+        DjangoAPIExecutor, "_render_path", Mock(side_effect=RuntimeError("view"))
+    )
+    with pytest.raises(RuntimeError, match="view") as error:
+        DjangoAPIExecutor().execute_sync(
+            registry.get("list_projects"),
+            {"sort_by": "secret"},
+            MCPRequestContext(None, None, None, api_key=object()),
+        )
+    assert error.value.__context__ is None
 
 
 @pytest.mark.e2e

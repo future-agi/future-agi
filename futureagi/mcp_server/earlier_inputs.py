@@ -47,8 +47,8 @@ def with_earlier_inputs(
     return before if before.validator.is_valid(arguments) else None
 
 
-def _names(names: list[str]) -> str:
-    return ", ".join(names)
+def _listed(parts: list[str]) -> str:
+    return " and ".join(part for part in (", ".join(parts[:-1]), parts[-1]) if part)
 
 
 def earlier_inputs_notice(tool: GeneratedTool, arguments: dict[str, Any]) -> str:
@@ -58,21 +58,35 @@ def earlier_inputs_notice(tool: GeneratedTool, arguments: dict[str, Any]) -> str
     missing = [
         name for name in tool.input_schema.get("required", ()) if name not in arguments
     ]
+    refused = {
+        str(error.absolute_path[0])
+        for error in tool.validator.iter_errors(arguments)
+        if error.absolute_path
+    }
     changes = []
     if gone:
-        changes.append(f"leave out {_names(gone)}")
+        changes.append(f"leave out {', '.join(gone)}")
     if missing:
-        changes.append(f"send {_names(missing)}")
-    if not changes:
-        changes.append("use the values that the tool lists now")
-    return (
-        f"This call fits the inputs that {tool.name} had in v1.68.3. It still ran, but "
-        f"a later release will refuse it. To keep it working, {' and '.join(changes)}."
+        changes.append(f"send {', '.join(missing)}")
+    if refused:
+        names = ", ".join(sorted(refused))
+        changes.append(f"change {names} to what the tool takes now")
+    notice = (
+        f"This call fits the inputs that {tool.name} had in v1.68.3. It was accepted, "
+        f"but a later release will refuse it. To keep it working, {_listed(changes)}."
     )
+    if tool.name == "run_prompt" and "is_run" in missing:
+        notice += (
+            " Without is_run nothing was run, only saved: send false to save, or "
+            '"prompt" to call the model.'
+        )
+    return notice
 
 
 def with_notice(result: Any, notice: str) -> Any:
-    """Add the notice to an answer with fields. A list keeps its shape without one."""
+    """Add the notice to the answer. Only a list has no place for it."""
+    if isinstance(result, str):
+        return f"{result} {notice}"
     if not isinstance(result, dict):
         return result
     return {**result, "_mcp": {**(result.get("_mcp") or {}), "notice": notice}}

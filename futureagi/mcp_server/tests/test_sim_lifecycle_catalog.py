@@ -328,7 +328,7 @@ def test_the_scenario_list_takes_field_and_field_not_filters(auth_client, monkey
 
 
 @pytest.mark.django_db
-def test_the_mcp_scenario_list_can_filter_by_field_and_still_by_field_not(
+def test_the_mcp_scenario_list_can_filter_by_field_and_names_a_dropped_field_not(
     auth_client, monkeypatch
 ):
     seen = _scenario_list_lists_seen(monkeypatch)
@@ -348,11 +348,11 @@ def test_the_mcp_scenario_list_can_filter_by_field_and_still_by_field_not(
     assert response.status_code == 200, response.content
     assert seen == [fields]
 
-    # The guide leaves the _not filters to the web app, but v1.68.3 offered them.
-    earlier = call(**FIELD_FILTERS)
-    assert earlier.status_code == 200, earlier.content
-    assert "leave out persona.accent_not." in earlier.content.decode()
-    assert seen == [fields, FIELD_FILTERS]
+    # The guide leaves the _not filters to the web app.
+    refused = call(**FIELD_FILTERS)
+    assert refused.status_code == 400, refused.content
+    assert "has no input persona.accent_not. Leave it out." in refused.content.decode()
+    assert seen == [fields]
 
 
 @pytest.mark.django_db
