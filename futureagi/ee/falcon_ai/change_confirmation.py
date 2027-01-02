@@ -62,8 +62,12 @@ ONE_ANSWER_CATEGORIES = frozenset(
     }
 )
 # Changes of something that is already there. A yes to a new thing covers none of
-# them: nobody was shown what they would overwrite.
-EDIT_PREFIXES = ("update_", "rename_")
+# them: nobody was shown what they would overwrite, stop or put live.
+EDIT_PREFIXES = ("update_", "rename_", "set_", "stop_")
+# Of these the question shows one target, so a yes covers no second one.
+ONE_TARGET_PREFIXES = ("set_", "stop_")
+# A person's own judgement of an item: only a yes to one of them covers the other.
+LABEL_CHANGES = frozenset({"submit_annotation", "complete_annotation_item"})
 
 FOLLOW_THROUGH_NOTE = (
     "The user confirmed. Now finish the whole request, with the other changes named "

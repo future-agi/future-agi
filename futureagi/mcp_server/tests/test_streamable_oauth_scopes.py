@@ -62,7 +62,7 @@ def _group_tools(*groups):
     return {
         tool.name
         for tool in mcp_app.registry.list_all()
-        if tool.group in groups and tool.is_available()
+        if tool.group in groups and tool.is_available() and tool.is_switched_on()
     }
 
 

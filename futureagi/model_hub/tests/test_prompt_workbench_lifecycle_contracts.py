@@ -20,6 +20,7 @@ from model_hub.models.run_prompt import (
     PromptVersion,
 )
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.tests.published_contract import assert_documented
 
 
 def _prompt_config(text="Hello {{name}}"):
@@ -1679,6 +1680,12 @@ def test_prompt_default_version_is_exclusive_for_set_default_and_commit(
     )
 
     assert set_default_response.status_code == 200
+    assert set_default_response.json()["result"]["id"] == str(version_v2.id)
+    assert_documented(
+        "post",
+        "/model-hub/prompt-templates/{id}/set_default/",
+        set_default_response,
+    )
     version_v1.refresh_from_db()
     version_v2.refresh_from_db()
     assert version_v1.is_default is False

@@ -30,6 +30,7 @@ from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce, Collate, Left, Length, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
@@ -47,6 +48,7 @@ from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
 )
+from agentcc.permissions import RefusesSupportWritesMixin
 from evaluations.ran_on import ran_on_label
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import (
@@ -1439,7 +1441,15 @@ def _eval_task_filter_datetime(value):
     try:
         return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
     except ValueError:
+        pass
+    # The web app always sends milliseconds; other callers send any ISO time.
+    try:
+        parsed = parse_datetime(value)
+    except ValueError:
         return None
+    if parsed is None:
+        return None
+    return parsed if timezone.is_aware(parsed) else parsed.replace(tzinfo=UTC)
 
 
 def _eval_task_datetime_filter_q(field_name, filter_op, filter_value):
@@ -1770,7 +1780,11 @@ def _eval_task_progress_by_id(tasks):
 
 
 def _webhook_signing_secret(request, task):
-    """The key of the task's deliveries, for a person who may edit the task."""
+    """The key of the task's deliveries, for a person who may edit the task.
+
+    A support session may not edit the task, so it gets none.
+    """
+    from accounts.authentication import is_support_session
     from tracer.services.eval_tasks.webhook import signing_secret
 
     workspace = getattr(request, "workspace", None)
@@ -1778,6 +1792,7 @@ def _webhook_signing_secret(request, task):
         not task.webhook_url
         or workspace is None
         or not request.user.can_write_to_workspace(workspace)
+        or is_support_session(request)
     ):
         return None
     return signing_secret(task)
@@ -1975,7 +1990,9 @@ def create_eval_task(view, data):
         ) from exc
 
 
-class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
+class EvalTaskView(
+    RefusesSupportWritesMixin, SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     pagination_class = _EvalTaskPageNumberPagination
     _gm = GeneralMethods()
@@ -3810,6 +3827,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             eval_task.status = EvalTaskStatus.PENDING
             eval_task.failure_reason = None
             fields = ["status", "failure_reason"]
+            if getattr(request, "mcp_response", False):
+                # An agent reads updated_at to see that its call took effect.
+                fields.append("updated_at")
             if from_now:
                 # As an explicit rerun does, coverage begins anew here: with no
                 # cursor the next pass is a complete proof from this floor, so
@@ -3965,6 +3985,16 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             eval_task_id = self.request.data.get("eval_task_id")
             if not eval_task_id:
                 return self._gm.bad_request("Eval task ID is required")
+            if (
+                getattr(request, "mcp_response", False)
+                and "status" in self.request.data
+            ):
+                # Every edit starts the task again, so an agent that sends a status
+                # to stop it would start a billed run instead. Others keep the edit.
+                return self._gm.bad_request(
+                    "status cannot be changed here: an edit always reruns the "
+                    "task. Pause or resume it instead. Nothing was changed."
+                )
 
             # Validate input data
             serializer = EditEvalTaskSerializer(data=self.request.data)

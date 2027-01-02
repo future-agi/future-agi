@@ -202,15 +202,14 @@ describe("ModelsSection for a user who is not an Owner or Admin", () => {
         "/dashboard/gateway/models",
         responses({ status: true, result: MANAGED_ON }),
       );
-      const toggle = await screen.findByRole("checkbox", {
-        name: "Model usage balance (USD)",
-      });
-      expect(toggle).toBeDisabled();
       expect(
-        toggle.closest('[aria-label="Owner or Admin only"]'),
-      ).not.toBeNull();
-      // Who can turn it off (an Owner or Admin, by role) and where.
-      expect(screen.getByText(MANAGED_READ_ONLY)).toBeInTheDocument();
+        await screen.findByText("Model usage balance (USD)"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("checkbox", { name: "Model usage balance (USD)" }),
+      ).toBeNull();
+      expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
+      expect(screen.queryByText(MANAGED_READ_ONLY)).toBeNull();
       unmount();
 
       open(
@@ -238,10 +237,12 @@ describe("ModelsSection for an Owner or Admin", () => {
         "/dashboard/gateway/models",
         responses({ status: true, result: MANAGED_ON }),
       );
-      const toggle = await screen.findByRole("checkbox", {
-        name: "Model usage balance (USD)",
-      });
-      expect(toggle).toBeEnabled();
+      expect(
+        await screen.findByRole("link", { name: "Add funds" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("checkbox", { name: "Model usage balance (USD)" }),
+      ).toBeNull();
       expect(screen.queryByText(MANAGED_READ_ONLY)).toBeNull();
       unmount();
 
@@ -265,8 +266,11 @@ describe("ModelsSection with managed models offered", () => {
 
     expect(await heading("Models")).toBeInTheDocument();
     expect(
-      await screen.findByRole("checkbox", { name: "Model usage balance (USD)" }),
+      await screen.findByText("Model usage balance (USD)"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: "Model usage balance (USD)" }),
+    ).toBeNull();
     expect(screen.getByText(CATALOG_DESCRIPTION)).toBeInTheDocument();
     expect(location.pathname).toBe("/dashboard/gateway/models");
     await waitFor(() => expect(catalogRead()).toBe(true));

@@ -22,6 +22,8 @@ class SkillPrincipal:
     user_id: UUID | None
     api_key_id: UUID | None
     kind: PrincipalKind
+    # The caller is a model: MCP or the in-app agent.
+    agent: bool = False
 
 
 @dataclass(frozen=True)

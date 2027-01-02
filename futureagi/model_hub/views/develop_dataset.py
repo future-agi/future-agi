@@ -341,6 +341,7 @@ from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.types import ConversionResult
+from model_hub.utils.agent_dataset_cells import agent_cell
 from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
     or_text_filter_q,
@@ -372,6 +373,11 @@ from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
+)
+from model_hub.utils.dataset_column_names import (
+    EXPERIMENT_WORDS,
+    items_with_column_ids,
+    mapping_with_column_ids,
 )
 from model_hub.utils.dataset_search import search_cells_by_text
 from model_hub.utils.eval_list import (
@@ -406,7 +412,7 @@ from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
 from model_hub.utils.workspace_scope import request_organization, workspace_filter
-from model_hub.views.eval_runner import EvaluationRunner
+from model_hub.views.eval_runner import EvaluationRunner, _is_knowledge_base_uuid
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
@@ -2456,6 +2462,40 @@ class ColumnConfigView(APIView):
         )
 
 
+_DATASET_LIST_SORT_FIELDS = {
+    "name": "name",
+    "number_of_datapoints": "number_of_datapoints",
+    "number_of_experiments": "number_of_experiments",
+    "number_of_optimisations": "number_of_optimisations",
+    "derived_datasets": "derived_datasets_count",
+    "derived_datasets_count": "derived_datasets_count",
+    "created_at": "created_at",
+    "updated_at": "updated_at",
+}
+
+
+def _dataset_list_order(sort, *, strict):
+    """The ``order_by`` fields for the dataset list's checked ``sort`` items.
+
+    The web app's list keeps its own order when a column is unknown. An agent is
+    told instead (``strict``): it would report the wrong order as the right one.
+    """
+    fields = []
+    for item in sort:
+        field = _DATASET_LIST_SORT_FIELDS.get(item["column_id"])
+        if field:
+            fields.append(f"-{field}" if item.get("type") == "descending" else field)
+        elif strict:
+            raise ValueError(
+                'sort must be JSON text such as [{"column_id":"updated_at",'
+                '"type":"descending"}]. column_id is one of '
+                f"{', '.join(_DATASET_LIST_SORT_FIELDS)}; type is ascending or "
+                "descending."
+            )
+    # Datasets with the same value keep one order, so no page repeats another.
+    return [*fields, "id"] if fields else []
+
+
 class GetDatasetsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2476,7 +2516,13 @@ class GetDatasetsView(APIView):
             search_text = request.GET.get(
                 "search_text", ""
             )  # Changed from request.data.get
-            sort_params = request.validated_query_data["sort"]
+            try:
+                order_fields = _dataset_list_order(
+                    request.validated_query_data["sort"],
+                    strict=getattr(request, "mcp_response", False),
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
 
             # Convert string parameters to appropriate types
             try:
@@ -2568,25 +2614,8 @@ class GetDatasetsView(APIView):
             # Apply search filter if search_text is provided
             if search_text:
                 queryset = queryset.filter(name__icontains=search_text)
-            # Apply sorting
-            column_mapping = {
-                "name": "name",
-                "number_of_datapoints": "number_of_datapoints",
-                "number_of_experiments": "number_of_experiments",
-                "number_of_optimisations": "number_of_optimisations",
-                "derived_datasets": "derived_datasets_count",
-                "derived_datasets_count": "derived_datasets_count",
-                "created_at": "created_at",
-                "updated_at": "updated_at",
-            }
-            for sort_param in sort_params:
-                column = sort_param.get("column_id")
-                order = sort_param.get("type", "ascending")
-                if column in column_mapping:
-                    sort_field = column_mapping[column]
-                    if order == "descending":
-                        sort_field = f"-{sort_field}"
-                    queryset = queryset.order_by(sort_field)
+            if order_fields:
+                queryset = queryset.order_by(*order_fields)
             # Get total count before pagination
             total_datasets = queryset.count()
             total_pages = (total_datasets + page_size - 1) // page_size
@@ -3368,6 +3397,27 @@ class GetDatasetTableView(APIView):
 
             cells = Cell.objects.filter(row__in=rows, column__in=columns, deleted=False)
 
+            for_agent = getattr(request, "mcp_response", False)
+            if for_agent:
+                # An agent may write a column's name. An unknown sort column or an
+                # empty search is refused: skipped, all rows would pass for the answer.
+                try:
+                    filters = items_with_column_ids(
+                        filters, columns, lambda key: key.startswith("system:")
+                    )
+                    sort_configs = items_with_column_ids(
+                        sort_configs, columns, lambda key: key == ROW_ORDER_SORT
+                    )
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
+                if len(sort_configs) > 1:
+                    # Only the last one would count.
+                    return self._gm.bad_request("sort takes one column.")
+                if search and not search.get("key"):
+                    return self._gm.bad_request(
+                        'search must be JSON text such as {"key":"refund"}.'
+                    )
+
             search_results: dict[str, Any] = {}
             if not snapshot_bound:
                 try:
@@ -3429,7 +3479,7 @@ class GetDatasetTableView(APIView):
                     metadata = {"run_prompt": False, "run_prompt_id": []}
                     column_metadata = (
                         agent_operation_metadata(column)
-                        if getattr(request, "mcp_response", False)
+                        if for_agent
                         else sanitize_operation_metadata(column)
                     )
                     # Historical columns can have NULL (and JSONField can
@@ -3627,6 +3677,13 @@ class GetDatasetTableView(APIView):
                         if experiment_map.get(column.source_id):
                             status = experiment_map.get(column.source_id).status
 
+                    if for_agent:
+                        # A cost of 0 is an answer; "not a prompt" and "none" are not.
+                        metadata = {
+                            k: v
+                            for k, v in metadata.items()
+                            if v or (v == 0 and v is not False)
+                        }
                     raw_column_display_config = existing_column_config.get(
                         str(column.id), {}
                     )
@@ -3970,6 +4027,10 @@ class GetDatasetTableView(APIView):
                         row_data[str(cell.column_id)]["indices"] = search_results[
                             str(cell.id)
                         ].get("indices", None)
+                    if for_agent:
+                        row_data[str(cell.column_id)] = agent_cell(
+                            row_data[str(cell.column_id)]
+                        )
 
                 processed_rows.add(str(row.id))  # Mark this row as processed
                 return row_data
@@ -3982,7 +4043,9 @@ class GetDatasetTableView(APIView):
                     table_data.append(result)
             # Released SDKs take every key of a row but row_id and order for a
             # column id and fail on any other: a read with an API key adds none.
-            by_api_key = getattr(request, "org_api_key", None) is not None
+            by_api_key = (
+                getattr(request, "org_api_key", None) is not None and not for_agent
+            )
             if not snapshot_bound and not by_api_key:
                 # Exact pages carry fingerprint-bound state only.
                 attach_row_meta(
@@ -5681,6 +5744,20 @@ class AddStaticColumnView(APIView):
                 if column_type not in valid_data_types:
                     return self._gm.bad_request(get_error_message("INVALID_DATA_TYPE"))
 
+                column_source = (
+                    _resolve_source_choice(source) or SourceChoices.OTHERS.value
+                )
+                if (
+                    getattr(request, "mcp_response", False)
+                    and column_source != SourceChoices.OTHERS.value
+                ):
+                    # Nothing would fill such a column, and its cells are locked.
+                    return self._gm.bad_request(
+                        "This adds a column for plain values: leave source out. Use "
+                        "add_dataset_prompt or configure_dataset_evaluation for a "
+                        "column that a model fills in."
+                    )
+
                 # Locked: the whole column_config is saved back below, so a role
                 # or visibility change made meanwhile must not be lost.
                 dataset = get_object_or_404(
@@ -5703,9 +5780,7 @@ class AddStaticColumnView(APIView):
                     id=uuid.uuid4(),
                     name=new_column_name,
                     data_type=column_type,
-                    source=(
-                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
-                    ),
+                    source=column_source,
                     dataset=dataset,
                 )
 
@@ -5747,6 +5822,10 @@ class AddStaticColumnView(APIView):
                 # Bulk create all cells in one query
                 Cell.objects.bulk_create(cells_to_create)
 
+            if getattr(request, "mcp_response", False):
+                return self._gm.success_response(
+                    f"Column added successfully. Column ID: {new_column.id}"
+                )
             return self._gm.success_response("Column added successfully")
 
         except Http404:
@@ -6455,7 +6534,9 @@ class AddDataRowsView(APIView):
         )
 
     @staticmethod
-    def _prepare_row_cells(dataset, dataset_id: str, columns, row_data):
+    def _prepare_row_cells(
+        dataset, dataset_id: str, columns, row_data, *, as_json=False
+    ):
         from model_hub.services.dataset_validators import (
             validate_and_convert_cell_value,
         )
@@ -6475,7 +6556,7 @@ class AddDataRowsView(APIView):
         }
         prepared = []
         for column in columns:
-            cell_value = ""
+            cell_value: Any = ""
             cell_value_infos = None
             column_metadata: dict[str, Any] = {}
 
@@ -6533,6 +6614,9 @@ class AddDataRowsView(APIView):
                         cell_value = _serialize_cell_value(column.data_type, raw_value)
                 else:
                     cell_value = _serialize_cell_value(column.data_type, raw_value)
+                if as_json and isinstance(cell_value, (dict, list)):
+                    # Else a text column stores Python's form, {'a': None}.
+                    cell_value = json.dumps(cell_value, ensure_ascii=False)
 
                 try:
                     if column.data_type == DataTypeChoices.IMAGE.value and cell_value:
@@ -6577,6 +6661,28 @@ class AddDataRowsView(APIView):
 
             prepared.append((column, cell_value, cell_value_infos, column_metadata))
         return prepared
+
+    @staticmethod
+    def _agent_receipt(added_rows):
+        """What was added, and the columns whose files were stored as empty cells."""
+        lost: dict[str, int] = {}
+        for row_data, cells in added_rows:
+            sent = {
+                cell["column_name"]
+                for cell in row_data.get("cells", [])
+                if cell.get("value")
+            }
+            for column, value, *_ in cells:
+                if value == "" and column.name in sent:
+                    lost[column.name] = lost.get(column.name, 0) + 1
+        receipt = f"Successfully added {len(added_rows)} row(s)"
+        if lost:
+            named = ", ".join(f"{name} ({count})" for name, count in lost.items())
+            receipt += (
+                ". These files could not be loaded and their cells are empty, by "
+                f"column: {named}"
+            )
+        return receipt
 
     @validated_request(
         request_serializer=DatasetAddRowsRequestSerializer,
@@ -6629,8 +6735,13 @@ class AddDataRowsView(APIView):
                 if not (row_data.get("id") and row_data["id"] in existing_in_dataset)
             ]
             if not rows_to_insert:
+                # A retry after the first call was stored. This said "An unknown error
+                # occurred".
                 return self._gm.success_response(
-                    {"message": get_error_message("ROW_ADDED_SUCCESSFULLY")}
+                    {
+                        "message": "No row was added: every row ID sent is already in "
+                        "the dataset."
+                    }
                 )
 
             schema_refusal = added_rows_refusal(
@@ -6694,10 +6805,13 @@ class AddDataRowsView(APIView):
                 call_log_row.save()
 
             # Prepare serialized values and external media outside the DB transaction.
+            for_agent = getattr(request, "mcp_response", False)
             prepared_rows = [
                 (
                     row_data,
-                    self._prepare_row_cells(dataset, dataset_id, columns, row_data),
+                    self._prepare_row_cells(
+                        dataset, dataset_id, columns, row_data, as_json=for_agent
+                    ),
                 )
                 for row_data in rows_to_insert
             ]
@@ -6783,6 +6897,8 @@ class AddDataRowsView(APIView):
                         Cell.objects.bulk_create(cells_to_create)
 
             mark_dataset_updated(dataset.pk)
+            if for_agent:
+                return self._gm.success_response(self._agent_receipt(prepared_rows))
             return self._gm.success_response(f"Successfully added {len(rows)} row(s)")
 
         except Http404:
@@ -8849,39 +8965,22 @@ class DownloadDatasetView(APIView):
             id=dataset_id,
         )
 
+        from rest_framework.exceptions import PermissionDenied
+
+        from model_hub.services.dataset_csv_export import (
+            DatasetCSVFileResponse,
+            DatasetCSVTooLarge,
+        )
+
         try:
-            from django.utils.http import content_disposition_header
-
-            from accounts.stream_access import (
-                IncrementalStreamingHttpResponse,
-                stream_while_member,
+            return DatasetCSVFileResponse(request, dataset)
+        except DatasetCSVTooLarge:
+            return self._gm.custom_error_response(
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                "This dataset exceeds the CSV download size limit.",
+                code="dataset_csv_too_large",
             )
-            from model_hub.services.dataset_csv_export import (
-                export_filename,
-                ordered_export_columns,
-                stream_dataset_csv_chunks,
-                terminate_csv_stream_on_error,
-            )
-
-            columns = ordered_export_columns(dataset)
-            primed_chunks = stream_dataset_csv_chunks(dataset, columns)
-            guarded_chunks = stream_while_member(
-                primed_chunks,
-                request,
-                dataset.organization_id,
-            )
-            chunks = terminate_csv_stream_on_error(
-                guarded_chunks,
-                dataset_id=dataset.id,
-            )
-            response = IncrementalStreamingHttpResponse(chunks, content_type="text/csv")
-            filename = export_filename(dataset.name)
-            disposition = content_disposition_header(True, filename)
-            response["Content-Disposition"] = (
-                disposition or 'attachment; filename="dataset.csv"'
-            )
-            return response
-        except (OperationalError, InterfaceError):
+        except (OperationalError, InterfaceError, PermissionDenied):
             raise
         except Exception:
             logger.exception("dataset_download_failed")
@@ -10919,6 +11018,49 @@ class AddUserEvalView(CreateAPIView):
             return value.strip().lower() not in {"false", "0", "no", ""}
         return bool(value)
 
+    @staticmethod
+    def _config_with_column_ids(request, config, dataset_id, experiment):
+        """The evaluation's config with the column IDs its runner looks up.
+
+        A column name, or for an experiment the ID of the dataset's own column, was
+        saved as written and then failed on every row. An agent is also told about a
+        value that is no column of the dataset (``ValueError``).
+        """
+        if not isinstance(config, dict) or not config.get("mapping"):
+            return config
+        dataset = Dataset.no_workspace_objects.select_related("workspace").get(
+            id=dataset_id
+        )
+        mapping = config["mapping"]
+        if experiment is not None and isinstance(mapping, dict):
+            from model_hub.views.experiments import (
+                _build_column_mapping_from_snapshot,
+                _translate_eval_mapping,
+            )
+
+            mapping = _translate_eval_mapping(
+                mapping,
+                _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+            )
+        columns = Column.objects.filter(dataset=dataset, deleted=False)
+        if dataset.source != DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value:
+            # Not among the dataset's columns that get-dataset-table shows.
+            columns = columns.exclude(
+                source__in=[
+                    SourceChoices.EXPERIMENT.value,
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                ]
+            )
+        mapping = mapping_with_column_ids(
+            mapping,
+            list(columns),
+            words=EXPERIMENT_WORDS if experiment is not None else frozenset(),
+            is_other_id=lambda value: _is_knowledge_base_uuid(value, dataset),
+            strict=getattr(request, "mcp_response", False),
+        )
+        return {**config, "mapping": mapping}
+
     @validated_request(
         request_serializer=UserEvalMutationRequestSerializer,
         responses={
@@ -11016,6 +11158,13 @@ class AddUserEvalView(CreateAPIView):
                     "Remote scorers cannot be added to a dataset."
                 )
 
+            try:
+                validated_data["config"] = self._config_with_column_ids(
+                    request, validated_data.get("config"), id1, target_experiment
+                )
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
+
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
@@ -11050,7 +11199,13 @@ class AddUserEvalView(CreateAPIView):
                         "pinned_version_id"
                     ]
                 try:
-                    prepare_jury_binding(request, dataset, jury_payload)
+                    # The mapping holds column IDs of the dataset it is saved on.
+                    prepare_jury_binding(
+                        request,
+                        (target_experiment and target_experiment.snapshot_dataset)
+                        or dataset,
+                        jury_payload,
+                    )
                 except serializers.ValidationError as exc:
                     return self._gm.bad_request(_validation_error_message(exc))
                 validated_data["config"] = jury_payload["config"]
@@ -11081,12 +11236,15 @@ class AddUserEvalView(CreateAPIView):
                 validate_required_key_mapping,
             )
 
-            mapping = validated_data.get("config", {}).get("mapping", {})
+            mapping = validated_data.get("config", {}).get("mapping") or {}
             required_keys = get_required_mapping_keys_for_template(template)
             is_user_custom_eval = bool(
                 template.config and template.config.get("custom_eval", False)
             )
-            if is_composite_eval or not is_user_custom_eval:
+            # A custom evaluation may leave inputs out, but one that an agent maps to
+            # no column at all (the keys beside "mapping") has nothing to score.
+            unmapped = not mapping and getattr(request, "mcp_response", False)
+            if is_composite_eval or not is_user_custom_eval or unmapped:
                 missing_keys = validate_required_key_mapping(mapping, required_keys)
                 if missing_keys:
                     return self._gm.bad_request(
@@ -11315,6 +11473,11 @@ class AddUserEvalView(CreateAPIView):
                         dataset.column_order = column_order
                         dataset.save()
 
+            if getattr(request, "mcp_response", False):
+                return self._gm.success_response(
+                    f"Evaluation {'attached and queued' if run else 'attached, not run'}."
+                    f" Evaluation ID: {user_eval_metric.id}"
+                )
             return self._gm.success_response("success")
         return self._gm.bad_request(parse_serialized_errors(serializer))
 

@@ -24,7 +24,11 @@ from accounts.authentication import APIKeyAuthentication, workspace_write_denied
 from accounts.permissions import RefusesSupportSession
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
-from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from mcp_server.response_limits import (
+    ResponseTooLargeError,
+    bounded_response,
+    shortened_response,
+)
 from mcp_server.usage_helpers import (
     ARGUMENT_ERROR_PREFIX,
     is_redacted_param,
@@ -261,14 +265,39 @@ _NAME_ONLY_VALIDATORS = frozenset(
 )
 
 
-def _argument_error(exc: ValidationError) -> str:
+def _argument_error(tool: GeneratedTool, exc: ValidationError) -> str:
     path = [str(part) for part in exc.absolute_path]
+    if (
+        exc.validator == "additionalProperties"
+        and exc.validator_value is False
+        and isinstance(exc.schema, dict)
+        and "patternProperties" not in exc.schema
+    ):
+        # Often an input that the tool offered before, sent by an older client.
+        known = list(exc.schema.get("properties", {}))
+        unknown = [str(name) for name in exc.instance if name not in known]
+        what = "input" if len(unknown) == 1 else "inputs"
+        use = f"The inputs are: {', '.join(known)}." if known else "It takes none."
+        where = ".".join([tool.name, *path])
+        return (
+            f"{where} has no {what} {', '.join(unknown)}. "
+            f"Leave {'it' if len(unknown) == 1 else 'them'} out. {use}"
+        )
+    # The message quotes the value it refuses, except where it only names inputs.
     if exc.validator in _NAME_ONLY_VALIDATORS or not (
-        any(is_redacted_param(part) for part in path)
+        isinstance(exc.instance, (dict, list))
+        or any(is_redacted_param(part) for part in path)
         or redact_params(exc.instance) != exc.instance
     ):
         return str(exc.message)
-    return f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+    message = f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+    if exc.validator == "type":
+        wanted = exc.validator_value
+        wanted = [wanted] if isinstance(wanted, str) else list(wanted)
+        message += f": it must be of type {' or '.join(wanted)}"
+        if "string" in wanted and isinstance(exc.instance, (dict, list)):
+            message += "; send it as JSON text"
+    return message
 
 
 class APIExecutionError(RuntimeError):
@@ -277,6 +306,38 @@ class APIExecutionError(RuntimeError):
         self.status_code = status_code
         self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
+
+
+def _unresolved_path_error(
+    tool: GeneratedTool,
+    path_parameters: list[str],
+    arguments: dict[str, Any],
+    method: str,
+    resolved_path: str,
+) -> APIExecutionError:
+    """Say which argument is wrong when a path value matches no route.
+
+    Routes take a UUID (or one of a few fixed words) where the generated schema
+    says only "string", so a name or a label such as ``v3`` gets here. That is the
+    caller's mistake to correct, not a server error.
+    """
+    if not path_parameters or not tool.is_available():
+        return APIExecutionError(
+            f"Generated API route no longer resolves: {method} {resolved_path}"
+        )
+    wrong = []
+    for name in path_parameters:
+        try:
+            UUID(str(arguments[name]))
+        except ValueError:
+            wrong.append(name)
+    names = ", ".join(wrong or path_parameters)
+    return APIExecutionError(
+        f"{ARGUMENT_ERROR_PREFIX}{names} must be an ID (a UUID), not a name or a "
+        "label. Get the ID from the matching list tool.",
+        status_code=400,
+        data={"code": "INVALID_ID", "arguments": wrong or list(path_parameters)},
+    )
 
 
 def _verification_read(tool: GeneratedTool) -> str:
@@ -450,6 +511,8 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``pre_split_scopes`` is ``True`` for a token of a sign-in from before the
+    online evaluation writes had a group of their own.
     ``support_session`` is ``True`` when the caller is acting through a session
     started by support rather than the user's own sign-in.
     """
@@ -459,6 +522,7 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    pre_split_scopes: bool = False
     support_session: bool = False
 
 
@@ -514,7 +578,7 @@ class DjangoAPIExecutor:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(exc)}", status_code=400
+                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(tool, exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"
@@ -607,8 +671,8 @@ class DjangoAPIExecutor:
         try:
             match = resolve(resolved_path)
         except Resolver404 as exc:
-            raise APIExecutionError(
-                f"Generated API route no longer resolves: {method} {resolved_path}"
+            raise _unresolved_path_error(
+                tool, parameter_map.get("path", []), arguments, method, resolved_path
             ) from exc
         request.resolver_match = match
         request.mcp_response = True
@@ -713,7 +777,9 @@ class DjangoAPIExecutor:
             if mark is not None:
                 mark()
         try:
-            return bounded_response(result)
+            return bounded_response(
+                result, whole_text=tool.response.get("whole_text") is True
+            )
         except ResponseTooLargeError as exc:
             # Opening a prompt template writes only when this call created its
             # first draft; opening any existing version is a read.
@@ -727,7 +793,14 @@ class DjangoAPIExecutor:
                 and not opened_without_insert
             ):
                 return _oversized_write_receipt(tool, result, response.status_code)
-            raise APIExecutionError(str(exc), status_code=413) from exc
+            try:
+                return shortened_response(
+                    result,
+                    arguments=arguments,
+                    parameters=tool.input_schema.get("properties", {}),
+                )
+            except ResponseTooLargeError:
+                raise APIExecutionError(str(exc), status_code=413) from exc
 
     @staticmethod
     def _is_queue_member_for_item(context, arguments) -> bool:

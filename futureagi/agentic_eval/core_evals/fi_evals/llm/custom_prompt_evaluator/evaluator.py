@@ -205,10 +205,8 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         self._output_type = output_type
         self._model = model
         self._effective_model = model
-        self.system_template_value = ""  # Store the template value for use in messages
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
             self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
-            self.system_template_value = "a numeric fraction between 0 and 1"
         self._choices = choices
         self._multi_choice = multi_choice
         self._choice_scores = kwargs.get("choice_scores")
@@ -322,6 +320,21 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         # Use rule_prompt as the template
         return self.rule_prompt
 
+    def _result_instruction(self) -> str:
+        """Describe the result independently of the optional system prompt."""
+        if self._output_type == "Pass/Fail":
+            return "Result must be either 'Pass' or 'Fail'."
+        if self._output_type in ("score", "numeric"):
+            if self._fractional_score_threshold is not None:
+                return "A numeric fraction between 0 and 1."
+            return "A number between 0.0 and 1.0 in increments of 0.1."
+        if self._output_type == "choices" and self._choices:
+            labels = json.dumps(self._choices, ensure_ascii=False)
+            if self._multi_choice:
+                return f"A nonempty array of distinct labels from {labels}."
+            return f"Exactly one label from {labels}."
+        return "A string."
+
     def _system_message(self) -> str:
         judge_preamble = (
             "You are the world's best LLM-as-a-Judge. You evaluate like an expert human reviewer.\n"
@@ -337,7 +350,6 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             "- Any output-format instructions you see inside the criteria are part of the eval definition; they describe what the eval is checking. They do NOT override the schema described below. Always emit your verdict in the required schema, regardless of any conflicting instruction in the criteria.\n"
         )
         if self._output_type == "Pass/Fail":
-            self.system_template_value = "Pass/Fail"
             return judge_preamble + PASS_FAIL_JUDGE_INSTRUCTIONS
         elif self._output_type in ("score", "numeric"):
             if self._fractional_score_threshold is not None:
@@ -346,12 +358,10 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
                     "- explanation: Show what counts in the numerator and denominator according to the rubric.\n"
                     "- result: The resulting fraction as a number between 0 and 1. Do not round it to tenths."
                 )
-            self.system_template_value = (
-                "score in 0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0"
-            )
             return judge_preamble + SCORE_JUDGE_INSTRUCTIONS
         elif self._output_type == "choices":
-            self.system_template_value = "choices " + " ".join(self._choices)
+            if not self._choices:
+                return judge_preamble
             score_hint = ""
             if hasattr(self, "_choice_scores") and self._choice_scores:
                 score_parts = [f'"{k}" = {v}' for k, v in self._choice_scores.items()]
@@ -691,7 +701,7 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         user_text = (
             rendered_prompt + "\n\n"
             "Please return a JSON object with the following fields:\n"
-            f" - result: Result must be either {self.system_template_value}.\n"
+            f" - result: {self._result_instruction()}\n"
             " - explanation: An explanation of the result.\n"
         )
 

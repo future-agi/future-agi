@@ -63,6 +63,7 @@ from simulate.services.run_limit_unit import (
     CallersCreditUnitMixin,
     credit_unit_context,
 )
+from simulate.views import epoch_agent_answers
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
@@ -155,18 +156,28 @@ class AgentFixIssueJobViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
         readable = import_readable(
             request, job.environment, job.evidence_import, traces=traces
         )
-        return self._shown(job, readable, traces, status_code)
+        return self._shown(request, job, readable, traces, status_code)
 
     def _shown(
         self,
+        request,
         job: AgentFixIssueJob,
         readable: frozenset[str] | None,
         traces: SessionTraces,
         status_code: int,
     ) -> Response:
-        """The job's detail, its import read with ``readable`` (import_readable)."""
-        view = issue_job_view(job, detail=True, readable=readable, traces=traces)
-        return Response(AgentFixIssueJobDetailSerializer(view).data, status=status_code)
+        """The job's detail, its import read with ``readable`` (import_readable); an
+        agent's import is redacted and in short."""
+        agent = epoch_agent_answers.from_agent(request)
+        view = issue_job_view(
+            job, detail=True, readable=readable, traces=traces, redacted=agent
+        )
+        data = AgentFixIssueJobDetailSerializer(view).data
+        if agent:
+            data["evidence_import"] = epoch_agent_answers.evidence_import(
+                data["evidence_import"]
+            )
+        return Response(data, status=status_code)
 
     def _asked(self, request, job: AgentFixIssueJob) -> SessionTraces:
         """Observe asked now, before a call stores anything, what the detail answering
@@ -330,7 +341,7 @@ class AgentFixIssueJobViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
             readable = import_readable(
                 request, job.environment, job.evidence_import, traces=traces
             )
-        return self._shown(job, readable, traces, status.HTTP_201_CREATED)
+        return self._shown(request, job, readable, traces, status.HTTP_201_CREATED)
 
     @validated_request(responses={200: AgentFixIssueJobDetailSerializer})
     def retrieve(self, request, pk=None):

@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
@@ -775,7 +776,7 @@ async def test_dedicated_mcp_address_enforces_host_and_origin_on_initialize(
     assert wrong_origin.status_code == 403
 
 
-async def test_oversized_annotation_detail_returns_413_for_read_and_receipt_for_reserve(
+async def test_oversized_annotation_detail_is_shortened_or_a_receipt_of_the_reservation(
     organization,
     workspace,
     user,
@@ -784,7 +785,7 @@ async def test_oversized_annotation_detail_returns_413_for_read_and_receipt_for_
     oauth_protocol_client,
     protocol_client,
 ):
-    """Oversized detail reads return HTTP_413; committed reservations return receipt."""
+    """Oversized detail reads are shortened; committed reservations return a receipt."""
 
     def _seed():
         queue, item = _create_queue_and_item(
@@ -821,8 +822,12 @@ async def test_oversized_annotation_detail_returns_413_for_read_and_receipt_for_
             oversized_read = await client.call_tool(
                 "get_annotation_item_detail", args | options
             )
-            assert oversized_read.isError
-            assert oversized_read.structuredContent["error"]["code"] == "HTTP_413"
+            assert not oversized_read.isError, oversized_read
+            answer = oversized_read.structuredContent
+            assert len(json.dumps(answer).encode()) <= MAX_RESPONSE_BYTES
+            assert answer["item"]["id"] == str(item.id)
+            assert "/queue/instructions" in answer["_mcp"]["shortened_text"]
+            assert "http_status" not in answer["_mcp"]
             assert await _reservation(item) == (None, None, None)
 
     async with protocol_client() as client:

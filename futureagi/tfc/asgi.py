@@ -65,6 +65,7 @@ from django.conf import settings  # noqa: E402 - requires django.setup()
 from django.core.asgi import get_asgi_application  # noqa: E402 - requires django.setup()
 
 from mcp_server.oauth_body_limit import OAuthBodyLimit  # noqa: E402 - requires django.setup()
+from model_hub.services.dataset_csv_asgi import DatasetCSVDownloads  # noqa: E402
 from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402 - requires django.setup()
 from omega_hub.body_limit import HubBodyLimit  # noqa: E402 - requires django.setup()
 from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402 - requires django.setup()
@@ -76,8 +77,8 @@ from tfc.utils.api_errors import build_error_envelope  # noqa: E402 - requires d
 from tfc.utils.client_ip import is_trusted_proxy_peer  # noqa: E402 - requires django.setup()
 
 # Django ASGI app for standard HTTP requests
-_django_app = HubBodyLimit(
-    SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
+_django_app = DatasetCSVDownloads(
+    HubBodyLimit(SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application())))
 )
 # Granian constructs the middleware stack while importing this module, but
 # Django leaves ROOT_URLCONF lazy until the first HTTP request. Materialize the

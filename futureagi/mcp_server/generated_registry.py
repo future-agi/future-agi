@@ -13,8 +13,10 @@ from typing import Any
 from jsonschema import Draft7Validator
 from mcp.types import Tool, ToolAnnotations
 
+from mcp_server.input_schemas import for_the_default_list
 from mcp_server.request_headers import validate_header_mapping
 
+TIERS = ("core", "search", "hidden")
 DEFAULT_MANIFEST_PATH = Path(__file__).with_name("catalog") / "tools.generated.json"
 
 
@@ -55,10 +57,27 @@ class GeneratedTool:
     source: dict[str, Any]
     entitlement: str | None = None
     requires_api_key: bool = False
+    # Server settings without which the tool's REST view answers 404.
+    requires_settings: tuple[str, ...] = ()
+    title: str | None = None
+    # "core" is listed by default, "search" is found through search_tools,
+    # "hidden" is offered nowhere but still answers a client that calls it.
+    tier: str = "search"
+    # Place in the default list; tools outside it follow in catalog order.
+    rank: int = 1000
+    keywords: tuple[str, ...] = ()
+    # Inputs of a core tool that the default list leaves to search_tools.
+    short: tuple[str, ...] = ()
 
     @cached_property
     def validator(self) -> Draft7Validator:
         return Draft7Validator(self.input_schema)
+
+    def is_switched_on(self) -> bool:
+        """Whether every server setting the tool's view needs is on, read on each call."""
+        from django.conf import settings
+
+        return all(getattr(settings, name, False) for name in self.requires_settings)
 
     def is_available(self) -> bool:
         """Only expose operations mounted in this deployment's URL configuration."""
@@ -106,6 +125,19 @@ class GeneratedTool:
             # so an unknown name would leave the tool ungated.
             if not isinstance(entitlement, str) or entitlement not in EE_FEATURES_OSS:
                 raise GeneratedToolRegistryError("Unknown tool entitlement.")
+        requires_settings = value.get("requires_settings", [])
+        if requires_settings:
+            from django.conf import settings
+
+            # A misspelled name would read as off and hide the tool for good.
+            if not isinstance(requires_settings, list) or not all(
+                isinstance(name, str) and hasattr(settings, name)
+                for name in requires_settings
+            ):
+                raise GeneratedToolRegistryError("Unknown required setting.")
+        tier = value.get("tier", "search")
+        if tier not in TIERS:
+            raise GeneratedToolRegistryError("Unknown tool tier.")
         return cls(
             name=value["name"],
             description=value["description"],
@@ -117,15 +149,39 @@ class GeneratedTool:
             source=value["source"],
             entitlement=entitlement,
             requires_api_key=requires_api_key,
+            requires_settings=tuple(requires_settings),
+            title=value.get("title"),
+            tier=tier,
+            rank=value.get("rank", 1000),
+            keywords=tuple(value.get("keywords", ())),
+            short=tuple(value.get("short", ())),
         )
 
-    def to_mcp_tool(self) -> Tool:
+    def to_mcp_tool(self, *, short: bool = False) -> Tool:
+        """``short`` only names the inputs that few calls need."""
+        description, input_schema = self.description, self.input_schema
+        if short:
+            input_schema = for_the_default_list(input_schema, self.short)
+            if self.short:
+                names = ", ".join(self.short)
+                description += f" More inputs (see search_tools): {names}."
         return Tool(
             name=self.name,
-            description=self.description,
-            inputSchema=self.input_schema,
+            title=self.title,
+            description=description,
+            inputSchema=input_schema,
             annotations=ToolAnnotations.model_validate(self.annotations),
         )
+
+    def to_search_entry(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "group": self.group,
+            "description": self.description,
+            "keywords": self.keywords,
+            "inputSchema": self.input_schema,
+            "annotations": self.annotations,
+        }
 
     def to_discovery_dict(self) -> dict[str, Any]:
         required = set(self.input_schema.get("required") or [])

@@ -1,0 +1,172 @@
+list_annotation_queues:
+  title: List annotation queues
+  description: >
+    List the queues in which people review and label traces, calls or dataset rows: id, name, status,
+    instructions, labels, annotators and your own role. Set include_counts=true to see how many items
+    each queue has and how many are completed. Use the id as queue_id in list_annotation_queue_items.
+  keywords:
+    [human review, labelling, reviewers, backlog, feedback, grading, comments, disagreement, agree,
+     marked complete]
+  enum:
+    status: [draft, active, paused, completed]
+  drop: [page_size]
+  params:
+    page: Page number, starting at 1.
+    limit: Queues per page, default 10.
+    status: One status. Omit for all.
+    search: Text in the queue name.
+    include_counts: true adds item_count, completed_count, label_count and annotator_count to each queue. Without it they are missing, not zero.
+    archived: true lists only archived queues. Default false.
+
+get_annotation_queue:
+  title: Open an annotation queue
+  description: >
+    Return one annotation queue by its id: name, status, the instructions given to reviewers, labels
+    and annotators. It has no item counts; for progress use list_annotation_queues with
+    include_counts=true, which returns the same fields.
+  keywords: [reviewer instructions, rubric, guidance, labels]
+  params:
+    id: Queue UUID from list_annotation_queues.
+
+list_annotation_queue_items:
+  title: List items of a queue
+  description: >
+    List the items of one annotation queue, newest first: status, who it is assigned to, review state
+    and a short preview of the trace, call or dataset row. Use it to find what is still open or stuck.
+    It does not return the labels people gave; read those per item with get_annotation_item_detail.
+  keywords: [pending reviews, in progress, assigned to me, remaining, review queue]
+  enum:
+    assigned_to: [me]
+    review_status: [pending_review, approved, rejected]
+  drop: [page_size]
+  params:
+    queue_id: Queue UUID from list_annotation_queues.
+    page: Page number, starting at 1.
+    limit: Items per page, default 10. 40 or fewer keeps every row.
+    status: 'One value, a list, or values separated by commas: pending, in_progress, completed, skipped, in_review, resubmitted, needs_changes. Example: "pending,in_progress".'
+    source_type: 'One value, a list, or values separated by commas: dataset_row, trace, observation_span, prototype_run, call_execution, trace_session.'
+    assigned_to: me = only items assigned to the signed-in user. Omit for everyone's; other people cannot be chosen.
+    review_status: Only items in this review state, in queues where a reviewer checks the labels.
+    ordering: -created_at (newest first, default) or created_at.
+
+get_annotation_item_detail:
+  title: Open a queue item
+  description: >
+    Return one queue item: its content, the instructions, each label with its type and allowed
+    values, the labels already given, and the next and previous item. It shows only your own labels;
+    a reviewer or manager of the queue adds view_mode="review" to see everyone's. Call it before
+    submit_annotation, which needs labels[].label_id. It changes nothing unless reserve is true.
+  keywords:
+    [what reviewer said, given label, verdict, label options, human labelled, disagree, agreed,
+     thumbs, comment, rating]
+  enum:
+    view_mode: [review]
+    review_status: [pending_review, approved, rejected]
+    exclude_review_status: [pending_review, approved, rejected]
+  params:
+    queue_id: Queue UUID from list_annotation_queues.
+    id: Item UUID from list_annotation_queue_items.
+    view_mode: review = the labels of all annotators. Works only for a reviewer or manager of the queue; ignored for others.
+    include_all_annotations: true does the same as view_mode="review".
+    annotator_id: User UUID. Shows only this person's labels. Works only for a reviewer or manager; ignored for others.
+    include_completed: true lets next_item_id and prev_item_id point to completed items too.
+    review_status: Only items in this review state count as next or previous item. For a reviewer or manager, pending_review also shows everyone's labels.
+    exclude_review_status: Items in this review state do not count as next or previous item.
+    reserve: true locks the item for the signed-in user so that nobody else can edit it. Leave out to read only.
+
+submit_annotation:
+  title: Save labels on a queue item
+  description: >
+    Save labels on one queue item in the name of the signed-in user. They are stored as that person's
+    human judgement and count in agreement figures, so they should be the user's own verdict, not a
+    model's guess. Sending a label again replaces its value and its note. An unknown label or an empty value is
+    refused and nothing is saved. The queue must be active. The item stays in progress until
+    complete_annotation_item.
+  keywords: [thumbs down, rating, mark, score, verdict, reviewer note, feedback]
+  params:
+    queue_id: Queue UUID from list_annotation_queues.
+    id: Item UUID from list_annotation_queue_items.
+    annotations: 'One entry per label. Example: [{"label_id":"<uuid>","value":{"rating":4},"notes":"Clear"}].'
+    annotations.label_id: labels[].label_id from get_annotation_item_detail, not labels[].id.
+    annotations.value: 'By label type: star {"rating":4}, numeric {"value":0.8}, categorical {"selected":["Correct"]}, text {"text":"..."}, thumbs_up_down {"value":"up"} or {"value":"down"}.'
+    annotations.notes: Reason for this label. Saved only when the label has allow_notes. A label sent again without notes loses its earlier note.
+    item_notes: "Note on the whole item. For a trace or span item it is also the user's note on the span: a text replaces it, and an empty string deletes the item note and all of the user's notes on that span. Omit it to keep them."
+  drop: [notes]
+
+complete_annotation_item:
+  title: Finish a queue item
+  description: >
+    Finish the signed-in user's work on one queue item after submit_annotation and return the next
+    item. The item becomes completed only when it has enough annotators and all required labels;
+    otherwise it stays in progress, or waits for a reviewer if the queue asks for one. The answer
+    names the item in every case, so check its status with list_annotation_queue_items. It fails when
+    the user has not labelled the item.
+  keywords: [close, done, next item, submit review]
+  drop: [exclude]
+  enum:
+    exclude_review_status: [pending_review, approved, rejected]
+  params:
+    queue_id: Queue UUID from list_annotation_queues.
+    id: UUID of the item that was just labelled.
+    exclude_review_status: Do not return a next item in this review state.
+    include_completed: true lets next_item be a completed item. Default false.
+
+list_annotation_labels:
+  title: List annotation labels
+  description: >
+    List the labels that people answer when they review an item, such as a thumbs up, a
+    star rating or a choice, with their type and allowed values in settings. Their IDs are
+    needed for create_annotation_queue. New labels are made in the app.
+  keywords: [review question, rating scale, feedback label, rubric, thumbs up, categories]
+  drop: [dataset, include_usage_count, include_archived, archived]
+  params:
+    search: Part of the label name.
+    type: Only labels of this kind.
+    project_id: Only labels that belong to this project. Most belong to none, so leave it out first.
+    page: Page number, starting at 1.
+    limit: Labels per page, 1 to 100. Default 10.
+
+create_annotation_queue:
+  title: Create an annotation queue
+  description: >
+    Create a queue in which people review and label items, and return its ID. You become its
+    manager. Fill it with add_annotation_queue_items. The queue starts as a draft: items can
+    be added, but nobody can answer them until a manager activates the queue in the app.
+  keywords: [human review, labeling, review queue, manual grading, feedback, annotators]
+  drop: [mode, reservation_timeout_minutes, annotator_roles, auto_assign]
+  params:
+    name: 'Name of the queue, new in the organization. Example: Refund answers review.'
+    label_ids: Label IDs from list_annotation_labels that people fill in for each item. At least one.
+    description: What the queue is for.
+    instructions: 'What reviewers should do. Example: Is the answer correct and polite?'
+    annotator_ids: User IDs of the reviewers, who must be members of this workspace. Your own ID is in whoami. No tool lists other members; leave it out and add them in the app.
+    annotations_required: How many different people must answer each item, 1 or more. Default 1.
+    assignment_strategy: 'manual (default): nobody is assigned. round_robin: items in turn. load_balanced: to the person with the fewest items.'
+    requires_review: true adds a second check of every answer by a reviewer. Needs a plan with review workflow. Default false.
+
+add_annotation_queue_items:
+  title: Add items to an annotation queue
+  description: >
+    Put traces, spans, sessions, simulated calls or dataset rows into an annotation queue for
+    people to review. Name them in items, or send selection to add everything that matches
+    a filter. Send one of the two. The answer counts added items and duplicates, and lists the IDs that
+    were not found. Only a manager of the queue can add items.
+  keywords: [send to review, queue traces, human review, label these, flag for annotation]
+  params:
+    queue_id: Queue ID from list_annotation_queues or create_annotation_queue.
+    items: 'The items: [{"source_type": "trace", "source_id": "<trace ID>"}]'
+    items.source_type: Kind of the item. A span is observation_span, a session trace_session, a simulated call call_execution.
+    items.source_id: ID of the item, from search_traces, get_trace, list_sessions, list_run_calls or get_dataset (row_id).
+    items.metadata: Leave it out. Extra data stored with the item.
+    project_id: Project ID of the traces, spans or sessions in items. Optional; it makes the lookup faster.
+    selection: 'Everything that matches in one project: {"mode": "filter", "source_type": "trace", "project_id": "<ID>", "filter": [...]}'
+    selection.mode: Always filter.
+    selection.source_type: Kind of items to add.
+    selection.project_id: Project ID from list_projects.
+    selection.filter: 'Same format as filters in search_traces. Without a date it covers all time. Example: [{"column_id": "created_at", "filter_config": {"filter_type": "datetime", "filter_op": "between", "filter_value": ["2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z"]}}]'
+    selection.filter.column_id: Field or attribute to filter on, from list_trace_properties.
+    selection.filter.filter_config: 'The condition: filter_type, filter_op and filter_value as in the example.'
+    selection.exclude_ids: IDs that match but should stay out.
+    selection.cursor: next_cursor of the last answer when has_more is true. Repeat the other fields unchanged.
+    selection.remove_simulation_calls: true leaves out calls made by simulations. Default false.
+    selection.is_voice_call: true when the project holds voice calls. Default false.

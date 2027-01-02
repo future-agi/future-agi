@@ -42,12 +42,24 @@ func constructionAuth(ctx context.Context, org string, sp spec, auth *mcp.AuthOv
 			appID = refApp
 		}
 		var src mcp.HeaderSource
-		if pinned, ok := deps.ManagedVendorCredentials.(interface {
-			ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource
-		}); ok {
-			src = pinned.ManagedAuthForURL(org, sp.id, appID, sp.client.URL)
-		} else {
-			src = deps.ManagedVendorCredentials.ManagedAuth(org, sp.id, appID)
+		if sp.managedPlacement != nil {
+			if placed, ok := deps.ManagedVendorCredentials.(interface {
+				ManagedAuthWithPlacement(orgID, serverID, appID, serverURL, in, name, prefix string) mcp.HeaderSource
+			}); ok {
+				src = placed.ManagedAuthWithPlacement(
+					org, sp.id, appID, sp.client.URL,
+					sp.managedPlacement.in, sp.managedPlacement.name, sp.managedPlacement.prefix,
+				)
+			}
+		}
+		if src == nil {
+			if pinned, ok := deps.ManagedVendorCredentials.(interface {
+				ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource
+			}); ok {
+				src = pinned.ManagedAuthForURL(org, sp.id, appID, sp.client.URL)
+			} else {
+				src = deps.ManagedVendorCredentials.ManagedAuth(org, sp.id, appID)
+			}
 		}
 		cfg.Auth = mcp.AuthConfig{Source: src}
 	}

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { mcpSession } from '../../lib/mcp-client';
+import { UNLISTED_TOOLS, mcpSession } from '../../lib/mcp-client';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
 import { seedEnvironment } from '../../lib/environment-seed';
@@ -40,7 +40,7 @@ test(
       area: 'agents',
       userGoal: 'A developer\'s MCP client finds the workspace\'s GitHub connection and archives an agent it no longer needs, and the agent leaves the Agents page',
       steps: [
-        'open an MCP session with the org key pair and list the tools',
+        'open an MCP session with the org key pair and toolsets=all, and list the tools',
         'list the workspace\'s GitHub connections with list_integration_connections',
         'ask list_source_repositories for a connection outside the workspace',
         'create a text agent with create_agent',
@@ -50,7 +50,7 @@ test(
         'archive the code agent that owns a seeded environment',
       ],
       backendChecks: [
-        'MCP tools/list has archive_agent, list_integration_connections, list_source_repositories and list_source_branches, and equals GET /mcp/internal/tools/ exactly',
+        'MCP tools/list has archive_agent, list_integration_connections, list_source_repositories and list_source_branches, and equals GET /mcp/internal/tools/ without the unlisted tools',
         'list_integration_connections with platform github answers the same connections as GET /integrations/connections/?platform=github',
         'list_source_repositories on a connection outside the workspace answers HTTP_404 with code not_found',
         'after archive_agent, PG simulate_agent_definition and every simulate_agent_version row of the agent are deleted',
@@ -67,13 +67,14 @@ test(
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const agentName = `e2e-agent11-${suffix}`;
     const projectName = `e2e-agent11-project-${suffix}`;
-    const session = await mcpSession(E2E.apiUrl, actor);
+    const session = await mcpSession(E2E.apiUrl, actor, { toolsets: 'all' });
 
     await test.step('MCP tools/list serves the new tools', async () => {
       const names = (await session.listTools()).map(tool => tool.name).sort();
       expect(NEW_TOOLS.filter(name => !names.includes(name))).toEqual([]);
       const internal = await actor.api.get<InternalTools>(INTERNAL_TOOLS);
-      expect(names).toEqual(internal.result.tools.map(tool => tool.name).sort());
+      expect(names).toEqual(internal.result.tools.map(tool => tool.name)
+        .filter(name => !UNLISTED_TOOLS.includes(name)).sort());
     });
 
     await test.step('list_integration_connections answers the REST list', async () => {

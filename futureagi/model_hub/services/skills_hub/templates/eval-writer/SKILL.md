@@ -35,7 +35,7 @@ anchors and examples. An unavailable input is not a passing result.
 
 ## Validate a small sample
 
-With approval for execution and cost, call `test_evaluation` with the selected
+With approval for execution and cost, call `run_evaluation` with the selected
 template and schema-valid inputs. Compare returned scores and explanations with
 the prewritten expected outcomes. Revise ambiguous criteria rather than adjusting
 expected labels to match the evaluator. Report disagreement and uncertainty.

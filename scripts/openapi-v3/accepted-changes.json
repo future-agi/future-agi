@@ -206,5 +206,113 @@
   {
     "change": "GET /tracer/eval-task/{id}/ | response-property-list-of-types-widened | response property `webhook_condition/value` list-of-types was widened by adding types `string, number, boolean and array` to media type `application/json` of response `200`",
     "reason": "PR #17895 (https://github.com/future-agi/future-agi/pull/17895): eval-task run_condition/value and webhook_condition/value accept and return scalar JSON values (number, string, boolean, or null) depending on the operator rather than objects. Typing them with JsonValueField aligns the contract with existing runtime validation, matching #14877. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /agentcc/analytics/guardrail-rules/ | request-parameter-removed | deleted the `query` request parameter `limit`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `limit` on this route: it returns all rules of the time range in one answer, before and now. A request that still sends it gets the same answer. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /agentcc/analytics/guardrail-rules/ | request-parameter-removed | deleted the `query` request parameter `page`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `page` on this route: it returns all rules of the time range in one answer, before and now. A request that still sends it gets the same answer. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /agentcc/analytics/guardrail-rules/ | response-optional-property-removed | removed the optional property `next` from the response with the `200` status",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never sent `next`: get_guardrail_rules is not a page of request logs. Before and now the answer is {\"status\", \"result\": {\"rules\": [...]}}; only the description was generated from the list pagination of the view. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /agentcc/analytics/guardrail-rules/ | response-optional-property-removed | removed the optional property `previous` from the response with the `200` status",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never sent `previous`: get_guardrail_rules is not a page of request logs. Before and now the answer is {\"status\", \"result\": {\"rules\": [...]}}; only the description was generated from the list pagination of the view. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /agentcc/analytics/guardrail-rules/ | response-required-property-removed | removed the required property `count` from the response with the `200` status",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never sent `count`: get_guardrail_rules is not a page of request logs. Before and now the answer is {\"status\", \"result\": {\"rules\": [...]}}; only the description was generated from the list pagination of the view. Migration decision: no client migration."
+  },
+  {
+    "change": "GET /agentcc/analytics/guardrail-rules/ | response-required-property-removed | removed the required property `results` from the response with the `200` status",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never sent `results`: get_guardrail_rules is not a page of request logs. Before and now the answer is {\"status\", \"result\": {\"rules\": [...]}}; only the description was generated from the list pagination of the view. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-body-additional-properties-narrowed | narrowed 'additionalProperties' of the request body from `true` to `false`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read a body: before and now it stops the run named in the path. The new schema describes an empty body, but the server does not enforce it (strict_request_validation=False): a body with fields is ignored and the run is stopped, as before. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `baseline_score`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `baseline_score` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `best_score`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `best_score` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `column`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `column` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `error_message`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `error_message` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `name`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `name` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `optimized_k_prompts`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `optimized_k_prompts` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `optimizer_algorithm`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `optimizer_algorithm` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `optimizer_config`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `optimizer_config` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `optimizer_model`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `optimizer_model` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | request-property-removed | removed the request property `status`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The view never read `status` or any other body field: before and now it stops the run named in the path. The old body was the serializer of the viewset. A request that still sends the field works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/dataset-optimization/{id}/stop/ | response-success-status-removed | removed the success response with the status `201`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server answers 200 with {\"status\", \"result\": {\"success\", \"message\", \"id\"}} before and now; 201 was the generated default for a POST action and was never sent. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/{id}/set_default/ | request-property-removed | removed the request property `description`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `description` here: before and now it reads only version_name or version_id (VersionDefaultSerializer), which the old description did not name. A request that still sends `description` next to one of them works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/{id}/set_default/ | request-property-removed | removed the request property `name`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `name` here: before and now it reads only version_name or version_id (VersionDefaultSerializer), which the old description did not name. A request that still sends `name` next to one of them works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/{id}/set_default/ | request-property-removed | removed the request property `placeholders`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `placeholders` here: before and now it reads only version_name or version_id (VersionDefaultSerializer), which the old description did not name. A request that still sends `placeholders` next to one of them works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/{id}/set_default/ | request-property-removed | removed the request property `prompt_folder`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `prompt_folder` here: before and now it reads only version_name or version_id (VersionDefaultSerializer), which the old description did not name. A request that still sends `prompt_folder` next to one of them works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/{id}/set_default/ | request-property-removed | removed the request property `variable_names`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `variable_names` here: before and now it reads only version_name or version_id (VersionDefaultSerializer), which the old description did not name. A request that still sends `variable_names` next to one of them works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /model-hub/prompt-templates/{id}/set_default/ | response-success-status-removed | removed the success response with the status `201`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server answers 200 with {\"status\", \"result\": <the version that is now the default>} before and now; 201 with a prompt template was the generated default for a POST action and was never sent. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /tracer/dataset/add_to_existing_dataset/ | new-required-request-property | added the new required request property `dataset_id`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server already required dataset_id: AddToExistingDatasetObserveSerializer refused a request without it with 400 before, and does now. Only the description did not say so. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /tracer/dataset/add_to_existing_dataset/ | request-property-removed | removed the request property `name`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server never read `name` here: rows go to the dataset named by dataset_id, before and now. A request that still sends `name` works as before, the field is ignored. Migration decision: no client migration."
+  },
+  {
+    "change": "POST /tracer/dataset/add_to_existing_dataset/ | response-success-status-removed | removed the success response with the status `201`",
+    "reason": "PR #18631 (https://github.com/future-agi/future-agi/pull/18631): The server answers 200 with {\"status\", \"result\": {\"dataset_id\", \"status\", \"message\", ...}} before and now; 201 was the generated default for a POST action and was never sent. Migration decision: no client migration."
   }
 ]

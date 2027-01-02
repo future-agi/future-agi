@@ -172,6 +172,20 @@ def test_a_stored_plain_value_reads_as_one_row(auth_client, stored, prompt_templ
     assert '"c"' not in snippet
 
 
+def test_a_null_on_the_template_does_not_hide_the_values_of_a_version(
+    auth_client, stored, prompt_template
+):
+    """The template of an older prompt can hold a null for a variable."""
+    cache.clear()
+    stored({"topic": ["cats"]}, output=["answer 1"], metadata=[{}])
+    prompt_template.variable_names = {"topic": None}
+    prompt_template.save(update_fields=["variable_names"])
+
+    result = _status(auth_client, prompt_template)
+
+    assert result["executions_result"]["variable_names"] == {"topic": ["cats"]}
+
+
 @pytest.mark.parametrize("values", [[], {}], ids=["list", "mapping"])
 def test_an_empty_stored_value_is_answered_as_stored(
     auth_client, stored, prompt_template, values

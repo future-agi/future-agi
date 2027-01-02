@@ -103,7 +103,10 @@ def submit_outside_attempt(
         raise HostedHarnessError(
             "fix_base_commit_moved",
             f"This run ran commit {commit}. Build your change on that commit and submit"
-            " it again.",
+            " it again."
+            if sent_base_commit
+            else f"Send base_commit {commit}, the commit this run ran, if your change is"
+            " built on it.",
             status_code=409,
         )
     # Read first, so a tree over the limit is refused before the base is fetched.
