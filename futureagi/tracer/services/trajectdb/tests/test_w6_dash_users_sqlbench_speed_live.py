@@ -113,6 +113,7 @@ def client():
     folder = Path(tempfile.mkdtemp(prefix=f"{DATA.name}-", dir="/tmp")) if own else DATA
     folder.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with (folder / "server.log").open("w") as log:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(folder / "db")]

@@ -1256,6 +1256,26 @@ _VOTES = {
 }
 
 
+def _asked_choices(raw: Any) -> list[str]:
+    """The categories or annotators of a filter, every one checked as sent."""
+    from tracer.utils.score_filter import checked_choices
+
+    try:
+        return checked_choices(raw)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+
+
+def _asked_annotators(raw: Any) -> list[str]:
+    """The annotator UUIDs of a filter, every one checked and canonicalized."""
+    from tracer.utils.score_filter import checked_annotators
+
+    try:
+        return checked_annotators(raw)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+
+
 def _score_value_sql(kind: str, op: str, raw: Any, bind: _Bind) -> str:
     """One stored score that meets a filter on its answer. Its answer is read as
     the lists show it, in every shape a writer leaves."""
@@ -1280,7 +1300,7 @@ def _score_value_sql(kind: str, op: str, raw: Any, bind: _Bind) -> str:
         return f"({held} AND {answer} {word} {bind.many(votes)})"
     if op not in {"equals", "in", "contains", "not_equals", "not_in", "not_contains"}:
         raise UnsupportedFilterShapeError("unsupported annotation choice operation")
-    matched = f"arrayExists(x -> x IN {bind.many(map(str, values))}, {answer})"
+    matched = f"arrayExists(x -> x IN {bind.many(_asked_choices(raw))}, {answer})"
     return f"({held} AND {'NOT ' if op in _NEGATIVE_OPS else ''}{matched})"
 
 
@@ -1291,7 +1311,10 @@ def _score_parts_sql(op: str, raw: Any, bind: _Bind) -> str:
 
     if op != "equals":
         raise UnsupportedFilterShapeError("unsupported annotation score operation")
-    parts = parse_score_filter_value(raw)
+    try:
+        parts = parse_score_filter_value(raw)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(f"invalid score filter: {exc}") from exc
     tests = [
         _score_value_sql(
             condition["filter_type"],
@@ -1621,7 +1644,10 @@ class ViewFilterCompiler:
 
     def _usage_total(self, usage: str, op: str, raw: Any) -> str:
         """The traces whose shown total matches."""
-        columns = ", ".join(f"u_{name.strip()}" for name in self._trace_columns.split(","))
+        # Under the names of ``_trace_columns``: ``_kept_rows`` reads the set by
+        # them, and the server answers NULL, not an error, for one it lacks.
+        names = [name.strip() for name in self._trace_columns.split(",")]
+        columns = ", ".join(f"u_{name} AS {name}" for name in names)
         relation = self.builder.usage_sql(usage)
         if op in {"is_null", "is_not_null"}:
             test = f"total IS {'NOT ' if op == 'is_not_null' else ''}NULL"
@@ -2052,9 +2078,7 @@ class ViewFilterCompiler:
             anybody = somebody if op == "is_not_null" else f"{label}1 = 1"
             self.members.append(self._score_members(anybody, negate=op == "is_null"))
             return
-        people = _ids(raw if isinstance(raw, (list, tuple)) else [raw])
-        if not people:
-            raise UnsupportedFilterShapeError("an annotator filter needs a value")
+        people = _asked_annotators(raw)
         given = f"{label}annotator_id IN {self.bind.many(people)}"
         if op in _NEGATIVE_OPS:
             self.members.append(self._score_members(f"{label}1 = 1"))
@@ -3728,6 +3752,10 @@ def capture_coverage(
     }
 
 
+# The stored text, which the server does not complete with other attributes.
+_STORED_EXTRA = "concat(attributes_extra, '')"
+
+
 def read_attribute_values(
     service: TraceViewQueryService,
     trace_identities: Iterable[tuple[str, str]],
@@ -3735,14 +3763,30 @@ def read_attribute_values(
     *,
     timeout_ms: int | None = None,
 ) -> list[Row]:
-    """The value of each key in each trace: that of its latest live span with
-    the key. ``attribute_value_json`` keeps its type."""
+    """The value of each key in each trace. ``attribute_value_json`` keeps its type.
+
+    A span's own value comes before one that may be its resource's. Among values
+    of one rank the latest live span's is taken, by start and then by span id.
+
+    Rank 1: a key of the stored ``attributes_extra``, which is proven to be the
+    span's whatever the resource holds, and a plain value that differs from the
+    one in ``resource_attrs``.
+    Rank 0: a plain value equal to the one in ``resource_attrs``.
+
+    TrajectDB 1.14.2 merges the resource's scalars into ``attributes`` and into
+    every typed map of it. So a plain value that the span itself sent, equal to
+    its resource's, cannot be told from a copy: it has rank 0, also when its span
+    is the latest. Only a mark made at write time could tell them apart.
+
+    When a key is not in ``attributes_extra``, the server answers ``JSONHas`` and
+    ``JSONExtractRaw`` over that column from the merged attributes as well. Over
+    ``concat(attributes_extra, '')`` they read the stored text alone."""
     # The server keeps its own columns among the attributes; they are not ones.
     keys = [key for key in dict.fromkeys(keys) if key not in _COLUMNS_AMONG_ATTRIBUTES]
     by_project: dict[str, list[str]] = {}
     for project, trace in trace_identities:
         by_project.setdefault(str(project), []).append(str(trace))
-    newest: dict[tuple[str, str, str], tuple[tuple[int, str], str]] = {}
+    newest: dict[tuple[str, str, str], tuple[tuple[int, int, str], str]] = {}
     for project, ids in by_project.items() if keys else ():
         params: Row = {"project_id": project}
         columns, present = [], []
@@ -3750,7 +3794,9 @@ def read_attribute_values(
             params[f"key_{number}"] = key
             name = f"{{key_{number}:String}}"
             columns.append(f"attributes[{name}] AS plain_{number}")
-            columns.append(f"JSONExtractRaw(attributes_extra, {name}) AS json_{number}")
+            columns.append(f"JSONHas({_STORED_EXTRA}, {name}) AS has_extra_{number}")
+            columns.append(f"JSONExtractRaw({_STORED_EXTRA}, {name}) AS json_{number}")
+            columns.append(f"JSONExtractRaw(resource_attrs, {name}) AS res_{number}")
             present.append(f"attributes[{name}] IS NOT NULL")
             present.append(f"JSONHas(attributes_extra, {name})")
         for batch in batches(_ids(ids), 200):
@@ -3764,11 +3810,18 @@ def read_attribute_values(
                 max_rows=MAX_PAGE_ATTRIBUTE_ROWS,
             )
             for row in result.data:
-                place = (int(row["start_ns"]), str(row["span_id"]))
+                start_ns, span_id = int(row["start_ns"]), str(row["span_id"])
                 for number, key in enumerate(keys):
-                    value = _attribute_json(row[f"json_{number}"], row[f"plain_{number}"])
-                    if value is None:
+                    candidate = _attribute_candidate(
+                        row[f"has_extra_{number}"],
+                        row[f"json_{number}"],
+                        row[f"plain_{number}"],
+                        row[f"res_{number}"],
+                    )
+                    if candidate is None:
                         continue
+                    source_rank, value = candidate
+                    place = (source_rank, start_ns, span_id)
                     identity = (project, str(row["trace_id"]), key)
                     held = newest.get(identity)
                     if held is None or place > held[0]:
@@ -3784,9 +3837,82 @@ def read_attribute_values(
     ]
 
 
-def _attribute_json(structured: Any, plain: Any) -> str | None:
-    if structured:
-        return str(structured)
+def _json_equal_strict(left: Any, right: Any) -> bool:
+    """Whether two decoded JSON values are the same at every depth. ``1`` is
+    ``1.0``, but a boolean is never a number, which ``==`` takes it for.
+
+    Without recursion: the sender chooses how deep a value is."""
+    pending = [(left, right)]
+    while pending:
+        one, other = pending.pop()
+        if isinstance(one, dict) and isinstance(other, dict):
+            if one.keys() != other.keys():
+                return False
+            pending.extend((value, other[key]) for key, value in one.items())
+        elif isinstance(one, list) and isinstance(other, list):
+            if len(one) != len(other):
+                return False
+            pending.extend(zip(one, other, strict=True))
+        elif isinstance(one, bool) or isinstance(other, bool):
+            if one is not other:
+                return False
+        elif isinstance(one, (int, float)) and isinstance(other, (int, float)):
+            if one != other:
+                return False
+        elif type(one) is not type(other) or one != other:
+            return False
+    return True
+
+
+# ``json.loads`` raises more than its own ``ValueError``: a plain one for a number
+# of too many digits, and ``RecursionError`` for a value that is too deep.
+_UNDECODABLE = (TypeError, ValueError, RecursionError)
+
+
+def _matches_resource_value(plain: Any, resource: Any) -> bool:
+    """Whether ``plain`` may be a copy of the raw JSON value in ``resource_attrs``.
+
+    An object or a list is also compared with a text that holds its JSON. A value
+    past what can be decoded, and so not told apart, counts as a copy: this only
+    ranks candidates, and never fails the read."""
+    if not isinstance(resource, str) or not resource:
+        return False
+    try:
+        held = json.loads(resource)
+    except _UNDECODABLE:
+        return True
+    if isinstance(plain, str) and isinstance(held, (dict, list)):
+        text, container = plain, held
+    elif isinstance(held, str) and isinstance(plain, (dict, list)):
+        text, container = held, plain
+    else:
+        return _json_equal_strict(plain, held)
+    # Any other text is not its JSON, which is known without decoding it.
+    if not text.lstrip().startswith("{" if isinstance(container, dict) else "["):
+        return False
+    try:
+        return _json_equal_strict(json.loads(text), container)
+    except json.JSONDecodeError:
+        return False
+    except _UNDECODABLE:
+        return True
+
+
+def _attribute_candidate(
+    has_extra: Any, structured: Any, plain: Any, resource: Any
+) -> tuple[int, str] | None:
+    """``(source_rank, json_value)`` of one span, None when it has no value. The
+    ranks are those of ``read_attribute_values``."""
+    if has_extra:
+        # Not decoded here: the reader of the value refuses invalid JSON.
+        return 1, str(structured)
+    value = _attribute_json(plain)
+    if value is None:
+        return None
+    return (0 if _matches_resource_value(plain, resource) else 1), value
+
+
+def _attribute_json(plain: Any) -> str | None:
     if plain is None:
         return None
     if isinstance(plain, float) and not math.isfinite(plain):

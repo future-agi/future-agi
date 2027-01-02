@@ -521,6 +521,7 @@ class Server:
         self._release_port()
         self.port = _take_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+        env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
         started = time.perf_counter()
         with _spawn_lock:
             if _closing:

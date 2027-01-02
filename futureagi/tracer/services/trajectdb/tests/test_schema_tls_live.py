@@ -4,6 +4,7 @@ the production deployment."""
 from __future__ import annotations
 
 import importlib
+import os
 import ssl
 import subprocess
 import sys
@@ -34,6 +35,7 @@ def server():
             [BINARY, "serve", "--data", str(folder / "db"), "--bind", f"127.0.0.1:{port}"]
             + ["--health-bind", f"127.0.0.1:{health}", "--max-query-memory-mb", "512"]
             + ["--tls-cert", str(cert), "--tls-key", str(key)],
+            env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

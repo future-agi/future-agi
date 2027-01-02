@@ -52,6 +52,7 @@ def live_client():
     with log.open("w") as output:
         proc = subprocess.Popen(
             [str(BINARY), "serve", "--data", str(folder / "db"), "--bind", f"127.0.0.1:{port}", "--health-bind", "127.0.0.1:0"],
+            env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
             stdout=output,
             stderr=subprocess.STDOUT,
         )

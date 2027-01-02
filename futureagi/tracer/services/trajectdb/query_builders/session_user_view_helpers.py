@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final, NamedTuple
 
 from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb.params import text_literal
 from tracer.services.trajectdb.query_builders.dashboard_base import (
     GRANULARITIES,
     bucket_sql,
@@ -53,6 +55,8 @@ from tracer.services.trajectdb.query_builders.filters import (
     ROOT_MARK_SQL,
     FilterTranslationError,
     TrajectDbFilterCompiler,
+    is_large_number,
+    large_number_sql,
     normalize_filter_op,
     root_arms,
 )
@@ -60,6 +64,7 @@ from tracer.services.trajectdb.query_builders.why_events import (
     EVAL_COMPLETED_PREDICATE,
     EVAL_LIVE_PREDICATE,
     EVAL_TABLE,
+    _eval_time_sql,
 )
 from tracer.services.trajectdb.span_reader import (
     NIL_UUID,
@@ -105,6 +110,23 @@ _COMPARE = {
 _TEXT_TYPES = frozenset({"", "text", "string", "categorical"})
 _NUMBER_TYPES = frozenset({"number", "numeric", "float", "integer"})
 _BOOLEAN_TYPES = frozenset({"boolean", "bool"})
+# ``toTypeName`` of an attribute, by the type a picked value names, as in
+# ``trace_view_helpers``. The server gives a whole number the smallest type that
+# holds it, also when ``3.0`` was sent.
+_STORED_TYPES = {
+    "text": "('String')",
+    "number": (
+        "('Float32', 'Float64', 'Int8', 'Int16', 'Int32', 'Int64', "
+        "'UInt8', 'UInt16', 'UInt32', 'UInt64')"
+    ),
+    "boolean": "('Bool')",
+}
+_JSON_STORED_TYPES = {
+    "text": "('String')",
+    "number": "('Int64', 'UInt64', 'Double')",
+    "boolean": "('Bool')",
+}
+_NUMBER_TEXT = re.compile(r"[-+0-9.e]*", re.IGNORECASE)
 
 # Span dimensions a filter names -> how they are read on the fast path.
 SPAN_DIMENSIONS: dict[str, str] = {
@@ -129,6 +151,17 @@ _UNNAMED_ROOT: Final = (
 class Statement(NamedTuple):
     sql: str
     params: dict[str, Any]
+
+
+class _TypedTest(NamedTuple):
+    """A test of an attribute that also asks which type it is stored as. The
+    server compares across types (``7``, ``"7"`` and ``"007"`` are equal), and
+    ``toTypeName`` leaves the fast path, so the spans the cheap ``where`` leaves
+    are tested again with ``exact``, over ``value`` as ``held``."""
+
+    where: str
+    value: str
+    exact: str
 
 
 class UnsupportedBoundedUserListQuery(ValueError):
@@ -174,6 +207,26 @@ def _filter_value(config: Mapping[str, Any]) -> Any:
 def _as_list(value: Any) -> list[Any]:
     values = list(value) if isinstance(value, (list, tuple, set)) else [value]
     return [item for item in values if item is not None and item != ""]
+
+
+def _choices(raw: Any) -> list[str]:
+    """The categories or annotators of a filter, every one checked as sent."""
+    from tracer.utils.score_filter import checked_choices
+
+    try:
+        return checked_choices(raw)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+
+
+def _annotators(raw: Any) -> list[str]:
+    """The annotator UUIDs of a filter, every one checked and canonicalized."""
+    from tracer.utils.score_filter import checked_annotators
+
+    try:
+        return checked_annotators(raw)
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
 
 
 def _range(value: Any) -> tuple[Any, Any]:
@@ -279,6 +332,12 @@ def from_us(value: Any) -> datetime | None:
     return _EPOCH + timedelta(microseconds=int(value))
 
 
+def _ns_to_us(expression: str) -> str:
+    """Whole epoch microseconds from an Int64 nanosecond expression without
+    Float64 rounding (TrajectDB 1.14.8 ``intDiv`` loses 1 us above 2^53)."""
+    return f"toUnixTimestamp64Micro(fromUnixTimestamp64Nano({expression}))"
+
+
 def read_rows(
     service: Any,
     statement: Statement,
@@ -361,13 +420,72 @@ def like_pattern(op: str, value: Any) -> str:
 
 
 def _text_match(bound: _Bound, expression: str, op: str, value: Any) -> str:
-    """A positive text comparison; upper and lower case are the same."""
-    values = _as_list(value)
+    """A positive text comparison; upper and lower case are the same. An empty
+    value is no value here; ``_answer_match`` refuses it instead."""
+    return _texts_match(bound, expression, op, _as_list(value))
+
+
+def _texts_match(
+    bound: _Bound, expression: str, op: str, values: Sequence[Any]
+) -> str:
     if op not in {"equals", "in", "contains", "starts_with", "ends_with"}:
         raise UnsupportedFilterShapeError("unsupported text operator")
     return _any_of(
         [f"{expression} ILIKE {bound.value(like_pattern(op, one))}" for one in values]
     )
+
+
+def _stored_kind(name: str) -> str:
+    """The key of ``_STORED_TYPES`` for the type a picked value names."""
+    if name in _NUMBER_TYPES | {"double", "unsigned_integer"}:
+        return "number"
+    if name in _BOOLEAN_TYPES:
+        return "boolean"
+    if name in _TEXT_TYPES:
+        return "text"
+    raise UnsupportedFilterShapeError("unsupported attribute type")
+
+
+def _in_a_scalar(text: str) -> bool:
+    """Whether the text of a number or of a yes or no can hold this one. The
+    server compares those as text too."""
+    return bool(_NUMBER_TEXT.fullmatch(text)) or any(
+        text.lower() in word for word in ("true", "false", "nan", "inf", "-inf")
+    )
+
+
+def _answer_operands(op: str, raw: Any, kind: str) -> list[Any]:
+    """The values of a comparison with the answer of a score, checked as the
+    trace list checks them (``trace_view_helpers._operands``). ``op`` is the one
+    that was asked, not its positive form: a value that is dropped from a
+    negated comparison would match every answer."""
+    listed = op in {"in", "not_in", "between", "not_between"}
+    values = raw if listed else [raw]
+    if not isinstance(values, (list, tuple)) or not values:
+        raise UnsupportedFilterShapeError(f"{op} requires values")
+    if op in {"between", "not_between"} and len(values) != 2:
+        raise UnsupportedFilterShapeError(f"{op} requires two values")
+    # ``""`` is a value of a text equality.
+    blank_ok = kind == "text" and op in {"equals", "not_equals", "in", "not_in"}
+    if any(value is None or (value == "" and not blank_ok) for value in values):
+        raise UnsupportedFilterShapeError(f"{op} requires a value")
+    if kind == "number":
+        return [_number(value) for value in values]
+    if not all(isinstance(value, str) for value in values):
+        raise UnsupportedFilterShapeError("text values must be strings")
+    return list(values)
+
+
+def _answer_match(
+    bound: _Bound, expression: str, op: str, raw: Any, kind: str
+) -> str:
+    """The positive form of ``op`` over the ``number`` or ``text`` answer of a
+    score; the caller negates it."""
+    values, positive = _answer_operands(op, raw, kind), _NEGATED.get(op, op)
+    if kind == "text":
+        return _texts_match(bound, expression, positive, values)
+    operand = values if positive in {"in", "between"} else values[0]
+    return _number_match(bound, expression, positive, operand)
 
 
 def _any_of(conditions: Sequence[str]) -> str:
@@ -379,20 +497,28 @@ def _any_of(conditions: Sequence[str]) -> str:
     return f"({_any_of(conditions[:half])}) OR ({_any_of(conditions[half:])})"
 
 
+def _number_sql(bound: _Bound, value: float) -> str:
+    """A number of a filter. The server cannot read a large one as a parameter."""
+    if is_large_number(value):
+        return large_number_sql(value, lambda part: bound.value(part, "Float64"))
+    return bound.value(value)
+
+
 def _number_match(bound: _Bound, expression: str, op: str, value: Any) -> str:
     if op == "between":
-        low, high = map(_number, _range(value))
-        return (
-            f"{expression} >= {bound.value(low)} AND {expression} <= {bound.value(high)}"
-        )
+        low, high = (_number_sql(bound, _number(one)) for one in _range(value))
+        return f"{expression} >= {low} AND {expression} <= {high}"
     if op == "in":
         values = [_number(one) for one in _as_list(value)]
         if not values:
             return "0 = 1"
+        if any(map(is_large_number, values)):
+            listed = ", ".join(_number_sql(bound, one) for one in values)
+            return f"{expression} IN [{listed}]"
         return f"{expression} IN {bound.value(values, 'Array(Float64)')}"
     if op not in _COMPARE:
         raise UnsupportedFilterShapeError("unsupported number operator")
-    return f"{expression} {_COMPARE[op]} {bound.value(_number(value))}"
+    return f"{expression} {_COMPARE[op]} {_number_sql(bound, _number(value))}"
 
 
 def _boolean_match(bound: _Bound, expression: str, op: str, value: Any) -> str:
@@ -459,18 +585,15 @@ def survivor_map_sql(table: str, projects: str) -> str:
     written before the table knew its project have ``''`` there."""
     if table not in (SESSION_REMAP, USER_REMAP):
         raise ValueError("not a remap table")
-    scope = f"(project_id IN {projects} OR project_id = '')"
-    groups = (
-        f"SELECT new_id, min(old_id) AS survivor FROM {table} "  # noqa: S608
-        f"WHERE {scope} GROUP BY new_id"
-    )
+    # As ``merged_ids.survivor_map_sql``: one read and no UNION. A statement has
+    # this map several times for each annotation filter, and TrajectDB 1.14.8
+    # refuses one with more than 32 set operations.
     return f"""
-        SELECT any_id, min(survivor) AS survivor FROM (
-            SELECT members.old_id AS any_id, merged.survivor AS survivor
-            FROM (SELECT old_id, new_id FROM {table} WHERE {scope}) AS members
-            INNER JOIN ({groups}) AS merged ON merged.new_id = members.new_id
-            UNION ALL
-            SELECT new_id AS any_id, survivor FROM ({groups}) AS merged_new
+        SELECT any_id, min(first_id) AS survivor FROM (
+            SELECT arrayJoin(arrayConcat(groupArray(old_id), [new_id])) AS any_id,
+                min(old_id) AS first_id
+            FROM {table} WHERE (project_id IN {projects} OR project_id = '')
+            GROUP BY new_id
         ) AS every_id
         GROUP BY any_id
     """  # noqa: S608 - fixed SQL
@@ -904,15 +1027,27 @@ class _Page:
 
     # -- leaves ---------------------------------------------------------------------
 
-    def _spans_with(self, bound: _Bound, condition: str) -> str:
+    def _spans_with(self, bound: _Bound, condition: str | _TypedTest) -> str:
         """Per owner, how many spans meet ``condition`` and the newest one."""
+        if isinstance(condition, _TypedTest):
+            near = (
+                f"SELECT {self.RAW} AS raw, start_ns, {condition.value} AS held "  # noqa: S608
+                f"FROM spans WHERE {self._scope(bound)} AND ({condition.where})"
+            )
+            return self._merged(
+                "SELECT raw, count() AS n, max(start_ns) AS newest "  # noqa: S608
+                f"FROM ({near}) AS near WHERE {condition.exact} GROUP BY raw",
+                "sum(x.n) AS n, max(x.newest) AS newest",
+            )
         return self._merged(
             f"SELECT {self.RAW} AS raw, count() AS n, max(start_ns) AS newest "  # noqa: S608
             f"FROM spans WHERE {self._scope(bound)} AND ({condition}) GROUP BY raw",
             "sum(x.n) AS n, max(x.newest) AS newest",
         )
 
-    def _attribute(self, bound: _Bound, item: Mapping[str, Any]) -> tuple[str, str, bool]:
+    def _attribute(
+        self, bound: _Bound, item: Mapping[str, Any]
+    ) -> tuple[str | _TypedTest, str | _TypedTest, bool]:
         """``(condition of a match, condition of presence, negated)`` of a
         custom attribute."""
         key = filter_column(item)
@@ -921,35 +1056,70 @@ class _Page:
         name = bound.value(key, "String")
         positive = _NEGATED.get(op, op)
         negated = positive != op
-        if kind in {"array", "map", "object", "json"} or _is_overflow_key(key):
+        if kind in {"array", "map", "object", "json"}:
             # The same text as the column of that name, which is only read with
             # the whole span.
             raw = f"JSONExtractRaw(ifNull(attributes['attributes_extra'], ''), {name})"
             if kind == "array":
                 present = f"startsWith({raw}, '[')"
-            elif kind in {"map", "object", "json"}:
-                present = f"startsWith({raw}, '{{')"
             else:
-                present = f"ifNull({raw}, '') NOT IN ('', 'null')"
+                present = f"startsWith({raw}, '{{')"
             if op in {"is_null", "is_not_null"}:
                 return present, present, False
             matched = self._json_match(bound, raw, kind, positive, config)
             return f"{present} AND ({matched})", present, negated
-        expression = f"attributes[{name}]"
-        present = f"{expression} IS NOT NULL"
+        overflow = _is_overflow_key(key)
+        if overflow:
+            extra = "ifNull(attributes['attributes_extra'], '')"
+            raw = f"JSONExtractRaw({extra}, {name})"
+            present: str | _TypedTest = f"ifNull({raw}, '') NOT IN ('', 'null')"
+        else:
+            expression = f"attributes[{name}]"
+            present = f"{expression} IS NOT NULL"
         if op in {"is_null", "is_not_null"}:
             return present, present, False
         types = config.get("attribute_value_types", config.get("attributeValueTypes"))
         values = value if isinstance(value, (list, tuple)) else [value]
-        if isinstance(types, (list, tuple)) and len(types) == len(values) and any(types):
+        picked: list[tuple[Any, str]] | None = None
+        if isinstance(types, (list, tuple)) and types and len(types) == len(values):
             if positive not in {"equals", "in", "contains"}:
                 raise UnsupportedFilterShapeError("typed values need an exact operator")
-            matched = _any_of(
-                [
-                    self._typed_value(bound, expression, positive, one, str(one_type or ""))
-                    for one, one_type in zip(values, types, strict=True)
+            picked = [
+                (one, _stored_kind(str(one_type or kind)))
+                for one, one_type in zip(values, types, strict=True)
+            ]
+        if overflow:
+            if picked is not None:
+                choices = _any_of(
+                    [
+                        self._json_typed_value(
+                            bound, extra, name, raw, positive, one, one_kind
+                        )
+                        for one, one_kind in picked
+                    ]
+                )
+                matched: str | _TypedTest = f"{present} AND ({choices})"
+                if negated:
+                    jtype = f"JSONType({extra}, {name})"
+                    of_kinds = [
+                        f"{jtype} IN {_JSON_STORED_TYPES[one_kind]}"
+                        for one_kind in dict.fromkeys(
+                            one_kind for _, one_kind in picked
+                        )
+                    ]
+                    present = f"({present}) AND ({_any_of(of_kinds)})"
+                return matched, present, negated
+            matched = self._json_match(bound, raw, kind, positive, config)
+            return f"{present} AND ({matched})", present, negated
+        if picked is not None:
+            matched = self._typed_match(bound, expression, positive, picked)
+            if negated:
+                # A value of a type that was not picked is no value here.
+                of_kinds = [
+                    f"toTypeName(held) IN {_STORED_TYPES[one]}"
+                    for one in dict.fromkeys(one_kind for _, one_kind in picked)
                 ]
-            )
+                present = _TypedTest(present, expression, f"({_any_of(of_kinds)})")
         elif kind in _NUMBER_TYPES:
             matched = _number_match(bound, expression, positive, value)
         elif kind in _BOOLEAN_TYPES:
@@ -961,13 +1131,60 @@ class _Page:
         return matched, present, negated
 
     @staticmethod
+    def _json_typed_value(
+        bound: _Bound,
+        extra: str,
+        name: str,
+        raw: str,
+        op: str,
+        value: Any,
+        kind: str,
+    ) -> str:
+        jtype = f"JSONType({extra}, {name})"
+        if kind == "number":
+            return (
+                f"({jtype} IN {_JSON_STORED_TYPES['number']} "
+                f"AND ({_number_match(bound, f'JSONExtractFloat({extra}, {name})', 'equals', value)}))"
+            )
+        if kind == "boolean":
+            wanted = bound.value("true" if _boolean(value) else "false", "String")
+            return f"({jtype} IN {_JSON_STORED_TYPES['boolean']} AND {raw} = {wanted})"
+        text_op = "equals" if op == "in" else op
+        operands = _answer_operands(text_op, value, "text")
+        return (
+            f"({jtype} IN {_JSON_STORED_TYPES['text']} "
+            f"AND ({_texts_match(bound, f'JSONExtractString({extra}, {name})', text_op, operands)}))"
+        )
+
+    def _typed_match(
+        self, bound: _Bound, expression: str, op: str, picked: Sequence[tuple[Any, str]]
+    ) -> str | _TypedTest:
+        """The attribute is one of the picked ``(value, type)``, and is stored as
+        a value of that type."""
+        cheap = _any_of(
+            [self._typed_value(bound, expression, op, one, kind) for one, kind in picked]
+        )
+        if all(kind == "text" and not _in_a_scalar(str(one)) for one, kind in picked):
+            # No number and no yes or no reads like these texts.
+            return cheap
+        exact = _any_of(
+            [
+                f"(toTypeName(held) IN {_STORED_TYPES[kind]} "
+                f"AND ({self._typed_value(bound, 'held', op, one, kind)}))"
+                for one, kind in picked
+            ]
+        )
+        return _TypedTest(cheap, expression, f"({exact})")
+
+    @staticmethod
     def _typed_value(bound: _Bound, expression: str, op: str, value: Any, kind: str) -> str:
-        exact = "equals" if op == "in" else op
-        if kind in _NUMBER_TYPES | {"double", "unsigned_integer"}:
+        if kind == "number":
             return _number_match(bound, expression, "equals", value)
-        if kind in _BOOLEAN_TYPES:
+        if kind == "boolean":
             return _boolean_match(bound, expression, "equals", value)
-        return _text_match(bound, expression, exact, value)
+        # ``""`` is a value of a text equality, and is matched as one.
+        op = "equals" if op == "in" else op
+        return _texts_match(bound, expression, op, _answer_operands(op, value, kind))
 
     @staticmethod
     def _json_match(
@@ -1166,6 +1383,21 @@ class _Page:
         """  # noqa: S608
         return self._merged(inner, "count() AS n")
 
+    def _owners_with_no_hit(self, bound: _Bound, traces: str) -> str:
+        """The owners with at least one trace in ``traces`` (``project_id``,
+        ``trace_id``, ``any_hit``) and none of them marked ``any_hit > 0``."""
+        inner = f"""
+            SELECT owned.raw AS raw, max(hits.any_hit) AS any_hit
+            FROM ({self._owned_traces(bound)}) AS owned
+            INNER JOIN ({traces}) AS hits ON hits.trace_id = owned.tid
+            WHERE hits.project_id = owned.pid
+            GROUP BY raw
+        """  # noqa: S608
+        return f"""
+            SELECT k FROM ({self._merged(inner, "max(x.any_hit) AS any_hit")}) AS by_owner
+            WHERE any_hit = 0
+        """  # noqa: S608
+
     def _relation_leaf(self, bound, index, item, join, conditions) -> None:
         config, column = filter_config(item), filter_column(item)
         op = _filter_op(config)
@@ -1202,6 +1434,12 @@ class _Page:
             return
         if op in _NEGATED:
             if self.NEGATION_IS_ABSENCE:
+                if filter_col_type(item) != "EVAL_METRIC":
+                    relation = self._owners_with_no_hit(
+                        bound, self._annotation_absence(bound, column, config)
+                    )
+                    conditions.append(f"{join(relation, f'leaf{index}')}.k IS NOT NULL")
+                    return
                 hit = join(
                     self._owners_of_traces(bound, matched, present=True), f"leaf{index}"
                 )
@@ -1353,7 +1591,7 @@ class _Page:
         if op in {"is_null", "is_not_null"}:
             return held, held, held
         if column == "annotator" or kind == "annotator":
-            users = bound.texts(_as_list(value))
+            users = bound.texts(_annotators(value))
             return (
                 self._annotated(bound, f"{label} AND annotator_id IN {users}"),
                 held,
@@ -1361,7 +1599,14 @@ class _Page:
                     bound, label, having=f"countIf(annotator IN {users}) = 0"
                 ),
             )
-        matched, answered = _annotation_match(bound, kind, _NEGATED.get(op, op), value)
+        if kind == "score":
+            matched = _score_parts_sql(bound, op, value)
+            return (
+                self._annotated(bound, f"{label} AND {matched}"),
+                held,
+                self._annotated(bound, f"{label} AND NOT ifNull(({matched}), false)"),
+            )
+        matched, answered = _annotation_match(bound, kind, op, value)
         label = f"{label} AND {answered}"
         held = self._annotated(bound, label)
         return (
@@ -1370,32 +1615,65 @@ class _Page:
             self._annotated(bound, f"{label} AND NOT ifNull(({matched}), false)"),
         )
 
-    def _annotated(self, bound: _Bound, where: str, *, having: str = "") -> str:
+    def _annotation_absence(
+        self, bound: _Bound, column: str, config: Mapping[str, Any]
+    ) -> str:
+        """One-pass ``project_id, trace_id, any_hit`` for a negated annotation
+        leaf when absence means exclusion: ``any_hit`` is 1 when any matching
+        live score on that trace satisfies the positive predicate."""
+        op, value, kind = _filter_op(config), _filter_value(config), _filter_type(config)
+        label = (
+            "1 = 1"
+            if column == "annotator"
+            else f"label_id = {bound.value(column.split('**', 1)[0])}"
+        )
+        if column == "annotator" or kind == "annotator":
+            users = bound.texts(_annotators(value))
+            where = "ifNull(annotator_id, '') != ''" if column == "annotator" else label
+            return self._annotated(bound, where, hit_sql=f"annotator_id IN {users}")
+        if kind == "score":
+            _score_parts_sql(bound, op, value)
+            raise UnsupportedFilterShapeError("unsupported annotation score operation")
+        matched, answered = _annotation_match(bound, kind, op, value)
+        return self._annotated(
+            bound, f"{label} AND {answered}", hit_sql=f"ifNull(({matched}), false)"
+        )
+
+    def _annotated(
+        self, bound: _Bound, where: str, *, having: str = "", hit_sql: str = ""
+    ) -> str:
         """The traces with a live annotation that meets ``where``: one of the
         trace, of a span of it, or of the session that holds it. ``having`` is
-        over the ``label_id`` and the ``annotator`` of a trace's annotations."""
+        over the ``label_id`` and the ``annotator`` of a trace's annotations.
+        When ``hit_sql`` is given, also returns ``any_hit`` (1 if any matching
+        score meets ``hit_sql``, else 0) so negated owner leaves scan once.
+
+        Only an annotation that names its project counts. Senders choose the ids
+        of traces, spans and sessions, so one that names none can be of any
+        project that holds the id, also of another organization. The trace list
+        finds its owner among all the projects of the organization
+        (``ViewFilterCompiler._unstamped``); these pages are not given them."""
         live = (
-            "NOT ifNull(deleted, false) AND (ifNull(tracer_project_id, '') = '' "
-            f"OR tracer_project_id IN {{projects:Array(String)}}) AND ({where})"
+            "NOT ifNull(deleted, false) AND ifNull(tracer_project_id, '') "
+            f"IN {{projects:Array(String)}} AND ({where})"
         )
-        home = (
-            "ifNull(tracer_project_id, '') AS home, label_id, "
-            "ifNull(annotator_id, '') AS annotator"
+        hit_home = f", if({hit_sql}, 1, 0) AS is_hit" if hit_sql else ""
+        hit_named = ", named.is_hit AS is_hit" if hit_sql else ""
+        hit_marked = ", mark.is_hit AS is_hit" if hit_sql else ""
+        select_cols = (
+            "project_id, trace_id, max(is_hit) AS any_hit"
+            if hit_sql
+            else "project_id, trace_id"
         )
-        marked = (
-            "held.pid AS project_id, held.tid AS trace_id, mark.label_id AS label_id, "
-            "mark.annotator AS annotator"
-        )
-        # An annotation that names its project counts in that project only.
-        same = "(mark.home = '' OR mark.home = held.pid)"
+        # It counts in the project it names only.
         scope = self._scope(bound, owned=False)
         traces = (
             "SELECT project_id AS pid, trace_id AS tid FROM spans "  # noqa: S608
-            f"WHERE {scope} GROUP BY pid, tid"
+            f"WHERE {scope} AND trace_id != '' GROUP BY pid, tid"
         )
         spans = (
             "SELECT project_id AS pid, span_id AS spid, trace_id AS tid FROM spans "  # noqa: S608
-            f"WHERE {scope} GROUP BY pid, spid, tid"
+            f"WHERE {scope} AND span_id != '' GROUP BY pid, spid, tid"
         )
         sessions = f"""
             SELECT s.pid AS pid, ifNull(ids.survivor, s.sid) AS sid, s.tid AS tid
@@ -1408,39 +1686,54 @@ class _Page:
         """  # noqa: S608
         tail = f" HAVING {having}" if having else ""
         return f"""
-            SELECT project_id, trace_id FROM (
-                SELECT {marked}
+            SELECT {select_cols} FROM (
+                SELECT
+                    multiIf(
+                        mark.tid_key != '', tr.pid,
+                        mark.spid_key != '', sp.pid,
+                        se.pid
+                    ) AS project_id,
+                    multiIf(
+                        mark.tid_key != '', tr.tid,
+                        mark.spid_key != '', sp.tid,
+                        se.tid
+                    ) AS trace_id,
+                    mark.label_id AS label_id,
+                    mark.annotator AS annotator{hit_marked}
                 FROM (
-                    SELECT trace_id AS tid, {home} FROM {ANNOTATION_TABLE}
-                    WHERE {live} AND ifNull(trace_id, '') != ''
-                ) AS mark
-                INNER JOIN ({traces}) AS held ON held.tid = mark.tid
-                WHERE {same}
-                UNION ALL
-                SELECT {marked}
-                FROM (
-                    SELECT observation_span_id AS spid, {home} FROM {ANNOTATION_TABLE}
-                    WHERE {live} AND ifNull(trace_id, '') = ''
-                      AND ifNull(observation_span_id, '') != ''
-                ) AS mark
-                INNER JOIN ({spans}) AS held ON held.spid = mark.spid
-                WHERE {same}
-                UNION ALL
-                SELECT {marked}
-                FROM (
-                    SELECT ifNull(kept.survivor, named.sid) AS sid, named.home AS home,
-                        named.label_id AS label_id, named.annotator AS annotator
+                    SELECT
+                        named.home AS home,
+                        named.label_id AS label_id,
+                        named.annotator AS annotator,
+                        named.tid_key AS tid_key,
+                        named.spid_key AS spid_key,
+                        if(named.sid_raw != '', ifNull(kept.survivor, named.sid_raw), '')
+                            AS sid_key{hit_named}
                     FROM (
-                        SELECT trace_session_id AS sid, {home} FROM {ANNOTATION_TABLE}
-                        WHERE {live} AND ifNull(trace_id, '') = ''
-                          AND ifNull(observation_span_id, '') = ''
-                          AND ifNull(trace_session_id, '') != ''
+                        SELECT
+                            ifNull(tracer_project_id, '') AS home,
+                            label_id,
+                            ifNull(annotator_id, '') AS annotator,
+                            ifNull(trace_id, '') AS tid_key,
+                            if(ifNull(trace_id, '') = '', ifNull(observation_span_id, ''), '')
+                                AS spid_key,
+                            if(ifNull(trace_id, '') = '' AND ifNull(observation_span_id, '') = '',
+                               ifNull(trace_session_id, ''), '') AS sid_raw{hit_home}
+                        FROM {ANNOTATION_TABLE}
+                        WHERE {live}
+                          AND (ifNull(trace_id, '') != ''
+                               OR ifNull(observation_span_id, '') != ''
+                               OR ifNull(trace_session_id, '') != '')
                     ) AS named
                     LEFT JOIN ({self._map(SESSION_REMAP)}) AS kept
-                        ON kept.any_id = named.sid
+                        ON kept.any_id = named.sid_raw
                 ) AS mark
-                INNER JOIN ({sessions}) AS held ON held.sid = mark.sid
-                WHERE {same}
+                LEFT JOIN ({traces}) AS tr ON tr.tid = mark.tid_key
+                LEFT JOIN ({spans}) AS sp ON sp.spid = mark.spid_key
+                LEFT JOIN ({sessions}) AS se ON se.sid = mark.sid_key
+                WHERE (mark.tid_key != '' AND tr.pid = mark.home)
+                   OR (mark.spid_key != '' AND sp.pid = mark.home)
+                   OR (mark.sid_key != '' AND se.pid = mark.home)
             ) AS marks
             GROUP BY project_id, trace_id{tail}
         """  # noqa: S608
@@ -1456,17 +1749,144 @@ class _Page:
         return sorted(aliases)
 
 
+_SCORE_JSON_NUMBERS = "('Int64', 'UInt64', 'Double')"
+_SCORE_VOTES = {
+    **dict.fromkeys(("true", "up", "thumbs up", "thumbs_up"), "up"),
+    **dict.fromkeys(("false", "down", "thumbs down", "thumbs_down"), "down"),
+}
+
+
+def _score_answer_sql(kind: str) -> tuple[str, str]:
+    """The answer in a stored score, and whether it holds one, in every shape a
+    writer leaves: ``{"rating": 4}``, ``{"value": "4"}`` and a bare ``4``."""
+    from tracer.utils.score_filter import SCORE_ANSWER_KEYS_BY_TYPE
+
+    arms = "".join(
+        f"JSONHas(value, {name}), JSONExtractRaw(value, {name}), "
+        for name in map(text_literal, SCORE_ANSWER_KEYS_BY_TYPE[kind])
+    )
+    held = f"if(JSONType(value) = 'Object', multiIf({arms}''), value)"
+    item_text = f"JSONExtractString(concat('{{\"v\":', {held}, '}}'), 'v')"
+    text = f"if(JSONType({held}) = 'String', {item_text}, '')"
+    if kind == "number":
+        item_number = f"JSONExtractFloat(concat('{{\"v\":', {held}, '}}'), 'v')"
+        number = (
+            f"if(JSONType({held}) IN {_SCORE_JSON_NUMBERS}, {item_number}, "
+            f"toFloat64OrNull(trimBoth({text})))"
+        )
+        return number, f"{number} IS NOT NULL"
+    if kind == "thumbs":
+        word = f"if(JSONType({held}) = 'Bool', {held}, lowerUTF8(trimBoth({text})))"
+        vote = (
+            f"multiIf({word} IN ('up', 'true', '1'), 'up', "
+            f"{word} IN ('down', 'false', '0'), 'down', '')"
+        )
+        return vote, f"{vote} != ''"
+    if kind == "text":
+        return text, f"trimBoth({text}) != ''"
+    elem_text = "JSONExtractString(concat('{\"v\":', x, '}'), 'v')"
+    chosen = (
+        f"arrayFilter(x -> trimBoth(x) != '', if(JSONType({held}) = 'Array', "
+        f"arrayMap(x -> if(JSONType(x) = 'String', {elem_text}, x), "
+        f"JSONExtractArrayRaw({held})), [{text}]))"
+    )
+    return chosen, f"length({chosen}) > 0"
+
+
+def _score_value_sql(bound: _Bound, kind: str, op: str, raw: Any) -> str:
+    """One stored score that meets a filter on its answer. Its answer is read as
+    the lists show it, in every shape a writer leaves."""
+    if kind == "score":
+        return _score_parts_sql(bound, op, raw)
+    if not isinstance(op, str):
+        raise UnsupportedFilterShapeError("an annotation operation must be a text")
+    kind = {"boolean": "thumbs", "array": "categorical"}.get(kind, kind)
+    if kind not in {"number", "thumbs", "text", "categorical"}:
+        raise UnsupportedFilterShapeError(f"unsupported annotation filter {kind!r}")
+    answer, held = _score_answer_sql(kind)
+    if op == "is_not_null":
+        return held
+    if kind in {"number", "text"}:
+        matched = _answer_match(bound, answer, op, raw, kind)
+        if op in _NEGATED:
+            return f"({held} AND NOT ifNull(({matched}), false))"
+        return f"({held} AND ({matched}))"
+    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if not values:
+        raise UnsupportedFilterShapeError("an annotation filter needs a value")
+    if kind == "thumbs":
+        votes = [_SCORE_VOTES.get(str(value).strip().lower()) for value in values]
+        if None in votes or op not in {"equals", "not_equals", "in", "not_in"}:
+            raise UnsupportedFilterShapeError("invalid annotation thumbs filter")
+        word = "NOT IN" if op in _NEGATED else "IN"
+        return f"({held} AND {answer} {word} {bound.texts(votes)})"
+    if op not in {"equals", "in", "contains", "not_equals", "not_in", "not_contains"}:
+        raise UnsupportedFilterShapeError("unsupported annotation choice operation")
+    matched = f"arrayExists(x -> x IN {bound.texts(_choices(raw))}, {answer})"
+    return f"({held} AND {'NOT ' if op in _NEGATED else ''}{matched})"
+
+
+def _score_parts_sql(bound: _Bound, op: str, raw: Any) -> str:
+    """One score that meets every part. The parts are of one row: "a 1 by this
+    person" is not a 1 by somebody else and a 5 by them."""
+    from tracer.utils.score_filter import parse_score_filter_value
+
+    if op != "equals":
+        raise UnsupportedFilterShapeError("unsupported annotation score operation")
+    try:
+        parts = parse_score_filter_value(raw)
+        instants = {
+            # Nanoseconds in an Int64 end in 2262; a later time is that one.
+            name: max(-(2**63), min(to_ns(parts[name]), 2**63 - 1))
+            for name in ("scored_from", "scored_to")
+            if name in parts
+        }
+    except (ValueError, TypeError, OverflowError) as exc:
+        # A list where a word belongs has no hash, and a time near year 1 or
+        # 9999 can have no UTC form.
+        raise UnsupportedFilterShapeError(f"invalid score filter: {exc}") from exc
+    tests = [
+        _score_value_sql(
+            bound,
+            condition["filter_type"],
+            normalize_filter_op(condition["filter_op"]) or "equals",
+            condition["filter_value"],
+        )
+        for condition in parts.get("answer", ())
+    ]
+    for name, sign in (("scored_from", ">="), ("scored_to", "<")):
+        if name in instants:
+            instant = bound.value(instants[name], "Int64")
+            tests.append(f"{_eval_time_sql('created_at')} {sign} {instant}")
+    tests.extend(
+        f"{name} = {bound.value(str(parts[name]))}"
+        for name in ("source_type", "score_source")
+        if name in parts
+    )
+    if "annotator_id" in parts:
+        annotator = parts["annotator_id"]
+        tests.append(
+            "ifNull(annotator_id, '') = ''"
+            if annotator is None
+            else f"annotator_id = {bound.value(str(annotator))}"
+        )
+    return f"({' AND '.join(tests)})" if tests else "1 = 1"
+
+
 def _annotation_match(
     bound: _Bound, kind: str, op: str, value: Any
 ) -> tuple[str, str]:
     """``(the answer matches, there is an answer)`` over a stored score. The
     answer is JSON text: ``{"value": 4}``, ``{"rating": 4}``, ``{"value": "up"}``,
-    ``{"text": "..."}`` or ``{"selected": ["a"]}``."""
+    ``{"text": "..."}`` or ``{"selected": ["a"]}``. The caller negates the match
+    when ``op`` is negated."""
     stored = "ifNull(value, '')"
+    asked, op = op, _NEGATED.get(op, op)
     if kind in _NUMBER_TYPES:
         key = f"if(JSONHas({stored}, 'rating'), 'rating', 'value')"
         answered = f"JSONType({stored}, {key}) IN ('Int64', 'UInt64', 'Double')"
-        return _number_match(bound, f"JSONExtractFloat({stored}, {key})", op, value), answered
+        number = f"JSONExtractFloat({stored}, {key})"
+        return _answer_match(bound, number, asked, value, "number"), answered
     if kind in _BOOLEAN_TYPES | {"thumbs"}:
         votes = {
             **dict.fromkeys(("true", "up", "thumbs up", "thumbs_up"), "up"),
@@ -1479,12 +1899,12 @@ def _annotation_match(
         return f"indexOf({bound.texts(wanted)}, {vote}) > 0", f"{vote} IN ('up', 'down')"
     if kind in {"text", "string"}:
         written = f"ifNull(JSONExtract({stored}, 'text', 'String'), '')"
-        return _text_match(bound, written, op, value), f"{written} != ''"
+        return _answer_match(bound, written, asked, value, "text"), f"{written} != ''"
     if kind in {"array", "categorical"}:
         if op not in {"equals", "in", "contains"}:
             raise UnsupportedFilterShapeError("unsupported category operator")
         chosen = f"ifNull(JSONExtract({stored}, 'selected', 'Array(String)'), [])"
-        wanted_labels = bound.texts(_as_list(value))
+        wanted_labels = bound.texts(_choices(value))
         matched = f"arrayExists(label -> indexOf({wanted_labels}, label) > 0, {chosen})"
         return matched, f"notEmpty({chosen})"
     raise UnsupportedFilterShapeError("unsupported annotation filter")
@@ -1743,8 +2163,8 @@ class SessionPage(_Page):
                 core.raw_input + ifNull(d.d_input, 0) AS input_tokens,
                 core.raw_output + ifNull(d.d_output, 0) AS output_tokens,
                 core.errors AS errors,
-                intDiv(core.first_ns, 1000) AS session_start_us,
-                intDiv(greatest(ifNull(core.last_end, core.last_start), core.last_start), 1000)
+                {_ns_to_us("core.first_ns")} AS session_start_us,
+                {_ns_to_us("greatest(ifNull(core.last_end, core.last_start), core.last_start)")}
                     AS session_end_us,
                 (greatest(ifNull(core.last_end, core.last_start), core.last_start) - core.first_ns)
                     / 1000000000 AS duration,
@@ -1775,7 +2195,7 @@ class SessionPage(_Page):
         reagg_cols = ["min(b.first_ns) AS first_ns", "sum(b.spans_count) AS spans_count"]
         out_cols = [
             "core.k AS k",
-            "intDiv(core.first_ns, 1000) AS session_start_us",
+            f"{_ns_to_us('core.first_ns')} AS session_start_us",
             "core.spans_count AS spans_count",
         ]
         if need_end:
@@ -1783,7 +2203,7 @@ class SessionPage(_Page):
             reagg_cols += ["max(b.last_start) AS last_start", "max(b.last_end) AS last_end"]
             last_ns = "greatest(ifNull(core.last_end, core.last_start), core.last_start)"
             out_cols += [
-                f"intDiv({last_ns}, 1000) AS session_end_us",
+                f"{_ns_to_us(last_ns)} AS session_end_us",
                 f"({last_ns} - core.first_ns) / 1000000000 AS duration",
             ]
         if need_errors:
@@ -2306,8 +2726,8 @@ def session_totals(project_id: str, raw_ids: Sequence[str]) -> Statement:
     bound = _Bound()
     scope = _session_scope(bound, project_id, raw_ids)
     sql = f"""
-        SELECT intDiv(min(x.st), 1000) AS session_start_us,
-            intDiv(greatest(max(ifNull(x.en, x.st)), max(x.st)), 1000) AS session_end_us,
+        SELECT {_ns_to_us("min(x.st)")} AS session_start_us,
+            {_ns_to_us("greatest(max(ifNull(x.en, x.st)), max(x.st))")} AS session_end_us,
             if({_usage_sum("unpriced")} > 0, NULL, {_usage_sum("cost")}) AS total_cost,
             {_usage_sum("tokens")} AS total_tokens, count() AS total_traces,
             sum(x.source_summaries) AS source_summary_present,
@@ -2339,7 +2759,7 @@ def session_traces(
     bound = _Bound()
     scope = _session_scope(bound, project_id, raw_ids)
     sql = f"""
-        SELECT x.tid AS trace_id, intDiv(x.st, 1000) AS trace_min_start_time_us,
+        SELECT x.tid AS trace_id, {_ns_to_us("x.st")} AS trace_min_start_time_us,
             if({_usage_sum("unpriced")} > 0, NULL, {_usage_sum("cost")}) AS total_cost,
             {_usage_sum("tokens")} AS total_tokens,
             {_usage_sum("input_tokens")} AS input_tokens,
@@ -2788,7 +3208,7 @@ class UserPage(_Page):
                 SELECT * FROM merged_core
             ), {deltas}
             SELECT core.k AS k,
-                intDiv(greatest(ifNull(core.last_end, core.last_start), core.last_start), 1000)
+                {_ns_to_us("greatest(ifNull(core.last_end, core.last_start), core.last_start)")}
                     AS last_active_us,
                 core.num_traces AS num_traces,
                 round(core.raw_cost + ifNull(d.d_cost, 0), 12) AS known_cost,
@@ -3063,7 +3483,7 @@ class UserPage(_Page):
         matching = self._matching(bound, early_metrics)
         moment_sql = "base.last_active_us"
         if activity_leaf is not None:
-            moment_sql = f"intDiv(leaf{int(activity_leaf)}.newest, 1000)"
+            moment_sql = _ns_to_us(f"leaf{int(activity_leaf)}.newest")
             order = f"{moment_sql} DESC, base.k DESC"
         if before is not None:
             if self.sort_params:

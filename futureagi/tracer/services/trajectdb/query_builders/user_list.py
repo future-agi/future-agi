@@ -572,8 +572,9 @@ class UserListQueryBuilder(BaseQueryBuilder):
             if early_latency
             else "round(ifNull(pl.avg_trace_latency, 0), 2) AS avg_trace_latency"
         )
+        deferred_sql = ",\n        ".join(deferred_ctes)
         return f"""{ctes},
-        {",\n        ".join(deferred_ctes)}
+        {deferred_sql}
         SELECT p.project_id AS project_id, p.user_id AS user_id, p.end_user_id AS end_user_id,
             p.user_id_type AS user_id_type, p.user_id_hash AS user_id_hash,
             p.activated_at AS activated_at, p.last_active AS last_active,
@@ -636,7 +637,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 "user_id": row.get("user_id"),
                 "end_user_id": row.get("end_user_id"),
                 "project_id": row.get("project_id"),
-                "user_id_type": row.get("user_id_type"),
+                "user_id_type": row.get("user_id_type") or None,
                 "user_id_hash": row.get("user_id_hash") or None,
                 "activated_at": _iso(row.get("activated_at")),
                 "last_active": _iso(row.get("last_active")),

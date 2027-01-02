@@ -70,6 +70,7 @@ def trajectdb(name: str, *options: str, api_key: str = "") -> Iterator[TrajectDb
     port, health = free_ports(2)
     url = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with (folder / "server.log").open("w") as log:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(folder / "db")]

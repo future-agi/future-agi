@@ -103,6 +103,7 @@ def _server():
             pytest.fail(f"port {PORT} is in use; set TRAJECTDB_CH09D_PORT")
     DATA.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     log = DATA / "server.log"
     with log.open("w") as output:
         process = subprocess.Popen(

@@ -213,6 +213,9 @@ spec:
             - /run/trajectdb/auth/api-keys
             {{- end }}
           env:
+            # fi-collector owns pricing. The pinned v1.14.2 rejects the CLI flag.
+            - name: TRAJECTDB_AUTO_COST_ESTIMATION
+              value: "false"
             # Without API keys the server answers 403 to any Host header but a
             # loopback one or one listed here, and with a list to every other.
             # The names of the Service, with any port.
@@ -251,16 +254,13 @@ spec:
             - name: health
               containerPort: 8081
           readinessProbe:
-            {{- if $objectStorePrimary }}
-            # With --object-store-primary, reconcile_lww_full() intentionally
-            # retains /data/lww_unreconciled on disk while read-time LWW dedup
-            # stays active (fail-closed). Gate readiness on /readyz alone.
+            # /data/lww_unreconciled is normal operational state created by any
+            # write carrying _version/is_deleted or duplicate (trace_id, span_id)
+            # rewrite; read-time LWW dedup stays active and /readyz stays 200 OK.
+            # Gate readiness on /readyz alone in all modes (trajectdb-reconcile
+            # periodically compacts /data/lww_unreconciled for non-primary writers).
             exec:
               command: ["sh", "-c", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
-            {{- else }}
-            exec:
-              command: ["sh", "-c", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
-            {{- end }}
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
@@ -303,12 +303,13 @@ spec:
               readOnly: true
             {{- end }}
         {{- if not $objectStorePrimary }}
-        # A crash leaves lww_unreconciled until the spans table has been
-        # compacted. Keep the pod unready while this helper waits for the
-        # local server and performs the repair over pod loopback (bypassing
-        # Service endpoints, which drop the pod while unready). Skipped when
-        # --object-store-primary is active, where TrajectDB intentionally keeps
-        # /data/lww_unreconciled on disk and serves fail-closed read-time dedup.
+        # /data/lww_unreconciled is normal operational state until spans are
+        # compacted; it does not gate pod readiness. Keep this helper compacting
+        # spans periodically for non-primary local writers over pod loopback
+        # (bypassing Service endpoints, which drop the pod while unready during
+        # startup/shutdown). Skipped when --object-store-primary is active, where
+        # TrajectDB intentionally keeps /data/lww_unreconciled on disk and serves
+        # fail-closed read-time dedup.
         - name: trajectdb-reconcile
           image: {{ include "futureagi.image" (dict "root" . "image" $v.bundled.image) }}
           imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $v.bundled.image) }}

@@ -427,6 +427,7 @@ def server(binary: str, data: Path, *, keep: bool = False):
         for key, value in os.environ.items()
         if not key.startswith("TRAJECTDB_")
     }
+    environment["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     address = f"127.0.0.1:{free_port()}"
     log = data.with_suffix(".log")
     with log.open("w") as output:

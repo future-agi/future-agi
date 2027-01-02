@@ -1183,7 +1183,7 @@ def _start(
         ],
         stdout=log,
         stderr=subprocess.STDOUT,
-        env={**clean, **(env or {})},
+        env={**clean, **(env or {}), "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
     )
     log.close()
     client = TrajectDbClient(url)

@@ -125,6 +125,7 @@ def client(folder):
         taken = probe.connect_ex(("127.0.0.1", PORT)) == 0
     port = _free_port() if taken else PORT
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with (folder / "server.log").open("w") as log:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(folder / "db")]

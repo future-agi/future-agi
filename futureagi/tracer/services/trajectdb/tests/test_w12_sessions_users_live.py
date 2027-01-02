@@ -124,6 +124,7 @@ def _server():
     folder = Path(tempfile.mkdtemp(prefix="fagi-w12-wsq3-test-", dir="/tmp"))
     port, health = _free_port(), _free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with (folder / "server.log").open("w") as log:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(folder / "db")]

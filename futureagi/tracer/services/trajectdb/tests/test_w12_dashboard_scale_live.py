@@ -123,6 +123,7 @@ def client() -> Iterator[TrajectDbClient]:
     health = _free_port() if _port_taken(port + 1) else port + 1
     log_path = data / "server.log"
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     log = log_path.open("w")
     proc = subprocess.Popen(
         [

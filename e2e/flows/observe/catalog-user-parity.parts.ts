@@ -60,7 +60,7 @@ type Person = { code: string; label: string; inputType?: string; normalizedType:
 type Fact = { project: Project; person?: Person; session: string; sessionId: string; startMs: number;
   attributes: OtlpAttributes; seeded: SeededTrace; rootName: string };
 type Case = { name: string; leaf: Leaf; codes: string[] };
-const ordered = <T>(rows: T[]) => [...rows].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+const ordered = <T>(rows: T[]) => [...rows].sort((a, b) => canonical(a).localeCompare(canonical(b)));
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
 const canonicalLeaf = (column: string, type: string, op: string, value: unknown, custom = false,

@@ -205,7 +205,7 @@ def _user_detail_metrics(row: dict) -> dict:
     last_active = row["last_active"]
     return {
         "user_id": row["user_id"],
-        "user_id_type": row["user_id_type"],
+        "user_id_type": row["user_id_type"] or None,
         "user_id_hash": row["user_id_hash"] or None,
         "active_days": int(row["num_active_days"] or 0),
         "last_active": last_active.isoformat() if last_active else None,

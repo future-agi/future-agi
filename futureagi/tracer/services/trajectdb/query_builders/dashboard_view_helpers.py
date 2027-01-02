@@ -693,6 +693,13 @@ def _filled(values: Mapping[str, Any], buckets: Sequence[str]) -> list[Row]:
     return [{"timestamp": bucket, "value": values.get(bucket)} for bucket in buckets]
 
 
+def _place_once(values: dict[str, Any], key: Any, value: Any) -> None:
+    """Puts ``value`` at ``key``. Two rows for one place are two groups under one
+    name: an average or a quantile of them cannot be told, so neither is shown,
+    whatever order they came in."""
+    values[key] = None if key in values else value
+
+
 class WidgetQueryBuilder:
     """What the three widget builders share: the config and the response shape."""
 
@@ -729,6 +736,34 @@ class WidgetQueryBuilder:
             for metric in self.metrics
         ]
 
+    def _format_breakdown_label(self, raw_value: Any) -> str:
+        """Canonicalize single numeric custom-attribute labels to Float64 text.
+
+        Only what ``canonical_number_sql`` has made one group: Python also reads
+        ``1_0`` and the digits of other scripts as numbers, the server does not."""
+        if (
+            len(self.breakdowns) == 1
+            and self.breakdowns[0].get("type") == "custom_attribute"
+            and self.breakdowns[0].get("attribute_type") == "number"
+            and not isinstance(raw_value, bool)
+            and (
+                isinstance(raw_value, (int, float))
+                or (
+                    isinstance(raw_value, str)
+                    and raw_value.isascii()
+                    and "_" not in raw_value
+                )
+            )
+        ):
+            try:
+                number = float(raw_value)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                if math.isfinite(number):
+                    return str(number + 0.0)  # -0.0 is 0.0
+        return str(raw_value)
+
     def format_metric_result(
         self,
         metric_info: Mapping[str, Any],
@@ -737,10 +772,19 @@ class WidgetQueryBuilder:
         units: Mapping[str, str],
     ) -> Row:
         series: dict[str, dict[str, Any]] = {}
+        is_annotation = metric_info.get("type") == "annotation_metric"
         for row in rows:
-            name = str(row.get("breakdown_value", "total")) or NOT_SET_LABEL
+            raw_val = row.get("breakdown_value", "total")
+            label = (
+                str(raw_val)
+                if is_annotation
+                else self._format_breakdown_label(raw_val)
+            )
+            name = label or NOT_SET_LABEL
             bucket = _bucket_key(row.get("time_bucket", ""))
-            series.setdefault(name, {})[bucket] = _finite_rounded(row.get("value"))
+            _place_once(
+                series.setdefault(name, {}), bucket, _finite_rounded(row.get("value"))
+            )
         ranked, total = rank_and_cap_series(series or {"total": {}})
         name = metric_info.get("name", "")
         unit = units.get(metric_info.get("id") or name, units.get(name, ""))
@@ -946,6 +990,17 @@ _ROW_LIVE = "NOT ifNull(deleted, false)"
 _NO_TOMBSTONE = "_peerdb_is_deleted = 0"
 # The pattern inside a SQL literal, where a backslash is written twice.
 _NUMERIC_PATTERN_SQL = EVAL_NUMERIC_OUTPUT_PATTERN.replace("\\", "\\\\")
+
+
+def canonical_number_sql(column: str) -> str:
+    """The text of an attribute that holds numbers, the same one for ``10``,
+    ``'10'`` and ``'10.0'``, so that they are one group before anything is
+    aggregated. What is no finite number keeps its own text, and NULL stays NULL.
+    """
+    text = f"toString({column})"
+    number = f"toFloat64OrNull({text})"
+    # Plus 0.0: -0.0 is 0.0.
+    return f"if(isFinite({number}), toString({number} + 0.0), {text})"
 
 
 def eval_pass_sql(score: str, text: str) -> str:
@@ -2053,6 +2108,12 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             return f"if({held} IS NULL, NULL, if({held} = true, '1', '0'))"
         return held
 
+    @staticmethod
+    def _attribute_group(item: Mapping[str, Any], label: str) -> str:
+        """What the spans are grouped by for ``label`` of ``_attribute_label``."""
+        numeric = item.get("attribute_type") == "number"
+        return canonical_number_sql(label) if numeric else label
+
     def _span_breakdowns(self, source: _SpanSource, bind: Bind) -> list[str]:
         labels: list[str] = []
         for index, item in enumerate(self.breakdowns):
@@ -2063,6 +2124,7 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             if kind == "custom_attribute":
                 label = self._attribute_label(item, source, bind)
                 source.outer.append(f"{label} IS NOT NULL")
+                label = self._attribute_group(item, label)
             elif kind == "eval_metric":
                 label = self._eval_breakdown(item, f"b{index}", source, bind)
             elif kind == "annotation_metric":
@@ -2888,7 +2950,8 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         kind = item.get("type", "system_metric")
         name = str(item.get("name") or item.get("id") or "").lower()
         if kind == "custom_attribute":
-            held = roots.column(self._attribute_label(item, roots.spans, bind))
+            label = self._attribute_label(item, roots.spans, bind)
+            held = roots.column(self._attribute_group(item, label))
             return (
                 f"if(ifNull(toString({held}), '') = '', {_NOT_SET}, toString({held}))"
             )
@@ -3158,22 +3221,28 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             count = len(self._label_slots(info))
             series: dict[str, dict[str, Any]] = {}
             whole: dict[str, Any] = {}
-            sources: dict[str, set[str]] = {}
+            repeated: set[str] = set()
             has_whole = any(row.get("is_period_aggregate") for row in rows)
+            is_annotation = info.get("type") == "annotation_metric"
             for row in rows:
-                raw = str(row.get("breakdown_value", "total"))
+                raw_val = row.get("breakdown_value", "total")
+                raw = (
+                    str(raw_val)
+                    if is_annotation
+                    else self._format_breakdown_label(raw_val)
+                )
                 name = shown(raw, count)
                 value = _finite_rounded(row.get("value"))
                 if row.get("is_period_aggregate"):
+                    if name in whole:
+                        repeated.add(name)
                     whole[name] = value
-                    sources.setdefault(name, set()).add(raw)
                 else:
                     bucket = _bucket_key(row.get("time_bucket", ""))
-                    series.setdefault(name, {})[bucket] = value
-            for name, raws in sources.items():
+                    _place_once(series.setdefault(name, {}), bucket, value)
+            for name in repeated:
                 # Two values under one name: their whole-window values do not add.
-                if len(raws) > 1:
-                    whole.pop(name, None)
+                whole.pop(name)
             series = series or {"total": {}}
             period = whole if has_whole else None
             if self.group_by:
@@ -3553,8 +3622,9 @@ class DatasetQueryBuilder(WidgetQueryBuilder):
         """
         facts_map = dict(facts)
         inner_facts = [
-            f"{cls._INNER_CELL_COL.sub(r'\1', sql)} AS {name}"
+            f"{inner_sql} AS {name}"
             for name, sql in facts_map.items()
+            for inner_sql in (cls._INNER_CELL_COL.sub(r"\1", sql),)
         ]
         aliased_facts = [f"{sql} AS {name}" for name, sql in facts_map.items()]
         select_list = ", ".join([*group_cols, *inner_facts])

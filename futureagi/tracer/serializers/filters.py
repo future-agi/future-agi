@@ -44,7 +44,11 @@ from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
 )
-from tracer.utils.score_filter import SCORE_FILTER_TYPE, parse_score_filter_value
+from tracer.utils.score_filter import (
+    SCORE_FILTER_TYPE,
+    checked_annotators,
+    parse_score_filter_value,
+)
 
 # Serializer context key set only by validate_persisted_filter_list.
 PERSISTED_METRIC_FILTER_CONTEXT_KEY = "metric_filter_persistence"
@@ -783,6 +787,21 @@ class FilterItemField(serializers.JSONField):
                 parse_score_filter_value(filter_value)
             except ValueError as exc:
                 raise serializers.ValidationError(str(exc)) from exc
+
+        is_annotator_filter = not is_span_attribute and (
+            filter_type == "annotator" or value.get("column_id") == "annotator"
+        )
+        if is_annotator_filter and filter_op not in NO_VALUE_FILTER_OPS:
+            try:
+                canonical_annotators = checked_annotators(filter_value)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
+            config["filter_value"] = (
+                canonical_annotators
+                if isinstance(filter_value, list)
+                else canonical_annotators[0]
+            )
+            filter_value = config["filter_value"]
 
         is_session_numeric_membership = (
             self.allow_session_numeric_membership

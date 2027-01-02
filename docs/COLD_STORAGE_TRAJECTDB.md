@@ -44,18 +44,32 @@ partitioned `0xB4 SCOL` compaction. It is enabled by the cold-storage Helm
 overlay and Compose overlay defaults.
 
 > [!NOTE]
-> **`lww_unreconciled` readiness and reconcile behaviour with `--object-store-primary`.**
-> In TrajectDB `v1.14.8+`, when `--object-store-primary` is enabled,
-> `reconcile_lww_full()` intentionally returns without deleting
+> **`lww_unreconciled` readiness and reconcile behaviour.**
+> In TrajectDB, `/data/lww_unreconciled` is normal operational state created by
+> any write carrying `_version`/`is_deleted` or duplicate `(trace_id, span_id)`
+> rewrite. `/healthz` and `/readyz` intentionally stay `200 OK` because
+> read-time LWW deduplication stays active and accurate. All Docker healthchecks
+> and Kubernetes readiness probes therefore gate on `/readyz` alone (without
+> `test ! -e /data/lww_unreconciled`) in both primary and non-primary modes.
+>
+> For `--object-store-primary` writers in TrajectDB `v1.14.8+`,
+> `reconcile_lww_full()` also intentionally returns without deleting
 > `/data/lww_unreconciled` so fail-closed read-time LWW deduplication stays
 > active across cold segments (`LwwWinnerView`). Accordingly, both the Helm
 > chart (when `trajectdb.bundled.objectStore.enabled=true` and
 > `objectStore.primary=true`) and `deploy/docker-compose.cold-storage.yml`
-> (when `TRAJECTDB_OBJECT_STORE_PRIMARY=true`) gate readiness on `/readyz`
-> alone and skip the local `trajectdb-reconcile` `OPTIMIZE TABLE spans FINAL`
-> loop. Non-primary local writers keep both the strict
-> `test ! -e /data/lww_unreconciled` readiness gate and the `trajectdb-reconcile`
-> sidecar.
+> (when `TRAJECTDB_OBJECT_STORE_PRIMARY=true`) skip the local
+> `trajectdb-reconcile` `OPTIMIZE TABLE spans FINAL` loop. Non-primary local
+> writers keep the `trajectdb-reconcile` sidecar so `/data/lww_unreconciled` is
+> periodically compacted and cleared.
+
+> [!NOTE]
+> **Span pricing.** Each writer sets `TRAJECTDB_AUTO_COST_ESTIMATION=false`.
+> On TrajectDB `v1.14.8+`, this disables fallback pricing so the explicit
+> `0.0` costs that `fi-collector` sends for free models stay zero. The pinned
+> `v1.14.2` ignores the variable and starts normally, but can still replace
+> explicit zero costs with estimates, even on free models. The newer CLI
+> flag would prevent `v1.14.2` from starting.
 
 ## GCS and S3 authentication
 
@@ -197,9 +211,9 @@ When `trajectdb.bundled.tls.enabled=true`, the server certificate in
 `DNS:<release>-trajectdb.<namespace>.svc`,
 `DNS:<release>-trajectdb.<namespace>.svc.cluster.local`) and pod loopback
 (`DNS:localhost`, `IP:127.0.0.1`). The co-located `trajectdb-reconcile` sidecar
-connects directly over `https://localhost:4318` so `lww_unreconciled` recovery
-still reaches the local server after Kubernetes removes an unready pod from its
-Service endpoints.
+connects directly over `https://localhost:4318` so `lww_unreconciled` compaction
+still reaches the local server even if Kubernetes removes a temporarily unready
+pod from its Service endpoints (for example during startup or shutdown).
 
 ## Lifecycle policy
 

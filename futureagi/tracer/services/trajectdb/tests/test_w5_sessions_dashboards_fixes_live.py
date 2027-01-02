@@ -115,6 +115,7 @@ def _server():
     DATA.mkdir()
     log = DATA / "server.log"
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with log.open("w") as output:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(DATA / "db")]

@@ -149,7 +149,8 @@ def trajectdb(log_path, **environment):
         server = subprocess.Popen(
             [str(BINARY), "serve", "--data", str(DATA), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{HEALTH}",
              "--allow-insecure-bind", "--max-query-memory-mb", "512", "--drain-secs", "0"],
-            stdout=log, stderr=subprocess.STDOUT, env={**os.environ, **environment},
+            stdout=log, stderr=subprocess.STDOUT,
+            env={**os.environ, **environment, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
         )
         try:
             for _ in range(200):

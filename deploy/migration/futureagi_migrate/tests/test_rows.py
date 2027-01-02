@@ -7,18 +7,22 @@ from futureagi_migrate.rows import RESERVED_SPAN_ATTRIBUTES, protect_span_row
 from futureagi_migrate.vector_etl import normalize_vector
 
 SPAN = {"project_id": "mine", "trace_id": "t", "span_id": "s", "_version": 7, "is_deleted": 0}
-NAMES = ("project_id", "org_id", "ingested_at_ns", "is_deleted", "_version", "PROJECT_ID", "id")
+NAMES = ("project_id", "org_id", "workspace_id", "tenant_id", "ingested_at_ns", "is_deleted", "_version", "PROJECT_ID", "id")
 
 
 @pytest.mark.parametrize("column", ["attributes", "attrs_string", "attributes_extra", "resource_attrs"])
 @pytest.mark.parametrize("as_text", [False, True])
 def test_a_reserved_name_is_kept_under_another(column, as_text):
-    sent = {name: "evil" for name in NAMES} | {"region": "eu"}
+    sent = {name: "evil" for name in NAMES} | {"customer_id": "00123456", "Customer_ID": "00123456", "region": "eu"}
     if as_text and column in ("attributes", "attrs_string"):
         pytest.skip("a map, never a text")
     row = protect_span_row({**SPAN, column: json.dumps(sent) if as_text else sent})
     stored = json.loads(row[column]) if as_text else row[column]
     assert stored["region"] == "eu"
+    assert stored["customer_id"] == "00123456"
+    assert stored["Customer_ID"] == "00123456"
+    assert "attr.customer_id" not in stored and "attr.Customer_ID" not in stored
+    assert "customer_id" not in RESERVED_SPAN_ATTRIBUTES
     assert all(stored[f"attr.{name}"] == "evil" for name in NAMES)
     assert "evil" not in [v for k, v in stored.items() if k.lower() in RESERVED_SPAN_ATTRIBUTES]
     assert (row["project_id"], row["_version"], row["is_deleted"]) == ("mine", 7, 0)

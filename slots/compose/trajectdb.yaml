@@ -12,6 +12,7 @@ services:
     # The image's entrypoint is the trajectdb binary.
     command: ["serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}"]
     environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
       # Slots run without API keys.  The server then refuses any other Host header.
       TRAJECTDB_ALLOWED_HOSTS: "${SLOT_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb},localhost,127.0.0.1"
     ports:
@@ -20,7 +21,7 @@ services:
       - slot-trajectdb-data:/data
     networks: [slots]
     healthcheck:
-      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
+      test: ["CMD-SHELL", "trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 15

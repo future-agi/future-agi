@@ -288,6 +288,7 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
             '/check/copy', '/check/work', lambda path: need(run(IMAGES['app'], 'python', '-Ic', DAMAGE, path)))
         cid = self.cmd('create', '--name', project + '-native-serve', '--pull', 'never', '--network', 'none',
             '--memory', '512m', '--pids-limit', '256', '--env', 'TRAJECTDB_API_KEYS=admin:' + SECRET,
+            '--env', 'TRAJECTDB_AUTO_COST_ESTIMATION=false',
             '--env', 'TRAJECTDB_API_KEY=' + SECRET, '--health-interval', '1s', '--health-retries', '60',
             '--health-cmd', 'trajectdb healthcheck --url ' + TRAJECTDB_URL + '/readyz',
             '--mount', 'type=volume,source=' + volume + ',target=/check,volume-nocopy', IMAGES['trajectdb'],
@@ -441,7 +442,8 @@ class DedicatedBackupRestoreTests(unittest.TestCase):
                         env.update(PGDATA='/var/lib/postgresql/data', POSTGRES_USER='futureagi', POSTGRES_DB='futureagi', POSTGRES_PASSWORD=SECRET)
                     if service == 'trajectdb':
                         # The query client in the same container reads its key from here.
-                        env.update(TRAJECTDB_API_KEYS='admin:' + SECRET, TRAJECTDB_API_KEY=SECRET)
+                        env.update(TRAJECTDB_API_KEYS='admin:' + SECRET, TRAJECTDB_API_KEY=SECRET,
+                                   TRAJECTDB_AUTO_COST_ESTIMATION='false')
                     cfg = dict(image=image, restart='unless-stopped', environment=env, entrypoint='/bin/sh',
                         command=['-ec', "trap 'exit 0' TERM INT; sleep 86400 & wait"], healthcheck={'test': ['CMD-SHELL', 'true']})
                     if service == db:
@@ -635,7 +637,8 @@ class NativeColdCopyTests(unittest.TestCase):
                 ports.append(probe.getsockname()[1])
         url = 'http://127.0.0.1:%d' % ports[0]
         server = subprocess.Popen([self.binary, 'serve', '--data', str(data), '--bind', '127.0.0.1:%d' % ports[0],
-            '--health-bind', '127.0.0.1:%d' % ports[1], '--max-query-memory-mb', '128'], env=self.env,
+            '--health-bind', '127.0.0.1:%d' % ports[1], '--max-query-memory-mb', '128'],
+            env={**self.env, 'TRAJECTDB_AUTO_COST_ESTIMATION': 'false'},
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 30

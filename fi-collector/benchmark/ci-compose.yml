@@ -14,6 +14,7 @@ services:
       - ${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}
       - --allow-insecure-bind
     environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
       TRAJECTDB_ALLOWED_HOSTS: "trajectdb,localhost,127.0.0.1"
     ports:
       - "127.0.0.1:${OTLPBENCH_CI_TRAJECTDB_PORT:-18147}:4318"
@@ -22,7 +23,7 @@ services:
     mem_limit: 2g
     cpus: 2
     healthcheck:
-      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
+      test: ["CMD-SHELL", "trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 2s
       timeout: 3s
       retries: 60

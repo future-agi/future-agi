@@ -314,7 +314,7 @@ class UsersListManager:
             "bool_eval_pass_rate": 0,
             "avg_output_float": 0,
             "project_id": row["project_id"],
-            "user_id_type": row["user_id_type"],
+            "user_id_type": row["user_id_type"] or None,
             "user_id_hash": row["user_id_hash"] or None,
             "end_user_id": row["end_user_id"],
             "cost_coverage": {

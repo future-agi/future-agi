@@ -26,7 +26,11 @@ def live_tdb(tmp_path):
     data=DATA
     subprocess.run(['rm','-rf',str(data)],check=True)
     log=open(tmp_path/'trajectdb.log','w')
-    proc=subprocess.Popen([str(BINARY),'serve','--data',str(data),'--bind',f'127.0.0.1:{PORT}','--health-bind',f'127.0.0.1:{HEALTH}','--allow-insecure-bind','--max-query-memory-mb','512'],stdout=log,stderr=subprocess.STDOUT)
+    proc=subprocess.Popen(
+        [str(BINARY),'serve','--data',str(data),'--bind',f'127.0.0.1:{PORT}','--health-bind',f'127.0.0.1:{HEALTH}','--allow-insecure-bind','--max-query-memory-mb','512'],
+        stdout=log,stderr=subprocess.STDOUT,
+        env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
+    )
     try:
         deadline=time.time()+20
         while time.time()<deadline:

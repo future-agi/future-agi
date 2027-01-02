@@ -109,6 +109,7 @@ def _server():
     data.mkdir(exist_ok=True)
     log = data / "server.log"
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with log.open("w") as output:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(data / "db")]
@@ -271,9 +272,9 @@ def client():
             score(label_id=LABEL, trace_id=T1, value='{"value": 4}', annotator_id=uid("ann"),
                   tracer_project_id=A),
             score(label_id=LABEL, observation_span_id="m3", value='{"value": 2}',
-                  annotator_id=uid("ben")),
+                  annotator_id=uid("ben"), tracer_project_id=A),
             score(label_id=LABEL_2, trace_session_id=S1, value='{"selected": ["Good"]}',
-                  annotator_id=uid("ann")),
+                  annotator_id=uid("ann"), tracer_project_id=A),
             score(label_id=LABEL, trace_id=T4, value='{"value": 5}', deleted=True),
         ])  # fmt: skip
         yield client

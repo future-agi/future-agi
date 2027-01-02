@@ -421,9 +421,11 @@ def _until(check: Callable[[], object], what: str, seconds: float = 30) -> None:
 
 
 @contextmanager
-def _process(command: list[str], log: Path) -> Iterator[subprocess.Popen]:
+def _process(
+    command: list[str], log: Path, *, env: dict[str, str] | None = None
+) -> Iterator[subprocess.Popen]:
     with log.open("wb") as output:
-        process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, env=env)
         try:
             yield process
         finally:
@@ -450,7 +452,8 @@ def _trajectdb(folder: Path) -> Iterator[SimpleNamespace]:
     url = f"http://127.0.0.1:{_free_port(PREFERRED_PORT)}"
     command = [_binary(), "serve", "--data", str(folder / "data")]
     command += ["--bind", url.removeprefix("http://"), "--health-bind", "127.0.0.1:0"]
-    with _process(command, folder / "trajectdb.log"):
+    env = {**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"}
+    with _process(command, folder / "trajectdb.log", env=env):
         client = TrajectDbClient(url, timeout_seconds=30)
         _until(lambda: client.select_one() is None, "trajectdb")
         yield SimpleNamespace(url=url, client=client, schema=TrajectDBHTTP(url))

@@ -78,6 +78,7 @@ services:
       - --max-query-memory-mb
       - ${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}
     environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
       TRAJECTDB_API_KEYS: "admin:${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:?must be set for production}}${TRAJECTDB_ADMIN_API_KEY:+,app:${TRAJECTDB_API_KEY:-}}${TRAJECTDB_READER_API_KEY:+,reader:${TRAJECTDB_READER_API_KEY:-}}"
       TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:?must be set for production}
     volumes:
@@ -85,7 +86,9 @@ services:
       - ${TRAJECTDB_TLS_DIR:?set to the absolute path of the directory with TrajectDB's ca.crt, tls.crt and tls.key}/tls.key:/run/trajectdb/tls.key:ro
     healthcheck:
       # The health listener inside the container speaks plain HTTP.
-      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
+      # /data/lww_unreconciled is normal operational state; read-time LWW dedup
+      # stays active and /readyz stays 200 OK while trajectdb-reconcile clears it.
+      test: ["CMD-SHELL", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
     restart: always
 
   trajectdb-reconcile:

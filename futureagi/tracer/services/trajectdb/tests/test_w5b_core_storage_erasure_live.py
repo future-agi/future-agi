@@ -112,6 +112,7 @@ def url():
     }.items():
         options += [f"--oidc-{name}", value]
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     log = folder / "server.log"
     with log.open("w") as output:
         process = subprocess.Popen(

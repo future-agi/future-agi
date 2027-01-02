@@ -10,7 +10,7 @@ import (
 // never be allowed to become the same key in a map that TrajectDB flattens.
 var spanReservedNames = map[string]struct{}{
 	"project_id": {}, "tracer_project_id": {}, "tenant_id": {}, "org_id": {},
-	"organization_id": {}, "workspace_id": {}, "customer_id": {}, "id": {},
+	"organization_id": {}, "workspace_id": {}, "id": {},
 	"_version": {}, "_peerdb_version": {}, "is_deleted": {},
 	"_peerdb_is_deleted": {}, "ingested_at_ns": {},
 	"trace_session_id": {}, "end_user_id": {}, "project_version_id": {},

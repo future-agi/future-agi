@@ -17,6 +17,7 @@ func TestSenderAttributesCannotFillColumns(t *testing.T) {
 			m.PutStr(name, evil)
 		}
 		m.PutStr("Project_ID", evil)
+		m.PutStr("customer_id", "00123456")
 		m.PutStr("plain", "kept")
 	}
 	traces := buildOTLPSpan()
@@ -47,8 +48,22 @@ func TestSenderAttributesCannotFillColumns(t *testing.T) {
 	if stored[RootMark] != "1" || stored[TagsMark] != "[]" || stored["attr."+RootMark] != evil || stored["attr."+TagsMark] != evil {
 		t.Errorf("a sender replaced a mark: %v", stored)
 	}
-	if stored["attr.project_id"] != evil || stored["attr.Project_ID"] != evil || stored["attr.id"] != evil || stored["plain"] != "kept" {
+	if stored["attr.project_id"] != evil || stored["attr.Project_ID"] != evil || stored["attr.workspace_id"] != evil || stored["attr.id"] != evil || stored["attr._version"] != evil || stored["plain"] != "kept" {
 		t.Errorf("attrs_string = %v, want the values under attr.<name>", stored)
+	}
+	if stored["customer_id"] != "00123456" {
+		t.Errorf("attrs_string[customer_id] = %q, want %q", stored["customer_id"], "00123456")
+	}
+	if _, prefixed := stored["attr.customer_id"]; prefixed {
+		t.Errorf("customer_id was unexpectedly prefixed: %v", stored)
+	}
+	if ReservedName("customer_id") || ReservedName("Customer_ID") {
+		t.Errorf("customer_id should not be reserved")
+	}
+	if got := row["resource_attrs"].(map[string]any); got["customer_id"] != "00123456" {
+		t.Errorf("resource_attrs[customer_id] = %v, want %q", got["customer_id"], "00123456")
+	} else if _, prefixed := got["attr.customer_id"]; prefixed {
+		t.Errorf("resource_attrs customer_id was unexpectedly prefixed: %v", got)
 	}
 	if row["attrs_number"].(map[string]float64)["attr.org_id"] != 7 || row["attrs_bool"].(map[string]uint8)["attr.is_deleted"] != 1 ||
 		!reflect.DeepEqual(row["attributes_extra"].(map[string]any)["attr.tenant_id"], map[string]any{"project_id": "nested"}) ||

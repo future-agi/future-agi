@@ -119,9 +119,11 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             [
                 "sh",
                 "-c",
-                "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
+                "trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
             ],
         )
+        self.assertNotIn("--no-auto-cost-estimation", tdb_container["args"])
+        self.assertEqual(_container_env(tdb)["TRAJECTDB_AUTO_COST_ESTIMATION"], "false")
         self.assertEqual(tdb_container["livenessProbe"]["httpGet"]["path"], "/healthz")
         self.assertEqual(tdb_container["startupProbe"]["httpGet"]["path"], "/readyz")
         cold_docs = _render(
@@ -136,6 +138,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             cold_container["readinessProbe"]["exec"]["command"],
             ["sh", "-c", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"],
         )
+        self.assertNotIn("--no-auto-cost-estimation", cold_container["args"])
+        self.assertEqual(_container_env(cold_tdb)["TRAJECTDB_AUTO_COST_ESTIMATION"], "false")
         mirror = _by_kind_and_suffix(docs, "Deployment", "-pg-mirror")
         self.assertEqual(mirror["spec"]["replicas"], 1)
         self.assertEqual(mirror["spec"]["strategy"]["type"], "Recreate")

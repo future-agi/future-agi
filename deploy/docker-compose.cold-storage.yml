@@ -50,6 +50,7 @@ services:
         fi
         exec trajectdb "$${@}"
     environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
       TRAJECTDB_OBJECT_STORE_URI: ${TRAJECTDB_OBJECT_STORE_URI:?set TRAJECTDB_OBJECT_STORE_URI for the cold-storage overlay}
       TRAJECTDB_OBJECT_STORE_PRIMARY: ${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}
       TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS: ${TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS:-1000}
@@ -73,17 +74,10 @@ services:
     volumes:
       - trajectdb-cold-cache:/var/cache/trajectdb
     healthcheck:
-      # With --object-store-primary, reconcile_lww_full() intentionally retains
-      # /data/lww_unreconciled on disk while read-time LWW dedup stays active
-      # (fail-closed). Gate on /readyz alone in primary mode; keep the marker
-      # gate when TRAJECTDB_OBJECT_STORE_PRIMARY=false.
-      test:
-        - CMD-SHELL
-        - |
-          case "$${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}" in
-            1|true|TRUE|yes|YES|on|ON) ;;
-            *) test ! -e /data/lww_unreconciled ;;
-          esac && trajectdb healthcheck --url http://127.0.0.1:8081/readyz
+      # /data/lww_unreconciled is normal operational state created by any write
+      # carrying _version/is_deleted or duplicate (trace_id, span_id) rewrite;
+      # read-time LWW dedup stays active and /readyz stays 200 OK in all modes.
+      test: ["CMD-SHELL", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
 
   trajectdb-reconcile:
     environment:

@@ -100,7 +100,50 @@ def _instant(value: Any, field: str) -> datetime:
         raise ValueError(f"{field} must be an ISO 8601 date and time")
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must name its time zone")
-    return parsed.astimezone(UTC)
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError as exc:
+        # Near year 1 or 9999 a time can have no UTC form.
+        raise ValueError(f"{field} is out of range") from exc
+
+
+def checked_choices(raw: Any) -> list[str]:
+    """The categories or annotators of a filter, one or a list, as they were
+    sent. Raises ValueError unless every one is a text that is not blank: a
+    member that is dropped, or turned into a text, from a negated list would
+    match scores that nobody asked for."""
+    choices = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if not choices:
+        raise ValueError("A choice filter needs a value")
+    if not all(isinstance(choice, str) and choice.strip() for choice in choices):
+        raise ValueError("Choices must be texts that are not blank")
+    return choices
+
+
+def checked_annotator_id(raw: Any) -> str:
+    """One annotator UUID as sent, returned in canonical hyphenated form.
+
+    Rejects non-strings (including JSON integers that happen to have 32
+    digits), blank strings, and invalid UUIDs so negated filters cannot
+    bind an impossible ID and match every annotated owner.
+    """
+    if not isinstance(raw, str):
+        raise ValueError("annotator_id must be a UUID string")
+    trimmed = raw.strip()
+    if not trimmed:
+        raise ValueError("annotator_id must be a UUID string")
+    try:
+        return str(uuid.UUID(trimmed))
+    except ValueError as exc:
+        raise ValueError("annotator_id must be a valid UUID") from exc
+
+
+def checked_annotators(raw: Any) -> list[str]:
+    """One or a list of annotator UUIDs, validated before binding or negation."""
+    values = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if not values:
+        raise ValueError("An annotator filter needs a value")
+    return list(dict.fromkeys(checked_annotator_id(one) for one in values))
 
 
 def _answer_condition(condition: Any) -> dict[str, Any]:
@@ -113,7 +156,11 @@ def _answer_condition(condition: Any) -> dict[str, Any]:
     filter_op = condition.get("filter_op")
     if filter_type not in SCORE_ANSWER_TYPES:
         raise ValueError(f"Unsupported answer type {filter_type!r}")
-    if filter_op == "is_null" or not filter_op_is_allowed(filter_type, filter_op):
+    if (
+        not isinstance(filter_op, str)
+        or filter_op == "is_null"
+        or not filter_op_is_allowed(filter_type, filter_op)
+    ):
         raise ValueError(
             f"Unsupported answer operator {filter_op!r} for {filter_type!r}"
         )
@@ -129,6 +176,8 @@ def _answer_condition(condition: Any) -> dict[str, Any]:
             raise ValueError(f"{filter_op!r} requires a list of values")
     elif value is None or isinstance(value, (list, dict)):
         raise ValueError(f"{filter_op!r} requires one value")
+    if filter_type == "categorical" and filter_op not in NO_VALUE_FILTER_OPS:
+        checked_choices(value)
     return {
         "filter_type": filter_type,
         "filter_op": filter_op,
@@ -169,21 +218,26 @@ def parse_score_filter_value(value: Any) -> dict[str, Any]:
     ):
         raise ValueError("scored_to must be after scored_from")
     if "source_type" in value:
-        if value["source_type"] not in OBSERVE_SCORE_SOURCE_TYPES:
+        if (
+            not isinstance(value["source_type"], str)
+            or value["source_type"] not in OBSERVE_SCORE_SOURCE_TYPES
+        ):
             raise ValueError(f"Unsupported source_type {value['source_type']!r}")
         parsed["source_type"] = value["source_type"]
     if "score_source" in value:
         # Imported here: the query builders load this module before the apps.
         from model_hub.models.choices import ScoreSource
 
-        if value["score_source"] not in {source.value for source in ScoreSource}:
+        if not isinstance(value["score_source"], str) or value["score_source"] not in {
+            source.value for source in ScoreSource
+        }:
             raise ValueError(f"Unsupported score_source {value['score_source']!r}")
         parsed["score_source"] = value["score_source"]
     if "annotator_id" in value:
         annotator_id = value["annotator_id"]
         if annotator_id is not None:
             try:
-                annotator_id = str(uuid.UUID(str(annotator_id)))
+                annotator_id = checked_annotator_id(annotator_id)
             except ValueError as exc:
                 raise ValueError("annotator_id must be a UUID or null") from exc
         parsed["annotator_id"] = annotator_id

@@ -117,6 +117,7 @@ def tdb(tmp_path_factory) -> Iterator[TrajectDbClient]:
     url = f"http://127.0.0.1:{_port()}"
     # The server also reads TRAJECTDB_* variables; keep the caller's out.
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     log_path = directory / "server.log"
     with log_path.open("wb") as log:
         process = subprocess.Popen(

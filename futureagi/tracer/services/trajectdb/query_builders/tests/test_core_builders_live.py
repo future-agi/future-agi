@@ -63,6 +63,7 @@ def live_client(tmp_path_factory: pytest.TempPathFactory):
         data = tmp_path_factory.mktemp("tdb-ch04-test")
         process = subprocess.Popen(
             [binary, "serve", "--data", str(data), "--bind", "127.0.0.1:14424", "--health-bind", "127.0.0.1:14425", "--allow-insecure-bind"],
+            env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=True,

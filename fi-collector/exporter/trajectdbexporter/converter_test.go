@@ -1129,10 +1129,15 @@ func TestSpanEventsAreNativeEvents(t *testing.T) {
 	late.SetTimestamp(math.MaxUint64)
 
 	// b has a time TrajectDB would refuse the insert for: it is left out.
-	const want = `[{"attributes":{"otel.dropped_attributes_count":3,"units":42},"name":"a","timestamp_ns":1767000000123456789},` +
+	// DroppedAttributesCount must not pollute event attributes with a synthetic key.
+	const want = `[{"attributes":{"units":42},"name":"a","timestamp_ns":1767000000123456789},` +
 		`{"attributes":{},"name":"b"}]`
+	before := DroppedEventAttributes()
 	if got := string(spanEvents(events)); got != want {
 		t.Fatalf("events = %s, want %s", got, want)
+	}
+	if delta := DroppedEventAttributes() - before; delta != 3 {
+		t.Fatalf("dropped event attributes increased by %d, want 3", delta)
 	}
 	if got := string(spanEvents(ptrace.NewSpanEventSlice())); got != "[]" {
 		t.Fatalf("no events = %s, want []", got)

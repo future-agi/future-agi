@@ -52,7 +52,7 @@ type Receipt<T> = { input: Record<string, unknown>; body?: T; status: number; me
 type QueryReceipt = Omit<Receipt<{ result: Result }>, 'input'> & { input: Config };
 type Project = { id: string; name: string; organization_id: string; workspace_id: string; deleted: boolean };
 type Span = { id: string; user_type: string; version: string; [key: string]: unknown };
-type EndUser = { end_user_id: string; user_id: string; user_id_type: string; metadata: string;
+type EndUser = { end_user_id: string; user_id: string; user_id_type: string; user_id_hash: string; metadata: string;
   first_seen: string; version: string; [key: string]: unknown };
 type Session = { trace_session_id: string; first_seen: string; version: string; [key: string]: unknown };
 type Trace = { id: string; version: string; updated_at: string; [key: string]: unknown };
@@ -209,7 +209,15 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
     }) });
   }
   for (const row of initialSources) expect(BigInt(row.version)).toBeGreaterThan(0n);
-  for (const row of [...initialUsers, ...initialSessions]) {
+  // fi-collector endUserVersion (curatedwriter.go:748-776) writes version = 0
+  // for rows carrying neither user_id_hash nor metadata so they never overwrite
+  // a richer row; sessions always carry nanosecond versions.
+  for (const row of initialUsers) {
+    expect(row.first_seen).toMatch(/^\d{4}-\d{2}-\d{2} /);
+    if (!row.user_id_hash && row.metadata === '{}') expect(row.version).toBe('0');
+    else expect(BigInt(row.version)).toBeGreaterThan(0n);
+  }
+  for (const row of initialSessions) {
     expect(row.first_seen).toMatch(/^\d{4}-\d{2}-\d{2} /); expect(BigInt(row.version)).toBeGreaterThan(0n);
   }
   for (const user of initialUsers) expect(JSON.parse(user.metadata)).toEqual({});

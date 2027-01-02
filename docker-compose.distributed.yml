@@ -939,6 +939,7 @@ services:
       - ${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}
       - --allow-insecure-bind
     environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
       # role:key pairs. Without an admin key of its own, the app's key has the
       # admin role: the app also changes tables and deletes traces.
       TRAJECTDB_API_KEYS: "admin:${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}}${TRAJECTDB_ADMIN_API_KEY:+,app:${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}}${TRAJECTDB_READER_API_KEY:+,reader:${TRAJECTDB_READER_API_KEY:-}}"
@@ -963,7 +964,9 @@ services:
     healthcheck:
       # The image has no shell tools for HTTP. IPv4 literal: `localhost`
       # resolves IPv6 first on some hosts (Colima).
-      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
+      # /data/lww_unreconciled is normal operational state; read-time LWW dedup
+      # stays active and /readyz stays 200 OK while trajectdb-reconcile clears it.
+      test: ["CMD-SHELL", "trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 10

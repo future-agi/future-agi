@@ -106,6 +106,7 @@ def server() -> Iterator[SimpleNamespace]:
             "--api-keys-file",
             str(keys),
         ],
+        env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
         stdout=log,
         stderr=subprocess.STDOUT,
     )

@@ -60,7 +60,11 @@ def live_client(tmp_path_factory):
             pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
         data = Path("/tmp/fagi-tdb-ch05-test")
         data.mkdir(parents=True, exist_ok=True)
-        process = subprocess.Popen([binary, "serve", "--data", str(data), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{PORT + 1}", "--max-query-memory-mb", "512", "--allow-insecure-bind"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen(
+            [binary, "serve", "--data", str(data), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{PORT + 1}", "--max-query-memory-mb", "512", "--allow-insecure-bind"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
+        )
         for _ in range(100):
             if _ready():
                 break

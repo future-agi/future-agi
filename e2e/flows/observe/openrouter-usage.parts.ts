@@ -158,7 +158,7 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
     const readSources = () => probe.tdb<Stored>(`SELECT trace_id, id, ifNull(parent_span_id, '') AS parent_span_id, project_id, observation_type,
       toUInt32(total_tokens) AS total_tokens, cost_usd AS cost,
       nullIf(end_user_id, '') AS end_user_id, nullIf(trace_session_id, '') AS trace_session_id,
-      JSONExtractString(resource_attrs, 'project_type') AS project_type
+      ifNull(JSONExtractString(resource_attrs, 'project_type'), '') AS project_type
       FROM spans FINAL WHERE project_id IN ({p:UUID}, {e:UUID}) ORDER BY trace_id, id`, { p: projectId, e: experimentId });
     let source: Stored[] = [];
     await test.step('A: exact scoped source identities and accounting shape', async () => {

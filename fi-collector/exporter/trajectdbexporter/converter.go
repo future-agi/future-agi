@@ -25,6 +25,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/adapter"
@@ -1377,10 +1378,11 @@ func marshalTagValue(v any) (string, bool) {
 	return strings.TrimRight(buf.String(), "\n"), true
 }
 
-// droppedAttributesKey holds how many attributes the sender left out of an
-// event, the name OpenTelemetry gives it outside OTLP. TrajectDB keeps an
-// event's name, timestamp_ns and attributes, and nothing else.
-const droppedAttributesKey = "otel.dropped_attributes_count"
+var droppedEventAttributes atomic.Uint64
+
+// DroppedEventAttributes returns the process total of dropped attributes
+// reported by OTLP span events at conversion time.
+func DroppedEventAttributes() uint64 { return droppedEventAttributes.Load() }
 
 // spanEvents is a span's events as TrajectDB's native `events` column takes
 // them. They are encoded here, not at the insert, because the rows wait for the
@@ -1389,6 +1391,10 @@ func spanEvents(events ptrace.SpanEventSlice) json.RawMessage {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
+		// Keep drop metadata out of the user-supplied event attributes.
+		if n := ev.DroppedAttributesCount(); n != 0 {
+			droppedEventAttributes.Add(uint64(n))
+		}
 		attrs := adapter.MapToJSON(ev.Attributes())
 		for key, value := range attrs {
 			if adapter.IsFileReadKey(key) {
@@ -1414,9 +1420,6 @@ func spanEvents(events ptrace.SpanEventSlice) json.RawMessage {
 					delete(attrs, key)
 				}
 			}
-		}
-		if n := ev.DroppedAttributesCount(); n > 0 {
-			attrs[droppedAttributesKey] = n
 		}
 		value := map[string]any{"name": ev.Name(), "attributes": attrs}
 		// A timestamp past the signed range refuses the whole insert.

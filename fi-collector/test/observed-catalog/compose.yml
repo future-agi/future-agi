@@ -14,6 +14,7 @@ services:
       - "1024"
       - --allow-insecure-bind
     environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
       TRAJECTDB_ALLOWED_HOSTS: "trajectdb,localhost,127.0.0.1"
     ports:
       - "127.0.0.1:${OBS_TEST_TDB_PORT:-18143}:4318"

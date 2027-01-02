@@ -98,6 +98,7 @@ def _server():
     log = data / "server.log"
     # The server also reads TRAJECTDB_* variables; keep the caller's out.
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     url = f"http://127.0.0.1:{port}"
     with log.open("w") as output:
         process = subprocess.Popen(

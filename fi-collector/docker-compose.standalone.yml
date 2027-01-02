@@ -23,12 +23,14 @@ services:
   trajectdb:
     image: ghcr.io/future-agi/trajectdb:v1.14.2
     command: ["serve", "--data", "/var/lib/trajectdb", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}"]
+    environment:
+      TRAJECTDB_AUTO_COST_ESTIMATION: "false"
     ports:
       - "127.0.0.1:14318:4318"
     volumes:
       - trajectdb-data:/var/lib/trajectdb
     healthcheck:
-      test: ["CMD-SHELL", "test ! -e /var/lib/trajectdb/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
+      test: ["CMD-SHELL", "trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 2s
       timeout: 2s
       retries: 30

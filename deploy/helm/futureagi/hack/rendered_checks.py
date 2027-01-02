@@ -1284,12 +1284,15 @@ def check_compose_defaults(name: str, docs: list[dict], compose: Path) -> list[s
 
 
 def check_trajectdb_reconciliation_gate(name: str, docs: list[dict]) -> list[str]:
-    """Bundled TrajectDB must repair an unclean shutdown before readiness.
+    """Check bundled TrajectDB serve flags, readiness probe, and reconcile helper.
 
-    When --object-store-primary is enabled, TrajectDB intentionally keeps
-    /data/lww_unreconciled on disk while read-time LWW dedup stays active
-    (fail-closed), so readiness gates on /readyz alone and the local-only
-    trajectdb-reconcile sidecar is omitted.
+    /data/lww_unreconciled is normal operational state created by writes
+    carrying _version/is_deleted or duplicate (trace_id, span_id) rewrites;
+    read-time LWW dedup stays active and /readyz stays 200 OK, so readiness
+    must probe /readyz without gating on /data/lww_unreconciled in all modes.
+    Non-primary local writers still run the trajectdb-reconcile sidecar to
+    compact spans periodically; --object-store-primary omits it because
+    TrajectDB intentionally retains /data/lww_unreconciled on disk.
     """
     failed = []
     for doc in (d for d in docs if d["kind"] == "StatefulSet" and component(d) == "trajectdb"):
@@ -1303,13 +1306,26 @@ def check_trajectdb_reconciliation_gate(name: str, docs: list[dict]) -> list[str
         readiness = server.get("readinessProbe", {})
         command = readiness.get("exec", {}).get("command", [])
         rendered = " ".join(str(value) for value in command)
-        if "TRAJECTDB_API_KEY" in env_values(server):
+        server_env = env_values(server)
+        if "TRAJECTDB_API_KEY" in server_env:
             failed.append(
                 f"{name}: TrajectDB server container must not set TRAJECTDB_API_KEY "
                 "(kubectl exec trajectdb query would silently inherit it)"
             )
         if "--max-query-memory-mb" not in server_args:
             failed.append(f"{name}: TrajectDB query memory limit is missing")
+        if server_env.get("TRAJECTDB_AUTO_COST_ESTIMATION") != "false":
+            failed.append(f"{name}: TrajectDB must set TRAJECTDB_AUTO_COST_ESTIMATION=false")
+        launch = [*server.get("command", []), *server_args]
+        if any("--no-auto-cost-estimation" in str(arg) for arg in launch):
+            failed.append(f"{name}: TrajectDB v1.14.2 rejects --no-auto-cost-estimation")
+        if "/readyz" not in rendered:
+            failed.append(f"{name}: TrajectDB readiness must probe /readyz")
+        if "lww_unreconciled" in rendered:
+            failed.append(
+                f"{name}: TrajectDB readiness must not fail on /data/lww_unreconciled "
+                "(normal operational state; read-time LWW dedup stays active)"
+            )
         tls_client_ca = "--tls-client-ca" in server_args
         if name == "bundled-mtls" and not tls_client_ca:
             failed.append(f"{name}: TrajectDB mTLS client CA is missing")
@@ -1318,13 +1334,6 @@ def check_trajectdb_reconciliation_gate(name: str, docs: list[dict]) -> list[str
         if tls_client_ca and "/run/trajectdb/tls-client-ca/ca.crt" not in server_args:
             failed.append(f"{name}: TrajectDB mTLS CA path is wrong")
         if object_store_primary:
-            if "readyz" not in rendered:
-                failed.append(f"{name}: object-store-primary TrajectDB readiness must probe /readyz")
-            if "lww_unreconciled" in rendered:
-                failed.append(
-                    f"{name}: object-store-primary TrajectDB readiness must not fail on "
-                    "/data/lww_unreconciled (kept intentionally for read-time LWW dedup)"
-                )
             if helper is not None:
                 failed.append(
                     f"{name}: object-store-primary TrajectDB must omit trajectdb-reconcile sidecar"
@@ -1333,8 +1342,6 @@ def check_trajectdb_reconciliation_gate(name: str, docs: list[dict]) -> list[str
         if helper is None:
             failed.append(f"{name}: TrajectDB reconciliation helper is missing")
             continue
-        if "lww_unreconciled" not in rendered or "readyz" not in rendered:
-            failed.append(f"{name}: TrajectDB readiness does not gate lww_unreconciled")
         args = [str(value) for value in helper.get("args", [])]
         helper_text = " ".join(args)
         if "OPTIMIZE TABLE spans FINAL" not in helper_text or "lww_unreconciled" not in helper_text:

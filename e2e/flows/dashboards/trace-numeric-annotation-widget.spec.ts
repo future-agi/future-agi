@@ -198,8 +198,14 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
       expect(BigInt(row.version)).toBeGreaterThan(0n);
       const resource = { project_type: 'observe', project_name: projectNames[seed.project], 'service.name': projectNames[seed.project],
         'fi.org_id': actors[seed.project].organizationId, 'fi.project_id': projectIds[seed.project] };
-      // TrajectDB copies the resource's own keys among the span's attributes.
-      expect(row.attrs_string).toEqual({ 'fi.span.kind': child ? 'llm' : 'chain', ...resource });
+      // TrajectDB copies the resource's own keys and collector/index markers into attrs_string.
+      expect(row.attrs_string).toEqual({
+        'fi.span.kind': child ? 'llm' : 'chain',
+        'fi.is_root': child ? '0' : '1',
+        'fi.tags': '[]',
+        payload_encoding: 'indexed',
+        ...resource,
+      });
       expect(row.attrs_number).toEqual({ 'gen_ai.cost.total': 0 }); expect(row.attrs_bool).toEqual({}); expect(JSON.parse(row.extra)).toEqual({});
       expect(JSON.parse(row.resource)).toEqual(resource);
     }

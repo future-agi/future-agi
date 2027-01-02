@@ -121,6 +121,7 @@ def _server():
             + ["--bind", f"127.0.0.1:{port}"]
             + ["--health-bind", f"127.0.0.1:{_free_port()}"]
             + ["--allow-insecure-bind", "--max-query-memory-mb", "512"],
+            env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
             stdout=output,
             stderr=subprocess.STDOUT,
         )

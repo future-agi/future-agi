@@ -50,6 +50,8 @@ def _server():
     log = DATA / "server.log"
     port = PORT if _port_available(PORT) else _free_port()
     health = _free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with log.open("w") as output:
         process = subprocess.Popen(
             [
@@ -69,7 +71,7 @@ def _server():
             ],
             stdout=output,
             stderr=subprocess.STDOUT,
-            env={k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")},
+            env=env,
         )
     client = TrajectDbClient(f"http://127.0.0.1:{port}", timeout_seconds=20)
     try:

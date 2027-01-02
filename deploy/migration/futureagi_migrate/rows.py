@@ -115,7 +115,7 @@ TAGS_MARK = "fi.tags"
 RESERVED_SPAN_ATTRIBUTES = frozenset(
     """
     project_id tracer_project_id tenant_id org_id organization_id workspace_id
-    customer_id id _version _peerdb_version is_deleted _peerdb_is_deleted
+    id _version _peerdb_version is_deleted _peerdb_is_deleted
     ingested_at_ns trace_session_id trace_name prompt_version end_user_id
     project_version_id observation_type semconv_source input output
     attributes_extra resource_attrs custom_eval_config_id eval_status

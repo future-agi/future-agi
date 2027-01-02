@@ -40,6 +40,7 @@ func Start(t testing.TB) *Server {
 
 	var log bytes.Buffer
 	cmd := exec.Command(binary, "serve", "--data", filepath.Join(t.TempDir(), "data"), "--bind", address)
+	cmd.Env = append(os.Environ(), "TRAJECTDB_AUTO_COST_ESTIMATION=false")
 	cmd.Stdout, cmd.Stderr = &log, &log
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", binary, err)

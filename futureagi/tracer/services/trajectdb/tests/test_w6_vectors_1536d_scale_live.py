@@ -53,6 +53,7 @@ def _server() -> Iterator[SimpleNamespace]:
         if probe.connect_ex(("127.0.0.1", port)) == 0:
             pytest.skip(f"port {port} is already in use")
     env = {key: value for key, value in os.environ.items() if not key.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with log.open("w") as output:
         process = subprocess.Popen(
             [

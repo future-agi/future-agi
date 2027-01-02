@@ -122,6 +122,7 @@ def trajectdb(folder: Path) -> Iterator[str]:
             "--max-query-memory-mb",
             "16",
         ],
+        env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
         stdout=log,
         stderr=subprocess.STDOUT,
     )

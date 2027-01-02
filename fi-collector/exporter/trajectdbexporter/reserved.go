@@ -24,7 +24,7 @@ const ReservedPrefix = "attr."
 var reservedNames = map[string]struct{}{
 	// Tenant, with TrajectDB's other names for it.
 	"project_id": {}, "tracer_project_id": {}, "tenant_id": {}, "org_id": {}, "organization_id": {},
-	"workspace_id": {}, "customer_id": {},
+	"workspace_id": {},
 	// Identity, version and deletion.
 	"id": {}, "_version": {}, "_peerdb_version": {}, "is_deleted": {}, "_peerdb_is_deleted": {}, "ingested_at_ns": {},
 	// Written by the collector.

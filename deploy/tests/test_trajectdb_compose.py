@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -31,7 +32,14 @@ PRODUCTION = "deploy/docker-compose.production.yml"
 COLD_STORAGE = "deploy/docker-compose.cold-storage.yml"
 TLS_DIR = "/compose-contract/trajectdb-tls"
 CA = "/run/trajectdb/ca.crt"
+COLLECTOR_COMPOSE_FILES = (
+    "fi-collector/docker-compose.standalone.yml",
+    "fi-collector/benchmark/ci-compose.yml",
+    "fi-collector/test/observed-catalog/compose.yml",
+)
 COMPOSE_FILES = (
+    *COLLECTOR_COMPOSE_FILES,
+    COLD_STORAGE,
     "docker-compose.yml",
     "docker-compose.dev.yml",
     "docker-compose.distributed.yml",
@@ -130,9 +138,14 @@ def trajectdb_services(subcommand: str) -> list[tuple[str, str, dict]]:
     ]
 
 
+# The production and cold overlays inherit the image. Cold storage wraps serve in sh.
 SERVERS = trajectdb_services("serve")
+WRITERS = SERVERS + [
+    (name, "trajectdb", services_of(name)["trajectdb"]) for name in (PRODUCTION, COLD_STORAGE)
+]
+APP_SERVERS = [entry for entry in SERVERS if entry[0] not in COLLECTOR_COMPOSE_FILES]
 MIRRORS = trajectdb_services("pg-mirror")
-SERVER_IDS = [f"{name}:{key}" for name, key, _ in SERVERS]
+SERVER_IDS = [f"{name}:{key}" for name, key, _ in APP_SERVERS]
 MIRROR_IDS = [f"{name}:{key}" for name, key, _ in MIRRORS]
 
 
@@ -146,8 +159,33 @@ def test_every_file_runs_the_version_images_toml_names():
     [entry] = [image for image in data["image"] if image["name"] == IMAGE]
     pinned = {service["image"] for _, _, service in [*SERVERS, *MIRRORS]}
     assert pinned == {f"{IMAGE}:{entry['tag']}"}
-    assert len(SERVERS) == 8
+    assert len(APP_SERVERS) == 8
+    assert len(WRITERS) == 13
     assert len(MIRRORS) == 4
+
+
+@pytest.mark.parametrize(
+    ("name", "key", "service"), WRITERS, ids=[f"{name}:{key}" for name, key, _ in WRITERS]
+)
+def test_trajectdb_writer_pricing_and_readiness(name, key, service):
+    command = " ".join(service["command"])
+    assert "serve --data" in command
+    assert environment(service)["TRAJECTDB_AUTO_COST_ESTIMATION"] == "false"
+    assert "--no-auto-cost-estimation" not in command
+    assert "--no-auto-cost-estimation" not in str(service.get("entrypoint"))
+    probe = " ".join(service["healthcheck"]["test"])
+    assert "/readyz" in probe
+    assert "lww_unreconciled" not in probe
+
+
+def test_ci_worker_trajectdb_pricing():
+    script = (ROOT / "futureagi/.ci/prepare-trajectdb.sh").read_text()
+    commands = script.replace("\\\n", " ").splitlines()
+    [run] = [shlex.split(line) for line in commands if line.lstrip().startswith("docker run ")]
+    image = run.index("$image")
+    assert run[image + 1 : image + 3] == ["serve", "--data"]
+    assert option(run[:image], "--env") == "TRAJECTDB_AUTO_COST_ESTIMATION=false"
+    assert "--no-auto-cost-estimation" not in run
 
 
 @pytest.mark.parametrize("name", COMPOSE_FILES)
@@ -166,7 +204,7 @@ def test_no_removed_setting_is_offered_or_written(name):
     assert REMOVED_ENV.findall((ROOT / name).read_text(encoding="utf-8")) == []
 
 
-@pytest.mark.parametrize(("name", "key", "service"), SERVERS, ids=SERVER_IDS)
+@pytest.mark.parametrize(("name", "key", "service"), APP_SERVERS, ids=SERVER_IDS)
 def test_servers_are_bounded_probed_and_off_the_collector_port(name, key, service):
     command = service["command"]
     production = name == PRODUCTION
@@ -180,7 +218,7 @@ def test_servers_are_bounded_probed_and_off_the_collector_port(name, key, servic
         return
     assert service["healthcheck"]["test"] == [
         "CMD-SHELL",
-        "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz",
+        "trajectdb healthcheck --url http://127.0.0.1:4318/readyz",
     ]
     # The test stacks start empty every time.
     if key != "test-trajectdb":
@@ -194,7 +232,7 @@ def test_servers_are_bounded_probed_and_off_the_collector_port(name, key, servic
     assert required or (default[1] or default[2]) == "14318", port
 
 
-@pytest.mark.parametrize(("name", "key", "service"), SERVERS, ids=SERVER_IDS)
+@pytest.mark.parametrize(("name", "key", "service"), APP_SERVERS, ids=SERVER_IDS)
 def test_a_server_without_keys_admits_its_clients_by_name(name, key, service):
     """Without keys it answers 403 to every Host header but the listed ones."""
     if name == PRODUCTION:
@@ -293,6 +331,8 @@ def test_cold_storage_is_opt_in_and_wires_the_durable_writer_flags():
     )["services"]
     server = services["trajectdb"]
     command = server["command"][0]
+    assert "--no-auto-cost-estimation" not in command
+    assert environment(server)["TRAJECTDB_AUTO_COST_ESTIMATION"] == "false"
     for flag in (
         "--object-store",
         "--object-store-publish-interval-ms",
@@ -317,13 +357,15 @@ def test_cold_storage_is_opt_in_and_wires_the_durable_writer_flags():
     assert values["TRAJECTDB_S3_CA_CERT"] == "/run/trajectdb/s3-ca.crt"
     assert any(volume.get("target") == "/var/cache/trajectdb" for volume in server["volumes"])
 
-    # In --object-store-primary mode, TrajectDB intentionally keeps
-    # /data/lww_unreconciled on disk while read-time LWW dedup stays active.
-    # The cold-storage overlay must gate readiness on /readyz alone in primary
-    # mode and skip the reconcile loop without exposing --api-key in argv.
-    hc = " ".join(server["healthcheck"]["test"])
-    assert "TRAJECTDB_OBJECT_STORE_PRIMARY" in hc
-    assert "http://127.0.0.1:8081/readyz" in hc
+    # /data/lww_unreconciled is normal operational state created by writes
+    # carrying _version/is_deleted or duplicate (trace_id, span_id) rewrites;
+    # readiness gates on /readyz alone in all modes. In --object-store-primary
+    # mode, the sidecar loop is also skipped without exposing --api-key in argv.
+    assert server["healthcheck"]["test"] == [
+        "CMD-SHELL",
+        "trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
+    ]
+    assert "lww_unreconciled" not in " ".join(server["healthcheck"]["test"])
     reconcile = services["trajectdb-reconcile"]
     assert environment(reconcile)["TRAJECTDB_OBJECT_STORE_PRIMARY"] == "true"
     assert "TRAJECTDB_API_KEY" not in environment(reconcile)
@@ -413,10 +455,12 @@ def test_production_speaks_tls_to_every_client():
         mount = mounts[option(server["command"], flag)]
         assert mount["source"] == f"{TLS_DIR}/{name}"
         assert mount["read_only"] is True
+    assert "--no-auto-cost-estimation" not in server["command"]
+    assert environment(server)["TRAJECTDB_AUTO_COST_ESTIMATION"] == "false"
     # The image's health listener, plain HTTP inside the container and not published.
     assert server["healthcheck"]["test"] == [
         "CMD-SHELL",
-        "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
+        "trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
     ]
     assert option(server["command"], "--health-bind") == "0.0.0.0:8081"
     assert [port["target"] for port in server["ports"]] == [4318]

@@ -51,8 +51,8 @@ _COST_CHARTS = frozenset({"cost", "total_cost", "avg_cost_per_user"})
 class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
     """The live users of the project together. A trace counts where it starts.
 
-    ``users`` is a statement of the ids to keep to, with its parameters:
-    a filter on a user's own totals is one on the Users list."""
+    ``users`` is a statement of the ids to keep to, as ``asked_id``, with its
+    parameters: a filter on a user's own totals is one on the Users list."""
 
     def __init__(self, project_id: str, filters: list[dict[str, Any]] | None = None, interval: str = "day", users: tuple[str, dict[str, Any]] | None = None, **kwargs: Any) -> None:
         super().__init__(project_id, filters=filters, **kwargs)
@@ -63,13 +63,20 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
         params = dict(self.params)
         project = self.project_predicate()
         filters = self.filters
-        normal_only, special_only, deduct_only = "", "", ""
+        kept, normal_only, special_only, deduct_only = "", "", "", ""
         if self.users is not None:
             user_sql, values = self.users
             params.update(values)
-            normal_only = f" AND user_id IN ({user_sql})"
-            special_only = f" WHERE k IN ({user_sql})"
-            deduct_only = f" AND ifNull(au.survivor, again.user_id) IN ({user_sql})"
+            # Written once and named: TrajectDB 1.14.8 refuses a statement with
+            # more than 32 set operations. Outer chart (4) + repeated usage (7) +
+            # owner base (5) = 16; optional user metrics add latency (6),
+            # sessions (1) and active days (1) = max 24. Annotation, eval and
+            # attribute leaves add 0 set operations each.
+            kept = f"kept_users AS ({user_sql}), "
+            kept_ids = "SELECT asked_id FROM kept_users"
+            normal_only = f" AND user_id IN ({kept_ids})"
+            special_only = f" WHERE k IN ({kept_ids})"
+            deduct_only = f" AND ifNull(au.survivor, again.user_id) IN ({kept_ids})"
             filters = [item for item in self.filters if self.is_datetime_filter(item)]
         scope = self.span_scope(params)
         matching = span_filters(filters, params)
@@ -97,7 +104,7 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
         # only; rare attribute-driven usage adjustments fold at the bucket level.
         # ``crossing_traces`` groups by ``trace_id`` alone (Path 4.6) filtered by
         # ``live_users`` rather than a 2-key Path 5 scan over all spans.
-        sql = f"""WITH {repeating_ctes(scope)},
+        sql = f"""WITH {kept}{repeating_ctes(scope)},
         umap AS (
             SELECT any_id, survivor FROM {merged} AS u
         ), live_users AS (

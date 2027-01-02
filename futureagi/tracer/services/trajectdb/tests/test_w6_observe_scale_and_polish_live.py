@@ -121,6 +121,7 @@ def db():
     log = data / "server.log"
     # The server also reads TRAJECTDB_* variables; keep the caller's out.
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     with log.open("w") as output:
         process = subprocess.Popen(
             [BINARY, "serve", "--data", str(data / "db")]

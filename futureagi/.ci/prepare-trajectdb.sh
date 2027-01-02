@@ -32,8 +32,9 @@ if ((workers > 0)); then
   # The image ID the service runs, so no registry is asked and none can differ.
   image=$(docker inspect --format '{{.Image}}' "$service")
   for ((i = 0; i < workers; i++)); do
-    # The flags of test-trajectdb, so a query behaves the same on both.
+    # Match the settings of test-trajectdb, so a query behaves the same on both.
     docker run --detach --name "futureagi-test-trajectdb-gw$i" \
+      --env TRAJECTDB_AUTO_COST_ESTIMATION=false \
       --publish "127.0.0.1:$((port_base + i)):4318" "$image" \
       serve --data /data --bind 0.0.0.0:4318 --allow-insecure-bind --max-query-memory-mb 2048 > /dev/null
   done

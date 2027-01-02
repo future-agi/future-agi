@@ -113,6 +113,7 @@ def _server():
     folder.mkdir(exist_ok=True)
     url = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if not k.startswith("TRAJECTDB_")}
+    env["TRAJECTDB_AUTO_COST_ESTIMATION"] = "false"
     log = folder / "server.log"
     process = None
     client = TrajectDbClient(url, timeout_seconds=20)

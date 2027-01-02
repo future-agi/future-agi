@@ -57,7 +57,10 @@ def _start(data: Path, nvme: Path, *, port: int = PORTS[0], health: int = PORTS[
         "64",
     ]
     output = log.open("w")
-    process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(
+        command, stdout=output, stderr=subprocess.STDOUT,
+        env={**os.environ, "TRAJECTDB_AUTO_COST_ESTIMATION": "false"},
+    )
     client = TrajectDBHTTP(f"http://127.0.0.1:{port}", timeout=30)
     deadline = time.monotonic() + 45
     try:

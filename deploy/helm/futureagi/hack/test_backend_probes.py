@@ -145,10 +145,14 @@ class BackendProbeRenderTests(unittest.TestCase):
         self.assertIn("ghcr.io/future-agi/trajectdb:v1.14.2", tdb_container["image"])
         self.assertEqual(tdb_container["ports"][0]["containerPort"], 4318)
         readiness_cmd = " ".join(tdb_container["readinessProbe"]["exec"]["command"])
-        self.assertIn("lww_unreconciled", readiness_cmd)
+        self.assertNotIn("lww_unreconciled", readiness_cmd)
         self.assertIn("/readyz", readiness_cmd)
         self.assertEqual(tdb_container["livenessProbe"]["httpGet"]["path"], "/healthz")
         self.assertIn("--max-query-memory-mb", tdb_container["args"])
+        self.assertNotIn("--no-auto-cost-estimation", tdb_container["args"])
+        self.assertEqual(
+            policy_checks().env_values(tdb_container)["TRAJECTDB_AUTO_COST_ESTIMATION"], "false"
+        )
 
         mirror = next(
             doc for doc in documents
@@ -166,6 +170,28 @@ class BackendProbeRenderTests(unittest.TestCase):
         # probes /healthz to avoid deadlocking `helm install --wait` before
         # migrations create the 17 mirrored tables.
         self.assertEqual(mirror_container["readinessProbe"]["httpGet"]["path"], "/healthz")
+
+    def test_trajectdb_render_checks_reject_unsafe_writer_settings(self):
+        documents = self.render()
+        checks = policy_checks()
+        check = checks.check_trajectdb_reconciliation_gate
+        self.assertEqual(check("bundled", documents), [])
+        server = next(
+            c
+            for doc in documents
+            if doc.get("kind") == "StatefulSet"
+            for c in checks.containers(doc)
+            if c["name"] == "trajectdb"
+        )
+        setting = next(e for e in server["env"] if e["name"] == "TRAJECTDB_AUTO_COST_ESTIMATION")
+        setting["value"] = "true"
+        server["args"].append("--no-auto-cost-estimation")
+        server["readinessProbe"]["exec"]["command"][-1] += " && test ! -e /data/lww_unreconciled"
+        errors = "\n".join(check("bundled", documents))
+        for expected in (
+            "TRAJECTDB_AUTO_COST_ESTIMATION", "--no-auto-cost-estimation", "lww_unreconciled"
+        ):
+            self.assertIn(expected, errors)
 
     def test_trajectdb_readers_existing_secret_and_unauthenticated_commands(self):
         def render_readers(extra_settings):
@@ -367,8 +393,8 @@ class BackendProbeRenderTests(unittest.TestCase):
         self.assertIn("/readyz", primary_probe)
         self.assertNotIn("lww_unreconciled", primary_probe)
 
-        # objectStore.primary=false: retains strict lww_unreconciled gate and
-        # trajectdb-reconcile sidecar.
+        # objectStore.primary=false: retains trajectdb-reconcile sidecar, while
+        # readiness probes /readyz alone without gating on /data/lww_unreconciled.
         secondary_sts = render_sts(["trajectdb.bundled.objectStore.primary=false"])
         secondary_containers = {
             c["name"]: c for c in secondary_sts["spec"]["template"]["spec"]["containers"]
@@ -377,7 +403,7 @@ class BackendProbeRenderTests(unittest.TestCase):
         secondary_probe = " ".join(
             secondary_containers["trajectdb"]["readinessProbe"]["exec"]["command"]
         )
-        self.assertIn("lww_unreconciled", secondary_probe)
+        self.assertNotIn("lww_unreconciled", secondary_probe)
         self.assertIn("/readyz", secondary_probe)
 
     def test_chart_source_contains_no_legacy_datastore_resources(self):
