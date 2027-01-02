@@ -101,8 +101,38 @@ describe("W5-C-004 hosted CSV dialect preview", () => {
       ["a,b", "c", "d"],
       ["1", "2", "3"],
     ],
-    ["a tie is a comma", "a;b,c\n1,2\n", ["a;b", "c"], ["1", "2"]],
-    ["a tie without a comma too", "a;b|c\n1;2\n", ["a;b|c"], ["1;2"]],
+    [
+      "a tie: a tab first",
+      "question\tanswer; expected\nhi\tyes\n",
+      ["question", "answer; expected"],
+      ["hi", "yes"],
+    ],
+    [
+      "a tie: a tab before a pipe",
+      "question\tlabel (yes|no)\nIs it?\tyes\n",
+      ["question", "label (yes|no)"],
+      ["Is it?", "yes"],
+    ],
+    [
+      "a tie: a semicolon before a pipe",
+      "Frage;Label (ja|nein)\nIst es?;ja\n",
+      ["Frage", "Label (ja|nein)"],
+      ["Ist es?", "ja"],
+    ],
+    [
+      "a tie: a semicolon before a comma",
+      'Artikel;Preis (netto, EUR)\nStuhl;"49,90"\n',
+      ["Artikel", "Preis (netto, EUR)"],
+      ["Stuhl", "49,90"],
+    ],
+    ["a tie: a comma before a pipe", "a,b|c\n1,2\n", ["a", "b|c"], ["1", "2"]],
+    ["one column of numbers", "Preis\n49,90\n", ["Preis"], ["49,90"]],
+    [
+      "one column of sentences",
+      "question\nWhat is it, and why?\n",
+      ["question"],
+      ["What is it, and why?"],
+    ],
     ["a separator in quotes", '"a;b;c",d\n1,2\n', ["a;b;c", "d"], ["1", "2"]],
     ["a quote inside a name", '5" a;b\n1;2\n', ['5" a', "b"], ["1", "2"]],
     ["a blank separates nothing", "a b\nc d\n", ["a b"], ["c d"]],
@@ -124,6 +154,12 @@ describe("W5-C-004 hosted CSV dialect preview", () => {
   });
 
   it.each([
+    [
+      "a comma file with as many semicolons in the header",
+      "question,answer; expected\nhi,yes\n",
+      2,
+      "Expected 2 values, found 1",
+    ],
     ["a value too few", "input,output\n A\n", 2, "Expected 2 values, found 1"],
     [
       "too many after a break",
@@ -152,6 +188,18 @@ describe("W5-C-004 hosted CSV dialect preview", () => {
     ["\n\n", "The file contains no data"],
   ])("refuses a file without rows: %j", (text, problem) => {
     expect(upload(text)).toMatchObject({ problem, total: 0 });
+  });
+
+  it("refuses a header of more than a million characters", () => {
+    const names = "x".repeat(1_000_000);
+
+    expect(csvTable(`${names}\n1\n`).problem).toBeNull();
+    [`${names}xx`, `\n\n${names}xx\n1\n`, `"${names}",b\n1,2\n`].forEach(
+      (text) =>
+        expect(upload(text).problem).toMatch(
+          /^The first line has more than 1,000,000 characters/,
+        ),
+    );
   });
 
   it("counts the rows without the header, up to 100,000", () => {

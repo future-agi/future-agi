@@ -164,7 +164,7 @@ const readCsvRows = async (file) => {
   const { columns, records, problem, errors, warning } = parseImport(
     await readCsvFile(file),
     "csv",
-    { rejectMalformedCsv: true, renameRepeated: true },
+    { rejectMalformedCsv: true, renameRepeated: true, nameBlank: true },
   );
   if (problem)
     throw new CsvTextError(

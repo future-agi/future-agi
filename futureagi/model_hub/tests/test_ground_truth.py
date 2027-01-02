@@ -1076,6 +1076,16 @@ class TestGroundTruthParser:
         with pytest.raises(ValueError, match="empty"):
             parse_ground_truth_file(file_obj, "empty.json")
 
+    def test_a_csv_column_without_a_name_is_named_by_its_place(self):
+        from model_hub.utils.ground_truth_parser import parse_ground_truth_file
+
+        # As pandas writes its index, and a name of only spaces.
+        file_obj = io.BytesIO(b",question, ,Column 1\n0,hi,x,y\n")
+        columns, data = parse_ground_truth_file(file_obj, "pandas.csv")
+
+        assert columns == ["Column 1", "question", "Column 3", "Column 1_1"]
+        assert data == [dict(zip(columns, ["0", "hi", "x", "y"], strict=True))]
+
     def test_csv_with_bom(self):
         from model_hub.utils.ground_truth_parser import parse_ground_truth_file
 

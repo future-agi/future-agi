@@ -35,7 +35,7 @@ function strictRecords(text, delimiter) {
   };
   const endRecord = () => {
     endCell();
-    if (touched || cells.length > 1 || cells[0] !== "")
+    if (touched || cells.length > 1 || cells[0].trim())
       records.push({ line: start, cells });
     cells = [];
     touched = false;

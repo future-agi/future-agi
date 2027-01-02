@@ -134,12 +134,10 @@ def transform_records(records, import_options):
 def read_csv_import(file_obj, import_options):
     """Read a CSV by the same rules as any other import, then transform it."""
     from model_hub.services.file_import_json import JsonImportError, records_to_import
-    from model_hub.utils.csv_text import csv_rows, csv_text
+    from model_hub.utils.csv_text import csv_file_rows
 
     options = validate_import_options(import_options)
-    file_obj.seek(0)
-    raw = file_obj.read()
-    names, *rows = csv_rows(csv_text(raw.encode() if isinstance(raw, str) else raw))
+    names, *rows = csv_file_rows(file_obj)
     header = [name.strip(_JS_SPACE) for name in names]
     if len(set(header)) != len(header):
         raise JsonImportError("Column names must be unique after trimming whitespace.")

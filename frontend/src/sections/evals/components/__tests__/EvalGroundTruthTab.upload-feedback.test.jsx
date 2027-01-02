@@ -258,6 +258,24 @@ describe("Ground Truth upload feedback", () => {
     });
   });
 
+  it("names a column without a name by its place, as the server does", async () => {
+    mocks.post.mockResolvedValue({ data: { result: { id: "gt-1" } } });
+    renderDrawer();
+
+    drop([
+      new File([",question, \n0,hi,x\n"], "pandas.csv", { type: "text/csv" }),
+    ]);
+    const upload = await screen.findByRole("button", { name: "Upload" });
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.click(upload);
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      columns: ["Column 1", "question", "Column 3"],
+      data: [{ "Column 1": "0", question: "hi", "Column 3": "x" }],
+    });
+  });
+
   it("refuses a CSV over the row limit before it is sent", async () => {
     renderDrawer();
 

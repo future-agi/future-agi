@@ -330,8 +330,28 @@ _TABLES = {
     "tab": ("a\tb\n1,5\t2;5\n", [["a", "b"], ["1,5", "2;5"]]),
     "pipe": ("a|b\n1,5|2;5\n", [["a", "b"], ["1,5", "2;5"]]),
     "the most frequent one": ("a,b;c;d\n1;2;3\n", [["a,b", "c", "d"], ["1", "2", "3"]]),
-    "a tie is a comma": ("a;b,c\n1,2\n", [["a;b", "c"], ["1", "2"]]),
-    "a tie without a comma too": ("a;b|c\n1;2\n", [["a;b|c"], ["1;2"]]),
+    "a tie: a tab first": (
+        "question\tanswer; expected\nhi\tyes\n",
+        [["question", "answer; expected"], ["hi", "yes"]],
+    ),
+    "a tie: a tab before a pipe": (
+        "question\tlabel (yes|no)\nIs it?\tyes\n",
+        [["question", "label (yes|no)"], ["Is it?", "yes"]],
+    ),
+    "a tie: a semicolon before a pipe": (
+        "Frage;Label (ja|nein)\nIst es?;ja\n",
+        [["Frage", "Label (ja|nein)"], ["Ist es?", "ja"]],
+    ),
+    "a tie: a semicolon before a comma": (
+        'Artikel;Preis (netto, EUR)\nStuhl;"49,90"\n',
+        [["Artikel", "Preis (netto, EUR)"], ["Stuhl", "49,90"]],
+    ),
+    "a tie: a comma before a pipe": ("a,b|c\n1,2\n", [["a", "b|c"], ["1", "2"]]),
+    "one column of numbers": ("Preis\n49,90\n", [["Preis"], ["49,90"]]),
+    "one column of sentences": (
+        "question\nWhat is it, and why?\n",
+        [["question"], ["What is it, and why?"]],
+    ),
     "a separator in quotes": ('"a;b;c",d\n1,2\n', [["a;b;c", "d"], ["1", "2"]]),
     "a quote inside a name": ('5" a;b\n1;2\n', [['5" a', "b"], ["1", "2"]]),
     "a blank separates nothing": ("a b\nc d\n", [["a b"], ["c d"]]),
@@ -341,6 +361,10 @@ _TABLES = {
     "curly quotes around a cell": ("a,b\n“x, y”,1\n", [["a", "b"], ["x, y", "1"]]),
 }
 _REFUSED = {
+    "a comma file with as many semicolons in the header": (
+        "question,answer; expected\nhi,yes\n",
+        "Line 2: Expected 2 values, found 1.",
+    ),
     "a value too few": ("input,output\n A\n", "Line 2: Expected 2 values, found 1."),
     "too many after a break": (
         'a,b\n"x\ny",2\n1,2,3\n',
@@ -377,6 +401,23 @@ def test_the_limit_counts_rows_without_the_header():
     assert len(csv_rows("a;b\n" + "1;2\n\n" * 100_000)) == 100_001
     with pytest.raises(CsvTextError, match="exceeds 100,000 rows"):
         csv_rows("a;b\n" + "1;2\n" * 100_001)
+
+
+def test_a_header_is_no_longer_than_a_million_characters():
+    """A file without line breaks is refused before all of it is read as a header."""
+    names = "x" * 1_000_000
+    assert csv_rows(f"{names}\n1\n") == [[names], ["1"]]
+    for text in (names + "xx", f"\n\n{names}xx\n1\n", f'"{names}",b\n1,2\n'):
+        with pytest.raises(CsvTextError, match="first line has more than 1,000,000"):
+            csv_rows(text)
+
+
+@pytest.mark.parametrize("front", ["", "\n\n", "1,2\n", '"1\n",2\r\n'])
+def test_the_line_of_an_open_quote_in_a_long_row(front):
+    text = f"a,b\n{front}" + '"x\ny",' * 3 + 'z"z,"open\n\n'
+    line = text[: text.rindex('"')].count("\n") + 1
+    with pytest.raises(CsvTextError, match=f"Line {line}: This quote is never closed"):
+        csv_rows(text)
 
 
 def test_a_cell_can_be_longer_than_the_default_limit_of_the_csv_module():

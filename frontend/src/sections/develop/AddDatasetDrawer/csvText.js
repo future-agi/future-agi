@@ -7,6 +7,8 @@ import { readBlobBytes } from "src/utils/readBlob";
 export const LINE_END = /\r\n|\r|\n/;
 /** MAX_IMPORT_ROWS of the server. */
 export const MAX_ROWS = 100_000;
+// A file without line breaks is all header. Names are far shorter.
+const MAX_HEADER_LENGTH = 1_000_000;
 
 const SAVE_AGAIN =
   'Save the file again as UTF-8 (in Excel: "CSV UTF-8") and upload it again.';
@@ -119,36 +121,45 @@ export function csvText(bytes) {
 
 export const readCsvFile = async (file) => csvText(await readBlobBytes(file));
 
+/** Where the quote that opens at `start` closes, or -1. */
+function quoteEnd(text, start) {
+  let end = text.indexOf('"', start + 1);
+  while (end !== -1 && text[end + 1] === '"') end = text.indexOf('"', end + 2);
+  return end;
+}
+
 /**
- * The separator that stands in the header most often, outside of quotes. A
- * comma where two stand there equally often, or none.
+ * The separator that stands in the header most often, outside of quotes, or
+ * null where the header is too long to be one.
  */
-function headerSeparator(text) {
-  const counts = { ",": 0, ";": 0, "\t": 0, "|": 0 };
-  let quoted = false;
+function headerSeparator(text, skipSpaces) {
+  // In this order where two stand there equally often, or none does.
+  const counts = { "\t": 0, ";": 0, ",": 0, "|": 0 };
+  const start = Math.max(text.search(skipSpaces ? /\S/ : /[^\r\n]/), 0);
   let opens = true;
-  let begun = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') i += 1;
-      else if (ch === '"') quoted = false;
-    } else if (ch === "\n" || ch === "\r") {
-      if (begun) break;
+  for (let at = start; at < text.length; at += 1) {
+    if (at - start > MAX_HEADER_LENGTH) return null;
+    const ch = text[at];
+    if (ch === "\n" || ch === "\r") break;
+    if (ch === '"' && opens) {
+      at = quoteEnd(text, at);
+      if (at === -1) break;
+      opens = false;
     } else {
-      begun = true;
-      quoted = ch === '"' && opens;
       opens = ch in counts;
       if (opens) counts[ch] += 1;
     }
   }
-  const most = Math.max(...Object.values(counts));
-  const first = Object.keys(counts).filter((ch) => counts[ch] === most);
-  return first.length === 1 ? first[0] : ",";
+  return Object.keys(counts).reduce((most, ch) =>
+    counts[ch] > counts[most] ? ch : most,
+  );
 }
 
-/** Records `[{line, cells}]`, and the first quote that cannot be read. */
-function scan(text, separator) {
+/**
+ * Records `[{line, cells}]`, and the first quote that cannot be read. With
+ * `skipSpaces`, a line of only spaces is no row either.
+ */
+function scan(text, separator, skipSpaces) {
   const records = [];
   let quote = null;
   let cells = [];
@@ -167,7 +178,7 @@ function scan(text, separator) {
   const endRecord = () => {
     cells.push(cur);
     // A blank line is no row.
-    if (any || cells.length > 1 || cur !== "")
+    if (any || cells.length > 1 || (skipSpaces ? cur.trim() : cur) !== "")
       records.push({ line: start, cells });
     cells = [];
     cur = "";
@@ -223,13 +234,21 @@ function scan(text, separator) {
  * CSV text → records `[{line, cells}]` (1-based line where the record
  * starts). Quoted cells may hold separators, escaped quotes and line breaks;
  * a quote opens a cell only as its first character (`5" tall` is plain text).
- * Blank lines are skipped.
+ * Blank lines and lines of only spaces are skipped.
  */
 export const csvRecords = (text, separator = ",") =>
-  scan(String(text ?? ""), separator).records;
+  scan(String(text ?? ""), separator, true).records;
 
-function table(text) {
-  const { records, quote } = scan(text, headerSeparator(text));
+function table(text, skipSpaces) {
+  const separator = headerSeparator(text, skipSpaces);
+  if (separator === null)
+    return {
+      records: [],
+      problem: {
+        problem: `The first line has more than ${MAX_HEADER_LENGTH.toLocaleString("en-US")} characters, so it can't hold the column names. Check the line breaks of the file and upload it again.`,
+      },
+    };
+  const { records, quote } = scan(text, separator, skipSpaces);
   const width = records[0]?.cells.length;
   const before = quote ? quote.after : records.length;
   for (let i = 1; i < before; i += 1) {
@@ -260,13 +279,14 @@ function table(text) {
  * `{problem, line?, reason?, ragged?}` or null. The header alone decides the
  * separator, and every row needs as many values as the header. Curly quotes
  * are read as text; only where that gives no table are they read as the quotes
- * around a cell.
+ * around a cell. `skipSpaces` is for pasted text: there, a line of only spaces
+ * is no row.
  */
-export function csvTable(text) {
-  let read = table(text);
+export function csvTable(text, { skipSpaces = false } = {}) {
+  let read = table(text, skipSpaces);
   const straight = read.problem && text.replace(/[“”„‟]/g, '"');
   if (straight && straight !== text) {
-    const asQuotes = table(straight);
+    const asQuotes = table(straight, skipSpaces);
     if (!asQuotes.problem) read = asQuotes;
   }
   const { records, problem } = read;

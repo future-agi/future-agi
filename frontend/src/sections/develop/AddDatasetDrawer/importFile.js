@@ -159,6 +159,8 @@ export function renameRepeatedHeaders(columns = []) {
  * `opts.rejectMalformedCsv` refuses a CSV that the upload route refuses.
  * `opts.renameRepeated` names repeated headers as the upload route does and
  * warns about it, instead of refusing the file.
+ * `opts.nameBlank` names a column without a name by its place, as the ground
+ * truth route does.
  * This is the ONE parser: the upload dialogs and the mock (IM1 `file`
  * source) both call it.
  */
@@ -168,6 +170,7 @@ export function parseImport(text, ext, opts = {}) {
     parseJson = false,
     rejectMalformedCsv = false,
     renameRepeated = false,
+    nameBlank = false,
   } = opts ?? {};
   const rejected = [];
   let records = [];
@@ -177,14 +180,20 @@ export function parseImport(text, ext, opts = {}) {
   const srcLines = String(text ?? "").split(LINE_END);
   const lineText = (n) => srcLines[n - 1] ?? "";
   if (ext === "csv") {
-    const { records: recs, problem } = csvTable(String(text ?? ""));
+    const { records: recs, problem } = csvTable(String(text ?? ""), {
+      skipSpaces: !rejectMalformedCsv,
+    });
     // Of a file with rows of another width, the preview shows every such row.
     if (rejectMalformedCsv && problem && !problem.ragged)
       return refusedCsv(problem, lineText);
     if (rejectMalformedCsv) refusal = problem?.problem ?? null;
     header = recs.length ? recs[0].cells.map((h) => h.trim()) : [];
     if (renameRepeated) {
-      const unique = renameRepeatedHeaders(recs[0]?.cells);
+      const unique = renameRepeatedHeaders(
+        recs[0]?.cells.map((name, i) =>
+          nameBlank && !name.trim() ? `Column ${i + 1}` : name,
+        ),
+      );
       header = unique.columns;
       if (unique.renamed.length)
         warning = `Some column names appear more than once. The repeated ones are imported as ${unique.renamed.map((c) => `"${c}"`).join(", ")}.`;

@@ -9,6 +9,7 @@ import csv
 import re
 from io import StringIO
 from itertools import islice
+from typing import Any
 
 from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
 
@@ -19,7 +20,10 @@ _BYTE_ORDER_MARKS = {
     codecs.BOM_UTF16_BE: "utf-16-be",
 }
 _REPLACEMENT = "\N{REPLACEMENT CHARACTER}"
-_SEPARATORS = ",;\t|"
+# In this order where two stand in the header equally often, or none does.
+_SEPARATORS = "\t;,|"
+# A file without line breaks is all header. Names are far shorter.
+MAX_HEADER_LENGTH = 1_000_000
 _SAVE_AGAIN = (
     'Save the file again as UTF-8 (in Excel: "CSV UTF-8") and upload it again.'
 )
@@ -91,47 +95,45 @@ def _quote_end(text: str, start: int) -> int:
 
 
 def _separator(text: str) -> str:
-    """The separator that stands in the header most often, outside of quotes.
-
-    A comma where two stand there equally often, or none.
-    """
+    """The separator that stands in the header most often, outside of quotes."""
     counts = dict.fromkeys(_SEPARATORS, 0)
-    at, opens, begun = 0, True, False
+    start = len(text) - len(text.lstrip("\r\n"))
+    at, opens = start, True
     while at < len(text):
+        if at - start > MAX_HEADER_LENGTH:
+            raise CsvTextError(
+                f"The first line has more than {MAX_HEADER_LENGTH:,} characters, so it "
+                "can't hold the column names. Check the line breaks of the file and "
+                "upload it again."
+            )
         sign = text[at]
         if sign in "\r\n":
-            if begun:
-                break
-        elif sign == '"' and opens:
+            break
+        if sign == '"' and opens:
             at = _quote_end(text, at)
             if at < 0:
                 break
-            opens, begun = False, True
+            opens = False
         else:
-            opens, begun = sign in counts, True
+            opens = sign in counts
             if opens:
                 counts[sign] += 1
         at += 1
-    most = [sign for sign in counts if counts[sign] == max(counts.values())]
-    return most[0] if len(most) == 1 else ","
+    return max(counts, key=counts.__getitem__)
 
 
 def _open_quote_line(text: str, line: int, separator: str) -> int:
     """The line of the quote that is never closed, in the record that begins at ``line``."""
     at = 0
     if line > 1:
-        at = next(islice(LINE_END.finditer(text), line - 2, None)).end()
-    opens = True
-    while at < len(text):
-        if text[at] == '"' and opens:
-            end = _quote_end(text, at)
-            if end < 0:
-                break
-            at, opens = end, False
-        else:
-            opens = text[at] == separator
-        at += 1
-    return _line_after(text[:at])
+        # From the line end in front: a quote opens behind one, or behind a separator.
+        at = next(islice(LINE_END.finditer(text), line - 2, None)).end() - 1
+    opening = re.compile(f'(?:^|[{re.escape(separator)}\r\n])"')
+    while found := opening.search(text, at):
+        at = _quote_end(text, found.end() - 1) + 1
+        if not at:
+            return _line_after(text[: found.end() - 1])
+    return line
 
 
 def _rows(text: str) -> list[list[str]]:
@@ -192,3 +194,10 @@ def csv_rows(text: str) -> list[list[str]]:
     if len(rows) == 1:
         raise CsvTextError("The file contains only a header row with no data.")
     return rows
+
+
+def csv_file_rows(file_obj: Any) -> list[list[str]]:
+    """The header and the rows of an uploaded file, as csv_text and csv_rows read it."""
+    file_obj.seek(0)
+    raw = file_obj.read()
+    return csv_rows(csv_text(raw.encode() if isinstance(raw, str) else raw))

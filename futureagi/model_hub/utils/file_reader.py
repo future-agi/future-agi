@@ -9,7 +9,7 @@ import pandas as pd
 import structlog
 
 from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
-from model_hub.utils.csv_text import CsvTextError, csv_rows, csv_text
+from model_hub.utils.csv_text import CsvTextError, csv_file_rows
 from model_hub.utils.spreadsheet_reader import (
     SpreadsheetError,
     bounded_rows,
@@ -182,11 +182,8 @@ class FileProcessor:
 
     @staticmethod
     def _read_csv_file(file_obj: Any) -> pd.DataFrame:
-        raw = file_obj.read()
         try:
-            header, *rows = csv_rows(
-                csv_text(raw.encode() if isinstance(raw, str) else raw)
-            )
+            header, *rows = csv_file_rows(file_obj)
         except CsvTextError as exc:
             raise FileProcessingError(str(exc)) from exc
         return pd.DataFrame(rows, columns=FileProcessor._deduplicate_columns(header))

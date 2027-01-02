@@ -37,9 +37,12 @@ it.each([
   ["a colon", 'key:value\n1:a,"b\n2:c\n'],
   ["a space", 'name note\n1 hello,"world\n2 x\n'],
 ])("does not split at %s", (_case, text) => {
-  expect(upload(text).errors).toEqual([
-    { line: 2, message: "This quote is never closed" },
-  ]);
+  const [header, ...rows] = text.trim().split("\n");
+  expect(upload(text)).toMatchObject({
+    problem: null,
+    columns: [header],
+    rows: rows.map((row) => [row]),
+  });
 });
 
 it.each([

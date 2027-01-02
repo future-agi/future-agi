@@ -7,7 +7,8 @@ from itertools import zip_longest
 
 import structlog
 
-from model_hub.utils.file_reader import FileProcessingError, FileProcessor
+from model_hub.utils.csv_text import csv_file_rows
+from model_hub.utils.file_reader import FileProcessor
 from model_hub.utils.spreadsheet_reader import bounded_rows, open_upload_workbook
 
 logger = structlog.get_logger(__name__)
@@ -44,17 +45,15 @@ def parse_ground_truth_file(file_obj, file_name: str) -> tuple[list[str], list[d
 
 
 def _parse_csv(file_obj) -> tuple[list[str], list[dict]]:
-    """Read as a dataset's CSV is: the same encodings, separators and refusals."""
-    try:
-        frame = FileProcessor._read_file(file_obj, ".csv")
-    except FileProcessingError as exc:
-        raise ValueError(str(exc)) from exc
-    columns = [name.strip() for name in frame.columns]
-    data = [
-        {name: value for name, value in zip(columns, row, strict=True) if name}
-        for row in frame.to_numpy().tolist()
-    ]
-    return columns, data
+    """Read as a dataset's CSV is: the same encodings, separators and refusals.
+
+    A column without a name is named by its place, as in the tab.
+    """
+    header, *rows = csv_file_rows(file_obj)
+    columns = FileProcessor._deduplicate_columns(
+        [name.strip() or f"Column {place}" for place, name in enumerate(header, 1)]
+    )
+    return columns, [dict(zip(columns, row, strict=True)) for row in rows]
 
 
 def _parse_json(file_obj) -> tuple[list[str], list[dict]]:

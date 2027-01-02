@@ -48,8 +48,7 @@ describe("whole-file CSV admission", () => {
     expect(blockReason(parsed)).toBeNull();
   });
 
-  // file_reader.py `_has_unclosed_csv_quote`: a quote counts only as the
-  // first character of a field.
+  // csv_text.py `_rows`: a quote opens a cell only as its first character.
   it("reads a quote inside an unquoted value as text, as the server does", () => {
     const parsed = parseImport(
       'id,size\n1,small\n2,5" tall\n3,"6"" tall, wide"\n',

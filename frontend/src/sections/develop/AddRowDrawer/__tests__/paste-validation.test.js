@@ -118,6 +118,18 @@ describe("paste validation", () => {
     expect(pastedRows(text, columns).rows).toEqual([]);
   });
 
+  it.each([
+    ["commas", "question,sku\nhello,001\n  "],
+    ["commas and curly quotes", "question,sku\n“hello”,001\n  \n"],
+    ["tabs", "question\tsku\n  \nhello\t001\n  "],
+    ["one column", "question\nhello\n "],
+  ])("leaves out a line of only spaces: %s", (_case, text) => {
+    const { rows, error } = parsePasted(text);
+
+    expect(error).toBeNull();
+    expect(rows).toHaveLength(1);
+  });
+
   it("keeps the shared reader smart-quote normalization and literal quotes", () => {
     expect(parsePasted("question,sku\n“hello, world”,00123")).toEqual({
       columns: ["question", "sku"],
