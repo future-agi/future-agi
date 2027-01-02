@@ -88,6 +88,10 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve per-org config.
 	h.peekKeyOrgID(rc)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -290,6 +294,10 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve per-org config.
 	h.peekKeyOrgID(rc)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -470,6 +478,10 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve per-org config.
 	h.peekKeyOrgID(rc)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -766,6 +778,10 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve per-org config.
 	h.peekKeyOrgID(rc)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID

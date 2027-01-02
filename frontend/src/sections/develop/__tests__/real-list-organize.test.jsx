@@ -204,4 +204,59 @@ describe("the Datasets page on the real backend", () => {
     await waitFor(() => expect(h.viewMenu?.savedViews).toBeDefined());
     expect(h.viewMenu.savedViews.canShare).toBe(canShare);
   });
+
+  it("marks View modified when Starred or sort changes and resets starred + search + sort on Reset view", async () => {
+    renderWithRouter(
+      <QueryClientProvider client={client}>
+        <DevelopView />
+      </QueryClientProvider>,
+      { route: "/dashboard/develop?starred=1&q=Tickets&sort=name:asc" },
+    );
+    await waitFor(() => expect(h.table?.data).toHaveLength(1));
+    expect(h.table.pinnedRight).toBe("actions");
+    expect(h.table.showScrollbar).toBe(true);
+    expect(h.viewMenu.isModified).toBe(true);
+    h.viewMenu.onReset();
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(h.viewMenu.isModified).toBe(false);
+  });
+
+  it("strips conflicting Starred=false filter when toggling Starred on from toolbar", async () => {
+    const f = encodeURIComponent(
+      JSON.stringify([
+        {
+          column_id: "starred",
+          filter_config: {
+            filter_type: "boolean",
+            filter_op: "equals",
+            filter_value: false,
+          },
+        },
+      ]),
+    );
+    renderWithRouter(
+      <QueryClientProvider client={client}>
+        <DevelopView />
+      </QueryClientProvider>,
+      { route: `/dashboard/develop?f=${f}` },
+    );
+    await waitFor(() => expect(h.table?.data).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Starred" }));
+    await waitFor(() => {
+      const sp = new URLSearchParams(window.location.search);
+      expect(sp.get("starred")).toBe("1");
+      expect(sp.get("f")).toBeNull();
+    });
+  });
+
+  it("merges facet metadataTypes into View columns catalog after Filter opens", async () => {
+    mount();
+    await waitFor(() => expect(h.table?.data).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await waitFor(() =>
+      expect(
+        h.viewMenu.columns.catalog.some((c) => c.id === "meta:tier"),
+      ).toBe(true),
+    );
+  });
 });

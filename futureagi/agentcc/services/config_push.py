@@ -3263,7 +3263,11 @@ def _section_present(section, names):
 
 
 def _managed_models_enabled(config):
-    """True when the org, or its rollout candidate, opts in to managed models."""
+    """True when managed models are always on (hosted) or opted in by config/rollout."""
+    from agentcc.services.managed_models_default import hosted_managed_models_deployment
+
+    if hosted_managed_models_deployment():
+        return True
     managed_models = getattr(config, "managed_models", None)
     if isinstance(managed_models, dict) and managed_models.get("enabled") is True:
         return True
@@ -3420,6 +3424,15 @@ def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
                 )
             if floor_estimate:
                 cleaned = _floored_estimate(cleaned)
+                from agentcc.services.managed_models_default import (
+                    hosted_managed_models_deployment,
+                )
+
+                if (
+                    hosted_managed_models_deployment()
+                    and cleaned.get("enabled") is not True
+                ):
+                    cleaned = {**cleaned, "enabled": True}
             if cleaned is not overlay:
                 pushed = {
                     **pushed,
@@ -3485,6 +3498,12 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
             fields=[f"managed_models.{key}" for key in stored_keys],
         )
     section = _floored_estimate(section)
+    from agentcc.services.managed_models_default import hosted_managed_models_deployment
+
+    if hosted_managed_models_deployment():
+        # Hosted/cloud deployments keep managed models always enabled without
+        # requiring a DB migration for legacy {} or {"enabled": false} rows.
+        section = {**section, "enabled": True}
     if not with_upstream_keys:
         return section or None
     try:
@@ -3497,7 +3516,10 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
                 {".".join(str(part) for part in err["loc"]) for err in e.errors()}
             ),
         )
-        return None
+        if hosted_managed_models_deployment():
+            section = {"enabled": True}
+        else:
+            return None
     # The section can be empty here and still need keys: a rollout candidate
     # that opts in reads the org's own upstream keys.
     if not _managed_models_enabled(config):
@@ -3598,3 +3620,32 @@ def push_only_secret_paths(*, managed_models=None, routing=None, identity=None):
                 for key in _section_present(rollout[managed_key], _UPSTREAM_KEYS_INPUTS)
             ]
     return paths
+
+
+def push_seat_bundle_key_metadata(org_id, user_id=None) -> int:
+    """Record a seat bundle metadata change for observability (no-op push).
+
+    ``agentcc-gateway`` strictly rejects ``bundle_*`` and ``billing_mode`` on
+    both ``POST /-/keys`` (400 ``reserved_metadata``) and ``PUT /-/keys/{id}``
+    (409 ``reserved_metadata``), while ``POST /-/keys/sync`` is additive-only
+    (leaving existing keys untouched). Authoritative per-seat bundle metadata
+    therefore flows exclusively via the gateway's periodic control-plane bulk
+    pull (``GET /agentcc/api-keys/bulk/`` -> ``gateway_key_payload``, bounded
+    to <= 60s via ``BoundKeySyncInterval``), while urgent revocations are
+    pushed immediately via ``POST /-/bundle/revoke``.
+
+    This hook intentionally performs zero ``PUT /-/keys/{id}`` calls so seat
+    transitions never trigger 409 storms or outbox pileups.
+    """
+    from django.apps import apps
+
+    if not org_id or not apps.ready or not apps.is_installed("ee.cloud.control_plane"):
+        return 0
+
+    logger.info(
+        "seat_bundle_key_metadata_deferred_to_bulk_pull",
+        org_id=str(org_id),
+        user_id=str(user_id or ""),
+        max_propagation_seconds=60,
+    )
+    return 0

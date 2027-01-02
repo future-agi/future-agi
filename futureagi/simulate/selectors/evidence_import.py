@@ -1105,6 +1105,7 @@ def import_bundle(
     *,
     readable: frozenset[str] | None = None,
     traces: SessionTraces | None = None,
+    redacted: bool = False,
 ) -> ImportBundle:
     """The import as the review shows it. ``evidence`` is what its sources hold
     now (``current_evidence``); it is read when not given. A case repeating another
@@ -1114,7 +1115,9 @@ def import_bundle(
     scenario is left out, with every case holding the same evidence
     (readable_import_cases). Any other case not added yet is no scenario of the
     environment, so it stays. ``traces``: what Observe said this request, as
-    tied_case_ids."""
+    tied_case_ids. ``redacted``: every text with its personal data and keys
+    replaced, and the values redaction found not listed, as for a coding agent;
+    otherwise a person reviews what redaction would replace."""
     every = list(evidence_import.cases.all())
     own = {case.id for case in every}
     cases = readable_import_cases(
@@ -1176,7 +1179,7 @@ def import_bundle(
     else:
         by_slot, method, reason = _analysed_sources(cases, current)
         redaction = _redaction_from_analysis(cases, current, by_slot, method, reason)
-        if readable is not None:
+        if redacted or readable is not None:
             case_bundles = tuple(
                 _redact_case_bundle(bundle, bundle.source_id, by_slot)
                 for bundle in case_bundles
@@ -1244,14 +1247,17 @@ def unreadable_case_ids(
     traces: SessionTraces | None = None,
 ) -> frozenset[UUID]:
     """The environment's cases a coding agent may not read: each added to the suite
-    as a scenario outside ``readable``, and every case holding the same evidence as
-    one of those (tied_case_ids, with ``traces``)."""
+    as a scenario outside ``readable``, each made from a failing scenario outside it,
+    and every case holding the same evidence as one of those (tied_case_ids, with
+    ``traces``)."""
     return tied_case_ids(
         environment_id,
         EvidenceImportCase.no_workspace_objects.filter(
             evidence_import__environment_id=environment_id,
-            status=EvidenceImportCase.Status.ADDED,
-        ).exclude(scenario_key__in=readable),
+        ).filter(
+            (Q(status=EvidenceImportCase.Status.ADDED) & ~Q(scenario_key__in=readable))
+            | (~Q(source_scenario_key="") & ~Q(source_scenario_key__in=readable))
+        ),
         traces=traces,
     )
 

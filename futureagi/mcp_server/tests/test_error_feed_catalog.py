@@ -37,7 +37,10 @@ OPERATIONS = [
     ("list_error_cluster_traces", "GET", "/tracer/feed/issues/{cluster_id}/traces/"),
 ]
 ERROR_FEED_NAMES = {name for name, _, _ in OPERATIONS}
+# Triage writes, in the group a person consents to for writing.
+ERROR_TRIAGE_NAMES = {"update_error_cluster", "start_error_cluster_analysis"}
 OPTIMIZATION_NAMES = {
+    "stop_optimization_run",
     "list_optimization_runs",
     "get_optimization_run",
     "create_optimization_run",
@@ -60,9 +63,9 @@ def generated():
 def test_error_feed_group_is_exactly_the_read_surface(registry):
     """Triage writes stay out: the group only reads the feed.
 
-    Changing an issue's status, severity or assignee, and filing it to
-    Linear, are deliberately not exposed — an agent that could resolve an
-    issue could hide a live regression from the humans watching the feed.
+    ``error_feed`` is consented to as read-only. Changing an issue's status,
+    severity or assignee needs ``observability_eval_writes``, whose consent text
+    names it. Filing an issue to Linear is not exposed.
     """
     assert {tool.name for tool in registry.list_by_groups(["error_feed"])} == {
         name for name, _, _ in OPERATIONS
@@ -169,7 +172,7 @@ def test_entitled_views_declare_matching_catalog_entitlements(registry):
             assert tool.entitlement == EEFeature.OPTIMIZATION.value
             checked_optimization.add(tool.name)
 
-    assert checked_error_feed == ERROR_FEED_NAMES
+    assert checked_error_feed == ERROR_FEED_NAMES | ERROR_TRIAGE_NAMES
     assert checked_optimization == OPTIMIZATION_NAMES
 
 

@@ -700,3 +700,14 @@ class DatasetOptimizationDetailApiResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField()
     result = DatasetOptimizationDetailSerializer()
+
+
+class DatasetOptimizationStopResultSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()
+    id = serializers.UUIDField()
+
+
+class DatasetOptimizationStopApiResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetOptimizationStopResultSerializer()

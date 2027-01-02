@@ -2729,10 +2729,31 @@ def _emit_eval_billing(
             source="tracer" if not feedback_id else "feedback",
             model=model or "",
         )
-        _per_run_fee = billing_config.get_eval_per_run_fee()
+        _base_fee = billing_config.get_eval_per_run_fee()
+        _fee_waived = False
+        _per_run_fee = _base_fee
+        try:
+            from ee.usage.services.scoped_credits import (
+                resolve_eval_per_run_fee_for_org,
+            )
+
+            _idem = (
+                f"tracer:{api_call_log_row.log_id}"
+                if api_call_log_row and getattr(api_call_log_row, "log_id", None)
+                else ""
+            )
+            _per_run_fee, _fee_waived = resolve_eval_per_run_fee_for_org(
+                org_id, _base_fee, idempotency_key=_idem
+            )
+        except Exception:  # noqa: BLE001 - waiver lookup must never break eval billing
+            logger.warning("eval_fee_waiver_lookup_failed", exc_info=True)
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
-        credits = billing_config.calculate_ai_credits(_actual_cost)
+        credits = (
+            0.0
+            if (_fee_waived and _actual_cost <= 0)
+            else billing_config.calculate_ai_credits(_actual_cost)
+        )
 
         evaluator = getattr(result, "evaluator", None)
         raw_model_used = getattr(result, "model_used", None)
@@ -2774,6 +2795,8 @@ def _emit_eval_billing(
             _props["pricing_source"] = "unknown"
         if _own_key:
             _props.update(OWN_KEY_EVENT_PROPERTIES)
+        if _fee_waived:
+            _props["eval_fee_waived"] = True
 
         emit(
             UsageEvent(

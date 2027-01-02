@@ -90,7 +90,7 @@ describe("L1 a production build is the real set by default", () => {
 });
 
 describe("L1 the list's columns on the real backend", () => {
-  it("lists the served columns, owner, source and updated included, with Name · Rows · Created · Updated shown by default", async () => {
+  it("lists the served columns, owner, source, updated and hidden org columns, with Name · Rows · Experiments · Owner · Updated · Created shown by default", async () => {
     const { datasetListCatalog } = await import(
       "src/sections/develop/datasetList"
     );
@@ -107,16 +107,27 @@ describe("L1 the list's columns on the real backend", () => {
       "name",
       "numberOfDatapoints",
       "numberOfExperiments",
+      "owner",
+      "updatedAt",
       "createdAt",
+      "source",
       "numberOfOptimisations",
       "derivedDatasets",
-      "owner",
-      "source",
-      "updatedAt",
+      "folder",
+      "agents",
+      "metadata",
+      "meta:domain",
     ]);
     expect(
       real.filter((c) => c.defaultVisible !== false).map((c) => c.id),
-    ).toEqual(["name", "numberOfDatapoints", "createdAt", "updatedAt"]);
+    ).toEqual([
+      "name",
+      "numberOfDatapoints",
+      "numberOfExperiments",
+      "owner",
+      "updatedAt",
+      "createdAt",
+    ]);
     // The prototype catalog is unchanged: run columns, org and metadata.
     const proto = datasetListCatalog(["domain"], false).map((c) => c.id);
     for (const id of [

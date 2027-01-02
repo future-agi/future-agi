@@ -26,6 +26,7 @@ from mcp_server.oauth_provider import (
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
 )
+from mcp_server.surface import META_TOOLS
 from mcp_server.usage_helpers import FILTERED_NAMES_KEY
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
@@ -99,6 +100,7 @@ def oauth_protocol_client(user, workspace, monkeypatch):
                 "test-client",
                 "context datasets",
                 expires_in=expires_in,
+                session_hash=principal.get_session_auth_hash(),
             )
         monkeypatch.setattr(mcp_app, "_streamable_app", None)
         monkeypatch.setattr(mcp_app, "_session_manager", None)
@@ -526,25 +528,41 @@ async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
 
 
 async def test_streamable_http_lists_and_executes_generated_tools(
-    protocol_client, user, workspace
+    protocol_client, user, workspace, monkeypatch
 ):
-    async with protocol_client() as client:
+    # A plan with every feature; the listing without one is tested on its own.
+    monkeypatch.setattr(
+        "mcp_server.usage_helpers.check_ee_feature", lambda *_, **__: None
+    )
+    async with protocol_client(with_http=True) as (client, http_client):
         tools = await client.list_tools()
-        expected = await sync_to_async(
-            lambda: {
-                tool.name for tool in mcp_app.registry.list_all() if tool.is_available()
-            }
+        available = await sync_to_async(
+            lambda: [
+                tool
+                for tool in mcp_app.registry.list_all()
+                if tool.is_available() and tool.is_switched_on()
+            ]
         )()
-        assert {tool.name for tool in tools.tools} == expected
-        listed = {tool.name: tool for tool in tools.tools}
+        assert {tool.name for tool in tools.tools} == META_TOOLS | {
+            tool.name for tool in available if tool.tier == "core"
+        }
+        # Every other tool is one URL away, except the ones hidden with a reason.
+        answer = await http_client.post(
+            "/mcp?toolsets=all",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={"accept": "application/json, text/event-stream"},
+        )
+        listed = {tool["name"]: tool for tool in answer.json()["result"]["tools"]}
+        assert set(listed) == {tool.name for tool in available if tool.tier != "hidden"}
         for name in (
             "add_dataset_prompt",
             "update_dataset_prompt",
             "create_environment_build",
         ):
-            assert listed[name].annotations.openWorldHint is True
+            assert listed[name]["annotations"]["openWorldHint"] is True
         assert (
-            listed["list_agents"].inputSchema["properties"]["limit"]["maximum"] == 100
+            listed["list_agents"]["inputSchema"]["properties"]["limit"]["maximum"]
+            == 100
         )
         result = await client.call_tool("whoami", {})
         assert result.isError is False
@@ -1210,6 +1228,7 @@ async def test_protocol_dataset_prompt_setup_and_row_selection(
     row_b = await sync_to_async(Row.objects.create)(dataset=dataset, order=1)
     async with protocol_client() as client:
         config = {
+            "model": "gpt-4o-mini",
             "messages": [
                 {"role": "user", "content": [{"type": "text", "text": "Say hello"}]}
             ],
@@ -1241,9 +1260,14 @@ async def test_protocol_dataset_prompt_setup_and_row_selection(
                     "column_id": str(column.id),
                     "name": "response",
                     "config": config,
+                    "scope": "all",
                 },
             )
         assert not updated.isError, updated
+        # The run that the update started is over.
+        await sync_to_async(RunPrompter.objects.filter(id=prompt.id).update)(
+            status="Completed"
+        )
         with patch(
             "model_hub.views.run_prompt.run_all_prompts_task.apply_async"
         ) as submit:
@@ -1257,8 +1281,8 @@ async def test_protocol_dataset_prompt_setup_and_row_selection(
             )
         assert not selected.isError, selected
         assert submit.call_count == 1
-        selected_ids = submit.call_args.kwargs["args"][1]
-        assert {str(value) for value in selected_ids} == {str(row_b.id)}
+        await sync_to_async(prompt.refresh_from_db)()
+        assert [str(value) for value in prompt.queued_row_ids] == [str(row_b.id)]
         stats = await client.call_tool(
             "get_dataset_prompt_stats", {"dataset_id": str(dataset.id)}
         )

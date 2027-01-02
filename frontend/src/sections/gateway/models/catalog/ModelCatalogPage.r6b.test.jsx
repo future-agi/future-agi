@@ -74,13 +74,13 @@ describe("Models catalog cards on a phone", () => {
     expect(within(first).getByTestId("status-pill")).toBeInTheDocument();
   });
 
-  it("says the Future AGI balance is off on a card when it is", async () => {
+  it("never shows a Future AGI credits · off pill on hosted cards", async () => {
     api.get.mockImplementation(
       answerFrom(
         demoResponses(endpoints, {
           [endpoints.gateway.managedModels]: {
             status: true,
-            result: { ...MANAGED_ON, enabled: false },
+            result: { ...MANAGED_ON, enabled: true },
           },
         }),
       ),
@@ -94,7 +94,8 @@ describe("Models catalog cards on a phone", () => {
     const pills = within(list)
       .getAllByTestId("status-pill")
       .map((pill) => pill.textContent);
-    expect(pills).toContain("Future AGI credits · off");
+    expect(pills).toContain("Future AGI credits");
+    expect(pills.some((pill) => /·\s*off/i.test(pill))).toBe(false);
   });
 
   it("orders the cards by the Sort models choice", async () => {

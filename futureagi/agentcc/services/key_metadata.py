@@ -42,7 +42,9 @@ import hashlib
 import hmac
 import ipaddress
 import re
+from datetime import UTC, datetime
 
+from django.apps import apps
 from django.conf import settings
 
 from agentcc.validators import RESERVED_KEY_METADATA
@@ -50,7 +52,7 @@ from agentcc.validators import RESERVED_KEY_METADATA
 # One list for the API, the key sync and the gateway: every name the gateway
 # reserves, the ones it takes from the platform included.
 RESERVED_KEY_METADATA_NAMES = RESERVED_KEY_METADATA
-RESERVED_KEY_METADATA_PREFIXES = ("auth_", "key_")
+RESERVED_KEY_METADATA_PREFIXES = ("auth_", "key_", "bundle_")
 RESERVED_KEY_METADATA_MESSAGE = (
     "Metadata names "
     + ", ".join(sorted(RESERVED_KEY_METADATA_NAMES))
@@ -170,6 +172,134 @@ def with_new_limits(metadata, limits):
     return {**metadata, **limits, KEY_LIMITS_ENFORCED: names}
 
 
+# Explicit non-reserved key metadata opt-in markers designating a static API key
+# as bundle-enrolled (N7). Legacy/general production API keys without one of
+# these markers NEVER receive server-stamped bundle_* or billing_mode metadata
+# during key sync, so joining a promo or waitlist can never brick existing keys.
+BUNDLE_OPT_IN_METADATA_KEY = "use_model_bundle"
+BUNDLE_OPT_IN_PURPOSE_VALUES = frozenset({"model_bundle", "oss_bundle"})
+BUNDLE_OPT_IN_SURFACES = frozenset({"omega_tui", "omega_console", "omega_eval"})
+_BUNDLE_OPT_IN_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+
+def is_bundle_enrolled_key_metadata(metadata) -> bool:
+    """Return True only when a key's stored metadata explicitly opts into model-bundle sync.
+
+    Uses strictly non-reserved keys (``use_model_bundle="true"``,
+    ``purpose="model_bundle"|"oss_bundle"``, or ``surface="omega_tui"|"omega_console"|"omega_eval"``)
+    so tenants can opt in specific keys without touching reserved ``bundle_*``
+    names, while existing production API keys remain completely untouched.
+    """
+    if not isinstance(metadata, dict):
+        return False
+    raw_flag = metadata.get(BUNDLE_OPT_IN_METADATA_KEY)
+    if isinstance(raw_flag, bool) and raw_flag:
+        return True
+    if isinstance(raw_flag, (int, float)) and raw_flag == 1:
+        return True
+    if isinstance(raw_flag, str) and raw_flag.strip().lower() in _BUNDLE_OPT_IN_TRUTHY:
+        return True
+    purpose = str(metadata.get("purpose") or "").strip().lower()
+    if purpose in BUNDLE_OPT_IN_PURPOSE_VALUES:
+        return True
+    surface = str(metadata.get("surface") or "").strip().lower()
+    if surface in BUNDLE_OPT_IN_SURFACES:
+        return True
+    return False
+
+
+def _format_utc_iso(value: datetime) -> str:
+    dt = value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+BUNDLE_INACTIVE_TIER = "inactive"
+
+
+def cloud_bundle_key_metadata(
+    organization_id,
+    *,
+    user_id=None,
+    now: datetime | None = None,
+    fail_closed_on_missing: bool = False,
+) -> dict[str, str]:
+    """Return authoritative per-seat bundle metadata from ``ee.cloud``, or ``{}``.
+
+    Clean cloud-only hook: strictly a no-op in CE / self-hosted OSS where
+    ``ee.cloud.control_plane`` is not installed. When ``ee.cloud.control_plane``
+    IS installed:
+    - Transient DB exceptions are raised (never swallowed to ``{}``) so key sync
+      preserves cached state rather than silently downgrading opted-in keys to
+      wallet billing.
+    - When ``fail_closed_on_missing=True`` (explicitly bundle-opted-in keys) and
+      no active ``CloudBundleSeat`` row exists, returns a fail-closed marker
+      (``bundle_tier="inactive"``, ``billing_mode="bundle_only"``) so the gateway
+      returns 403 without aborting bulk sync for other orgs or falling back to
+      wallet billing.
+    """
+    if not organization_id or not user_id:
+        return {}
+    try:
+        if not apps.ready or not apps.is_installed("ee.cloud.control_plane"):
+            return {}
+        from ee.cloud.control_plane.models import CloudBundleSeat
+    except (ImportError, LookupError):
+        return {}
+
+    org_id_str = str(organization_id).strip()
+    user_id_str = str(user_id).strip()
+    if not org_id_str or not user_id_str:
+        return {}
+
+    # Do NOT swallow transient DB errors to {}: callers must abort sync for
+    # this key instead of stripping bundle_* and silently billing the wallet.
+    seat = CloudBundleSeat.objects.filter(
+        org_id=org_id_str,
+        user_id=user_id_str,
+        status=CloudBundleSeat.Status.ACTIVE,
+    ).first()
+
+    ts = now or datetime.now(tz=UTC)
+    ts = ts.astimezone(UTC) if ts.tzinfo else ts.replace(tzinfo=UTC)
+
+    promo_expired = False
+    if seat is not None and seat.is_promo and seat.promo_expires_at is not None:
+        exp_dt = (
+            seat.promo_expires_at.astimezone(UTC)
+            if seat.promo_expires_at.tzinfo
+            else seat.promo_expires_at.replace(tzinfo=UTC)
+        )
+        promo_expired = exp_dt <= ts
+
+    if seat is None or not str(seat.tier_id or "").strip() or promo_expired:
+        if fail_closed_on_missing:
+            return {
+                "bundle_tier": BUNDLE_INACTIVE_TIER,
+                "billing_mode": "bundle_only",
+                "bundle_seat_user_id": user_id_str,
+            }
+        return {}
+
+    out: dict[str, str] = {
+        "bundle_tier": str(seat.tier_id).strip(),
+        "bundle_promo": "true" if seat.is_promo else "false",
+        "billing_mode": str(seat.billing_mode or "bundle_only").strip()
+        or "bundle_only",
+        "bundle_seat_user_id": user_id_str,
+    }
+    if seat.promo_expires_at is not None:
+        out["bundle_promo_expires_at"] = _format_utc_iso(seat.promo_expires_at)
+    if seat.account_created_at is not None:
+        created = (
+            seat.account_created_at.astimezone(UTC)
+            if seat.account_created_at.tzinfo
+            else seat.account_created_at.replace(tzinfo=UTC)
+        )
+        age_days = max(0, (ts - created).days)
+        out["bundle_account_age_days"] = str(age_days)
+    return out
+
+
 def platform_speech_marker(gateway_key_id):
     """The value the platform stores to mark a key for its speech relay.
 
@@ -237,6 +367,8 @@ def platform_key_metadata(
     workspace_id=None,
     speech_relay=False,
     byok_relay=False,
+    seat_user_id=None,
+    include_cloud_bundle=True,
 ):
     """Key metadata as the platform sends it to the gateway.
 
@@ -246,7 +378,8 @@ def platform_key_metadata(
     ``workspace_id`` are sent only from their explicit server arguments, never
     from the metadata passed in. The platform's speech marker is sent only when
     ``speech_relay`` says the platform marked the key, never from the
-    metadata passed in.
+    metadata passed in. Per-seat bundle metadata is attached exclusively via
+    ``cloud_bundle_key_metadata`` when ``ee.cloud`` is installed (no-op in CE).
     """
     metadata = metadata if isinstance(metadata, dict) else {}
     reserved = set(reserved_key_metadata_names(metadata))
@@ -263,4 +396,18 @@ def platform_key_metadata(
         cleaned[PLATFORM_BYOK_RELAY] = "true"
         if not user_id and organization_id:
             cleaned["user_id"] = f"platform:{organization_id}"
+    if (
+        include_cloud_bundle
+        and organization_id
+        and is_bundle_enrolled_key_metadata(metadata)
+    ):
+        effective_seat_user = seat_user_id if seat_user_id is not None else user_id
+        if effective_seat_user:
+            cleaned.update(
+                cloud_bundle_key_metadata(
+                    organization_id,
+                    user_id=effective_seat_user,
+                    fail_closed_on_missing=True,
+                )
+            )
     return cleaned

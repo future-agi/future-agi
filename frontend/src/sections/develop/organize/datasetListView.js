@@ -135,7 +135,12 @@ export const urlFromFilters = (filters) => serializeFilters(filters);
 // Group by ⇄ list column (M4 mount): a column header's "Group by <column>"
 // and the toolbar's Group by are one setting (URL `group`). The list's
 // groupable columns are Folder, Agents and one per metadata key.
-const COLUMN_OF_GROUP = Object.freeze({ folder: "folder", agent: "agents" });
+const COLUMN_OF_GROUP = Object.freeze({
+  folder: "folder",
+  agent: "agents",
+  owner: "owner",
+  source: "source",
+});
 
 /** The list column a Group by field shows in (`metadata.tier` → `meta:tier`). */
 export function groupColumnOf(groupId) {

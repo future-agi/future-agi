@@ -132,19 +132,10 @@ async def run_template_async(
     except Organization.DoesNotExist:
         organization = None
 
-    total_iterations = (
-        1
-        if run_index is not None
-        else max(
-            (
-                len(values)
-                for values in normalize_prompt_variable_names(
-                    execution.variable_names
-                ).values()
-            ),
-            default=1,
-        )
-    )
+    # A stored plain value is one row, not one row for each of its characters.
+    variable_names = normalize_prompt_variable_names(execution.variable_names)
+    max_len = max((len(values) for values in variable_names.values()), default=1)
+    total_iterations = 1 if run_index is not None else max_len
 
     # Extract output_format from config, default to "string"
     config = execution.prompt_config_snapshot
@@ -162,10 +153,6 @@ async def run_template_async(
     session_stack = AsyncExitStack()
     try:
         await session_stack.enter_async_context(managed_litellm_async_session())
-        # A stored plain value is one row. Its characters are not: each row is billed.
-        variable_names = normalize_prompt_variable_names(execution.variable_names)
-        max_len = max((len(values) for values in variable_names.values()), default=1)
-
         if run_index is not None and (run_index < 0 or run_index >= max_len):
             raise ValueError(
                 f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"

@@ -31,9 +31,18 @@ const (
 
 // DependentStores returns the gateway state stores that share the Redis client.
 func DependentStores(videoEnabled bool) []string {
+	return DependentStoresWithBundle(videoEnabled, false)
+}
+
+// DependentStoresWithBundle returns the gateway state stores that share the
+// Redis client, including "bundle_quota" when OSS bundle admission is active.
+func DependentStoresWithBundle(videoEnabled, bundleActive bool) []string {
 	stores := []string{"budget", "credit", "rate_limit", "run_charge", "batch"}
 	if videoEnabled {
 		stores = append(stores, "video")
+	}
+	if bundleActive {
+		stores = append(stores, "bundle_quota")
 	}
 	return stores
 }

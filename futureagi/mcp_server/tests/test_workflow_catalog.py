@@ -282,10 +282,9 @@ def test_execution_arguments_and_safety_hints():
     assert update["annotations"]["openWorldHint"] is True
     assert tools["run_prompt"]["annotations"]["openWorldHint"] is True
     assert tools["get_prompt_run"]["annotations"]["openWorldHint"] is False
-    # PATCH bodies are partial; path-less custom PATCH still exposes the
-    # fields without copying the create serializer's required list.
-    assert {"eval_task_id", "edit_type"} <= set(update["inputSchema"]["properties"])
-    assert "eval_task_id" not in update["inputSchema"].get("required", [])
+    # PATCH bodies are partial, so the guide names the two the view refuses to
+    # do without.
+    assert update["inputSchema"]["required"] == ["eval_task_id", "edit_type"]
     assert {"run_prompt_ids"} <= set(
         tools["run_dataset_prompts"]["inputSchema"]["required"]
     )

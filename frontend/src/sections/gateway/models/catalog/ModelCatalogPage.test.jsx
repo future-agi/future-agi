@@ -630,7 +630,7 @@ describe("Models catalog page", () => {
         name: /openai\/text-embedding-3-small/,
       });
       expect(row).toHaveTextContent("Access not verified");
-      expect(row).not.toHaveTextContent(/Not callable|Free/);
+      expect(row).not.toHaveTextContent(/Requires API key|Not callable|Free/);
       expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();
       if (state === "error")
         expect(
@@ -823,7 +823,7 @@ describe("catalog row compatibility with detail recovery", () => {
         expect(
           screen.getByText("Provider access not verified"),
         ).toBeInTheDocument();
-        expect(screen.queryByText("Not callable")).toBeNull();
+        expect(screen.queryByText("Requires API key")).toBeNull();
         expect(
           screen.queryByText("This model cannot be tried here"),
         ).toBeNull();
@@ -850,7 +850,7 @@ describe("catalog row compatibility with detail recovery", () => {
           screen.getByRole("button", { name: "Try again" }),
         );
       }
-      expect(await screen.findByText("Not callable")).toBeInTheDocument();
+      expect(await screen.findByText("Requires API key")).toBeInTheDocument();
       expect(screen.getByTestId("model-try-playground")).toBeInTheDocument();
       expect(screen.queryByText("Provider access not verified")).toBeNull();
       expect(screen.queryByText("Could not verify your providers")).toBeNull();

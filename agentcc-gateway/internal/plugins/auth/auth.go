@@ -56,6 +56,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	apiKey := authpkg.DelegatedPrincipal(ctx)
+	if apiKey == nil {
+		apiKey = authpkg.BundleTUIPrincipal(ctx)
+	}
 	batchPrincipal := false
 	scheduledPrincipal := false
 	if apiKey == nil && p.keyStore != nil {

@@ -1,4 +1,4 @@
-import React, { useContext, useState } from "react";
+import React, { useContext } from "react";
 import PropTypes from "prop-types";
 import { QueryClientContext } from "@tanstack/react-query";
 import {
@@ -12,34 +12,24 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 import { creditKeys } from "src/sections/settings/BillingV2/gateway-credits/api";
+import { CREDITS_ANCHOR } from "src/sections/settings/BillingV2/gateway-credits/links";
 
-import ConfirmDialog from "../components/ConfirmDialog";
+import { GatewayContext } from "../context/GatewayContext";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { GatewayStatusChip } from "../components/frame";
-import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../providers/hooks/gatewayConfigCache";
 import { SavedButNotAppliedError } from "../providers/hooks/useGatewayConfig";
 import { formatBalance } from "../utils/formatters";
 import {
   saveErrorMessage,
   useSetManagedDataCollection,
-  useSetManagedModelsEnabled,
 } from "./hooks/useManagedModels";
 
-// One customer-facing name for the usage balance switch and its accessible label.
 const CARD_TITLE = "Model usage balance (USD)";
-
-// The switch only turns balance usage off; turning it on again goes through the
-// Future AGI account team, the same team that adds funds.
-const TURN_ON_ADMIN = "To turn it on, contact your Future AGI account team.";
-const TURN_ON_MEMBER =
-  "To turn it on, ask an organization Owner or Admin to contact your Future AGI account team.";
-// A Member or a Viewer reads who can turn it off, by role, and where.
-const TURN_OFF_MEMBER = gatewayAdminWhere(
-  "turn off the model usage balance",
-  "here on the Models page",
-);
+const BILLING_HREF = `${paths.dashboard.settings.billing}#${CREDITS_ANCHOR}`;
 
 const Stat = ({ label, value, color }) => (
   <Box sx={{ minWidth: 0 }}>
@@ -65,7 +55,7 @@ Stat.propTypes = {
   color: PropTypes.string,
 };
 
-// The org's balance switch and USD usage balance, in one calm strip above the
+// The org's always-active USD usage balance, in one calm strip above the
 // catalog. Requests are billed at provider list prices. The balance is cut to
 // the cent (never rounded up).
 const ManagedModelsCard = ({
@@ -76,9 +66,8 @@ const ManagedModelsCard = ({
   gatewayId,
   canWrite,
 }) => {
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const queryClient = useContext(QueryClientContext);
-  const mutation = useSetManagedModelsEnabled();
+  const gatewayContext = useContext(GatewayContext);
   const dataCollectionMutation = useSetManagedDataCollection();
 
   if (isLoading) {
@@ -105,19 +94,21 @@ const ManagedModelsCard = ({
     );
   }
 
-  // A deployment without hosted gateway models has nothing to switch on: the
-  // Models pages then open on Auto routing, with no card.
+  // A self-hosted deployment without hosted gateway models renders nothing:
+  // zero cloud-billing copy, zero Add funds CTA, zero outbound calls.
   if (!status.available) return null;
-  // The console has no control that turns usage balance on, so the off state
-  // names the real way back instead of a switch.
-  if (status.enabled !== true) {
+
+  // On a self-hosted gateway with its own operator-managed provider, an org
+  // whose stored config is disabled must not see a false Enabled state or
+  // cloud Add funds CTA. Hosted deployments always return enabled: true.
+  if (status.enabled === false) {
     return (
       <Alert severity="info">
         <Typography typography="s2" component="p">
           Model usage balance is off for this organization.
         </Typography>
         <Typography typography="s2" component="p">
-          {canWrite ? TURN_ON_ADMIN : TURN_ON_MEMBER} Requests through your own
+          Ask your gateway administrator to enable it. Requests through your own
           provider keys keep working.
         </Typography>
       </Alert>
@@ -126,6 +117,17 @@ const ManagedModelsCard = ({
 
   const cachedCredits = queryClient?.getQueryData(creditKeys.summary)?.data
     ?.result;
+  // Show self-serve Add funds only when credit purchase is available (cloud
+  // billing or explicit billing_available=true), never on standalone
+  // operator-granted deployments where credits cannot be purchased.
+  const canPurchase =
+    typeof status.billing_available === "boolean"
+      ? status.billing_available
+      : typeof cachedCredits?.billing_available === "boolean"
+        ? cachedCredits.billing_available
+        : gatewayContext?.deploymentModeConfirmed
+          ? gatewayContext.hosted === true
+          : true;
   const rawBalance =
     status.balance_usd ??
     status.available_usd ??
@@ -180,34 +182,6 @@ const ManagedModelsCard = ({
     );
   };
 
-  const handleConfirm = () => {
-    mutation.mutate(
-      { gatewayId, enabled: false },
-      {
-        onSuccess: (result) => {
-          setConfirmOpen(false);
-          // A change Django saved but the gateway did not apply is reported
-          // as that, never with the success toast.
-          if (result?.gateway_synced === false) {
-            enqueueSnackbar(new SavedButNotAppliedError(result).message, {
-              variant: "warning",
-            });
-            return;
-          }
-          enqueueSnackbar("Model usage balance turned off", {
-            variant: "success",
-          });
-        },
-        onError: (err) => {
-          enqueueSnackbar(
-            saveErrorMessage(err, "Failed to update model usage balance"),
-            { variant: "error" },
-          );
-        },
-      },
-    );
-  };
-
   return (
     <Stack spacing={1}>
       <Box
@@ -252,23 +226,25 @@ const ManagedModelsCard = ({
             divider={<Divider orientation="vertical" flexItem />}
             sx={{ flexShrink: 0 }}
           >
-            <Stat label="Usage balance (USD)" value={balanceDisplay} />
-            <GatewayAdminOnly allowed={Boolean(canWrite)}>
-              <Switch
-                checked
-                disabled={!canWrite || mutation.isPending}
-                onChange={() => setConfirmOpen(true)}
-                inputProps={{ "aria-label": CARD_TITLE }}
-              />
-            </GatewayAdminOnly>
+            <Stat
+              label="Usage balance (USD)"
+              value={balanceDisplay}
+              color={outOfCredit ? "warning.main" : undefined}
+            />
+            {canWrite && canPurchase && (
+              <Button
+                component={RouterLink}
+                href={BILLING_HREF}
+                variant="contained"
+                color="primary"
+                size="small"
+                sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+              >
+                Add funds
+              </Button>
+            )}
           </Stack>
         </Stack>
-
-        {!canWrite && (
-          <Typography typography="s2" color="text.secondary" component="p">
-            {TURN_OFF_MEMBER}
-          </Typography>
-        )}
 
         <Divider />
         <Stack
@@ -326,24 +302,14 @@ const ManagedModelsCard = ({
             </GatewayAdminOnly>
           )}
         </Stack>
-
-        <ConfirmDialog
-          open={confirmOpen}
-          onClose={() => !mutation.isPending && setConfirmOpen(false)}
-          onConfirm={handleConfirm}
-          isLoading={mutation.isPending}
-          title="Turn off model usage balance?"
-          message="Requests billed to your usage balance are refused until your Future AGI account team turns it back on."
-          confirmLabel="Turn off balance"
-          confirmColor="error"
-          showClose
-        />
       </Box>
       {outOfCredit && (
         <Alert severity="warning">
-          Your model usage balance is empty, so the gateway refuses requests to
-          gateway-billed models (HTTP 402). Contact your Future AGI account team
-          to top up; your own provider keys still work.
+          {!canPurchase
+            ? "Your model usage balance is $0.00, so the gateway refuses requests to gateway-billed models (HTTP 402). Ask your deployment administrator to grant credits; your own provider keys still work."
+            : canWrite
+              ? "Your model usage balance is $0.00, so the gateway refuses requests to gateway-billed models (HTTP 402). Select Add funds to top up; your own provider keys still work."
+              : "Your model usage balance is $0.00, so the gateway refuses requests to gateway-billed models (HTTP 402). Ask an organization Owner or Admin to add funds under Settings > Billing; your own provider keys still work."}
         </Alert>
       )}
     </Stack>
@@ -355,6 +321,7 @@ ManagedModelsCard.propTypes = {
     available: PropTypes.bool,
     enabled: PropTypes.bool,
     allow_data_collection: PropTypes.bool,
+    billing_available: PropTypes.bool,
     balance_usd: PropTypes.number,
     available_usd: PropTypes.number,
     available_balance_usd: PropTypes.number,

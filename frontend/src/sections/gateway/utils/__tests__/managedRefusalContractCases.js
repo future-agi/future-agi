@@ -70,7 +70,7 @@ export const CONTRACT_CASES = [
     "future_agi_credits_off",
     "permission",
     "Future AGI credits are off",
-    "Ask an Owner or Admin to contact your Future AGI account team",
+    "Use your own provider key or ask your gateway administrator",
   ],
   [
     401,

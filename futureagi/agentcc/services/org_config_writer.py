@@ -52,7 +52,11 @@ from agentcc.services.keyword_blocklist_rules import (
     reject_new_unknown_keys,
     section_blocklist_configs,
 )
-from agentcc.services.managed_models_default import initial_managed_models
+from agentcc.services.managed_models_default import (
+    enforce_managed_models_enabled,
+    hosted_managed_models_deployment,
+    initial_managed_models,
+)
 from agentcc.services.mcp_default_server import with_default_server
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
 from agentcc.services.org_budget import settle_org_budget
@@ -265,7 +269,10 @@ def write_config_version(
             config, patch, replace_sections=mode == REPLACE_SECTIONS
         )
         for section, value in checked.items():
-            setattr(config, section, _patched_section(config, section, value, mode))
+            merged = _patched_section(config, section, value, mode)
+            if section == "managed_models" and hosted_managed_models_deployment():
+                merged = enforce_managed_models_enabled(merged)
+            setattr(config, section, merged)
         if prepare is not None:
             prepare(config)
 
@@ -277,6 +284,7 @@ def write_config_version(
         push=push,
         ledger_status=ledger_status,
         sent_budgets=patch.get("budgets") if mode == MERGE else None,
+        skip_initial_managed_models="managed_models" in patch,
     )
 
 
@@ -290,6 +298,7 @@ def write_config_version_with(
     ledger_status: str | None = None,
     sent_budgets: Any = None,
     allow_budget_period_tightening: bool = False,
+    skip_initial_managed_models: bool = False,
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Write a new active version that ``updater`` edits in place.
 
@@ -334,7 +343,9 @@ def write_config_version_with(
             ).aggregate(Max("version"))["version__max"]
             or 0
         ) + 1
-        config = _copy_of(active, org)
+        config = _copy_of(
+            active, org, skip_initial_managed_models=skip_initial_managed_models
+        )
         config.version = version
         config.is_active = True
         config.created_by = user
@@ -652,14 +663,20 @@ def _cleared_section(section: str) -> Any:
     return AgentccOrgConfig._meta.get_field(section).get_default()  # type: ignore[union-attr]
 
 
-def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgConfig:
+def _copy_of(
+    active: AgentccOrgConfig | None,
+    org: Organization,
+    *,
+    skip_initial_managed_models: bool = False,
+) -> AgentccOrgConfig:
     if active is None:
         # An org's first version: a new org gets Future AGI models on where
         # the deployment offers them (managed_models_default); every other
         # section starts from its default.
-        config = AgentccOrgConfig(
-            organization=org, managed_models=initial_managed_models(org)
+        managed_default = (
+            {} if skip_initial_managed_models else initial_managed_models(org)
         )
+        config = AgentccOrgConfig(organization=org, managed_models=managed_default)
         config.disable_auto_workspace_assignment = True
         return config
     sections = {

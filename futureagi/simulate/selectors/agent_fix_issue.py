@@ -808,12 +808,13 @@ def issue_job_view(
     detail: bool = False,
     readable: frozenset[str] | None = None,
     traces: SessionTraces | None = None,
+    redacted: bool = False,
 ) -> dict[str, Any]:
     """The job as the issue page and the CLI read it: its phase, its issue as the feed
     shows it now, its sample, and its baseline and newest epoch once it has them.
     ``readable``: for a coding agent, the environment's cases it may read; its import
     leaves out the others (import_bundle, with what Observe said this request,
-    ``traces``)."""
+    ``traces``). ``redacted``: its import's texts redacted, as import_bundle."""
     return _job_view(
         job,
         live_issue(job.evidence_import.source_issue),
@@ -821,6 +822,7 @@ def issue_job_view(
         detail=detail,
         readable=readable,
         traces=traces,
+        redacted=redacted,
     )
 
 
@@ -832,6 +834,7 @@ def _job_view(
     detail: bool = False,
     readable: frozenset[str] | None = None,
     traces: SessionTraces | None = None,
+    redacted: bool = False,
 ) -> dict[str, Any]:
     baseline = job.baseline_run
     view: dict[str, Any] = {
@@ -858,7 +861,7 @@ def _job_view(
     }
     if detail:
         view["evidence_import"] = import_bundle(
-            job.evidence_import, readable=readable, traces=traces
+            job.evidence_import, readable=readable, traces=traces, redacted=redacted
         )
         view["defaults"] = launch_defaults(job.environment)
         raw_override = (

@@ -1031,3 +1031,30 @@ def test_set_default_twice_leaves_one_default_and_locks_template(
             ).values_list("id", flat=True)
         )
         assert defaults == [target.id]
+
+
+@pytest.mark.django_db
+def test_request_checks_keep_the_error_texts_of_the_web_calls(
+    auth_client, organization, workspace, user
+):
+    """The declared serializers now check these bodies before the view runs."""
+    template, _ = _three_version_template(
+        organization, workspace, user, "Prompt Template Error Texts"
+    )
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/set_default/", {}, format="json"
+    )
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert response.json()["result"] == (
+        "{'version': [ErrorDetail(string='Send either version_name or version_id.', "
+        "code='invalid')]}"
+    )
+
+    response = auth_client.post(
+        "/tracer/dataset/add_to_existing_dataset/", {}, format="json"
+    )
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert response.json()["result"] == (
+        "Error adding to existing dataset {'dataset_id': "
+        "[ErrorDetail(string='This field is required.', code='required')]}"
+    )

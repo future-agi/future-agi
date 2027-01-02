@@ -1,5 +1,6 @@
 """HTTP surface of "Fix my agent": the user's runs, and the engine's calls from its sandbox."""
 
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -54,6 +55,7 @@ from simulate.selectors.agent_fix_verify import (
     verify_chain,
     verify_options,
 )
+from simulate.selectors.agent_fix_wording import changes_line, stored_files
 from simulate.selectors.held_back import coding_agent_key, coding_agent_reader
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_fix import (
@@ -123,6 +125,7 @@ from simulate.services.run_limit_unit import (
     credit_unit_context,
 )
 from simulate.services.sandbox_logs import build_epoch_sandbox_logs
+from simulate.views import epoch_agent_answers
 from simulate.views.sandbox_logs import (
     filters_from_request,
     refuse_coding_agent_logs,
@@ -187,6 +190,29 @@ def _tree_too_large(limit: int) -> HostedHarnessError:
         f" {limit // (1024 * 1024)} MB.",
         status_code=413,
     )
+
+
+def _needs_person() -> HostedHarnessError:
+    return HostedHarnessError(
+        "fix_override_needs_person",
+        "A person decides whether to ship a candidate its checks refused. Open"
+        " the Epoch in Future AGI to ship it.",
+        status_code=403,
+    )
+
+
+@contextmanager
+def _asks_no_agent_for_a_reason(request):
+    """A refused candidate ships on a person's reason. An agent has none to give
+    (_override_reason), so it is told who decides, not asked for one."""
+    try:
+        yield
+    except HostedHarnessError as exc:
+        if exc.code == "fix_override_reason_required" and (
+            epoch_agent_answers.from_agent(request)
+        ):
+            raise _needs_person() from exc
+        raise
 
 
 class _FixRunPages(ExtendedPageNumberPagination):
@@ -418,6 +444,9 @@ class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
                 },
             ).data
         )
+        if epoch_agent_answers.from_agent(request):
+            response.data = epoch_agent_answers.epoch_page(response.data)
+            return response
         counts = epoch_counts(fixes, {fix.environment_id for fix in page_items})
         response.data["environment_counts"] = {
             str(env_id): n for env_id, n in counts.items()
@@ -552,11 +581,11 @@ class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
         )
         if source_run is None:
             return _not_found()
-        return Response(
-            AgentFixCodingAgentBriefSerializer(
-                coding_agent_brief(source_run, reader=coding_agent_reader(request))
-            ).data
-        )
+        mcp = epoch_agent_answers.from_agent(request)
+        brief = AgentFixCodingAgentBriefSerializer(
+            coding_agent_brief(source_run, reader=coding_agent_reader(request), mcp=mcp)
+        ).data
+        return Response(epoch_agent_answers.coding_agent_brief(brief) if mcp else brief)
 
     @validated_request(
         request_serializer=AgentFixCodingAgentAttemptSerializer,
@@ -832,12 +861,7 @@ class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
         in Future AGI: an API key, the CLI or MCP is refused."""
         reason: str = request.validated_data["override_reason"]
         if reason and not is_browser_session(request):
-            raise HostedHarnessError(
-                "fix_override_needs_person",
-                "A person decides whether to ship a candidate its checks refused. Open"
-                " the Epoch in Future AGI to ship it.",
-                status_code=403,
-            )
+            raise _needs_person()
         return reason
 
     @validated_request(
@@ -855,9 +879,10 @@ class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
         candidate = self._candidate(request, pk, candidate_id)
         if candidate is None:
             return _not_found()
-        outcome = make_candidate_default(
-            candidate, user=request.user, override_reason=reason
-        )
+        with _asks_no_agent_for_a_reason(request):
+            outcome = make_candidate_default(
+                candidate, user=request.user, override_reason=reason
+            )
         return Response({"outcome": outcome})
 
     @validated_request(
@@ -877,7 +902,10 @@ class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
         candidate = self._candidate(request, pk, candidate_id)
         if candidate is None:
             return _not_found()
-        url = open_pull_request(candidate, user=request.user, override_reason=reason)
+        with _asks_no_agent_for_a_reason(request):
+            url = open_pull_request(
+                candidate, user=request.user, override_reason=reason
+            )
         return Response({"pull_request_url": url})
 
     @swagger_auto_schema(
@@ -900,6 +928,18 @@ class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
         if candidate is None:
             return _not_found()
         body = agent_fix_engine.verified_candidate_patch(candidate)
+        if epoch_agent_answers.from_agent(
+            request
+        ) and not epoch_agent_answers.fits_an_answer(body):
+            # Cut to fit, a patch would not apply.
+            files = stored_files(candidate)
+            raise HostedHarnessError(
+                "fix_patch_too_large",
+                f"This patch is {len(body) // 1024} KB, more than an MCP answer holds."
+                f"{f' {changes_line(files)}' if files else ''} Open the Epoch in Future"
+                " AGI to download it.",
+                status_code=413,
+            )
         response = HttpResponse(body, content_type="text/x-diff")
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'

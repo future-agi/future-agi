@@ -320,14 +320,15 @@ SIMULATION_SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     # Rate metrics emit a 0/1 indicator per row. ``avg`` is rescaled to a
     # percentage in ``_build_system_metric_query`` so users see 42% rather
     # than 0.42; ``sum`` / ``count`` keep their natural meaning (count of
-    # successful or failed calls).
+    # successful or failed calls). ``status`` needs the ``c.``: the tables
+    # joined by ``_replace_dictionary_dimensions`` have a status of their own.
     "success_rate": (
         "simulate_call_execution",
-        "CASE WHEN status = 'completed' THEN 1.0 ELSE 0.0 END",
+        "CASE WHEN c.status = 'completed' THEN 1.0 ELSE 0.0 END",
     ),
     "failure_rate": (
         "simulate_call_execution",
-        "CASE WHEN status IN ('failed', 'cancelled') THEN 1.0 ELSE 0.0 END",
+        "CASE WHEN c.status IN ('failed', 'cancelled') THEN 1.0 ELSE 0.0 END",
     ),
     # Duration & timing
     "duration": ("simulate_call_execution", "duration_seconds"),

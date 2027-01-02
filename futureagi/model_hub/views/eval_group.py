@@ -220,7 +220,10 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
             except (DjangoValidationError, ValueError):
-                return self._gm.not_found("Eval group does not exist for this user.")
+                return self._gm.not_found(
+                    "Eval group does not exist for this user. An eval group is opened "
+                    "by its ID (a UUID), not by its name."
+                )
             eval_group_data = self.get_serializer(eval_group).data
             # Get template IDs first, then query with no_workspace_objects
             # This works because:

@@ -144,7 +144,7 @@ describe("the model page row for a model only the org's providers serve", () => 
   it("keeps an unpushed model inspectable without a runnable target", () => {
     const row = orgServedRow("broken/old-chat", PROVIDERS);
     expect(row.access).toBe(ACCESS.NONE);
-    expect(row.accessLabel).toBe("Not callable");
+    expect(row.accessLabel).toBe("Not synced");
     expect(row.accessReason).toMatch(/not synced/i);
     expect(row.ownRoutes[0].pushed).toBe(false);
     expect(callTarget(row)).toBeNull();

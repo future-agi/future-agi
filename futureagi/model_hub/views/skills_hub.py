@@ -191,6 +191,7 @@ class SkillsView(APIView):
         return Actor(
             user=None if request.skill_principal.kind == "system_key" else request.user,
             api_key=getattr(request, "org_api_key", None),
+            agent=request.skill_principal.agent,
         )
 
     def output(

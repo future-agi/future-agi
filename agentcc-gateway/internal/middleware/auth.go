@@ -134,6 +134,9 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				return
 			}
 			apiKey := auth.DelegatedPrincipal(r.Context())
+			if apiKey == nil {
+				apiKey = auth.BundleTUIPrincipal(r.Context())
+			}
 			batchPrincipal := false
 			if apiKey == nil && keyStore != nil {
 				if bkID, bkOrg, ok := auth.BatchKeyPrincipal(r.Context()); ok {
@@ -200,7 +203,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				writeGateError(w, r, ErrUnauthorizedKeyFor(r.URL.Path, rawKey))
 				return
 			}
-			if auth.DelegatedPrincipal(r.Context()) != nil && !apiKey.IsActive() {
+			if (auth.DelegatedPrincipal(r.Context()) != nil || auth.BundleTUIPrincipal(r.Context()) != nil) && !apiKey.IsActive() {
 				writeGateError(w, r, ErrUnauthorizedKeyFor(r.URL.Path, rawKey))
 				return
 			}
@@ -208,7 +211,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 			// Then the key's org's ip_acl and the key's allowed_ips.
 			var identity auth.Identity
 			var metadata map[string]string
-			if auth.DelegatedPrincipal(r.Context()) != nil {
+			if auth.DelegatedPrincipal(r.Context()) != nil || auth.BundleTUIPrincipal(r.Context()) != nil {
 				identity = auth.Identity{KeyID: apiKey.ID, OrgID: apiKey.Metadata["org_id"]}
 				metadata = apiKey.Metadata
 			} else {

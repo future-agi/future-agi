@@ -1,0 +1,662 @@
+# Simulation 1 of 3: agents and their versions, builds, environments and simulated people.
+#
+# Two families of agent version tools. Which one works depends on who owns the agent
+# (`managed_by_environment` in list_agents and get_agent):
+#   false: change_, retry_, discard_agent_version and set_production_version.
+#   true:  create_, retry_, discard_environment_agent_version and
+#          set_environment_default_version.
+
+list_agents:
+  title: List agents
+  description: >
+    List the agents registered in the workspace, last updated first, and how many simulation environments test each
+    one. Rows have id, agent_name, agent_type, source, latest_version_id and managed_by_environment. The id is the
+    agent_id the other agent tools take; description is the start of the agent's prompt. view options returns only id and
+    agent_name. For one agent with its whole prompt use get_agent; for the environments that test agents use
+    list_harness_environments.
+  keywords:
+    [bot, voice assistant, chatbot, vapi, retell, livekit, production version, rotate key secret,
+     push main branch, pull code]
+  drop: [agent_definition_id]
+  params:
+    search: "Part of the agent's name, phone number, prompt or Vapi/Retell assistant ID, any case, for example support or asst_123."
+    agent_type: voice or text, or both as a list.
+    source: "Where the agent comes from, one value or a list, for example [\"github\", \"vapi\"]."
+    environments: "with: only agents that an environment tests. without: only agents no environment tests."
+    observe: "linked: production traffic goes to an Observe project. not_linked: it does not."
+    view: "options returns only id and agent_name. Leave out for full rows."
+    ordering: "Sort field, with - for descending, for example -environment_count. Default: last updated first."
+    page: Page number, starting at 1.
+    limit: Agents per page, 1 to 100, default 10.
+
+get_agent:
+  title: Open an agent
+  description: >
+    Return one agent with its settings, prompt, source, newest 10 versions and the production version (active_version).
+    Also returns the linked Observe project, managed_by_environment, and found_check, where required true means a
+    person must still confirm what was read from the code. Keys are masked. For the state of one version's check use
+    get_agent_version; for the tools and prompts read from the code use get_agent_reading.
+  keywords: [bot setup, configuration, system prompt, live version]
+  params:
+    agent_id: &agent "Agent ID (UUID): id from list_agents, or agent_id from connect_agent. A name is refused."
+
+list_test_executions:
+  title: List runs of the workspace
+  description: >
+    List the workspace's simulation runs over all agents and environments, newest first, with status, call counts
+    and success rate. id is the test_execution_id that list_run_calls takes to read a run. Use it for "our latest
+    runs" when no environment is named. For one agent use list_agent_runs, for one environment list_environment_runs.
+  keywords: [recent runs, history, latest simulation, this week, failed run, calls in run, any run]
+  params:
+    search: Part of the run's test name or agent name, any case.
+    status: Keep the runs in this state.
+    page: Page number, starting at 1.
+    limit: Runs per page, 1 to 100, default 10.
+  enum:
+    status: [pending, running, evaluating, completed, failed, cancelling, cancelled]
+
+create_agent:
+  title: Register an agent
+  description: >
+    Register a Vapi, Retell, LiveKit, phone or HTTP chat agent and make its first version. Chat endpoint: agent_type
+    text, provider others, websocket_url = its URL. An agent already registered is returned with exists true. Poll
+    get_agent_version until preflight_status is passed, then build with create_environment_build's agent version body once
+    get_build_preflight is ok. An agent with nothing to connect to (no key, URL or number) can be stored, but a build is
+    refused with version_not_buildable. For code in GitHub use connect_agent.
+  keywords: [add bot, new assistant, onboard, webhook url, hosted agent, provider key]
+  drop: [replay_session_id, model_details, livekit_config_json]
+  params:
+    agent_name: Display name of the agent.
+    agent_type: "voice for phone and voice platforms, text for a chat agent."
+    commit_message: "Note for the first version, for example First version."
+    provider: "vapi, retell, livekit, or others (an HTTP chat endpoint or a plain phone number). Required for voice."
+    api_key: The Vapi or Retell API key, or the key of the chat endpoint. Stored encrypted and returned only masked.
+    assistant_id: Vapi assistant ID or Retell agent ID.
+    authentication_method: "Only value: api_key. Needed for Vapi and Retell when observability_enabled is true or inbound is false."
+    websocket_url: "Despite the name, the URL of a chat endpoint, for example https://agent.example.com/v1/chat/completions. A ws:// or wss:// URL needs chat_transport."
+    websocket_headers: "Extra headers for the endpoint, for example {\"X-Team\": \"support\"}. Returned masked."
+    chat_transport: "Only for a websocket endpoint: {\"transport\": \"websocket\"}. Leave out for HTTP."
+    check_connection: "Chat endpoints only. true sends two test turns to the endpoint and returns connection_check without saving the agent."
+    model: "Model name sent to a chat endpoint, for example gpt-4o-mini."
+    description: "The agent's prompt or purpose; test scenarios are written from it. For LiveKit and phone agents use system_prompt."
+    system_prompt: "LiveKit and phone agents only: the agent's prompt, from which scenarios are written. The live agent is not changed."
+    contact_number: "Phone number in E.164 form, for example +14155550100. Required for a voice agent without assistant_id, except LiveKit."
+    inbound: "true (default): the agent receives calls. false: it places them, and needs api_key and assistant_id."
+    target_speaks_first: "Voice only. true: the simulated caller waits for the agent's greeting. false: the caller opens. Leave out to follow the call direction."
+    language: "Main language as a two-letter code, for example en."
+    languages: "Two-letter codes, for example [\"en\", \"hi\"]. An unknown code is refused with the list of valid ones."
+    knowledge_base: ID of a knowledge base from list_knowledge_bases.
+    observability_enabled: "true also pulls the agent's production calls into an Observe project; Vapi and Retell need api_key and assistant_id."
+    production_project_id: &project_id "Existing Observe project (id from list_projects) that receives this agent's production traces. Not together with production_project_name or reserve_project."
+    production_project_name: &project_name "Creates a new, empty Observe project with this name for the agent. Not together with production_project_id."
+    reserve_project: &reserve "true creates a new, empty Observe project with an automatic name. Not together with production_project_id."
+    confirm_move: &move "true moves a project that another agent uses now to this one. Only after a 409 said so and the user agreed."
+    livekit_url: "LiveKit server URL, for example wss://project.livekit.cloud."
+    livekit_api_key: LiveKit API key.
+    livekit_api_secret: LiveKit API secret. Never returned.
+    livekit_agent_name: The agent's LiveKit dispatch name. Required for LiveKit.
+    livekit_max_concurrency: "Most simulated calls at once, 1 to 25."
+    vapi_public_key: Vapi public key, for calls from a browser. Never returned.
+
+update_agent:
+  title: Edit an agent's settings
+  description: >
+    Edit an agent's name, language, phone number, observability or project link; only the fields sent change. For a new
+    prompt, code or key use change_agent_version. A new provider, assistant_id or livekit_url of a voice agent goes to
+    production at once as a new version and needs the keys again; a new websocket_url, model or key of a chat endpoint
+    also makes a version. Refused with managed_by_environment for an agent an environment made.
+  keywords: [rename, link project, turn on observability]
+  drop: [model_details, livekit_config_json]
+  params:
+    agent_id: *agent
+    agent_name: New display name.
+    agent_type: voice or text.
+    description: The agent's description. It does not change the prompt of a version that exists.
+    provider: "vapi, retell, livekit or others."
+    api_key: New key. Leave out to keep the stored one; a masked value read from this API must not be sent back.
+    assistant_id: Vapi assistant ID or Retell agent ID.
+    authentication_method: "Only value: api_key."
+    language: "Two-letter code, for example en."
+    languages: "Two-letter codes, for example [\"en\", \"hi\"]."
+    contact_number: "Phone number in E.164 form, for example +14155550100."
+    inbound: "true: the agent receives calls. false: it places them."
+    target_speaks_first: "Voice only. true: the simulated caller waits for the greeting. false: the caller opens. null: follow the call direction."
+    knowledge_base: Knowledge base ID from list_knowledge_bases, or null to detach it.
+    model: Model name sent to a chat endpoint.
+    websocket_url: URL of the chat endpoint, http(s) or ws(s).
+    websocket_headers: Extra headers for the endpoint. Send them again when the URL moves to another host.
+    livekit_url: LiveKit server URL.
+    livekit_api_key: LiveKit API key.
+    livekit_api_secret: LiveKit API secret.
+    livekit_agent_name: LiveKit dispatch name.
+    livekit_max_concurrency: "Most simulated calls at once, 1 to 25."
+    vapi_public_key: Vapi public key; null removes it.
+    observability_enabled: true or false turns observability on or off. Leave out to keep it.
+    source_version_id: Version ID that was read before this edit. The edit is refused if another version is current by now.
+    epoch_constraints: "Limits for automatic improvement of this agent, for example {\"surfaces\": [\"prompt\", \"tools\"], \"budget_credits\": 500}. Fields left out keep their value."
+    production_project_id: "Existing Observe project (id from list_projects) for production traces; null unlinks the current one. Not together with production_project_name or reserve_project."
+    production_project_name: *project_name
+    reserve_project: *reserve
+    confirm_move: *move
+
+archive_agent:
+  title: Delete an agent
+  description: >
+    Remove an agent and all its versions from every list. The records are kept, but no tool brings them back. Refused with
+    agent_in_use while an environment still tests the agent; list_harness_environments with agent_definition_id shows
+    which ones.
+  keywords: [delete bot, remove assistant, clean up, get rid of]
+  params:
+    agent_id: *agent
+
+list_integration_connections:
+  title: List connected services
+  description: >
+    List the services connected to the workspace, such as GitHub, Slack, Datadog or Linear. For a private GitHub
+    repository call it with platform github: id is the connection_id of list_source_repositories, and
+    external_project_name is the installation_id that scan_agent_source and connect_agent take. No rows means the service
+    is not connected; a person connects it in Settings, Integrations.
+  keywords: [github app, hooked up, linked accounts, private repo access]
+  drop: [page, limit]
+  params:
+    platform: Keep one service, for example github.
+    page_number: Page number, starting at 0.
+    page_size: Rows per page, 1 to 100, default 20.
+
+list_source_repositories:
+  title: List GitHub repositories
+  description: >
+    List the repositories a GitHub connection can read: id, full_name, default_branch and private. Use it to see whether
+    Future AGI can reach a private repository. Pass full_name as repository to scan_agent_source or connect_agent; a
+    private one also needs visibility private and the connection's installation_id.
+  keywords: [github repos, private repo, can you see my code, codebase]
+  params:
+    connection_id: &connection "id of a github connection from list_integration_connections."
+    q: "Part of the repository name, any case, for example support-agent."
+    page: Page number, starting at 1. next_page in the answer is null on the last one.
+
+list_source_branches:
+  title: List branches of a repository
+  description: >
+    List the branches of one GitHub repository, default branch first. Pass a branch name as ref to scan_agent_source or
+    connect_agent. Only for repositories that list_source_repositories returns.
+  keywords: [git branch, main, develop]
+  params:
+    connection_id: *connection
+    repository_id: "Numeric id from list_source_repositories, not the owner/name."
+
+scan_agent_source:
+  title: Find agents in a repository
+  description: >
+    Look through a GitHub repository or an uploaded folder and find the agents in it. It reads the code in a sandbox and
+    may incur usage charges. Returns the scan's id; poll get_agent_scan with it. The scan can be skipped when the
+    agent's folder and entry file are known: connect_agent takes them directly.
+  keywords: [discover, detect, which agents, how many agents, monorepo, codebase, analyse code]
+  drop: [repository_id]
+  params:
+    kind: "github for a repository, archive for an uploaded folder."
+    repository: &repository "owner/name, for example acme/support-agent, not a URL. Required for kind github."
+    ref: &ref Branch or tag. Leave out for the default branch.
+    visibility: &visibility "public (default) or private. private also needs installation_id."
+    installation_id: &installation "external_project_name of the github connection in list_integration_connections. Only for a private repository."
+    archive_artifact_id: &archive "For kind archive: source_id returned by the REST upload POST /simulate/api/harness-jobs/sources/ (multipart field archive, one ZIP). No MCP tool uploads files."
+
+get_agent_scan:
+  title: Read a repository scan
+  description: >
+    Return a scan that scan_agent_source started. status is pending or running, then found, none, error or failed. Each
+    agent found has name, subfolder, entry, framework, confidence, the environment variables it needs, and
+    connected_agent_id when it is already connected. Pass its entry, required_env_names, required_env_choices and, for
+    GitHub, subfolder to connect_agent.
+  keywords: [scan result, found agents, detected]
+  params:
+    scan_id: id returned by scan_agent_source.
+
+connect_agent:
+  title: Connect an agent's code
+  description: >
+    Connect a code agent from GitHub or an uploaded ZIP and make its first version. Reads the code in a sandbox with model
+    calls, which may incur usage charges. Returns agent_id, version_id and exists. exists true means this source was
+    connected before and the name and env_values sent now were not saved: use change_agent_version. Next, poll
+    get_agent_version until passed, show get_agent_reading to the user, then confirm_agent_found_check. For Vapi, Retell,
+    LiveKit, phone or a chat URL use create_agent.
+  keywords: [import code, add repository, langgraph, onboard, upload folder]
+  drop: [repository_id]
+  params:
+    kind: "github needs repository. archive needs archive_artifact_id and refuses every GitHub field."
+    repository: *repository
+    ref: *ref
+    visibility: *visibility
+    installation_id: *installation
+    archive_artifact_id: *archive
+    name: Display name for the agent.
+    commit_sha: "GitHub only: the full 40-character commit to pin. Leave out for the newest commit of ref."
+    subfolder: "GitHub only: the agent's folder in the repository, for example apps/bot. No leading slash."
+    entry: "The agent's entry file exactly as get_agent_scan gave it, for example apps/bot/main.py."
+    env_values: "Values the agent's code reads, for example {\"OPENAI_API_KEY\": \"sk-...\"}. Stored encrypted, never returned."
+    required_env_names: required_env_names of the chosen agent in get_agent_scan.
+    required_env_choices: required_env_choices of the chosen agent in get_agent_scan.
+    files: "Credential files, as the references the REST upload POST /simulate/api/harness-jobs/secret-files/ returned. Leave out normally."
+    production_project_id: *project_id
+    production_project_name: *project_name
+    reserve_project: *reserve
+    confirm_move: *move
+
+get_agent_reading:
+  title: What was read from an agent
+  description: >
+    Return what Future AGI understood about one agent version: its prompts, tools with parameters, model, voice,
+    framework and gaps. setup_stale true means the agent changed since. 404 "Agent not stored for this version" means the
+    reading has not finished; get_agent_version shows its progress. It is what the user confirms with
+    confirm_agent_found_check.
+  keywords: [detected tools, prompt found, capabilities, what does it do]
+  params:
+    agent_id: *agent
+    version_id: &version "Agent version ID (UUID): id from list_agent_versions, or version_id from connect_agent. A label such as v3 is refused."
+
+confirm_agent_found_check:
+  title: Confirm what was read from an agent
+  description: >
+    Record that the user confirmed what the first reading found about a connected code agent. The confirmation is the
+    user's: get_agent_reading holds what they have to see first. Builds are refused with found_check_required until then.
+    Refused with reading_not_finished while the reading runs. A second call changes nothing.
+  keywords: [approve reading, looks right, accept, human check]
+  params:
+    agent_id: *agent
+
+change_agent_version:
+  title: Make a new agent version
+  description: >
+    Make a new version of an agent: new code or prompt, a rotated key, other settings, or another provider. kind
+    says which, and only that kind's fields may be sent; sync pulls the newest commit or the platform's settings.
+    The check may incur usage charges; poll get_agent_version. A credentials change of the production version goes
+    to production by itself once it passes; a move does at once. For an agent an environment made
+    (managed_by_environment) use create_environment_agent_version; only sync and upload work here.
+  keywords: [resync, pull latest, pushed a fix, new commit, new prompt, api key, rotate key, secret, environment variable]
+  params:
+    agent_id: *agent
+    kind: "sync: no other field. manual: prompt and/or settings. credentials: secret_values and/or remove_names. upload: archive_artifact_id. skills: attach and/or detach. move: provider and assistant_id."
+    prompt: "kind manual: the whole new prompt, not a patch. Refused for a code agent; change its source and use sync."
+    settings: "kind manual. Phone: {\"phone_number\": \"+14155550100\", \"target_speaks_first\": true}. LiveKit: agent_name and target_speaks_first. Vapi and Retell: target_speaks_first only."
+    secret_values: "kind credentials or move: values to add or replace, for example {\"OPENAI_API_KEY\": \"sk-...\"}. Names not sent keep their values. Never returned."
+    remove_names: "kind credentials: names to remove, for example [\"OLD_KEY\"]. get_agent_version_values lists the names."
+    source_version_id: "kind credentials: version ID to start from. Leave out for the production version, else the latest."
+    archive_artifact_id: "kind upload: source_id from the REST upload POST /simulate/api/harness-jobs/sources/. No MCP tool uploads files."
+    provider: "kind move: the platform to move to."
+    assistant_id: "kind move: the agent's ID on that platform; for LiveKit its agent name."
+    files: "kind credentials: references from the REST upload POST /simulate/api/harness-jobs/secret-files/. Leave out normally."
+    attach: "kind skills: [{\"skill_id\": \"<uuid>\", \"selector\": {\"label\": \"production\"}}]. A selector holds a label or a version_id, not both."
+    detach: "kind skills: IDs of the skills to remove."
+
+list_agent_versions:
+  title: List an agent's versions
+  description: >
+    List the versions of an agent, newest first (at most 50), and say which one is in production. Rows have id, version_number,
+    in_production, source, commit_message, preflight_status (pending, passed, failed, legacy, discarded, or null
+    when never checked) and check_failure. Use the id with get_agent_version, set_production_version or
+    compare_agent_version_code. For the versions one environment uses, list_environment_versions.
+  keywords:
+    [history, release, live, rollback, previous, code change, newest build, env secret, bot,
+     production line]
+  params:
+    agent_id: *agent
+
+get_agent_version:
+  title: Check one agent version
+  description: >
+    Return one agent version with its prompt, configuration, source and check. Poll it after connect_agent, create_agent or
+    change_agent_version while preflight_status is pending; check_step shows progress. passed means it can be built and
+    released. failed is final: check_failure gives the reason and whether a retry can help. source is what
+    create_environment_build takes.
+  keywords:
+    [check status, preflight, validation, passed, failed, pushed to main, pulled branch, merged,
+     helper]
+  params:
+    agent_id: *agent
+    version_id: *version
+
+get_agent_version_values:
+  title: List an agent's variables
+  description: >
+    List the names, never the values, of the keys and variables one agent version holds. missing_required_names and
+    missing_required_choices say what it still needs; made_by_environment marks what the test environment supplies
+    itself. Set or remove values with change_agent_version, kind credentials.
+  keywords: [env vars, secrets, missing key, api keys]
+  params:
+    agent_id: *agent
+    version_id: *version
+
+retry_agent_version:
+  title: Retry an agent version's check
+  description: >
+    Run the check of an agent version again after it failed or got stuck; may incur usage charges. It helps when
+    check_failure in get_agent_version is retryable; a wrong key or broken code needs change_agent_version. Then poll
+    get_agent_version. For an agent an environment made (managed_by_environment) use retry_environment_agent_version.
+  keywords: [rerun check, timeout, repeat]
+  params:
+    agent_id: *agent
+    version_id: *version
+
+discard_agent_version:
+  title: Discard an agent version
+  description: >
+    Set an agent version aside for good: nothing builds from it or releases it, and its check is stopped. It stays in the
+    list as discarded and no tool brings it back. Refused for the production version and for a version that is an
+    environment's default. For an agent an environment made (managed_by_environment) use
+    discard_environment_agent_version.
+  keywords: [throw away, delete version, broken, mistake]
+  params:
+    agent_id: *agent
+    version_id: *version
+
+set_production_version:
+  title: Release or roll back an agent version
+  description: >
+    Make an agent version the production one, forward or back. New builds use it, and environments that follow production
+    move to it (moved_environment_ids), which can start checks that incur usage charges. Refused with version_not_ready
+    while its check is pending or failed. For an agent an environment made (managed_by_environment) use
+    set_environment_default_version.
+  keywords: [promote, go live, rollback, roll back, previous version, deploy, ship, revert]
+  params:
+    agent_id: *agent
+    version_id: *version
+
+list_agent_runs:
+  title: List an agent's runs
+  description: >
+    List one agent's newest simulation runs over all its environments, with status, agent version and pass rate. At
+    most 20, with no further pages. Pass test_execution_id to list_run_calls or get_run_analytics, and run_test_id
+    to list_environment_runs. For all agents use list_test_executions.
+  keywords: [recent simulations, test history, results, which version was tested]
+  params:
+    agent_id: *agent
+    limit: "Number of runs, 1 to 20, default 5."
+
+get_build_preflight:
+  title: Can this agent be built
+  description: >
+    Check whether an environment can be built from a registered agent. Returns ok, the version_id a build would use and a
+    message for each problem, such as a missing value, a rejected key or a reading nobody confirmed. A build is possible
+    when ok is true. For a Vapi, Retell, LiveKit, phone or chat agent that is not registered yet use
+    preflight_environment_build.
+  keywords: [ready to build, blockers, before building, missing values]
+  params:
+    agent_id: *agent
+    version_id: Agent version ID to check. Leave out for the production version, else the latest.
+
+check_agent_version_compatibility:
+  title: Does a version fit an environment
+  description: >
+    Compare an agent version with the version an environment was built from, to see whether the environment still fits.
+    status is clean (only prompt, model or voice moved), new_tool, tool_removed_or_changed, new_rule, or unmeasured with a
+    reason. Lists the tools added, removed and changed, and the services and rules added. The environment must test this
+    same agent.
+  keywords: [will it break, breaking change, lost tools, still valid, rebuild needed, safe to promote]
+  params:
+    agent_id: *agent
+    version_id: *version
+    environment_id: "Environment ID: id from list_harness_environments."
+
+compare_agent_version_code:
+  title: Compare the code of two versions
+  description: >
+    Summarise what changed in the code between two versions of a code agent: each file with its status and line
+    counts. same_code says nothing changed and env_changed that its stored values did. At most 300 files. Without
+    against it compares with the version before. Read the changed lines with get_agent_version_code_patches.
+  keywords: [diff, changed files, commits, regression]
+  params:
+    agent_id: *agent
+    version_id: *version
+    against: &against ID of another version of the same agent to compare with. Leave out for the version before this one.
+
+get_agent_version_code_patches:
+  title: Read changed code lines
+  description: >
+    Return the changed lines of chosen files between two versions of a code agent. Take the paths from
+    compare_agent_version_code. A binary or very large file has no lines, and files that hold secrets, such as .env, come
+    without them. Ask for a few files at a time, at most 25.
+  keywords: [diff, hunks, patch, code changes, line by line]
+  params:
+    agent_id: *agent
+    version_id: *version
+    against: *against
+    path: "One path or a list of 1 to 25, for example [\"src/agent.py\", \"prompts.py\"]."
+
+get_agent_connect_availability:
+  title: Can this installation read agents
+  description: >
+    Say whether this Future AGI installation can read agent code, reach GitHub through its App, and run
+    environments. The fields are reading_enabled, github_app_configured and hosted_runner_ready, with the reasons in
+    hosted_runner_blockers. Use it when scan_agent_source or connect_agent answers reading_unavailable. Only an
+    administrator of the installation can change these.
+  keywords: [connect failed, is it down, github app, runner]
+
+get_agent_version_code_tree:
+  title: List a version's stored files
+  description: >
+    List the files Future AGI stored for one version of a code agent, with size and kind (text, binary, too_large), at
+    most 5,000. Open one with get_agent_version_code_file. For what changed between versions use
+    compare_agent_version_code.
+  keywords: [uploaded files, folder, source files, what was uploaded]
+  params:
+    agent_id: *agent
+    version_id: *version
+
+get_agent_version_code_file:
+  title: Open a version's stored file
+  description: >
+    Return the whole text of one file Future AGI stored for a version of a code agent, to see the code that really runs or
+    compare it with a local copy. Files that hold secrets, such as .env or *.pem, come without content. A binary file or
+    one over 1 MB has a kind and no content. For the lines that changed between two versions use
+    get_agent_version_code_patches.
+  keywords: [read file, source code, show code, entrypoint, script, prompt file, same as local]
+  whole_text: true
+  params:
+    agent_id: *agent
+    version_id: *version
+    path: "File path exactly as get_agent_version_code_tree lists it, for example agents/support/agent.py."
+
+find_connected_agent:
+  title: Is this agent already connected
+  description: >
+    Look up a Vapi or Retell assistant ID, or a LiveKit agent name with its server URL, and return the agent already
+    connected for it, so that it is not registered twice. agent_id null means no agent that a build could use was found.
+    secret_refs names the keys it holds; a build that names the same agent uses them and needs no key again. Not found:
+    an agent an environment made and one whose check failed; list_agents with search shows those.
+  keywords:
+    [already registered, duplicate, livekit agent name, wss server url, someone connected, exists]
+  params:
+    connector: "Where the agent runs: vapi, retell (voice), retell_chat or livekit."
+    assistant_id: "Vapi assistant ID or Retell agent ID, for example asst_1. Required for vapi, retell and retell_chat."
+    agent_name: "LiveKit only: the agent's dispatch name, for example front-desk. Required together with livekit_url."
+    livekit_url: "LiveKit only: the server URL, for example wss://project.livekit.cloud."
+    phone_number: "Needed when the agent was connected with a phone number, in the same form, for example +14155550100; without it such an agent is not found."
+
+list_harness_environments:
+  title: List simulation environments
+  description: >
+    List the workspace's simulation environments, newest first. An environment is a test world with simulated users and
+    scenarios for one agent; every simulation task starts from its id. Each row has name, agent, status, scenario_count,
+    runs_count, run_test_id (for list_environment_runs) and last_run with test_execution_id (for list_run_calls) and
+    pass_rate. status completed means built and ready for run_environment. Agents without an environment are in
+    list_agents.
+  keywords:
+    [simulation suite, sim env, persona, caller, voice test, rebuild, latest run, pass rate, got
+     worse, chatbot test]
+  params:
+    search: "Part of the environment name, repository or agent name, any case, or one exact environment ID."
+    status: "completed: built, ready to run. reading, reading_sources, applying_sources, building, running: in progress. needs_review, awaiting_approval, needs_input: waiting for a person. source_failed, failed: stopped."
+    agent_type: "Kind of agent under test: voice, chat, browser or computer."
+    agent_definition_id: "Only environments of this agent: id from list_agents."
+    project_id: "Only environments of agents whose production traces go to this Observe project: id from list_projects."
+    page: "Page number, starting at 1."
+    limit: "Rows per page, 1 to 100, default 10. More than 20 may not fit in one answer."
+
+get_harness_environment:
+  title: Open a simulation environment
+  description: >
+    Return what one environment tests: the agent's prompt, tools, rules and use cases, the test world, its
+    evaluations and settings. overview has counts and the last run; a null section is still being built. The
+    scenarios are not in this answer: list_harness_scenarios pages through them, list_environment_actors has the
+    simulated people, and list_run_calls has results. evaluations.selected holds the ids rerun_run_evaluations
+    takes.
+  keywords:
+    [sim env, run again, trial, persona, evals used, got worse, flipped, failing, latest run, pass
+     rate]
+  drop: [contract_version]
+  params:
+    id: &env "Environment ID (UUID): id from list_harness_environments, or job.job_id from create_environment_build."
+
+preflight_environment_build:
+  title: Check a build before paying for it
+  description: >
+    Check a planned build for a Vapi, Retell, LiveKit, phone or chat agent that is not registered yet. It takes the same
+    body as create_environment_build and tests the provider keys live; nothing is created and the keys are not kept.
+    ready_to_submit true means the build can start; otherwise checks names each problem and its fix. For a registered
+    agent use get_build_preflight.
+  keywords: [test keys, validate assistant, dry run, provider credentials, will it build]
+  drop: [run_id, platform_run_id, retry, required_env_names, required_env_choices]
+  params: &build
+    agent: "How to reach the agent. Registered: {\"connector\":\"auto\"}. Else, for example, {\"connector\":\"vapi\",\"mode\":\"connect_only\",\"config\":{\"assistant_id\":\"asst_1\"}}. config per connector is explained at agent.config."
+    agent.connector: "auto for a registered agent. Otherwise vapi, retell (voice), retell_chat, livekit, phone or http (a chat URL)."
+    agent.mode: "connect_only for an agent that runs elsewhere. Leave out with auto."
+    agent.config: "vapi: assistant_id. retell, retell_chat: agent_id. livekit: agent_name, livekit_url, target_system_prompt. phone: phone_number, target_system_prompt. http: url, model. Never keys."
+    agent.call_direction: "Voice only: inbound or outbound. retell_chat and http refuse it."
+    agent.secret_refs: "Leave out. Keys go into credential_values."
+    source: "Registered agent only, as source in get_agent_version: {\"kind\":\"github\",\"repository\":\"acme/bot\",\"ref\":\"main\"}, or {\"kind\":\"provider\"} for a Vapi, Retell, LiveKit, phone or chat agent."
+    metadata: "{\"name\":\"Refund tests\"}. For a registered agent also agent_definition_id (id from list_agents) and agent_version_id (version_id from get_build_preflight)."
+    artifacts: "{\"level\":\"full\"} keeps transcripts and recordings. Other levels: traces-and-recordings, traces, metadata-only."
+    scenario_count: "How many scenarios to write, 1 to 1000, default 10. More take longer and cost more."
+    test_focus: "What the scenarios should concentrate on, in plain words, for example \"refunds after 30 days and angry callers\"."
+    credential_values: "Provider keys: {\"VAPI_API_KEY\":\"...\"}, {\"RETELL_API_KEY\":\"...\"}, or {\"LIVEKIT_API_KEY\":\"...\",\"LIVEKIT_API_SECRET\":\"...\"}. Never returned."
+    source_selection: "Knowledge the builder may read: {\"knowledge_base\":[{\"kind\":\"knowledge_base\",\"kb_id\":\"<uuid>\",\"whole_collection\":true}]}. IDs come from list_knowledge_bases."
+    browser: "Browser agents only: {\"allowed_sites\":[\"example.com\"]}, 1 to 10 host names without https://."
+    security: "Leave out, or {\"allowed_egress_domains\":[\"api.example.com\"]} for hosts the agent's code must reach."
+    runtime: "Leave out, or {\"parallelism\":4} to run 1 to 8 scenarios side by side in every run of the environment."
+    seed: "Whole number that fixes random choices. Leave out for a random one."
+    schema_version: Leave out; there is one version.
+
+create_environment_build:
+  title: Build a simulation environment
+  description: >
+    Build a test environment for an agent: a simulated world, people and scenarios. It calls models for many minutes and
+    may incur usage charges. For an agent registered with connect_agent or with create_agent, send agent {"connector":
+    "auto"}, source and metadata with its IDs once get_build_preflight is ok. For another Vapi, Retell, LiveKit, phone or
+    chat agent send the body that preflight_environment_build accepted. Returns job.job_id, which is the environment ID;
+    poll get_environment_build.
+  keywords: [generate scenarios, new test suite, set up simulation, synthetic users, personas, test cases, from scratch]
+  drop: [run_id, platform_run_id, retry, required_env_names, required_env_choices]
+  params:
+    <<: *build
+    hold_until_checked: "true stores the build and starts it when the named agent version passes its check, instead of a refusal with version_not_ready."
+    Idempotency-Key: "A fresh UUID for each build. The same one repeats the same request safely and returns the first build."
+
+get_environment_build:
+  title: Check a build's progress
+  description: >
+    Return the progress of an environment build, or of a run by its job_id: status, stage, failure, cost, the latest
+    events and builder messages. status.state ends as completed, failed or canceled; the reason is in
+    status.public_failure or status.failure. Stage awaiting_approval waits for approve_environment_design;
+    status.input_request or conversation.blocking_input is a question for a person. A build takes many minutes. The built
+    environment itself is in get_harness_environment.
+  keywords: [is it done, stuck, build status, build failed, waiting, still building]
+  drop: [events_after]
+  params:
+    id: "Environment ID: job.job_id from create_environment_build or id from list_harness_environments. Also the job_id run_environment returned, to follow a run."
+
+cancel_environment_build:
+  title: Stop an environment build
+  description: >
+    Stop an environment build that is still going. status.state canceled with cancel_status confirmed means it has ended;
+    until then poll get_environment_build. A finished build is returned unchanged. A stopped build can be started again
+    with retry_environment_build, unless its design was still waiting for approval. For a simulation run use
+    stop_simulation_run.
+  keywords: [abort, kill, halt, wrong branch, eating money, cancel generation]
+  drop: [reason]
+  params:
+    id: *env
+
+list_environment_actors:
+  title: List the simulated people
+  description: >
+    List an environment's actors: the simulated customer or caller and the other people and systems the agent meets.
+    Each has role, goal, facts, permitted_actions and its scenarios. Also returns revision (expected_revision of an
+    edit), limits and the values an edit may use. source says whether this is the draft or the saved version. What
+    one actor knows in one scenario is in get_environment_actor.
+  keywords: [persona, simulated user, caller, supervisor, character]
+  params:
+    id: *env
+
+get_environment_actor:
+  title: What a simulated person knows
+  description: >
+    Return what one actor is told and may do during a run, and never_sees, what is kept from it, such as grading data and
+    other actors' private facts. scenario_key shows it inside one scenario. To see all actors or to edit one, use
+    list_environment_actors and update_environment_actor.
+  keywords: [persona details, hidden from, customer knowledge]
+  params:
+    id: *env
+    actor_id: &actor "Actor id from list_environment_actors, for example store_manager. Not a UUID."
+    scenario_key: "scenario_key from list_harness_scenarios. Leave out for the actor in general."
+
+validate_environment_actor:
+  title: Test an actor edit without saving
+  description: >
+    Check whether one actor could be added, changed or removed, without writing anything. Returns problems by field,
+    conflicts (actions another actor already has) and the id a new actor would get. The write tools make the same checks;
+    this one answers "would it clash" first. Refused for viewers.
+  keywords: [dry run, conflict, persona, before adding]
+  params:
+    environment_id: *env
+    op: "create, replace or delete."
+    actor_id: "For replace and delete: id from list_environment_actors."
+    changes: &actor_changes "Only the fields to set, for example {\"name\":\"Supervisor\",\"role\":\"Approves refunds over $100\",\"side\":\"world\",\"goal\":\"Approve only with a reason\"}. Valid kind, channel and permitted_actions are in list_environment_actors."
+    id: "create only: the wanted id, up to 64 characters. Leave out to get one from the name."
+    share_actions: &share "Actions another actor already has and that this one may share, for example [\"crm.approve_discount\"]. Only after a permission_conflict."
+
+create_environment_actor:
+  title: Add a simulated person
+  description: >
+    Add one simulated person or system to an environment's unsaved changes. changes needs at least a name; the server
+    fills in the rest. Runs use the actor only after save_environment_drafts. An invalid edit is refused with its
+    problems and nothing is written; permission_conflict means another actor already holds an action. To change one that
+    exists use update_environment_actor.
+  keywords: [persona, new caller, manager, customer, character, rude, impatient]
+  drop: [actor]
+  require: [changes]
+  params:
+    environment_id: *env
+    changes: *actor_changes
+    changes.side: "caller: someone who talks to the agent as the customer side. world: someone the agent or the world reaches."
+    changes.trigger: "When the actor acts, for example {\"kind\":\"on_tool\",\"tool\":\"refund\"} or {\"kind\":\"after_seconds\",\"seconds\":30}."
+    id: "Wanted id, up to 64 characters. Leave out to get one from the name, for example omar_haddad."
+    expected_revision: &revision "revision from list_environment_actors. The edit is refused with draft_changed when somebody changed the draft since."
+    share_actions: *share
+
+update_environment_actor:
+  title: Change a simulated person
+  description: >
+    Change one actor in an environment's unsaved changes, for example to make the customer less patient. Only the fields
+    sent change; a list such as facts replaces the whole old list. Runs use it only after save_environment_drafts. An
+    invalid edit is refused with its problems.
+  keywords: [persona, impatient, angry, behaviour, caller, mood]
+  drop: [actor]
+  require: [changes]
+  params:
+    environment_id: *env
+    actor_id: *actor
+    changes: "Only the fields to change, for example {\"goal\":\"Get the refund today\",\"style\":\"Impatient, interrupts\"}. Valid kind, channel and permitted_actions are in list_environment_actors."
+    id: "Leave out. An actor's id never changes."
+    expected_revision: *revision
+    share_actions: *share
+
+delete_environment_actor:
+  title: Remove a simulated person
+  description: >
+    Remove one actor from an environment's unsaved changes. Refused with actor_in_use, and the scenario names, while a
+    scenario includes it. The saved version and its runs keep the actor until save_environment_drafts.
+  keywords: [persona, take out, drop caller, customer]
+  params:
+    id: *env
+    actor_id: *actor
+    expected_revision: *revision

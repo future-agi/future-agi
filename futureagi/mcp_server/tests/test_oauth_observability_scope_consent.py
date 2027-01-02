@@ -65,6 +65,29 @@ EVAL_WRITE_TOOLS = frozenset(
         "resume_eval_task",
     }
 )
+# The other writes that need the same consent.
+OBSERVABILITY_WRITE_TOOLS = EVAL_WRITE_TOOLS | {
+    "delete_eval_task",
+    "create_alert_rule",
+    "update_alert_rule",
+    "update_error_cluster",
+    "start_error_cluster_analysis",
+}
+
+
+async def findable_names(session):
+    """The tools that search_tools offers this token for the names of the writes."""
+    found = set()
+    for name in sorted(OBSERVABILITY_WRITE_TOOLS):
+        answer = await session.call_tool("search_tools", {"query": name, "limit": 10})
+        assert answer.isError is False, answer
+        content = answer.structuredContent
+        found |= {tool["name"] for tool in content["tools"]} | set(
+            content.get("more", ())
+        )
+    return found
+
+
 WRITE_DISCLOSURE_VERBS = (
     "create",
     "modify",
@@ -171,7 +194,7 @@ def test_committed_catalog_passes_explicit_consent_disclosure_check():
     assert all(tool.annotations["destructiveHint"] is False for tool in obs_tools)
 
     eval_write_tools = registry.list_by_groups(["observability_eval_writes"])
-    assert {tool.name for tool in eval_write_tools} == EVAL_WRITE_TOOLS
+    assert {tool.name for tool in eval_write_tools} == OBSERVABILITY_WRITE_TOOLS
     update_tool = registry.get("update_eval_task")
     assert update_tool is not None
     assert update_tool.annotations["destructiveHint"] is True
@@ -191,7 +214,7 @@ def test_catalog_consent_check_rejects_missing_explicit_disclosure(tmp_path):
     destructive_in_write_group = [
         {
             "name": "update_eval_task",
-            "group": "evaluations",
+            "group": "experiments",
             "annotations": {"readOnlyHint": False, "destructiveHint": True},
         }
     ]
@@ -372,7 +395,9 @@ async def test_member_observability_grant_allows_reads_and_blocks_eval_writes(
         listed_names = {tool.name for tool in (await session.list_tools()).tools}
         assert "search_traces" in listed_names
         assert "list_projects" in listed_names
+        # Not in the short default list, and not offered by the search either.
         assert not (EVAL_WRITE_TOOLS & listed_names)
+        assert not (OBSERVABILITY_WRITE_TOOLS & await findable_names(session))
 
         projects_result = await session.call_tool("list_projects", {})
         assert projects_result.isError is False, projects_result
@@ -427,8 +452,7 @@ async def test_member_observability_grant_allows_reads_and_blocks_eval_writes(
         ["observability", "observability_eval_writes"]
     )
     async with _mcp_session(with_writes_token, monkeypatch) as session:
-        listed_names = {tool.name for tool in (await session.list_tools()).tools}
-        assert EVAL_WRITE_TOOLS <= listed_names
+        assert EVAL_WRITE_TOOLS <= await findable_names(session)
         with patch(
             "tracer.views.eval_task.start_eval_task_workflow_sync"
         ) as mock_start:

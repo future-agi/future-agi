@@ -452,7 +452,9 @@ class TestToolListE2E:
         expected = sum(
             1
             for tool in registry.list_all()
-            if tool.group in DEFAULT_TOOL_GROUPS and tool.is_available()
+            if tool.group in DEFAULT_TOOL_GROUPS
+            and tool.is_available()
+            and tool.is_switched_on()
         )
         assert returned_count == expected
 
