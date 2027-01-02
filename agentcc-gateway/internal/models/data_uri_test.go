@@ -1,4 +1,4 @@
-package common
+package models
 
 import "testing"
 
@@ -16,6 +16,11 @@ func TestDataURI(t *testing.T) {
 		"data:text/plain;name=base64,hello":                       {"text/plain", ""},
 		"data:text/plain;charset=utf-8,see ;base64,JVBE":          {"text/plain", ""}, // in the text, it is no mark
 		"data:image/png;base64":                                   {"image/png", ""},
+		"data:application/pdf;;base64,JVBE":                       {"application/pdf", ""},
+		"data:application/pdf;foo;base64,JVBE":                    {"application/pdf", ""},
+		"data:application/pdf;name=a.pdf;foo;base64,JVBE":         {"application/pdf", ""},
+		"data:application/pdf;=a.pdf;base64,JVBE":                 {"application/pdf", ""},
+		"data:application/pdf;name=a.pdf;;base64,JVBE":            {"application/pdf", ""},
 		"data:image/png;base64;name=a.png,iVBO":                   {"image/png", ""},
 		"data:image/png":                                          {"", ""},
 		"data:image/png,iVBO":                                     {"", ""},

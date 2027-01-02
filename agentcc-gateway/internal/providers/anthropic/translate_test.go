@@ -1462,6 +1462,13 @@ func TestConvertImageToAnthropic_HTTPURL(t *testing.T) {
 	}
 }
 
+func TestAFileWithABrokenDataAddressIsSentByItsLink(t *testing.T) {
+	blocks, err := translateVisionContent(json.RawMessage(`[{"type":"file","file":{"file_data":"data:application/pdf;;base64,JVBERi0=","file_url":"https://example.com/a.pdf"}}]`))
+	if err != nil || len(blocks) != 1 || blocks[0].Source == nil || blocks[0].Source.URL != "https://example.com/a.pdf" {
+		t.Fatalf("got %+v, %v, want the link", blocks, err)
+	}
+}
+
 func TestConvertImageToAnthropic_DataURIInCapitals(t *testing.T) {
 	block := convertImageToAnthropic("DATA:IMAGE/PNG;BASE64,iVBORw0KGgo=")
 	if block == nil || block.Source.Type != "base64" || block.Source.MediaType != "image/png" || block.Source.Data != "iVBORw0KGgo=" {
@@ -2107,6 +2114,8 @@ func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *te
 		"no base64 mark": "data:image/png;foo=bar,iVBORw0KGgo=",
 		"mark not last":  "data:image/png;base64;foo=bar,iVBORw0KGgo=",
 		"no data":        "data:image/png;foo=bar;base64,",
+		"empty part":     "data:image/png;;base64,iVBORw0KGgo=",
+		"part without =": "data:image/png;foo;base64,iVBORw0KGgo=",
 		"svg with name":  "data:image/svg+xml;name=a.png;base64,PHN2Zz48L3N2Zz4=",
 	} {
 		t.Run(name, func(t *testing.T) {

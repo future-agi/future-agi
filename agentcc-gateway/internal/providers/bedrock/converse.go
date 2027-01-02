@@ -465,21 +465,23 @@ func buildConverseContentParts(content json.RawMessage) (blocks []converseConten
 }
 
 func dataURLToConverseImage(dataURL string) *converseImagePart {
-	mediaType, data := common.DataURI(dataURL)
-	if data == "" {
+	mediaType, data := models.DataURI(dataURL)
+	var format string
+	switch strings.ToLower(mediaType) {
+	case "image/png":
+		format = "png"
+	case "image/gif":
+		format = "gif"
+	case "image/webp":
+		format = "webp"
+	case "image/jpeg", "image/jpg":
+		format = "jpeg"
+	default:
 		return nil
 	}
 	raw, err := base64.StdEncoding.DecodeString(data)
-	if err != nil {
+	if err != nil || len(raw) == 0 {
 		return nil
-	}
-
-	format := "jpeg"
-	for _, f := range []string{"png", "gif", "webp"} {
-		if strings.Contains(strings.ToLower(mediaType), f) {
-			format = f
-			break
-		}
 	}
 	return &converseImagePart{Format: format, Source: converseImageSource{Bytes: raw}}
 }

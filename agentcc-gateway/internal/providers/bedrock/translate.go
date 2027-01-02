@@ -563,8 +563,8 @@ func textBlocks(content json.RawMessage) []bedrockContentBlock {
 }
 
 func convertImageToBedrock(imageURL string) *bedrockContentBlock {
-	if common.IsDataURI(imageURL) {
-		mediaType, data := common.DataURI(imageURL)
+	if models.IsDataURI(imageURL) {
+		mediaType, data := models.DataURI(imageURL)
 		if data == "" {
 			return nil
 		}

@@ -670,10 +670,10 @@ func isValidBase64Data(data string) bool {
 }
 
 func inlineFileBlock(fileData, format string) *anthropicContentBlock {
-	if !common.IsDataURI(fileData) {
+	if !models.IsDataURI(fileData) {
 		return nil
 	}
-	mediaType, data := common.DataURI(fileData)
+	mediaType, data := models.DataURI(fileData)
 	if !isValidBase64Data(data) {
 		return nil
 	}
@@ -706,8 +706,8 @@ func inlineFileBlock(fileData, format string) *anthropicContentBlock {
 // convertImageToAnthropic converts an image URL (data URI or HTTP URL) to Anthropic image block.
 func convertImageToAnthropic(imageURL string) *anthropicContentBlock {
 	// Handle data URIs: data:image/png;base64,iVBOR...
-	if common.IsDataURI(imageURL) {
-		mediaType, data := common.DataURI(imageURL)
+	if models.IsDataURI(imageURL) {
+		mediaType, data := models.DataURI(imageURL)
 		if data == "" {
 			return nil
 		}

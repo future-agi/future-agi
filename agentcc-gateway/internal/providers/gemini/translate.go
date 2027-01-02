@@ -1264,8 +1264,8 @@ func rejectOpaqueFileIDs(content json.RawMessage) error {
 // that Gemini can be sent: a data URI with a media type and data in base64, or a web
 // address. Both are sent as they stand.
 func geminiInlineFilePart(fileData string) *geminiPart {
-	if common.IsDataURI(fileData) {
-		if mediaType, data := common.DataURI(fileData); !isMediaType(mediaType) || !isValidBase64Data(data) {
+	if models.IsDataURI(fileData) {
+		if mediaType, data := models.DataURI(fileData); !isMediaType(mediaType) || !isValidBase64Data(data) {
 			return nil
 		}
 	} else if models.FileLink(fileData) == "" {
@@ -1358,8 +1358,8 @@ func isGCSObjectName(object string) bool {
 // Data URIs (data:image/png;base64,...) → inlineData.
 // HTTP/HTTPS URLs → fileData (Gemini supports fileUri for remote images).
 func parseImageURLToPart(imageURL string) *geminiPart {
-	if common.IsDataURI(imageURL) {
-		mediaType, data := common.DataURI(imageURL)
+	if models.IsDataURI(imageURL) {
+		mediaType, data := models.DataURI(imageURL)
 		if data == "" {
 			return nil
 		}

@@ -498,11 +498,17 @@ func TestDataURLToConverseImage(t *testing.T) {
 		{"data:image/png;base64,aGVsbG8=", "png", "hello"},
 		{"data:image/jpeg;name=logo.png;base64,aGVsbG8=", "jpeg", "hello"}, // the name says nothing about the type
 		{"data:image/jpg;base64,aGVsbG8=", "jpeg", "hello"},
+		{"data:image/gif;base64,aGVsbG8=", "gif", "hello"},
 		{"DATA:IMAGE/WEBP;BASE64,aGVsbG8=", "webp", "hello"},
 		{"data:image/png;charset=utf-8,notbase64", "", ""},
 		{"data:image/png;name=base64,hello", "", ""},
 		{"data:image/png;base64,", "", ""},
 		{"data:image/png;base64,!!!", "", ""},
+		{"data:image/png;base64,\r\n", "", ""},
+		{"data:image/apng;base64,aGVsbG8=", "", ""},
+		{"data:image/svg+xml;base64,aGVsbG8=", "", ""},
+		{"data:application/pdf;base64,aGVsbG8=", "", ""},
+		{"data:;base64,aGVsbG8=", "", ""},
 		{"https://example.com/a.png", "", ""},
 	} {
 		var format, data string

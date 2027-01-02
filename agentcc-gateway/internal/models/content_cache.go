@@ -330,7 +330,7 @@ func linkMediaType(raw json.RawMessage) string {
 		raw = image.URL
 	}
 	var link string
-	if head, _, ok := bytes.Cut(raw, []byte(",")); ok && json.Unmarshal(append(head[:len(head):len(head)], '"'), &link) == nil && isDataURL(link) {
+	if head, _, ok := bytes.Cut(raw, []byte(",")); ok && json.Unmarshal(append(head[:len(head):len(head)], '"'), &link) == nil && IsDataURI(link) {
 		return namedType(link)
 	}
 	if json.Unmarshal(raw, &link) != nil {
@@ -343,7 +343,7 @@ var videoHost = regexp.MustCompile(`(?i)^(?:.*\.)?(?:youtube\.com|youtu\.be)\.?$
 
 // namedType is the media type that a link or a data URL names.
 func namedType(link string) string {
-	if isDataURL(link) {
+	if IsDataURI(link) {
 		link, _, _ = strings.Cut(link[len("data:"):], ",")
 		link, _, _ = strings.Cut(link, ";")
 		return dataMediaType(link)
@@ -468,7 +468,7 @@ func escapedDataURLPrefixEnd(prefix []byte) int {
 }
 
 func isUntypedBase64DataURL(link string) bool {
-	if !isDataURL(link) {
+	if !IsDataURI(link) {
 		return false
 	}
 	meta, _, ok := strings.Cut(link[len("data:"):], ",")
@@ -499,7 +499,7 @@ func (f fileLabels) mediaType() string {
 		return namedType(link)
 	}
 	switch {
-	case isDataURL(f.Data):
+	case IsDataURI(f.Data):
 		f.Data = typeOf(f.Data)
 	case f.Type == "text": // the data is the text itself
 		f.Data = "text/plain"
@@ -527,8 +527,4 @@ func dataMediaType(named string) string {
 		return "text/plain"
 	}
 	return strings.Clone(strings.ToLower(named)) // not a part of the file, which would stay with it
-}
-
-func isDataURL(link string) bool {
-	return len(link) >= len("data:") && strings.EqualFold(link[:len("data:")], "data:")
 }

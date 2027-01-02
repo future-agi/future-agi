@@ -13,15 +13,18 @@ no test is not listed here as a feature.
   `data:application/pdf;filename=generated.pdf;base64,…`. Anthropic, Gemini and Claude on
   Bedrock got the request without the picture, and Anthropic and Gemini without the file.
   The answer was still a 200. They now get it.
-- `DATA:` and `;BASE64` in capitals work too.
+- The same goes for a picture in a tool result, for Claude, Gemini 3 and Cohere.
+- `DATA:` and `;BASE64` in capitals work too. An address with a parameter that is not
+  `name=value` is still left out.
 - Other Bedrock models take a picture's format from its media type only. A name such as
-  `logo.png` could change it. An address that is not base64 is left out.
+  `logo.png` could change it. What is not a PNG, JPEG, GIF or WebP picture in base64 is left
+  out, where it was sent as a JPEG.
 
 **Who notices:** callers of `/v1/chat/completions` who send such an address. The picture or file
 now counts as input tokens. **What to do:** nothing.
 
 Proof: `TestAFileWhoseDataAddressHasParametersReachesTheProvider`, `TestDataURI`,
-`TestDataURLToConverseImage`.
+`TestDataURLToConverseImage`, `TestToolResultsKeepTheirPicturesAndErrors`.
 
 ### A Bedrock stream that is cut at the start of an event is a failed read
 

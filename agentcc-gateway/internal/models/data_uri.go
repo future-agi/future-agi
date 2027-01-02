@@ -1,4 +1,4 @@
-package common
+package models
 
 import "strings"
 
@@ -9,7 +9,8 @@ func IsDataURI(uri string) bool {
 
 // DataURI is the media type, without its parameters, and the base64 data of a data
 // address: data:application/pdf;filename=a.pdf;base64,JVBERi0. The data is "" when the
-// address is not in base64. https://www.rfc-editor.org/rfc/rfc2397
+// address is not in base64, or has a parameter that is not name=value.
+// https://www.rfc-editor.org/rfc/rfc2397
 func DataURI(uri string) (mediaType, data string) {
 	if !IsDataURI(uri) {
 		return "", ""
@@ -19,7 +20,17 @@ func DataURI(uri string) (mediaType, data string) {
 	if !ok {
 		return "", ""
 	}
-	if last := parameters[strings.LastIndexByte(parameters, ';')+1:]; !strings.EqualFold(last, "base64") {
+	for {
+		parameter, rest, more := strings.Cut(parameters, ";")
+		if !more {
+			break
+		}
+		if strings.Index(parameter, "=") < 1 {
+			return mediaType, ""
+		}
+		parameters = rest
+	}
+	if !strings.EqualFold(parameters, "base64") {
 		return mediaType, ""
 	}
 	return mediaType, data
