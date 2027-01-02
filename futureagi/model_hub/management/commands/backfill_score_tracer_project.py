@@ -17,6 +17,9 @@ Safety contract
   when present, workspace.  No value is written when an identity is ambiguous.
 * Writes retain the ``tracer_project_id IS NULL`` guard, so interrupted runs
   and concurrent retries are idempotent.
+* Each write locks its project and checks that it is still live.  The scores of
+  a project that was deleted during the run stay unstamped and are counted as
+  ``skipped_deleted_project``; a later run classifies them again.
 * Strict mode is the default and raises on the first ClickHouse project-read
   failure.  ``--allow-partial`` is an explicit operational escape hatch; a
   failed candidate project makes affected scores unreadable for that run and
@@ -47,11 +50,16 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 import structlog
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import Q
+from django.db import router, transaction
+from django.db.models import Q, QuerySet
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from model_hub.models.score import Score
 
 logger = structlog.get_logger(__name__)
 
@@ -83,6 +91,7 @@ class ScoreTracerProjectReadinessError(RuntimeError):
         super().__init__(
             "Score.tracer_project_id strict backfill is incomplete: "
             f"remaining={result['remaining']} "
+            f"skipped_deleted_project={result['skipped_deleted_project']} "
             f"ambiguous={result['ambiguous']} "
             f"recent_misses={result['recent_misses']} "
             f"unreadable={result['unreadable']}"
@@ -154,26 +163,59 @@ def _eligible_project_ids(base, only_project: str | None) -> list:
     )
 
 
+def _stamp(project_id, scores: QuerySet[Score]) -> int | None:
+    """Stamp ``scores`` while the live project is held; ``None``, and nothing
+    written, when the project is deleted.
+
+    The projects are listed once, before the first batch, so one can be deleted
+    between that and this write. A project delete takes the same lock first.
+    Either it waits for this write and then finds the scores by their project,
+    or this waits for it and sees that the project is gone.
+    """
+    from model_hub.models.score import Score
+    from tracer.models.project import Project
+    from tracer.services.derived_metrics.pg_response_hooks import (
+        cooperative_pg_response_writer,
+    )
+
+    using = router.db_for_write(Score)
+    # The gate, the project, its rows: the order of every project delete.
+    with cooperative_pg_response_writer(using=using), transaction.atomic(using=using):
+        # Only the id is read, for the reason in _projects_for_pending_scores.
+        live = (
+            Project._base_manager.using(using)
+            .select_for_update(no_key=True, of=("self",))
+            .filter(pk=project_id, deleted=False)
+            .order_by()
+            .values_list("pk", flat=True)
+        )
+        if not list(live):
+            return None
+        return scores.using(using).update(tracer_project_id=project_id)
+
+
 def _tag(project_id, field: str, ids: list) -> int:
     """Compatibility helper: stamp matching NULL rows without overwriting."""
     from model_hub.models.score import Score
 
-    return Score.no_workspace_objects.filter(
+    rows = Score.no_workspace_objects.filter(
         tracer_project_id__isnull=True, **{f"{field}__in": ids}
-    ).update(tracer_project_id=project_id)
+    )
+    return _stamp(project_id, rows) or 0
 
 
-def _tag_score_ids(project_id: str, score_ids: Iterable[str]) -> int:
-    """Idempotently stamp an exact, already-audited score-id batch."""
+def _tag_score_ids(project_id: str, score_ids: Iterable[str]) -> int | None:
+    """Idempotently stamp an exact, already-audited score-id batch; ``None``
+    when the project was deleted meanwhile."""
     from model_hub.models.score import Score
 
     ids = tuple(score_ids)
     if not ids:
         return 0
-    return Score.no_workspace_objects.filter(
-        id__in=ids,
-        tracer_project_id__isnull=True,
-    ).update(tracer_project_id=project_id)
+    return _stamp(
+        project_id,
+        Score.no_workspace_objects.filter(id__in=ids, tracer_project_id__isnull=True),
+    )
 
 
 def _project_match_query(
@@ -474,7 +516,7 @@ def backfill_tracer_project_ids(
 
     orphan_before = timezone.now() - timedelta(hours=orphan_grace_hours)
     cursor = str(start_after) if start_after else None
-    scanned = updated = resolvable = 0
+    scanned = updated = resolvable = skipped_deleted_project = 0
     verified_orphans = recent_misses = ambiguous = unreadable = unscoped_misses = 0
     failed_projects: set[str] = set()
     scan_exhausted = True
@@ -541,7 +583,11 @@ def backfill_tracer_project_ids(
         # first PG write in a page.  A partial CH result can never be stamped.
         if not audit_only:
             for project_id, score_ids in resolved_by_project.items():
-                updated += _tag_score_ids(project_id, score_ids)
+                stamped = _tag_score_ids(project_id, score_ids)
+                if stamped is None:
+                    skipped_deleted_project += len(score_ids)
+                else:
+                    updated += stamped
 
         scanned += len(rows)
         cursor = rows[-1].score_id
@@ -569,6 +615,7 @@ def backfill_tracer_project_ids(
         "scanned": scanned,
         "resolvable": resolvable,
         "updated": updated,
+        "skipped_deleted_project": skipped_deleted_project,
         "remaining": remaining,
         "verified_orphans": verified_orphans,
         "recent_misses": recent_misses,
@@ -584,6 +631,7 @@ def backfill_tracer_project_ids(
     emit(
         "Score tracer-project readiness: "
         f"updated={updated} remaining={remaining} "
+        f"skipped_deleted_project={skipped_deleted_project} "
         f"verified_orphans={verified_orphans} recent_misses={recent_misses} "
         f"ambiguous={ambiguous} unreadable={unreadable} ready={ready}"
     )

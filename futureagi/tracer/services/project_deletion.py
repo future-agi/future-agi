@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from typing import Any
 
 import redis
 import structlog
@@ -19,6 +20,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from simulate.models.agent_definition import AgentDefinition
+from tfc.routers import primary_required
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.export_schedule import ExportSchedule
@@ -26,7 +28,7 @@ from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.observability_provider import ObservabilityProvider
-from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -37,6 +39,7 @@ from tracer.models.trace_investigation import (
 )
 from tracer.models.trace_scan import TraceScanConfig
 from tracer.models.trace_session import TraceSession
+from tracer.services import project_retirement, project_rows
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -109,9 +112,16 @@ def publish_project_invalidation(
                 r.close()
 
 
+@primary_required
 def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list[str]:
     """Cascade soft-delete the given projects and their related rows, then
     publish a collector cache-invalidation for each deleted id on commit.
+
+    The projects and their settings are deleted here. Of what they stored
+    (traces, spans, sessions, evaluations, scores) only the first rows are:
+    the rest, and the copies in ClickHouse, are recorded as work for
+    ``project_retirement``. Both mark what was stored by the time of the
+    deletion and leave what is stored later.
 
     Returns the deleted project ids (stringified)."""
     project_ids = [str(pid) for pid in projects.values_list("id", flat=True)]
@@ -122,11 +132,15 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
     # PG response evidence only; source tombstones/privacy remain owner-owned.
     with cooperative_pg_response_writer(), transaction.atomic():
         # Match analysis materialization's project -> config/run lock order.
-        deleted_ids = list(
+        locked = list(
             projects.order_by("pk")
             .select_for_update(no_key=True, of=("self",))
-            .values_list("pk", flat=True)
+            .values_list("id", "organization_id", "name", "workspace_id")
         )
+        # These, as they were locked, are what everything below is about.
+        deleted_ids = [pid for pid, _org_id, _name, _workspace_id in locked]
+        project_ids = [str(pid) for pid in deleted_ids]
+        projects = projects.filter(pk__in=deleted_ids)
         if deleted_ids:
             linked_agent_ids = list(
                 AgentDefinition.no_workspace_objects.filter(
@@ -148,16 +162,12 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .select_for_update(of=("self",))
             .values_list("pk", flat=True)
         )
-        # Read now: once marked deleted, the rows can drop out of *projects*.
-        project_rows = list(
-            projects.values_list("id", "organization_id", "name", "workspace_id")
-        )
         pii_identities = [
             (str(org_id), name, workspace_id)
-            for _pid, org_id, name, workspace_id in project_rows
+            for _pid, org_id, name, workspace_id in locked
         ]
         invalidation_groups: dict[str | None, tuple[list[str], set[str | None]]] = {}
-        for pid, org_id, _name, workspace_id in project_rows:
+        for pid, org_id, _name, workspace_id in locked:
             org_key = str(org_id) if org_id else None
             ws_val = str(workspace_id) if workspace_id else None
             ids_list, ws_set = invalidation_groups.setdefault(org_key, ([], set()))
@@ -169,10 +179,12 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
                 deleted=True, deleted_at=now
             )
         else:
-            TraceSession.objects.filter(project__in=projects).update(
+            _first_rows(TraceSession.objects.filter(project__in=projects), now).update(
                 deleted=True, deleted_at=now
             )
-        Trace.objects.filter(project__in=projects).update(deleted=True, deleted_at=now)
+        stored_traces = Trace.objects.filter(project__in=projects, created_at__lte=now)
+        trace_ids = _first_ids(stored_traces)
+        stored_traces.filter(pk__in=trace_ids).update(deleted=True, deleted_at=now)
         from tracer.services.attachments.retention import (
             fence_projects,
             run_deletion_hook,
@@ -181,9 +193,10 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         # Deny attachment reads now; the lifecycle sweep then tombstones the
         # project's occurrences and the erase drain removes the bytes.
         run_deletion_hook(fence_projects, project_ids=project_ids)
-        ObservationSpan.objects.filter(project__in=projects).update(
+        _first_rows(ObservationSpan.objects.filter(project__in=projects), now).update(
             deleted=True, deleted_at=now
         )
+        _retire_first_scores(locked, now)
         UserAlertMonitor.objects.filter(project__in=projects).update(
             deleted=True, deleted_at=now
         )
@@ -191,11 +204,10 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         EvalTask.objects.filter(project__in=projects).update(
             deleted=True, deleted_at=now
         )
-        eval_configs = CustomEvalConfig.objects.filter(project__in=projects)
-        soft_delete_eval_results(
-            EvalLogger.objects.filter(custom_eval_config__in=eval_configs)
+        _retire_first_evaluations(deleted_ids, trace_ids, now)
+        CustomEvalConfig.objects.filter(project__in=projects).update(
+            deleted=True, deleted_at=now
         )
-        eval_configs.update(deleted=True, deleted_at=now)
         ExportSchedule.objects.filter(project__in=projects, enabled=True).update(
             enabled=False, updated_at=now
         )
@@ -219,6 +231,10 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             ObservabilityProvider.no_workspace_objects.filter(
                 project_id__in=deleted_ids, enabled=True
             ).update(enabled=False, updated_at=now)
+        # In this transaction: a deletion that commits has its work recorded.
+        project_retirement.schedule(
+            [(pid, org_id) for pid, org_id, _name, _workspace_id in locked], cutoff=now
+        )
 
     if invalidation_groups:
         batches = [
@@ -247,6 +263,49 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
     if pause_task_ids:
         transaction.on_commit(lambda: _pause_eval_task_workflows(pause_task_ids))
     return project_ids
+
+
+def _first_ids(rows: QuerySet[Any], limit: int | None = None) -> list[Any]:
+    """The ids of as many of ``rows`` as one delete request marks. Every
+    statement of the caller then works on the same ones."""
+    if limit is None:
+        limit = project_retirement.INLINE_ROWS
+    return list(rows.order_by().using("default").values_list("pk", flat=True)[:limit])
+
+
+def _first_rows(rows: QuerySet[Any], now) -> QuerySet[Any]:
+    """The first of ``rows``, of those stored by ``now``. The statement that
+    marks them asks for all of it again: a row that was given to another
+    project since its id was read is not marked."""
+    stored = rows.filter(created_at__lte=now)
+    return stored.filter(pk__in=_first_ids(stored))
+
+
+def _retire_first_scores(locked, now) -> None:
+    """Soft-delete the first scores that name the projects."""
+    by_organization: dict[Any, list[Any]] = {}
+    for project_id, organization_id, _name, _workspace_id in locked:
+        by_organization.setdefault(organization_id, []).append(project_id)
+    for organization_id, project_ids in by_organization.items():
+        # updated_at moves too, as in retire_trace_scores.
+        _first_rows(
+            project_rows.stamped_scores(project_ids, organization_id, now), now
+        ).update(deleted=True, deleted_at=now, updated_at=now)
+
+
+def _retire_first_evaluations(project_ids, trace_ids, now) -> None:
+    """Soft-delete the first results of the projects' configs and tasks, and
+    those on ``trace_ids`` that name neither."""
+    left = project_retirement.INLINE_ROWS
+    for rows in (
+        project_rows.evaluations_by_config(project_ids, now),
+        project_rows.evaluations_by_task(project_ids, now),
+        project_rows.evaluations_on_traces(project_ids, trace_ids, now),
+    ):
+        ids = _first_ids(rows, left)
+        if ids:
+            soft_delete_eval_results(rows.filter(pk__in=ids).order_by("pk"))
+        left -= len(ids)
 
 
 def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[str]:

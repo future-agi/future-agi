@@ -50,6 +50,7 @@ from model_hub.services.annotation_review_reopen import (
 from model_hub.services.annotation_review_reopen import (
     reopen_approved_item as _reopen_approved_item,
 )
+from model_hub.services.score_projects import score_project_write
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     MADE_BY_ANSWER,
@@ -778,7 +779,15 @@ def _auto_create_queue_items_for_default_queues(
             project_id = getattr(project, "id", None) or getattr(
                 source_obj, "project_id", None
             )
-        with cooperative_pg_response_writer(), transaction.atomic():
+        # This hook can run after the score transaction has committed.
+        with score_project_write(
+            source_type,
+            [project_id, score_project_id],
+            source_org.pk,
+            workspace=queue.workspace,
+        ) as using:
+            if using is None:
+                continue
             # As for a save: an item that went before it was held is made again.
             while True:
                 item, _ = get_or_create_source_queue_item(
@@ -1017,14 +1026,22 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     value = {"value": value}
             trace_id = _span_source_trace_id(source_type, source)
             try:
-                with cooperative_pg_response_writer(), transaction.atomic():
+                with score_project_write(
+                    source_type,
+                    [payload["project_id"]],
+                    item.organization_id,
+                    workspace=item.workspace,
+                    item=item,
+                ) as using:
+                    if using is None:
+                        return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
                     # The item can have been removed since it was read.
                     if not hold_queue_item(item.pk):
                         return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
                     # A token's random Score PK makes retries single-use, even
                     # concurrently or after soft deletion. Different tokens can
                     # collect independent anonymous feedback on the same key.
-                    Score.no_workspace_objects.create(
+                    Score.no_workspace_objects.using(using).create(
                         id=payload["score_id"],
                         source_type=source_type,
                         **{f"{fk_field}_id": payload["source_id"]},
@@ -1133,7 +1150,17 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
         source_trace_id = _span_source_trace_id(source_type, source_obj)
-        with cooperative_pg_response_writer(), transaction.atomic():
+        with score_project_write(
+            source_type,
+            [tracer_project_id],
+            request.organization.pk,
+            workspace=getattr(request, "workspace", None),
+        ) as using:
+            if using is None:
+                return self._gm.bad_request(
+                    "The source project is no longer available."
+                )
+            scores = Score.no_workspace_objects.using(using)
             # Resolve the queue context the score belongs to. Every Score must
             # have a non-null queue_item — caller may pass an explicit one
             # (queue-flow annotation), otherwise we attribute it to the source's
@@ -1161,7 +1188,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
             if _labels_of_other_projects([label], tracer_project_id, queue_item):
                 # Leave no item behind that was made for this score.
-                transaction.set_rollback(True)
+                transaction.set_rollback(True, using=using)
                 return self._gm.not_found(f"Label not found: {label_id}")
             conflict = _score_project_conflict(
                 queue_item,
@@ -1190,14 +1217,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 "deleted": False,
             }
             own_values = _own_values(
-                Score.no_workspace_objects.filter(**own_score_lookup)
+                scores.filter(**own_score_lookup)
                 .values_list("value", "value_history")
                 .first()
             )
             value_error = _single_score_value_error(label, data["value"], own_values)
             if value_error:
                 # Drop the default queue item this request may have made.
-                transaction.set_rollback(True)
+                transaction.set_rollback(True, using=using)
                 return self._gm.bad_request(value_error)
             # Upsert: update if exists, create if not.
             #
@@ -1211,7 +1238,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # field is still populated automatically via the post-save signal
             # (set_workspace_from_organization), so workspace-scoped reads
             # continue to work correctly.
-            score, created = Score.no_workspace_objects.update_or_create(
+            score, created = scores.update_or_create(
                 **own_score_lookup,
                 defaults={
                     "source_type": source_type,
@@ -1254,12 +1281,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     [label_id],
                     request.organization,
                     score_project_id=tracer_project_id or None,
-                )
+                ),
+                using=using,
             )
             transaction.on_commit(
                 lambda: _safe_auto_complete_queue_items(
                     source_type, source_obj, request.user
-                )
+                ),
+                using=using,
             )
 
         result = ScoreSerializer(score).data
@@ -1329,13 +1358,21 @@ class ScoreViewSet(viewsets.ModelViewSet):
             else None
         )
 
-        with cooperative_pg_response_writer(), transaction.atomic():
-            # Match archive/restore lock order: revision writer, then label rows
-            # in PK order. Only lock labels, not their workspaces.
-            locked_labels = (
-                AnnotationsLabels.all_objects.filter(
-                    organization=request.organization, pk__in=label_ids
+        with score_project_write(
+            source_type,
+            [tracer_project_id],
+            request.organization.pk,
+            workspace=getattr(request, "workspace", None),
+        ) as using:
+            if using is None:
+                return self._gm.bad_request(
+                    "The source project is no longer available."
                 )
+            scores = Score.no_workspace_objects.using(using)
+            # Lock labels in primary key order before holding any item.
+            locked_labels = (
+                AnnotationsLabels.all_objects.using(using)
+                .filter(organization=request.organization, pk__in=label_ids)
                 .order_by("pk")
                 .select_for_update(of=("self",), no_key=True)
             )
@@ -1437,13 +1474,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 # own score in this queue context.
                 if _annotation_value_is_blank(value):
                     now = timezone.now()
-                    if Score.no_workspace_objects.filter(**own_score_lookup).update(
+                    if scores.filter(**own_score_lookup).update(
                         deleted=True, deleted_at=now, updated_at=now
                     ):
                         cleared_any = True
                     continue
                 own_values = _own_values(
-                    Score.no_workspace_objects.filter(**own_score_lookup)
+                    scores.filter(**own_score_lookup)
                     .values_list("value", "value_history")
                     .first()
                 )
@@ -1461,7 +1498,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 # See comment in create() for why no_workspace_objects is used:
                 # avoids FOR UPDATE + nullable LEFT JOIN issue; workspace is
                 # assigned via post-save signal.
-                score, _ = Score.no_workspace_objects.update_or_create(
+                score, _ = scores.update_or_create(
                     **own_score_lookup,
                     defaults={
                         "source_type": source_type,
@@ -1589,12 +1626,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         written_label_ids,
                         request.organization,
                         score_project_id=tracer_project_id or None,
-                    )
+                    ),
+                    using=using,
                 )
                 transaction.on_commit(
                     lambda: _safe_auto_complete_queue_items(
                         source_type, source_obj, request.user
-                    )
+                    ),
+                    using=using,
                 )
             if cleared_any:
                 # As DELETE: a cleared answer settles after the notes. An item

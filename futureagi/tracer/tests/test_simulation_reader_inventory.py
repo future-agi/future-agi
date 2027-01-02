@@ -2337,6 +2337,44 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.project_tombstones": {
+        "next_span_day": filed(
+            PROJECT_SET,
+            why=(
+                "the next day a deleted project has spans on, and nothing else; the "
+                "project delete took it from Project.no_workspace_objects"
+            ),
+        ),
+        "live_span_keys": filed(
+            PROJECT_SET,
+            why=(
+                "ids, times and versions, no content, of the live spans of the one "
+                "project the project delete took from Project.no_workspace_objects"
+            ),
+        ),
+        "span_tombstones": filed(
+            PROJECT_SET,
+            why=(
+                "copies those spans of the one deleted project back into the same "
+                "table as tombstones and hands them to no one"
+            ),
+        ),
+        "_replaceable_keys": filed(
+            PROJECT_SET,
+            why=(
+                "versions and a count of foreign rows, no content, of those same "
+                "spans, asked again before their tombstones are written"
+            ),
+        ),
+        "projects_of_sources": filed(
+            BY_ID_ALONE,
+            why=(
+                "which projects of a score's organization know the trace, span or "
+                "session id the score names, and whether a row with it names "
+                "another organization"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.project_live_spans": {
         "project_has_live_span": filed(
             PROJECT_SET,
@@ -3908,6 +3946,8 @@ FILED: dict[str, Filing] = {
 # token adds its file here in the same commit; the case below is the prompt.
 TOKENS = re.compile(r"\bwith_simulation\b|\bsimulation_agent(?:__\w+)?\b")
 TOKEN_FILES = {
+    "model_hub/management/commands/restore_label_cascade_scores.py": "locks the live projects whose scores an operator restores",
+    "model_hub/services/score_projects.py": "locks the live projects of a score write, hidden or not",
     "tfc/utils/storage.py": "checks the owning organization of a recording's project",
     "tracer/models/project.py": "declares the column and the manager",
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
@@ -5328,6 +5368,10 @@ SOFT_PROJECT_COLUMNS = {
     "tracer.DatasetImportRequest.project_id": (
         "dataset import request dedupe record written only by dataset import "
         "views/tasks, never a simulated run"
+    ),
+    "tracer.ProjectRetirement.project_id": (
+        "a deleted project whose stored data is being marked deleted; written only "
+        "by the project delete, never by a simulated run"
     ),
     "tracer.SharedLink.trace_project_id": (
         "project ID pinned when creating a trace/session/feed share link; "

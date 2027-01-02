@@ -79,6 +79,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.topic_usage",
     # Retry of what a trace or session delete could not finish at once
     "tracer.tasks.trace_delete_cascade",
+    # The stored data of deleted projects, marked deleted in the background
+    "tracer.tasks.project_retirement",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
     # Offloaded observe media purge (PII redaction on) and prefix sweeps
