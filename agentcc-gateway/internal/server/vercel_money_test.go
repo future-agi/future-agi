@@ -1098,3 +1098,29 @@ func TestCloneMirrorChatRequestClearsProviderOptions(t *testing.T) {
 		t.Fatal("cloneMirrorChatRequest mutated original request Extra")
 	}
 }
+
+type stubTargetIDProvider struct {
+	providers.Provider
+	id string
+}
+
+func (s stubTargetIDProvider) ID() string { return s.id }
+
+func TestRoutingTargetIDStripsOrgAndPoolSuffixes(t *testing.T) {
+	rc := &models.RequestContext{Provider: "openrouter", Metadata: map[string]string{"org_id": "org-r"}}
+	cases := []struct {
+		name string
+		p    providers.Provider
+		want string
+	}{
+		{"byok_org_instance", stubTargetIDProvider{id: "openrouter_org_org-r"}, "openrouter"},
+		{"pooled_org_instance", stubTargetIDProvider{id: "openrouter_org_org-r:pool:acct1:0123456789abcdef"}, "openrouter"},
+		{"failover_vercel_hop", stubTargetIDProvider{id: "vercel"}, "vercel"},
+		{"nil_provider_falls_back_to_rc", nil, "openrouter"},
+	}
+	for _, tc := range cases {
+		if got := routingTargetID(rc, tc.p); got != tc.want {
+			t.Errorf("%s: routingTargetID = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

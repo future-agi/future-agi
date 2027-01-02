@@ -2,6 +2,7 @@ package server
 
 import (
 	"log/slog"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -142,10 +143,16 @@ func hasPassThrough(o *models.RoutingOptions) bool {
 // or p itself) is configured with type openrouter.
 // routingTargetID returns the actual provider ID for this dispatch hop,
 // preferring p.ID() over rc.Provider so streaming failover hops (where
-// rc.Provider may still name the previous provider) are classified accurately.
+// rc.Provider may still name the previous provider) are classified accurately,
+// and stripping the per-org instance suffix ("_org_<orgID>") so BYOK org
+// providers still match their base provider type.
 func routingTargetID(rc *models.RequestContext, p providers.Provider) string {
 	if p != nil && p.ID() != "" {
-		return p.ID()
+		id := p.ID()
+		if end := strings.LastIndex(id, "_org_"); end > 0 {
+			id = id[:end]
+		}
+		return id
 	}
 	if rc != nil {
 		return rc.Provider
