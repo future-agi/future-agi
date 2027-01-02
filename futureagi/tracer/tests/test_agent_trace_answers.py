@@ -1321,3 +1321,323 @@ def test_many_spans_without_a_parent_all_keep_their_texts():
     assert all(row["input"] and row["output"] for row in answer["spans"])
     assert len(answer["spans"]) == 25
     assert _size(answer) < 38_000
+
+
+def test_llm_spans_expose_attribute_names_and_prompt_info():
+    from tracer.views.agent_answers import compact_trace
+
+    start = datetime(2026, 12, 31, tzinfo=UTC)
+    entries = [
+        {
+            "observation_span": {
+                "id": "0" * 16,
+                "parent_span_id": None,
+                "name": "agent",
+                "observation_type": "agent",
+                "start_time": start,
+                "span_attributes": {"customer.plan": "pro"},
+            },
+            "children": [
+                {
+                    "observation_span": {
+                        "id": "1" * 16,
+                        "parent_span_id": "0" * 16,
+                        "name": "chat",
+                        "observation_type": "llm",
+                        "start_time": start + timedelta(milliseconds=10),
+                        "span_attributes": {
+                            "gen_ai.prompt.template.name": "support-reply",
+                            "gen_ai.prompt.template.version": "v2",
+                            "gen_ai.prompt.template.label": "production",
+                            "llm.temperature": 0.2,
+                            **{f"custom.flag_{index:02}": 1 for index in range(25)},
+                        },
+                    },
+                    "children": [],
+                },
+                {
+                    "observation_span": {
+                        "id": "2" * 16,
+                        "parent_span_id": "0" * 16,
+                        "name": "lookup",
+                        "observation_type": "tool",
+                        "start_time": start + timedelta(milliseconds=20),
+                        "span_attributes": {"tool.custom": "hidden"},
+                    },
+                    "children": [],
+                },
+            ],
+        }
+    ]
+    answer = compact_trace({"trace": {"id": "t"}, "observation_spans": entries})
+    root, llm, tool = answer["spans"]
+    assert root["attribute_names"] == ["customer.plan"]
+    assert "prompt" not in root
+    assert llm["prompt"] == {
+        "name": "support-reply",
+        "version": "v2",
+        "label": "production",
+    }
+    assert len(llm["attribute_names"]) == 20
+    assert llm["attribute_names_left_out"] == 5
+    assert "attribute_names" not in tool
+    assert "prompt" not in tool
+
+
+def test_compact_trace_falls_back_to_span_metadata():
+    from tracer.views.agent_answers import compact_trace
+
+    start = datetime(2026, 12, 31, tzinfo=UTC)
+    meta = {
+        "app_version": "v1.8",
+        "region": "eu-west",
+        "plan": "pro",
+        "channel": "web",
+    }
+    # Empty JSON string on the trace row falls back to span_attributes.metadata.
+    from_attrs = compact_trace(
+        {
+            "trace": {"id": "t1", "metadata": "{}"},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "start_time": start,
+                        "metadata": {},
+                        "span_attributes": {"metadata": json.dumps(meta)},
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert from_attrs["trace"]["metadata"] == meta
+
+    # ClickHouse span.metadata wins over span_attributes.metadata when trace is empty.
+    from_span_col = compact_trace(
+        {
+            "trace": {"id": "t2", "metadata": None},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "start_time": start,
+                        "metadata": {"region": "us-east"},
+                        "span_attributes": {"metadata": json.dumps(meta)},
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert from_span_col["trace"]["metadata"] == {"region": "us-east"}
+
+    # Non-empty trace.metadata is preserved untouched.
+    direct = compact_trace(
+        {
+            "trace": {"id": "t3", "metadata": {"channel": "api"}},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "start_time": start,
+                        "metadata": meta,
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert direct["trace"]["metadata"] == {"channel": "api"}
+
+
+def test_compact_trace_bounds_metadata_and_keeps_prompt_scalar():
+    from unittest.mock import patch
+
+    from tracer.views.agent_answers import compact_trace
+
+    start = datetime(2026, 12, 31, tzinfo=UTC)
+    deep_nested = "[" * 1500 + "]" * 1500
+    huge_json = json.dumps({"app_version": "v1.8", "pad": "x" * 20_000})
+    json_prompt_name = '{"template": "support"}'
+    long_prompt_version = "v" + "9" * 260
+    secret_value = "secret-value-never-returned"
+
+    with patch(
+        "tracer.views.agent_answers.json.loads",
+        side_effect=RecursionError("maximum recursion depth exceeded"),
+    ):
+        nested_answer = compact_trace(
+            {
+                "trace": {"id": "t1", "metadata": deep_nested},
+                "observation_spans": [
+                    {
+                        "observation_span": {
+                            "id": "0" * 16,
+                            "parent_span_id": None,
+                            "observation_type": "llm",
+                            "start_time": start,
+                            "span_attributes": {
+                                "gen_ai.prompt.template.name": json_prompt_name,
+                                "gen_ai.prompt.template.version": long_prompt_version,
+                                "customer.api_token": secret_value,
+                            },
+                        },
+                        "children": [],
+                    }
+                ],
+            }
+        )
+    assert nested_answer["trace"]["metadata"].startswith("[[[")
+    assert "characters left out" in nested_answer["trace"]["metadata"]
+
+    prompt_answer = compact_trace(
+        {
+            "trace": {"id": "t1b"},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "observation_type": "llm",
+                        "start_time": start,
+                        "span_attributes": {
+                            "gen_ai.prompt.template.name": json_prompt_name,
+                            "gen_ai.prompt.template.version": long_prompt_version,
+                            "customer.api_token": secret_value,
+                        },
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert prompt_answer["spans"][0]["prompt"]["name"] == json_prompt_name
+    assert isinstance(prompt_answer["spans"][0]["prompt"]["version"], str)
+    assert "characters left out" in prompt_answer["spans"][0]["prompt"]["version"]
+    assert prompt_answer["spans"][0]["attribute_names"] == ["customer.api_token"]
+    assert secret_value not in json.dumps(prompt_answer)
+
+    with patch("tracer.views.agent_answers.json.loads") as mock_loads:
+        huge_answer = compact_trace(
+            {
+                "trace": {"id": "t2", "metadata": "   "},
+                "observation_spans": [
+                    {
+                        "observation_span": {
+                            "id": "0" * 16,
+                            "parent_span_id": None,
+                            "start_time": start,
+                            "span_attributes": {"metadata": huge_json},
+                        },
+                        "children": [],
+                    }
+                ],
+            }
+        )
+        mock_loads.assert_not_called()
+    assert isinstance(huge_answer["trace"]["metadata"], str)
+    assert "characters left out" in huge_answer["trace"]["metadata"]
+
+
+def test_compact_trace_rejects_deep_surrogate_and_nonfinite_values():
+    from tracer.views.agent_answers import compact_trace
+
+    start = datetime(2026, 12, 31, tzinfo=UTC)
+
+    # Real json.loads: 120 nested arrays exceed MCP's depth limiter (100).
+    deep_120 = "[" * 120 + "]" * 120
+    deep_answer = compact_trace(
+        {"trace": {"id": "t1", "metadata": deep_120}, "observation_spans": []}
+    )
+    assert deep_answer["trace"]["metadata"] == deep_120
+    json.dumps(deep_answer, allow_nan=False).encode("utf-8")
+
+    # Real json.loads: unpaired surrogate escape inside JSON string.
+    surrogate_json = '{"note": "\\ud800"}'
+    surrogate_answer = compact_trace(
+        {
+            "trace": {"id": "t2", "metadata": surrogate_json},
+            "observation_spans": [
+                {
+                    "observation_span": {
+                        "id": "0" * 16,
+                        "parent_span_id": None,
+                        "observation_type": "llm",
+                        "start_time": start,
+                        "span_attributes": {
+                            "gen_ai.prompt.template.name": "bad\ud800name",
+                            "gen_ai.prompt.template.version": float("nan"),
+                            "fi.prompt.version": float("inf"),
+                            "prompt.version": False,
+                            "fi.prompt.label": 0,
+                            "custom.bad\ud800key": "v",
+                        },
+                    },
+                    "children": [],
+                }
+            ],
+        }
+    )
+    assert surrogate_answer["trace"]["metadata"] == surrogate_json
+    assert surrogate_answer["spans"][0]["prompt"] == {
+        "name": "bad\ufffdname",
+        "version": False,
+        "label": 0,
+    }
+    assert surrogate_answer["spans"][0]["attribute_names"] == [
+        "custom.bad\ufffdkey",
+        "prompt.version",
+    ]
+    json.dumps(surrogate_answer, allow_nan=False).encode("utf-8")
+
+    # Non-finite JSON constants and Python float values remain strict JSON.
+    for bad_meta in ('{"x": NaN}', '{"x": Infinity}', {"x": float("-inf")}):
+        answer = compact_trace(
+            {"trace": {"id": "t3", "metadata": bad_meta}, "observation_spans": []}
+        )
+        assert isinstance(answer["trace"]["metadata"], str)
+        json.dumps(answer, allow_nan=False).encode("utf-8")
+
+
+def test_list_page_omits_total_rows_when_lower_bound():
+    from tracer.views.agent_answers import TRACE, list_page
+
+    query = {"filters": [], "attribute_keys": []}
+    lower = list_page(
+        {
+            "table": [{"trace_id": "t1"}],
+            "metadata": {
+                "total_rows": 6,
+                "total_rows_is_lower_bound": True,
+                "has_more": True,
+                "next_cursor": "abc",
+            },
+        },
+        TRACE,
+        query=query,
+        names={},
+    )
+    assert "total_rows" not in lower["metadata"]
+    assert lower["metadata"]["total_rows_is_lower_bound"] is True
+    assert lower["metadata"]["has_more"] is True
+    assert lower["metadata"]["next_cursor"] == "abc"
+
+    exact = list_page(
+        {
+            "table": [{"trace_id": "t1"}],
+            "metadata": {
+                "total_rows": 32,
+                "total_rows_is_lower_bound": False,
+                "has_more": False,
+            },
+        },
+        TRACE,
+        query=query,
+        names={},
+    )
+    assert exact["metadata"]["total_rows"] == 32
+    assert exact["metadata"]["total_rows_is_lower_bound"] is False
