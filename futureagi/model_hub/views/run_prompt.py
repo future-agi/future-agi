@@ -64,6 +64,8 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     RETIRED_MODELS,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
+    InvalidCustomModelKeyError,
+    InvalidProviderKeyError,
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
@@ -136,6 +138,14 @@ from model_hub.services.column_service import (
 )
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
+from model_hub.services.model_route import (
+    OP_RUN_PROMPT,
+    ModelRouteError,
+    ModelRouteUnavailable,
+    availability_fields,
+    bind_managed_route,
+    managed_model_names,
+)
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
 from model_hub.services.run_prompt_ownership import (
     OwnershipLostError,
@@ -3747,11 +3757,38 @@ class PreviewRunPromptColumnView(APIView):
                 organization_id=organization_id,
                 workspace_id=workspace_id,
             )
-            model_manager.get_api_key(
-                organization_id=organization_id,
-                workspace_id=workspace_id,
-                provider=provider,
-            )
+            try:
+                model_manager.get_api_key(
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    provider=provider,
+                )
+            except (InvalidProviderKeyError, InvalidCustomModelKeyError):
+                raise
+            except MissingProviderKeyError as missing_key_err:
+                if (
+                    not organization_id
+                    or config.get("output_format", "string") == "audio"
+                ):
+                    raise
+                model_mode = model_manager.model_mode()
+                if model_mode is None and getattr(
+                    model_manager, "resolved_model_name", None
+                ):
+                    model_mode = model_manager.model_mode(
+                        model_manager.resolved_model_name
+                    )
+                try:
+                    bind_managed_route(
+                        organization_id=organization_id,
+                        workspace_id=workspace_id,
+                        model_name=config.get("model", ""),
+                        provider=provider,
+                        operation=OP_RUN_PROMPT,
+                        model_mode=model_mode,
+                    )
+                except ModelRouteUnavailable:
+                    raise missing_key_err from None
 
             responses: list[Any] = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
@@ -3884,7 +3921,7 @@ class PreviewRunPromptColumnView(APIView):
                 }
             )
 
-        except (MissingProviderKeyError, UnavailableModelError) as exc:
+        except (MissingProviderKeyError, UnavailableModelError, ModelRouteError) as exc:
             logger.warning(
                 "prompt_preview_configuration_invalid", error_type=type(exc).__name__
             )
@@ -4282,25 +4319,65 @@ class RetrieveRunPromptOptionsView(APIView):
             )
 
             providers = LiteLlmModelProvider.get_choices()
-            existing_keys = set(
+            known_providers = {provider[0] for provider in providers}
+            saved_keys = set(
                 LiteLLMModelManager.get_available_providers(
                     organization_id,
                     workspace_id=workspace_id,
                 )
             )
-            existing_keys.update(
+            rejected_keys = set(
+                LiteLLMModelManager.get_auth_rejected_providers(
+                    organization_id,
+                    workspace_id=workspace_id,
+                )
+            )
+            healthy_saved_keys = saved_keys - rejected_keys
+            gateway_keys = set(
                 get_gateway_provider_names(organization_id, workspace_id=workspace_id)
             )
+            custom_models_qs = (
+                CustomAIModel.no_workspace_objects.filter(
+                    Q(workspace_id=workspace_id) | Q(workspace__isnull=True),
+                    organization_id=organization_id,
+                    deleted=False,
+                )
+                if workspace_id is not None
+                else CustomAIModel.objects.filter(
+                    organization_id=organization_id,
+                    deleted=False,
+                )
+            )
+            custom_model_names = set(
+                custom_models_qs.values_list("user_model_id", flat=True)
+            )
+            managed_models = managed_model_names(
+                organization=organization,
+                workspace=workspace,
+                models=available_models,
+            )
 
-            # Create provider lookup dictionary directly
-            provider_has_key = {
-                provider[0]: provider[0] in existing_keys for provider in providers
-            }
-
-            # Add is_available based on provider status
+            # Add is_available, credential_mode and payer based on BYOK-first
+            # status (keeping rejected BYOK keys as unavailable BYOK) and
+            # Future AGI managed-credit eligibility.
             for model in available_models:
                 provider = model.get("providers")
-                model["is_available"] = provider_has_key.get(provider, False)
+                model_name_val = model.get("model_name")
+                is_custom_model = model_name_val in custom_model_names
+                has_rejected_saved_key = provider in rejected_keys
+                has_healthy_byok = is_custom_model or (
+                    not has_rejected_saved_key
+                    and provider in known_providers
+                    and (provider in healthy_saved_keys or provider in gateway_keys)
+                )
+                byok_credential = has_healthy_byok or has_rejected_saved_key
+                model.update(
+                    availability_fields(
+                        listed_available=has_healthy_byok,
+                        byok_credential=byok_credential,
+                        managed_available=model_name_val in managed_models,
+                    )
+                )
 
             # Get available tools for the organization
             given_tools = Tools.objects.filter(organization=organization).values(
@@ -4491,33 +4568,44 @@ class LiteLLMModelListView(APIView):
         # Use the same workspace-first, organization-second precedence as preview
         # execution to compute provider availability without reading key material.
         workspace = getattr(request, "workspace", None)
-        valid_providers = LiteLLMModelManager.get_available_providers(
-            organization.id,
-            workspace_id=getattr(workspace, "id", None),
+        workspace_id = getattr(workspace, "id", None)
+        saved_providers = set(
+            LiteLLMModelManager.get_available_providers(
+                organization.id,
+                workspace_id=workspace_id,
+            )
         )
+        rejected_providers = set(
+            LiteLLMModelManager.get_auth_rejected_providers(
+                organization.id,
+                workspace_id=workspace_id,
+            )
+        )
+        healthy_saved_providers = saved_providers - rejected_providers
 
         # The rows the model manager lists and runs in this workspace: its own
         # and the organization's rows saved without a workspace.
         custom_models = (
             CustomAIModel.no_workspace_objects.filter(
-                Q(workspace=workspace) | Q(workspace__isnull=True)
+                Q(workspace=workspace) | Q(workspace__isnull=True),
+                deleted=False,
             )
             if workspace is not None
-            else CustomAIModel.objects.all()
+            else CustomAIModel.objects.filter(deleted=False)
         )
-        valid_providers.update(
+        custom_model_rows = list(
             custom_models.filter(organization=organization).values_list(
-                "provider", flat=True
+                "user_model_id", "provider"
             )
         )
-
-        workspace_id = getattr(workspace, "id", None)
+        custom_model_names = {name for name, _ in custom_model_rows if name}
+        custom_model_providers = {prov for _, prov in custom_model_rows if prov}
 
         from model_hub.services.gateway_provider_keys import (
             get_gateway_provider_names,
         )
 
-        valid_providers.update(
+        gateway_providers = set(
             get_gateway_provider_names(organization.id, workspace_id=workspace_id)
         )
 
@@ -4626,15 +4714,23 @@ class LiteLLMModelListView(APIView):
             get_model_reasoning_capabilities,
         )
 
-        for model in available_models:
-            if model is None:
-                continue
+        listed_models = [
+            model
+            for model in available_models
+            if model is not None
+            and not (
+                exclude_providers and model.get("providers", "") in exclude_providers
+            )
+        ]
+        managed_models = managed_model_names(
+            organization=organization,
+            workspace=workspace,
+            models=listed_models,
+        )
 
+        for model in listed_models:
             provider = model.get("providers", "")
-
-            # Combine provider exclusion checks
-            if exclude_providers and provider in exclude_providers:
-                continue
+            model_name_val = model["model_name"]
 
             # Cache logo URL lookup
             if provider not in logo_cache:
@@ -4644,15 +4740,30 @@ class LiteLLMModelListView(APIView):
             key_type = model.get("mode") if model.get("mode") else "text"
 
             supports_reasoning, reasoning_levels = get_model_reasoning_capabilities(
-                model["model_name"],
+                model_name_val,
                 provider=provider,
                 mode=model.get("mode"),
             )
-            # Use dict comprehension for model data
+            is_custom_model = model_name_val in custom_model_names
+            has_rejected_saved_key = provider in rejected_providers
+            has_healthy_byok = is_custom_model or (
+                not has_rejected_saved_key
+                and (
+                    provider in healthy_saved_providers
+                    or provider in gateway_providers
+                    or provider in custom_model_providers
+                )
+            )
+            byok_credential = has_healthy_byok or has_rejected_saved_key
+            access = availability_fields(
+                listed_available=has_healthy_byok,
+                byok_credential=byok_credential,
+                managed_available=model_name_val in managed_models,
+            )
             model_data = {
-                "model_name": model["model_name"],
+                "model_name": model_name_val,
                 "providers": provider,
-                "is_available": provider in valid_providers,
+                **access,
                 "logo_url": logo_cache[provider],
                 "best_for": model.get("best_for"),
                 "use_case": model.get("use_case"),

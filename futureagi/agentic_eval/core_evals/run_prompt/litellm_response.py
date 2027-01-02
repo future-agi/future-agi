@@ -15,6 +15,8 @@ from agentic_eval.core_evals.run_prompt.otel_spans import (
     run_prompt_span,
 )
 from agentic_eval.core_evals.run_prompt.litellm_models import (
+    InvalidCustomModelKeyError,
+    InvalidProviderKeyError,
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
@@ -22,6 +24,12 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
 from model_hub.services.custom_endpoint import post_custom_endpoint
+from model_hub.services.model_route import (
+    OP_RUN_PROMPT,
+    ModelRouteError,
+    ModelRouteUnavailable,
+    bind_managed_route,
+)
 from model_hub.services.provider_key_auth import (
     ProviderKeyRejectedError,
     is_short_circuited,
@@ -3377,26 +3385,57 @@ class RunPrompt:
                 resolved_id = resolve_voice_id(self.run_prompt_config["voice_id"])
                 self.run_prompt_config["voice_id"] = resolved_id
 
-            # Setup model manager and get provider/API key
+            # Setup model manager and get provider/API key (BYOK-first)
             model_manager = LiteLLMModelManager(
                 self.model, organization_id=self.organization_id
             )
             provider = model_manager.get_provider(
                 model_name=self.model, organization_id=self.organization_id
             )
-            api_key = model_manager.get_api_key(
-                organization_id=self.organization_id,
-                workspace_id=self.workspace_id,
-                provider=provider,
-            )
-            loaded_entry = getattr(model_manager, "api_key_entry", None)
-            key_entry = tracked_key_entry(loaded_entry)
-            if is_short_circuited(key_entry):
-                raise ProviderKeyRejectedError(provider)
+            managed_route_binding = None
+            api_key = None
+            try:
+                api_key = model_manager.get_api_key(
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
+                    provider=provider,
+                )
+            except (InvalidProviderKeyError, InvalidCustomModelKeyError):
+                # Saved BYOK/custom key is unusable; never fall back to managed credits.
+                raise
+            except MissingProviderKeyError as missing_key_err:
+                if not self.organization_id or self.output_format == "audio":
+                    raise
+                model_mode = model_manager.model_mode()
+                if model_mode is None and getattr(
+                    model_manager, "resolved_model_name", None
+                ):
+                    model_mode = model_manager.model_mode(
+                        model_manager.resolved_model_name
+                    )
+                try:
+                    managed_route_binding = bind_managed_route(
+                        organization_id=self.organization_id,
+                        workspace_id=self.workspace_id,
+                        model_name=self.model,
+                        provider=provider,
+                        operation=OP_RUN_PROMPT,
+                        model_mode=model_mode,
+                    )
+                except ModelRouteUnavailable:
+                    raise missing_key_err from None
 
-            # Normalize API key format
-            api_key = normalize_saved_key_config(api_key)
-            self.api_key = api_key
+            if managed_route_binding is None:
+                loaded_entry = getattr(model_manager, "api_key_entry", None)
+                key_entry = tracked_key_entry(loaded_entry)
+                if is_short_circuited(key_entry):
+                    raise ProviderKeyRejectedError(provider)
+
+                # Normalize API key format
+                api_key = normalize_saved_key_config(api_key)
+                self.api_key = api_key
+            else:
+                self.api_key = None
 
             # Create handler context
             context = ModelHandlerContext.from_run_prompt(
@@ -3408,9 +3447,12 @@ class RunPrompt:
                 run_type=run_type,
                 provider=provider,
                 api_key=api_key,
+                managed_route_binding=managed_route_binding,
             )
-            context.uses_saved_provider_key = key_entry is not None
-            context.uses_gateway_provider_key = bool(
+            context.uses_saved_provider_key = (
+                managed_route_binding is None and key_entry is not None
+            )
+            context.uses_gateway_provider_key = managed_route_binding is None and bool(
                 getattr(model_manager, "uses_gateway_provider_key", False)
             )
 
@@ -3447,9 +3489,10 @@ class RunPrompt:
             UnavailableModelError,
             ProviderKeyRejectedError,
             CustomModelCredentialError,
+            ModelRouteError,
         ):
-            # Expected setup failure: preserve the type for the run boundary.
-            # Logging here would multiply the warning for multi-row runs.
+            # Expected setup or managed-route failure: preserve type and
+            # user-safe message for the run boundary.
             raise
         except Exception as e:
             context = ErrorContext(
@@ -3500,26 +3543,59 @@ class RunPrompt:
                 )
                 self.run_prompt_config["voice_id"] = resolved_id
 
-            # Setup model manager and get provider/API key (async)
+            # Setup model manager and get provider/API key (async, BYOK-first)
             model_manager = await sync_to_async(LiteLLMModelManager)(
                 self.model, organization_id=self.organization_id
             )
             provider = await sync_to_async(model_manager.get_provider)(
                 model_name=self.model, organization_id=self.organization_id
             )
-            api_key = await sync_to_async(model_manager.get_api_key)(
-                organization_id=self.organization_id,
-                workspace_id=self.workspace_id,
-                provider=provider,
-            )
-            loaded_entry = getattr(model_manager, "api_key_entry", None)
-            key_entry = tracked_key_entry(loaded_entry)
-            if is_short_circuited(key_entry):
-                raise ProviderKeyRejectedError(provider)
+            managed_route_binding = None
+            api_key = None
+            try:
+                api_key = await sync_to_async(model_manager.get_api_key)(
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
+                    provider=provider,
+                )
+            except (InvalidProviderKeyError, InvalidCustomModelKeyError):
+                # Saved BYOK/custom key is unusable; never fall back to managed credits.
+                raise
+            except MissingProviderKeyError as missing_key_err:
+                if not self.organization_id or self.output_format == "audio":
+                    raise
+                model_mode = model_manager.model_mode()
+                if model_mode is None and getattr(
+                    model_manager, "resolved_model_name", None
+                ):
+                    model_mode = model_manager.model_mode(
+                        model_manager.resolved_model_name
+                    )
+                try:
+                    managed_route_binding = await sync_to_async(
+                        bind_managed_route, thread_sensitive=True
+                    )(
+                        organization_id=self.organization_id,
+                        workspace_id=self.workspace_id,
+                        model_name=self.model,
+                        provider=provider,
+                        operation=OP_RUN_PROMPT,
+                        model_mode=model_mode,
+                    )
+                except ModelRouteUnavailable:
+                    raise missing_key_err from None
 
-            # Normalize API key format
-            api_key = normalize_saved_key_config(api_key)
-            self.api_key = api_key
+            if managed_route_binding is None:
+                loaded_entry = getattr(model_manager, "api_key_entry", None)
+                key_entry = tracked_key_entry(loaded_entry)
+                if is_short_circuited(key_entry):
+                    raise ProviderKeyRejectedError(provider)
+
+                # Normalize API key format
+                api_key = normalize_saved_key_config(api_key)
+                self.api_key = api_key
+            else:
+                self.api_key = None
 
             # Create handler context
             # Note: Pass "type" as "run_type" for consistency in handler
@@ -3532,9 +3608,12 @@ class RunPrompt:
                 run_type=type,  # Map "type" param to "run_type" for handler
                 provider=provider,
                 api_key=api_key,
+                managed_route_binding=managed_route_binding,
             )
-            context.uses_saved_provider_key = key_entry is not None
-            context.uses_gateway_provider_key = bool(
+            context.uses_saved_provider_key = (
+                managed_route_binding is None and key_entry is not None
+            )
+            context.uses_gateway_provider_key = managed_route_binding is None and bool(
                 getattr(model_manager, "uses_gateway_provider_key", False)
             )
 
@@ -3571,9 +3650,10 @@ class RunPrompt:
             UnavailableModelError,
             ProviderKeyRejectedError,
             CustomModelCredentialError,
+            ModelRouteError,
         ):
-            # Expected setup failure: preserve the type for the run boundary.
-            # Logging here would multiply the warning for multi-row runs.
+            # Expected setup or managed-route failure: preserve type and
+            # user-safe message for the run boundary.
             raise
         except Exception as e:
             context = ErrorContext(

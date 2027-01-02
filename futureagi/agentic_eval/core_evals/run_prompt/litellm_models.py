@@ -23,6 +23,7 @@ logger = structlog.get_logger(__name__)
 _CONFIGURED_API_KEY_Q = Q(key__regex=r"^(?!\s*$).+") | Q(
     config_json__regex=r"^(?!(\s*|{}|null)$).+"
 )
+_AUTH_REJECTED_API_KEY_Q = Q(auth_error_class__regex=r"^(?!\s*$).+")
 
 
 class UnavailableModelError(ValueError):
@@ -806,25 +807,31 @@ class LiteLLMModelManager:
             return None
 
     @classmethod
-    def get_available_providers(cls, organization_id, workspace_id=None) -> set[str]:
-        """Return providers with a configured saved key for this scope.
-
-        Uses the same workspace-first, organization-second precedence and
-        active-workspace checks as ``_find_api_key_entry`` without fetching
-        or exposing key material.
+    def _resolve_api_key_provider_states(
+        cls, organization_id, workspace_id=None
+    ) -> dict[str, tuple[bool, bool]]:
+        """Resolve ``provider -> (has_key, is_auth_rejected)`` using the same
+        workspace-first, organization-second precedence and row ordering as
+        ``_find_api_key_entry`` without fetching or exposing key material.
         """
         if not organization_id:
-            return set()
+            return {}
 
         has_key_expr = Case(
             When(_CONFIGURED_API_KEY_Q, then=Value(True)),
             default=Value(False),
             output_field=BooleanField(),
         )
+        is_auth_rejected_expr = Case(
+            When(_AUTH_REJECTED_API_KEY_Q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
+        key_order = ("-updated_at", "-created_at", "-id")
 
         if not workspace_id:
             if no_workspace_access_bound():
-                return set()
+                return {}
             workspace_id = cls._resolve_default_workspace_id(organization_id)
 
         if workspace_id:
@@ -833,7 +840,7 @@ class LiteLLMModelManager:
                 str(workspace.pk) != str(workspace_id)
                 or str(workspace.organization_id) != str(organization_id)
             ):
-                return set()
+                return {}
 
             workspace_rows = (
                 ApiKey.objects.filter(
@@ -843,8 +850,12 @@ class LiteLLMModelManager:
                     workspace__is_active=True,
                     workspace__deleted=False,
                 )
-                .annotate(has_key=has_key_expr)
-                .values_list("provider", "has_key")
+                .order_by(*key_order)
+                .annotate(
+                    has_key=has_key_expr,
+                    is_auth_rejected=is_auth_rejected_expr,
+                )
+                .values_list("provider", "has_key", "is_auth_rejected")
             )
             org_rows = (
                 ApiKey.no_workspace_objects.filter(
@@ -854,28 +865,81 @@ class LiteLLMModelManager:
                     organization__workspaces__is_active=True,
                     organization__workspaces__deleted=False,
                 )
-                .annotate(has_key=has_key_expr)
-                .values_list("provider", "has_key")
+                .order_by(*key_order)
+                .annotate(
+                    has_key=has_key_expr,
+                    is_auth_rejected=is_auth_rejected_expr,
+                )
+                .values_list("provider", "has_key", "is_auth_rejected")
             )
-            resolved: dict[str, bool] = {}
-            for provider, has_key in workspace_rows:
-                resolved.setdefault(provider, bool(has_key))
-            for provider, has_key in org_rows:
-                resolved.setdefault(provider, bool(has_key))
-            return {provider for provider, has_key in resolved.items() if has_key}
+            resolved: dict[str, tuple[bool, bool]] = {}
+            for provider, has_key, is_auth_rejected in workspace_rows:
+                resolved.setdefault(provider, (bool(has_key), bool(is_auth_rejected)))
+            for provider, has_key, is_auth_rejected in org_rows:
+                resolved.setdefault(provider, (bool(has_key), bool(is_auth_rejected)))
+            return resolved
 
         org_rows = (
             ApiKey.objects.filter(
                 organization_id=organization_id,
                 workspace_id__isnull=True,
             )
-            .annotate(has_key=has_key_expr)
-            .values_list("provider", "has_key")
+            .order_by(*key_order)
+            .annotate(
+                has_key=has_key_expr,
+                is_auth_rejected=is_auth_rejected_expr,
+            )
+            .values_list("provider", "has_key", "is_auth_rejected")
         )
         resolved = {}
-        for provider, has_key in org_rows:
-            resolved.setdefault(provider, bool(has_key))
-        return {provider for provider, has_key in resolved.items() if has_key}
+        for provider, has_key, is_auth_rejected in org_rows:
+            resolved.setdefault(provider, (bool(has_key), bool(is_auth_rejected)))
+        return resolved
+
+    @classmethod
+    def get_available_providers(
+        cls,
+        organization_id,
+        workspace_id=None,
+        *,
+        exclude_auth_rejected: bool = False,
+    ) -> set[str]:
+        """Return providers with a configured saved key for this scope.
+
+        Uses the same workspace-first, organization-second precedence and
+        active-workspace checks as ``_find_api_key_entry`` without fetching
+        or exposing key material.
+        """
+        resolved = cls._resolve_api_key_provider_states(
+            organization_id, workspace_id=workspace_id
+        )
+        if exclude_auth_rejected:
+            return {
+                provider
+                for provider, (has_key, rejected) in resolved.items()
+                if has_key and not rejected
+            }
+        return {provider for provider, (has_key, _) in resolved.items() if has_key}
+
+    @classmethod
+    def get_auth_rejected_providers(
+        cls, organization_id, workspace_id=None
+    ) -> set[str]:
+        """Return providers whose effective configured ApiKey row was
+        rejected by the provider (non-empty ``auth_error_class``).
+
+        Follows the same workspace-first, organization-second precedence as
+        ``_find_api_key_entry`` so a rejected workspace key shadows a healthy
+        organization-level fallback key.
+        """
+        resolved = cls._resolve_api_key_provider_states(
+            organization_id, workspace_id=workspace_id
+        )
+        return {
+            provider
+            for provider, (has_key, rejected) in resolved.items()
+            if has_key and rejected
+        }
 
     def _find_api_key_entry(self, organization_id, workspace_id, provider):
         """Workspace-scoped key wins if present; falls back to the

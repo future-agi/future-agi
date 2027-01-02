@@ -123,11 +123,21 @@ class LLMHandler(BaseModelHandler):
     def _build_payload(self) -> dict[str, Any]:
         """The LiteLLM payload of this call.
 
+        A managed Future AGI credits route carries no provider key and skips
+        ``_add_api_key`` completely so no credentials enter the request dict.
         An AI Gateway key saved for a custom base URL keeps that URL as
         ``api_base``, so the direct call made when the gateway one fails goes
         to the same host (through the guarded client), never to the vendor's.
         The gateway call reads neither field.
         """
+        if self.context.managed_route_binding is not None:
+            return PayloadBuilder.build_llm_payload(
+                self.context,
+                self.context.provider or "openai",
+                None,
+                custom_goes_to_http=True,
+                include_api_key=False,
+            )
         api_key, api_base = self.context.api_key, None
         if self.context.uses_gateway_provider_key and self.context.provider != "azure":
             from model_hub.services.gateway_provider_keys import split_custom_endpoint
@@ -149,6 +159,8 @@ class LLMHandler(BaseModelHandler):
     # -------------------------------------------------------------------------
 
     def _should_route_through_org_gateway(self, payload: dict[str, Any]) -> bool:
+        if self.context.managed_route_binding is not None:
+            return False
         if not self.context.organization_id:
             return False
         if self._is_custom_model(payload):
@@ -336,17 +348,24 @@ class LLMHandler(BaseModelHandler):
         if self._is_custom_model(payload):
             return self._execute_custom_model(payload, start_time)
 
-        response = self._try_gateway_completion(payload, stream=False)
-        if response is None:
-            with (
-                litellm_try_except(),
-                guarded_litellm_client(
-                    payload, provider=self.context.provider
-                ) as client_kwargs,
-            ):
-                response = litellm.completion(
-                    **payload, drop_params=True, **client_kwargs
-                )
+        if self.context.managed_route_binding is not None:
+            from model_hub.services.model_route import managed_chat_completion
+
+            response = managed_chat_completion(
+                self.context.managed_route_binding, payload
+            )
+        else:
+            response = self._try_gateway_completion(payload, stream=False)
+            if response is None:
+                with (
+                    litellm_try_except(),
+                    guarded_litellm_client(
+                        payload, provider=self.context.provider
+                    ) as client_kwargs,
+                ):
+                    response = litellm.completion(
+                        **payload, drop_params=True, **client_kwargs
+                    )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -402,15 +421,22 @@ class LLMHandler(BaseModelHandler):
 
         # Note: litellm_try_except is a sync context manager, but we wrap just the call
         # since acompletion is atomic. For proper error handling, catch litellm exceptions.
-        response = await self._try_gateway_completion_async(payload, stream=False)
-        if response is None:
-            with litellm_try_except():
-                async with async_guarded_litellm_client(
-                    payload, provider=self.context.provider
-                ) as client_kwargs:
-                    response = await litellm.acompletion(
-                        **payload, drop_params=True, **client_kwargs
-                    )
+        if self.context.managed_route_binding is not None:
+            from model_hub.services.model_route import managed_chat_completion_async
+
+            response = await managed_chat_completion_async(
+                self.context.managed_route_binding, payload
+            )
+        else:
+            response = await self._try_gateway_completion_async(payload, stream=False)
+            if response is None:
+                with litellm_try_except():
+                    async with async_guarded_litellm_client(
+                        payload, provider=self.context.provider
+                    ) as client_kwargs:
+                        response = await litellm.acompletion(
+                            **payload, drop_params=True, **client_kwargs
+                        )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -490,16 +516,29 @@ class LLMHandler(BaseModelHandler):
         thinking_finished = False
 
         guard_stack = ExitStack()
+        response = None
         try:
-            response = self._try_gateway_completion(payload, stream=True)
-            if response is None:
-                client_kwargs = guard_stack.enter_context(
-                    guarded_litellm_client(payload, provider=self.context.provider)
+            if self.context.managed_route_binding is not None:
+                from model_hub.services.model_route import managed_chat_completion
+
+                response = managed_chat_completion(
+                    self.context.managed_route_binding,
+                    {
+                        **payload,
+                        "stream": True,
+                        "stream_options": {"include_usage": True},
+                    },
                 )
-                with litellm_try_except():
-                    response = litellm.completion(
-                        **payload, drop_params=True, **client_kwargs
+            else:
+                response = self._try_gateway_completion(payload, stream=True)
+                if response is None:
+                    client_kwargs = guard_stack.enter_context(
+                        guarded_litellm_client(payload, provider=self.context.provider)
                     )
+                    with litellm_try_except():
+                        response = litellm.completion(
+                            **payload, drop_params=True, **client_kwargs
+                        )
 
             for i, chunk in enumerate(response):
                 # Check for stop signal
@@ -571,6 +610,12 @@ class LLMHandler(BaseModelHandler):
                 start_time,
             )
         finally:
+            if (
+                self.context.managed_route_binding is not None
+                and response is not None
+                and callable(getattr(response, "close", None))
+            ):
+                response.close()
             guard_stack.close()
 
         # Join all chunks efficiently at the end
@@ -648,17 +693,34 @@ class LLMHandler(BaseModelHandler):
         thinking_finished = False
 
         guard_stack = AsyncExitStack()
+        response = None
         try:
-            response = await self._try_gateway_completion_async(payload, stream=True)
-            if response is None:
-                client_kwargs = await guard_stack.enter_async_context(
-                    async_guarded_litellm_client(
-                        payload, provider=self.context.provider
+            if self.context.managed_route_binding is not None:
+                from model_hub.services.model_route import (
+                    managed_chat_completion_async,
+                )
+
+                response = await managed_chat_completion_async(
+                    self.context.managed_route_binding,
+                    {
+                        **payload,
+                        "stream": True,
+                        "stream_options": {"include_usage": True},
+                    },
+                )
+            else:
+                response = await self._try_gateway_completion_async(
+                    payload, stream=True
+                )
+                if response is None:
+                    client_kwargs = await guard_stack.enter_async_context(
+                        async_guarded_litellm_client(
+                            payload, provider=self.context.provider
+                        )
                     )
-                )
-                response = await litellm.acompletion(
-                    **payload, drop_params=True, **client_kwargs
-                )
+                    response = await litellm.acompletion(
+                        **payload, drop_params=True, **client_kwargs
+                    )
 
             async for chunk in response:
                 i += 1
@@ -740,6 +802,12 @@ class LLMHandler(BaseModelHandler):
                 start_time,
             )
         finally:
+            if (
+                self.context.managed_route_binding is not None
+                and response is not None
+                and callable(getattr(response, "aclose", None))
+            ):
+                await response.aclose()
             await guard_stack.aclose()
 
         # Join all chunks efficiently at the end
@@ -938,10 +1006,15 @@ class LLMHandler(BaseModelHandler):
                     f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
-        context = self._error_context()
-        concise_error = self._streamed_error_message(
-            error, handle_api_error(error, self.logger, context)
-        )
+        from model_hub.services.model_route import ModelRouteError
+
+        if isinstance(error, ModelRouteError):
+            concise_error = str(error)
+        else:
+            context = self._error_context()
+            concise_error = self._streamed_error_message(
+                error, handle_api_error(error, self.logger, context)
+            )
 
         # Send error message
         self._ws_send_error(ws_manager, concise_error)
@@ -958,6 +1031,9 @@ class LLMHandler(BaseModelHandler):
             self._log_secondary_failure(
                 f"Failed to cache error response: {cache_error}", error
             )
+
+        if isinstance(error, ModelRouteError):
+            raise error
 
         raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
 
@@ -988,10 +1064,15 @@ class LLMHandler(BaseModelHandler):
                     f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
-        context = self._error_context()
-        concise_error = self._streamed_error_message(
-            error, handle_api_error(error, self.logger, context)
-        )
+        from model_hub.services.model_route import ModelRouteError
+
+        if isinstance(error, ModelRouteError):
+            concise_error = str(error)
+        else:
+            context = self._error_context()
+            concise_error = self._streamed_error_message(
+                error, handle_api_error(error, self.logger, context)
+            )
 
         # Send error message
         await self._ws_send_error_async(ws_manager, concise_error)
@@ -1009,9 +1090,21 @@ class LLMHandler(BaseModelHandler):
                 f"Failed to cache error response: {cache_error}", error
             )
 
+        if isinstance(error, ModelRouteError):
+            raise error
+
         raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
 
     def _log_streaming_error(self, error: Exception) -> None:
+        from model_hub.services.model_route import ModelRouteError
+
+        if isinstance(error, ModelRouteError):
+            self.logger.warning(
+                "Streaming managed route error",
+                error_type=type(error).__name__,
+                model=self.context.model,
+            )
+            return
         # A rejected key's provider text (and the traceback, which repeats it)
         # can echo part of the key, so log a fixed line without exc_info.
         if is_provider_auth_error(error):
