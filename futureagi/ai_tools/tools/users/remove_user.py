@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -34,6 +35,7 @@ class RemoveUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from accounts.services import workspace_members
         from accounts.services.gateway_key_refs import (
             revoke_member_gateway_keys_in_atomic,
             revoke_member_mcp_oauth_grants,
@@ -46,7 +48,6 @@ class RemoveUserTool(BaseTool):
             can_manage_member,
             is_organization_admin,
         )
-        from accounts.services.workspace_members import is_member_elsewhere
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
@@ -136,8 +137,17 @@ class RemoveUserTool(BaseTool):
                         error_code="PERMISSION_DENIED",
                     )
 
-                revoke_user_sessions_in_atomic(target_user.id)
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+                has_other_orgs = workspace_members.is_member_elsewhere(target_user, org)
+                # Sessions in other organizations stay while the account stays on.
+                sessions: dict[str, Any] = (
+                    {"organization_id": org.id, "include_unscoped": True}
+                    if has_other_orgs
+                    else {}
+                )
+                revoke_user_sessions_in_atomic(target_user.id, **sessions)
+                transaction.on_commit(
+                    lambda: clear_user_redis_cache(target_user.id, **sessions)
+                )
                 OrganizationInvite.cancel_pending_for(target_user, org)
                 removed_membership = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, organization=org
@@ -168,7 +178,6 @@ class RemoveUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=removed_ws_ids
                     )
-                has_other_orgs = is_member_elsewhere(target_user, org)
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(

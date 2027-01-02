@@ -4,13 +4,19 @@ Who another organization has is the rule of ``User.get_membership_level``: an ac
 membership, or the organization link of an older account without any membership record.
 """
 
+import threading
+import time
 import uuid
 
 import pytest
+from django.db import connection, connections, transaction
 
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.services.workspace_members import org_member_user_ids
+from ai_tools.base import ToolContext
 from ai_tools.tests.conftest import run_tool
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -39,12 +45,9 @@ ELSEWHERE = {
 
 
 def _membership(account, organization, **state):
+    role = {"role": OrganizationRoles.MEMBER, "level": Level.MEMBER}
     OrganizationMembership.no_workspace_objects.create(
-        user=account,
-        organization=organization,
-        role=OrganizationRoles.MEMBER,
-        level=Level.MEMBER,
-        **state,
+        user=account, organization=organization, **{**role, **state}
     )
 
 
@@ -112,3 +115,143 @@ def test_the_tools_and_the_members_page_agree(auth_client, tool_context, records
         for way, account in accounts.items()
     }
     assert set(states.values()) == {ACTIVE in records}, states
+
+
+def _leave(way, account, auth_client, tool_context):
+    if way == "page":
+        response = auth_client.post(
+            "/accounts/user/deactivate/", {"user_id": str(account.pk)}, format="json"
+        )
+        assert response.status_code == 200, response.data
+    else:
+        result = run_tool(way, {"user_id": str(account.pk)}, tool_context)
+        assert not result.is_error, result.content
+
+
+@pytest.mark.parametrize("way", [*LEAVE, "page"])
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_a_member_without_a_record_is_out_too(
+    auth_client, tool_context, way, elsewhere
+):
+    here = tool_context.organization
+    account = _account(here)
+    if elsewhere:
+        _membership(account, Organization.objects.create(name="Other"), **ACTIVE)
+    assert account.get_membership_level(here) == Level.MEMBER
+
+    _leave(way, account, auth_client, tool_context)
+
+    account = User.objects.get(pk=account.pk)
+    assert account.is_active is elsewhere
+    assert account.get_membership_level(here) is None
+    assert not org_member_user_ids(here).filter(pk=account.pk).exists()
+
+
+@pytest.mark.parametrize("way", ["deactivate_user", "page"])
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_a_deactivated_member_without_a_record_can_be_reactivated(
+    auth_client, tool_context, way, elsewhere
+):
+    here = tool_context.organization
+    account = _account(here)
+    if elsewhere:
+        _membership(account, Organization.objects.create(name="Other"), **ACTIVE)
+    _leave(way, account, auth_client, tool_context)
+
+    response = auth_client.post(
+        "/accounts/organization/members/reactivate/",
+        {"user_id": str(account.pk)},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    account = User.objects.get(pk=account.pk)
+    assert account.is_active
+    assert account.get_membership_level(here) == Level.MEMBER
+
+
+@pytest.mark.parametrize("tool", LEAVE)
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_sessions_of_another_organization_stay_with_the_account(
+    tool_context, tool, elsewhere
+):
+    here, other = tool_context.organization, Organization.objects.create(name="Other")
+    account = _account(here)
+    _membership(account, here, **ACTIVE)
+    _membership(account, other, is_active=elsewhere)
+    here_id, other_id, unbound_id = (
+        AuthToken.objects.create(
+            user=account,
+            auth_type=AuthTokenType.ACCESS.value,
+            scoped_organization=organization,
+        ).pk
+        for organization in (here, other, None)
+    )
+
+    result = run_tool(tool, {"user_id": str(account.pk)}, tool_context)
+
+    assert not result.is_error, result.content
+    active = set(
+        AuthToken.objects.filter(user=account, is_active=True).values_list(
+            "pk", flat=True
+        )
+    )
+    assert active == ({other_id} if elsewhere else set()), (here_id, unbound_id)
+
+
+def _wait_for_blocked(count):
+    """Until ``count`` connections to this database wait for a lock."""
+    for _ in range(200):
+        with connection.cursor() as cursor:
+            # Else a transaction sees what it saw the first time.
+            cursor.execute("SELECT pg_stat_clear_snapshot()")
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = "
+                "current_database() AND wait_event_type = 'Lock'"
+            )
+            if cursor.fetchone()[0] >= count:
+                return
+        time.sleep(0.05)
+    pytest.fail("The two calls did not reach the lock")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("tool", LEAVE)
+def test_two_owners_at_the_same_time_leave_one(tool_context, tool):
+    here = tool_context.organization
+    OrganizationMembership.no_workspace_objects.filter(organization=here).delete()
+    User.objects.filter(organization=here).update(organization=None)
+    owners = [_account(here) for _ in range(2)]
+    for owner in owners:
+        _membership(owner, here, role=OrganizationRoles.OWNER, level=Level.OWNER)
+    results = {}
+
+    def leave(actor, target):
+        context = ToolContext(
+            user=User.objects.get(pk=actor.pk),
+            organization=here,
+            workspace=tool_context.workspace,
+            support_session=False,
+        )
+        try:
+            results[actor.pk] = run_tool(tool, {"user_id": str(target.pk)}, context)
+        finally:
+            connections.close_all()
+
+    threads = [
+        threading.Thread(target=leave, args=pair) for pair in (owners, owners[::-1])
+    ]
+    with transaction.atomic():
+        # Both have asked whether they may before one of them goes on.
+        list(User.objects.select_for_update().filter(pk__in=[o.pk for o in owners]))
+        for thread in threads:
+            thread.start()
+        _wait_for_blocked(2)
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert sorted(result.is_error for result in results.values()) == [False, True]
+    left = OrganizationMembership.no_workspace_objects.filter(
+        organization=here, is_active=True
+    )
+    assert left.count() == 1

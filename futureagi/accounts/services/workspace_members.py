@@ -1,5 +1,6 @@
 import structlog
 from django.db.models import Q
+from django.utils import timezone
 
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import (
@@ -9,6 +10,7 @@ from accounts.models.organization_membership import (
 from accounts.models.workspace import WorkspaceMembership, admitted_seat_level
 from accounts.utils import build_invite_links
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 logger = structlog.get_logger(__name__)
 
@@ -153,6 +155,30 @@ def is_member_elsewhere(user, organization) -> bool:
         .exclude(organization_id__in=rows.values("organization_id"))
         .exists()
     )
+
+
+def deactivate_org_membership(user, organization) -> None:
+    """Make the membership of ``user`` in ``organization`` inactive.
+
+    An older account can be a member through its organization link alone. It gets the
+    record it never had, inactive and with its role: any record ends what the link
+    gives (``org_member_user_ids``), and Reactivate finds it. Call with the account's
+    row locked.
+    """
+    rows = OrganizationMembership._base_manager.filter(
+        user=user, organization=organization
+    )
+    if rows.filter(deleted=False).update(is_active=False, updated_at=timezone.now()):
+        return
+    if user.organization_id == organization.pk and not rows.exists():
+        role = user.organization_role or OrganizationRoles.MEMBER_VIEW_ONLY
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            role=role,
+            level=Level.ORG_STRING_TO_LEVEL.get(role, Level.VIEWER),
+            is_active=False,
+        )
 
 
 def seats_still_in_organization(ws_memberships, organization):

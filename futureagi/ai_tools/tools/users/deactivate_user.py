@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -26,26 +27,32 @@ class DeactivateUserTool(BaseTool):
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
-        from django.utils import timezone
 
         from accounts.key_cache import disable_member_org_keys_on_commit
         from accounts.models.organization_invite import OrganizationInvite
-        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
         from accounts.services.gateway_key_refs import (
             revoke_member_gateway_keys_in_atomic,
             revoke_member_mcp_oauth_grants,
         )
+        from accounts.services.member_role_service import (
+            lock_member_role_rows,
+            locked_org_level,
+        )
         from accounts.services.organization_access import (
             can_manage_member,
             is_organization_admin,
             target_membership_level,
         )
-        from accounts.services.workspace_members import is_member_elsewhere
+        from accounts.services.workspace_members import (
+            deactivate_org_membership,
+            is_member_elsewhere,
+        )
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
+            is_last_active_owner,
             revoke_user_sessions_in_atomic,
         )
         from ai_tools.tools.users._membership import (
@@ -102,17 +109,57 @@ class DeactivateUserTool(BaseTool):
 
         # As DeactivateUserAPIView does: the memberships in this organization
         # go inactive, and the account goes off only when its user is a member
-        # of no other organization. Lock order: the account row, then its
-        # membership rows.
+        # of no other organization. Lock order as in remove_user.
         try:
             with transaction.atomic():
-                target_user.lock_row()
+                locked = lock_member_role_rows(
+                    organization=org,
+                    actor_id=actor.pk,
+                    target_user_id=target_user.pk,
+                    lock_invites=True,
+                    lock_seats=True,
+                )
+                # Another change can have come first. So who may do this, to whom,
+                # and whether an Owner is left is read again under the locks.
+                actor = User.objects.get(pk=actor.pk)
+                try:
+                    target_user = User.objects.get(
+                        id=params.user_id, id__in=org_member_user_ids(org)
+                    )
+                except User.DoesNotExist:
+                    return ToolResult.not_found("User", str(params.user_id))
+                if not actor.is_active or not can_manage_member(
+                    actor,
+                    target_user,
+                    org,
+                    actor_level=locked_org_level(actor, org, locked.org_memberships),
+                    target_level=locked_org_level(
+                        target_user, org, locked.org_memberships
+                    ),
+                ):
+                    return ToolResult.error(
+                        "You do not have permission to deactivate this user.",
+                        error_code="PERMISSION_DENIED",
+                    )
+                if is_last_active_owner(target_user, org):
+                    return ToolResult.error(
+                        "The last Owner cannot be deactivated.",
+                        error_code="VALIDATION_ERROR",
+                    )
+
+                has_other_orgs = is_member_elsewhere(target_user, org)
+                # Sessions in other organizations stay while the account stays on.
+                sessions: dict[str, Any] = (
+                    {"organization_id": org.id, "include_unscoped": True}
+                    if has_other_orgs
+                    else {}
+                )
                 OrganizationInvite.cancel_pending_for(target_user, org)
-                revoke_user_sessions_in_atomic(target_user.id)
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, organization=org
-                ).update(is_active=False, updated_at=timezone.now())
+                revoke_user_sessions_in_atomic(target_user.id, **sessions)
+                transaction.on_commit(
+                    lambda: clear_user_redis_cache(target_user.id, **sessions)
+                )
+                deactivate_org_membership(target_user, org)
                 deactivated_ws_ids = list(
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user,
@@ -131,7 +178,6 @@ class DeactivateUserTool(BaseTool):
                     schedule_virtual_bundle_group_resync(
                         org.id, workspace_ids=deactivated_ws_ids
                     )
-                has_other_orgs = is_member_elsewhere(target_user, org)
                 # Every organization's AI Gateway keys go with an account that
                 # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(

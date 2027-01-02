@@ -23,7 +23,6 @@ from django.db.models import (
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db.models.functions import Coalesce, Greatest, Lower
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
@@ -2600,9 +2599,11 @@ class DeactivateUserAPIView(APIView):
                     OrganizationInvite.cancel_pending_for(target_user, organization)
 
                     # Deactivate organization membership for this org
-                    OrganizationMembership.no_workspace_objects.filter(
-                        user=target_user, organization=organization
-                    ).update(is_active=False, updated_at=timezone.now())
+                    from accounts.services.workspace_members import (
+                        deactivate_org_membership,
+                    )
+
+                    deactivate_org_membership(target_user, organization)
                     from mcp_server.oauth_revocation import revoke_mcp_oauth_grants
 
                     revoke_mcp_oauth_grants(
