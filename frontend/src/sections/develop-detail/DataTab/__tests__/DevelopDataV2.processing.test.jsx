@@ -1596,4 +1596,71 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
 
     setOptionSpy.mockRestore();
   });
+
+  it("hides the + Add column header at 40% synthetic generation (is_processing_data: false) and restores it at 100%", async () => {
+    let pct = 40;
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            synthetic_dataset: true,
+            synthetic_dataset_percentage: pct,
+            is_processing_data: false,
+            table:
+              pct === 100
+                ? ROW_IDS.map((row_id) => ({
+                    row_id,
+                    "col-a": { cell_value: 1 },
+                  }))
+                : [],
+            metadata: { total_rows: pct === 100 ? ROW_IDS.length : 0 },
+          },
+        },
+      });
+    });
+
+    const view = renderGrid(createClient(), { versioned: true });
+    await advance(1000);
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+
+    pct = 100;
+    await advance(30000);
+    expect(view.getByTestId("grid-add-column")).toBeInTheDocument();
+  });
+
+  it("hides the + Add column header when camelCase isProcessingData is true", async () => {
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, isProcessingData: true },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            isProcessingData: true,
+            table: [],
+            metadata: { total_rows: 0 },
+          },
+        },
+      });
+    });
+
+    const view = renderGrid(createClient(), { versioned: true });
+    await advance(1000);
+    expect(view.queryByTestId("grid-add-column")).not.toBeInTheDocument();
+  });
 });

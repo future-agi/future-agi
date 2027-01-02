@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Skeleton, Stack, Typography } from "@mui/material";
 import ErrorState from "src/sections/common/ux/ErrorState";
@@ -26,6 +26,9 @@ import {
 function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
   const [replying, setReplying] = useState(false);
   const [unfolded, setUnfolded] = useState(false);
+  useEffect(() => {
+    if (readOnly) setReplying(false);
+  }, [readOnly]);
   const { root, replies } = thread;
   const me = data?.me ?? {};
   if (root.resolved && !unfolded)
@@ -137,6 +140,7 @@ function Thread({ thread, data, mutations, runLabel, readOnly = false }) {
             testId="comment-reply-composer"
             onCancel={() => setReplying(false)}
             onSubmit={async (body) => {
+              if (readOnly) return false;
               const ok = await mutations.post({ body, parent_id: root.id });
               if (ok) setReplying(false);
               return ok;

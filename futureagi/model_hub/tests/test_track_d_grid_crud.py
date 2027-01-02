@@ -119,6 +119,12 @@ class TestDatasetSchemaEditedValue:
         assert _edited_value([], "array") == "[]"
         assert _edited_value({}, "json") == "{}"
 
+    def test_serializes_native_json_and_array_containers_as_valid_json(self):
+        assert _edited_value({"ok": True, "city": "東京"}, "json") == (
+            '{"ok": true, "city": "東京"}'
+        )
+        assert _edited_value(["東京", True, None], "array") == '["東京", true, null]'
+
     def test_empty_values_become_none(self):
         assert _edited_value(None, "text") is None
         assert _edited_value("", "text") is None
@@ -139,6 +145,14 @@ class TestValidatorEdgeCases:
         assert validate_and_convert_cell_value(float("inf"), "integer")[1] is not None
         assert validate_and_convert_cell_value(3.5, "integer")[1] is not None
         assert validate_and_convert_cell_value(3.0, "integer") == ("3", None)
+
+    def test_native_json_and_array_enforce_max_length(self):
+        oversized_dict = {"k": "a" * 100_010}
+        oversized_list = ["a" * 100_005]
+        val_d, err_d = validate_and_convert_cell_value(oversized_dict, "json")
+        assert val_d is None and err_d is not None and "maximum length" in err_d
+        val_l, err_l = validate_and_convert_cell_value(oversized_list, "array")
+        assert val_l is None and err_l is not None and "maximum length" in err_l
 
     def test_all_computed_sources_non_editable(self):
         for source in (
@@ -548,6 +562,37 @@ class TestAddDataRowsTypedValidation:
         assert by_col["payload"] == raw_json_str
         assert by_col["tags"] == '["東京", "大阪"]'
 
+    def test_prepare_row_cells_repairs_invalid_repairable_json_and_array(self):
+        dataset = SimpleNamespace(
+            id=uuid.uuid4(), pk=uuid.uuid4(), organization_id=uuid.uuid4()
+        )
+        col_json = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="payload",
+            data_type=DataTypeChoices.JSON.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        col_arr = SimpleNamespace(
+            id=uuid.uuid4(),
+            name="tags",
+            data_type=DataTypeChoices.ARRAY.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        prepared = views.AddDataRowsView._prepare_row_cells(
+            dataset,
+            str(dataset.id),
+            [col_json, col_arr],
+            {
+                "cells": [
+                    {"column_name": "payload", "value": '{"a":1,}'},
+                    {"column_name": "tags", "value": "[1,]"},
+                ]
+            },
+        )
+        by_col = {col.name: val for col, val, _info, _meta in prepared}
+        assert by_col["payload"] == '{"a": 1}'
+        assert by_col["tags"] == "[1]"
+
 
 class TestUpdateCellValueViewFalsyPreservation:
     @pytest.mark.parametrize(
@@ -638,6 +683,89 @@ class TestUpdateCellValueViewFalsyPreservation:
         resp = views.UpdateCellValueView.as_view()(req, dataset_id=dataset_pk)
         assert resp.status_code == status.HTTP_200_OK
         assert saved == [expected_saved]
+
+    @pytest.mark.parametrize(
+        "data_type,oversized_payload",
+        [
+            (DataTypeChoices.JSON.value, {"k": "a" * 100_010}),
+            (DataTypeChoices.ARRAY.value, ["a" * 100_005]),
+        ],
+    )
+    def test_rejects_oversized_native_json_and_array_containers(
+        self, monkeypatch, data_type, oversized_payload
+    ):
+        dataset_pk = uuid.uuid4()
+        row_id = uuid.uuid4()
+        column_id = uuid.uuid4()
+        dataset = SimpleNamespace(
+            id=dataset_pk, pk=dataset_pk, organization_id=uuid.uuid4()
+        )
+        column = SimpleNamespace(
+            id=column_id,
+            name="col",
+            data_type=data_type,
+            source=SourceChoices.OTHERS.value,
+        )
+        saved = []
+
+        class FakeCell:
+            def __init__(self):
+                self.id = uuid.uuid4()
+                self.column = column
+                self.dataset = dataset
+                self.value = "old"
+                self.value_infos = "{}"
+                self.status = None
+                self.column_metadata = {}
+
+            def save(self):
+                saved.append(self.value)
+
+        cell = FakeCell()
+
+        class FakeDatasetQS:
+            def filter(self, **kwargs):
+                return self
+
+            def values_list(self, *args):
+                return self
+
+            def first(self):
+                return (dataset_pk, dataset.organization_id)
+
+        class FakeCellQS:
+            def select_related(self, *args):
+                return self
+
+            def filter(self, *args, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return [cell]
+
+        monkeypatch.setattr(
+            views, "_request_dataset_queryset", lambda r: FakeDatasetQS()
+        )
+        monkeypatch.setattr(views, "Cell", SimpleNamespace(objects=FakeCellQS()))
+        monkeypatch.setattr(views, "cell_edit_refusal", lambda *a, **kw: None)
+        monkeypatch.setattr(views, "mark_dataset_updated", lambda pk: None)
+
+        factory = APIRequestFactory()
+        req: Any = factory.post(
+            "/update_cell/",
+            {
+                "row_id": str(row_id),
+                "column_id": str(column_id),
+                "new_value": oversized_payload,
+            },
+            format="json",
+        )
+        user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+        force_authenticate(req, user=user)
+        resp = views.UpdateCellValueView.as_view()(req, dataset_id=dataset_pk)
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "maximum length" in str(resp.data)
+        assert saved == []
 
 
 class TestUpdateRowViewSafety:

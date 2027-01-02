@@ -13,7 +13,7 @@ import { useAddColumnDrawerStore } from "src/sections/develop-detail/states";
  */
 export const ADD_COLUMN_COL_ID = "__add_column__";
 
-const AddColumnHeader = ({ disabled = false }) => (
+const AddColumnHeader = ({ disabled = false, canAdd }) => (
   <CustomTooltip show title="Add column" placement="bottom" size="small">
     <span>
       <IconButton
@@ -23,7 +23,7 @@ const AddColumnHeader = ({ disabled = false }) => (
         disabled={disabled}
         onClick={(e) => {
           e.stopPropagation();
-          if (disabled) return;
+          if (disabled || (typeof canAdd === "function" && !canAdd())) return;
           useAddColumnDrawerStore.getState().setOpenAddColumnDrawer(true);
         }}
         sx={{
@@ -42,6 +42,7 @@ const AddColumnHeader = ({ disabled = false }) => (
 AddColumnHeader.propTypes = {
   datasetId: PropTypes.string,
   disabled: PropTypes.bool,
+  canAdd: PropTypes.func,
 };
 
 // MUI `sm` (600 px). Below it (phones) the `+` column scrolls with the grid
@@ -72,7 +73,11 @@ export const addColumnDef = (datasetId, options = {}) => ({
   suppressNavigable: true,
   suppressColumnsToolPanel: true,
   headerComponent: AddColumnHeader,
-  headerComponentParams: { datasetId },
+  headerComponentParams: {
+    datasetId,
+    ...(options.disabled !== undefined && { disabled: options.disabled }),
+    ...(typeof options.canAdd === "function" && { canAdd: options.canAdd }),
+  },
   cellRenderer: () => null,
   cellStyle: { padding: 0 },
 });

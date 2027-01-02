@@ -202,19 +202,26 @@ const TraceDetailDrawerV2 = lazy(
 
 const getResultColumnConfig = (result) => result?.column_config ?? [];
 const getResultIsProcessingData = (result) =>
-  Boolean(result?.is_processing_data);
+  Boolean(result?.is_processing_data || result?.isProcessingData);
 // The server says how many rows there will be only while more are on their way.
 const hasRowsToCome = (result) => result?.metadata?.expected_rows != null;
 const getResultIsSyntheticDataset = (result) =>
-  Boolean(result?.synthetic_dataset);
+  Boolean(result?.synthetic_dataset ?? result?.syntheticDataset);
 const getResultSyntheticPercentage = (result) =>
-  result?.synthetic_dataset_percentage ?? 100;
+  result?.synthetic_dataset_percentage ??
+  result?.syntheticDatasetPercentage ??
+  100;
 const getResultIsSyntheticRegenerate = (result) =>
   Boolean(result?.synthetic_regenerate);
 const getResultSyntheticStatus = (result) =>
   result?.synthetic_dataset_status ??
   result?.dataset_config?.synthetic_generation_status ??
   null;
+const getResultIsSyntheticGenerating = (result) => {
+  if (!getResultIsSyntheticDataset(result)) return false;
+  if (getResultSyntheticStatus(result) === "failed") return false;
+  return getResultSyntheticPercentage(result) < 100;
+};
 const getResultSyntheticError = (result) =>
   result?.synthetic_dataset_error ??
   result?.dataset_config?.synthetic_generation_error ??
@@ -1362,14 +1369,23 @@ const DevelopDataV2 = ({
   const performedClicks = useRef(0);
   const clickTimeout = useRef(null);
   const isProcessingSyntheticData = useRef(false);
+  const [isSyntheticProcessing, setIsSyntheticProcessing] = useState(false);
+  const isStoreProcessingData = useProcessingStore((s) => s.isProcessingData);
   const { processingComplete, setProcessingComplete } = useDatasetOriginStore();
   const overlayTimeoutRef = useRef(null);
   const wasProcessingData = useRef(false);
+
+  useEffect(() => {
+    isProcessingSyntheticData.current = false;
+    setIsSyntheticProcessing(false);
+    useProcessingStore.getState().setIsProcessingData(false);
+  }, [dataset]);
 
   const updateProcessingSyntheticData = useCallback(
     (val) => {
       logger.debug({ isProcessingSyntheticData: val });
       isProcessingSyntheticData.current = val;
+      setIsSyntheticProcessing(Boolean(val));
 
       setProcessingComplete(!val);
     },
@@ -1595,9 +1611,7 @@ const DevelopDataV2 = ({
     select: (d) => ({
       columnConfig:
         d.data?.result?.column_config ?? d.data?.result?.columnConfig,
-      isProcessingData: Boolean(
-        d.data?.result?.is_processing_data ?? d.data?.result?.isProcessingData,
-      ),
+      isProcessingData: getResultIsProcessingData(d.data?.result),
     }),
     staleTime: Infinity,
   });
@@ -1712,6 +1726,22 @@ const DevelopDataV2 = ({
         mediaPending: true,
         classicWrites,
       });
+
+  const isSyntheticBlocked =
+    isSyntheticProcessing ||
+    (isSyntheticDataset && !processingComplete) ||
+    getResultIsSyntheticGenerating(tableData?.data?.result);
+  const canAddColumn =
+    !isViewerRole &&
+    !asOf?.isAsOf &&
+    !asOfLink.isAsOf &&
+    !liveRowsHeld &&
+    !averageMetaData?.isProcessingData &&
+    !isStoreProcessingData &&
+    !getResultIsProcessingData(tableData?.data?.result) &&
+    !isSyntheticBlocked;
+  const canAddColumnRef = useRef(canAddColumn);
+  canAddColumnRef.current = canAddColumn;
 
   const columnDefs = useMemo(() => {
     if (
@@ -1854,13 +1884,6 @@ const DevelopDataV2 = ({
       },
       ...(def.children && { children: def.children.map(menuFor) }),
     });
-    const canAddColumn =
-      !isViewerRole &&
-      !asOf?.isAsOf &&
-      !asOfLink.isAsOf &&
-      !liveRowsHeld &&
-      !averageMetaData?.isProcessingData &&
-      !getResultIsProcessingData(tableData?.data?.result);
     return toGridColumnDefs([
       ...withSystemColumns(locked.map(menuFor).map(withExpressionColumnDef), {
         dataset,
@@ -1871,14 +1894,14 @@ const DevelopDataV2 = ({
         wrap: rowHeightFor(gridView.density) == null,
         collab: collabColumnIds,
       }),
-      // Hide `+` on read-only views (viewer/ACL, historical `?version=N`, or processing).
-      ...(canAddColumn ? [addColumnDef(dataset)] : []),
+      // Hide `+` on read-only views (viewer/ACL, historical `?version=N`, processing, or synthetic generation).
+      ...(canAddColumn
+        ? [addColumnDef(dataset, { canAdd: () => canAddColumnRef.current })]
+        : []),
     ]);
   }, [
+    canAddColumn,
     asOf,
-    asOfLink.isAsOf,
-    liveRowsHeld,
-    tableData?.data?.result,
     columnConfig,
     averageMetaData?.columnConfig,
     showSummary,
@@ -2037,13 +2060,17 @@ const DevelopDataV2 = ({
               setFailedToGenerateData(true);
               setSyntheticGenerationError(getResultSyntheticError(result));
               isProcessingSyntheticData.current = false;
+              setIsSyntheticProcessing(false);
               isRefreshingColumns.current = false;
               api.showLoadingOverlay();
               return;
             }
             const initialState = isProcessingSyntheticData.current;
             const percentage = getResultSyntheticPercentage(result);
-            isProcessingSyntheticData.current = percentage !== 100;
+            const stillGenerating = percentage !== 100;
+            isProcessingSyntheticData.current = stillGenerating;
+            setIsSyntheticProcessing(stillGenerating);
+            setProcessingComplete(!stillGenerating);
             api.syntheticDatasetPercentage = percentage;
             // Need one complete purged refresh with fresh data so top rows do not stay in loading state
             if (initialState !== isProcessingSyntheticData.current) {
@@ -2144,6 +2171,7 @@ const DevelopDataV2 = ({
     queryClient,
     refreshAverage,
     setFailedToGenerateData,
+    setProcessingComplete,
     setSyntheticGenerationError,
     versioned,
   ]);

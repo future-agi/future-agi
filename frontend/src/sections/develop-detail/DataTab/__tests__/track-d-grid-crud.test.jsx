@@ -80,6 +80,12 @@ describe("Track D — Grid headers & Add Column", () => {
     expect(useAddColumnDrawerStore.getState().openAddColumnDrawer).toBe(false);
   });
 
+  it("AddColumnHeader blocks drawer open when canAdd returns false", () => {
+    render(<AddColumnHeader datasetId="ds-1" canAdd={() => false} />);
+    fireEvent.click(screen.getByTestId("grid-add-column"));
+    expect(useAddColumnDrawerStore.getState().openAddColumnDrawer).toBe(false);
+  });
+
   it("EmptyColumnHeader exposes column menu without expanding", () => {
     const onExpand = vi.fn();
     const showColumnMenu = vi.fn();
@@ -309,6 +315,35 @@ describe("Track D — Row drawer editors, permissions & keyboard nav", () => {
     expect(screen.queryByTestId("comment-edit-open")).not.toBeInTheDocument();
     expect(screen.queryByTestId("comment-delete")).not.toBeInTheDocument();
     expect(screen.getByTestId("comment-reaction")).toBeDisabled();
+  });
+
+  it("CommentCard exits edit mode and prevents saving when switched to readOnly=true", () => {
+    const patch = vi.fn(() => Promise.resolve(true));
+    const props = {
+      root: true,
+      comment: {
+        id: "c1",
+        body: "Original note",
+        author: { id: "u1", name: "Alice" },
+        created_at: "2026-01-01T00:00:00Z",
+        reactions: {},
+      },
+      thread: { root: { id: "c1" }, replies: [], can_resolve: true },
+      data: {
+        me: { id: "u1", is_admin: true, perms: { view: true, edit: true } },
+        limits: { reactions: ["👍"], body_max: 500 },
+      },
+      mutations: { patch, remove: vi.fn() },
+      onReply: vi.fn(),
+    };
+    const { rerender } = render(<CommentCard {...props} readOnly={false} />);
+    fireEvent.click(screen.getByTestId("comment-edit-open"));
+    expect(screen.getByTestId("comment-edit")).toBeInTheDocument();
+
+    rerender(<CommentCard {...props} readOnly />);
+    expect(screen.queryByTestId("comment-edit")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("comment-edit-open")).not.toBeInTheDocument();
+    expect(patch).not.toHaveBeenCalled();
   });
 });
 

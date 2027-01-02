@@ -66,7 +66,13 @@ def validate_and_convert_cell_value(value, data_type):
         )
 
     if data_type == DataTypeChoices.TEXT.value:
-        return str(value), None
+        text_val = str(value)
+        if len(text_val) > MAX_CELL_VALUE_LENGTH:
+            return (
+                None,
+                f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
+            )
+        return text_val, None
 
     if data_type == DataTypeChoices.BOOLEAN.value:
         if isinstance(value, bool):
@@ -133,18 +139,48 @@ def validate_and_convert_cell_value(value, data_type):
 
     if data_type == DataTypeChoices.ARRAY.value:
         if isinstance(value, list):
-            return json.dumps(value), None
+            try:
+                serialized_arr = json.dumps(value, ensure_ascii=False)
+            except (TypeError, ValueError, RecursionError):
+                return None, "Invalid array value — not valid JSON array"
+            if len(serialized_arr) > MAX_CELL_VALUE_LENGTH:
+                return (
+                    None,
+                    f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
+                )
+            return serialized_arr, None
         parsed, is_valid = parse_json_safely(value)
         if is_valid and isinstance(parsed, list):
-            return json.dumps(parsed), None
+            serialized_arr = json.dumps(parsed, ensure_ascii=False)
+            if len(serialized_arr) > MAX_CELL_VALUE_LENGTH:
+                return (
+                    None,
+                    f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
+                )
+            return serialized_arr, None
         return None, "Invalid array value — not valid JSON array"
 
     if data_type == DataTypeChoices.JSON.value:
         if isinstance(value, (dict, list)):
-            return json.dumps(value), None
+            try:
+                serialized_json = json.dumps(value, ensure_ascii=False)
+            except (TypeError, ValueError, RecursionError):
+                return None, "Invalid JSON value — not valid JSON"
+            if len(serialized_json) > MAX_CELL_VALUE_LENGTH:
+                return (
+                    None,
+                    f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
+                )
+            return serialized_json, None
         parsed, is_valid = parse_json_safely(value)
         if is_valid:
-            return json.dumps(parsed), None
+            serialized_json = json.dumps(parsed, ensure_ascii=False)
+            if len(serialized_json) > MAX_CELL_VALUE_LENGTH:
+                return (
+                    None,
+                    f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters",
+                )
+            return serialized_json, None
         return None, "Invalid JSON value — not valid JSON"
 
     if data_type in (

@@ -6459,6 +6459,7 @@ class AddDataRowsView(APIView):
         from model_hub.services.dataset_validators import (
             validate_and_convert_cell_value,
         )
+        from model_hub.utils.json_path_resolver import parse_json_safely
 
         typed_normalize_types = {
             DataTypeChoices.INTEGER.value,
@@ -6482,11 +6483,37 @@ class AddDataRowsView(APIView):
             if cell_data is not None:
                 raw_value = cell_data.get("value", "")
                 if column.data_type in json_like_types:
-                    # Preserve valid JSON/Array strings verbatim (no float
-                    # rounding or \uXXXX Unicode escaping); serialize native
+                    # Preserve strictly valid JSON/Array strings verbatim (no
+                    # float rounding or \uXXXX Unicode escaping); when strict
+                    # parsing fails on repairable syntax (e.g. trailing comma),
+                    # store the repaired valid JSON string; serialize native
                     # Python dicts/lists with ensure_ascii=False.
                     if isinstance(raw_value, str):
-                        cell_value = raw_value
+                        if raw_value.strip() == "":
+                            cell_value = ""
+                        else:
+                            strict_valid = False
+                            try:
+                                strict_parsed = json.loads(raw_value)
+                                strict_valid = (
+                                    column.data_type != DataTypeChoices.ARRAY.value
+                                    or isinstance(strict_parsed, list)
+                                )
+                            except (ValueError, TypeError, json.JSONDecodeError):
+                                strict_valid = False
+                            if strict_valid:
+                                cell_value = raw_value
+                            else:
+                                repaired, is_valid = parse_json_safely(raw_value)
+                                if is_valid and (
+                                    column.data_type != DataTypeChoices.ARRAY.value
+                                    or isinstance(repaired, list)
+                                ):
+                                    cell_value = json.dumps(
+                                        repaired, ensure_ascii=False
+                                    )
+                                else:
+                                    cell_value = raw_value
                     elif isinstance(raw_value, (dict, list)):
                         cell_value = json.dumps(raw_value, ensure_ascii=False)
                     else:
@@ -7384,21 +7411,31 @@ class UpdateCellValueView(APIView):
                 return self._gm.bad_request(edit_err)
 
             # Check max value length (skip for media types — their base64 data
-            # is uploaded to S3, not stored in the cell)
+            # is uploaded to S3, not stored in the cell). Enforce the limit on
+            # serialized native dict/list payloads too so large JSON/ARRAY
+            # containers cannot bypass MAX_CELL_VALUE_LENGTH.
             MEDIA_TYPES = {
                 DataTypeChoices.IMAGE.value,
                 DataTypeChoices.IMAGES.value,
                 DataTypeChoices.AUDIO.value,
                 DataTypeChoices.DOCUMENT.value,
             }
-            if (
-                isinstance(new_value, str)
-                and len(new_value) > MAX_CELL_VALUE_LENGTH
-                and column_data_type not in MEDIA_TYPES
-            ):
-                return self._gm.bad_request(
-                    f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
-                )
+            if column_data_type not in MEDIA_TYPES and new_value is not None:
+                if isinstance(new_value, str):
+                    value_length = len(new_value)
+                elif isinstance(new_value, (dict, list)):
+                    try:
+                        value_length = len(json.dumps(new_value, ensure_ascii=False))
+                    except (TypeError, ValueError, RecursionError):
+                        return self._gm.bad_request(
+                            get_error_message("INVALID_JSON_VALUE")
+                        )
+                else:
+                    value_length = len(str(new_value))
+                if value_length > MAX_CELL_VALUE_LENGTH:
+                    return self._gm.bad_request(
+                        f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
+                    )
 
             schema_refusal = cell_edit_refusal(dataset_pk, row_id, column, new_value)
             if schema_refusal is not None:
@@ -7526,7 +7563,12 @@ class UpdateCellValueView(APIView):
                     return self._gm.bad_request(
                         get_error_message("INVALID_ARRAY_VALUE")
                     )
-                cell.value = json.dumps(array_value, ensure_ascii=False)
+                serialized_array = json.dumps(array_value, ensure_ascii=False)
+                if len(serialized_array) > MAX_CELL_VALUE_LENGTH:
+                    return self._gm.bad_request(
+                        f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
+                    )
+                cell.value = serialized_array
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 
@@ -7545,7 +7587,12 @@ class UpdateCellValueView(APIView):
                         )
                 except (ValueError, TypeError, json.JSONDecodeError):
                     return self._gm.bad_request(get_error_message("INVALID_JSON_VALUE"))
-                cell.value = json.dumps(json_value, ensure_ascii=False)
+                serialized_json = json.dumps(json_value, ensure_ascii=False)
+                if len(serialized_json) > MAX_CELL_VALUE_LENGTH:
+                    return self._gm.bad_request(
+                        f"Value exceeds maximum length of {MAX_CELL_VALUE_LENGTH} characters"
+                    )
+                cell.value = serialized_json
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
 

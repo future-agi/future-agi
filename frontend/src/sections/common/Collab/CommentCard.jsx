@@ -2,7 +2,7 @@
 // anchor chip, the Markdown body (mentions in bold), reactions with who
 // reacted, and the actions the server allows (Reply · Resolve · Edit ·
 // Delete). Editing reuses the composer, so mentions round-trip.
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Avatar,
@@ -40,6 +40,9 @@ export default function CommentCard({
   readOnly = false,
 }) {
   const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (readOnly) setEditing(false);
+  }, [readOnly]);
   const me = data?.me ?? {};
   const actions = readOnly
     ? {
@@ -147,7 +150,7 @@ export default function CommentCard({
             </Typography>
           )}
         </Stack>
-        {editing ? (
+        {editing && !readOnly ? (
           <Box sx={{ mt: 0.5 }}>
             <CommentComposer
               limits={data?.limits}
@@ -158,6 +161,7 @@ export default function CommentCard({
               testId="comment-edit"
               onCancel={() => setEditing(false)}
               onSubmit={async (body) => {
+                if (readOnly) return false;
                 const ok = await mutations.patch(
                   comment,
                   { body },

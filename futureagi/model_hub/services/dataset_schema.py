@@ -459,6 +459,8 @@ def _edited_value(value, data_type):
         except ValueError:
             images = value
         return json.dumps(images if isinstance(images, list) else [str(images)])
+    if data_type in ("json", "array") and isinstance(value, (dict, list)):
+        return normalize_added_cell_value(value, data_type)
     # An uploaded file is stored as its address.
     return value if isinstance(value, str) else str(value)
 
