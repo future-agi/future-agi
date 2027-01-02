@@ -140,3 +140,27 @@ func TestVercelDataPolicyMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestVercelUnpinnedNativePassThroughFailsClosed(t *testing.T) {
+	entry := &catalog.Model{
+		ID:   "openai/gpt-4o",
+		Mode: modeldb.ModeChat,
+		Endpoints: []catalog.Endpoint{{
+			Name:           "vercel",
+			Source:         catalog.SourceVercel,
+			DataCollection: catalog.DataCollectionDeny,
+		}},
+	}
+	org := &tenant.OrgConfig{ManagedModels: &tenant.ManagedModelsConfig{Enabled: true}}
+	v := Check(&Input{
+		Model:                     "openai/gpt-4o",
+		ProviderID:                "vercel",
+		Org:                       org,
+		Managed:                   true,
+		UnpinnedNativePassThrough: true,
+		Entry:                     entry,
+	})
+	if v.OK || v.Code != CodeDataPolicyCollection {
+		t.Fatalf("UnpinnedNativePassThrough verdict = %+v, want %s", v, CodeDataPolicyCollection)
+	}
+}

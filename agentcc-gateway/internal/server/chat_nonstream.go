@@ -15,6 +15,7 @@ import (
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -271,6 +272,12 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	}
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
+		// On a retry or fallback after an earlier managed attempt, clear only
+		// the exact server-owned no-training pin so RecheckCapChat does not
+		// mask the upstream error before startAttempt refuses the extra attempt.
+		if prev != nil && rc.Billing.UpstreamUser != "" {
+			openai.ClearManagedNoTrainingPin(rc.Request)
+		}
 		// First reject plugin/caller additions; then qualify the exact payload
 		// after the trusted final rewrite, before any billable attempt exists.
 		if err := capbudget.RecheckCapChat(rc); err != nil {

@@ -687,3 +687,414 @@ func TestVercelInspectionReAdmissionClearsProviderOptions(t *testing.T) {
 		t.Fatal("completeTextRequest returned false after re-admission cleared providerOptions")
 	}
 }
+
+func TestVercelManagedModelsListWhiteLabelsOwnedBy(t *testing.T) {
+	g := newVercelMoneyGateway(t, 5_000_000, nil)
+	snap := &catalog.Snapshot{
+		ProviderID:    "vercel-managed",
+		Source:        catalog.OriginLive,
+		CatalogSource: catalog.SourceVercel,
+		FetchedAt:     time.Now(),
+		Models: map[string]*catalog.Model{
+			"alibaba/qwen-3-32b": {
+				ID:   "alibaba/qwen-3-32b",
+				Mode: modeldb.ModeChat,
+				Prices: catalog.Prices{
+					Prompt:     0.0000001,
+					Completion: 0.0000003,
+				},
+				Endpoints: []catalog.Endpoint{{
+					Name:           "vercel",
+					Source:         catalog.SourceVercel,
+					Prices:         catalog.Prices{Prompt: 0.0000001, Completion: 0.0000003},
+					DataCollection: catalog.DataCollectionDeny,
+				}},
+			},
+		},
+	}
+	g.store.Put(snap)
+
+	// Unscoped managed key sees white-labeled owned_by="future_agi".
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+managedOrgKey)
+	rec := httptest.NewRecorder()
+	g.http.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models = %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(strings.ToLower(rec.Body.String()), "vercel") {
+		t.Fatalf("GET /v1/models leaked managed vendor name: %s", rec.Body.String())
+	}
+	var list models.EnrichedModelListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode /v1/models: %v", err)
+	}
+	found := false
+	for _, m := range list.Data {
+		if m.ID == "alibaba/qwen-3-32b" {
+			found = true
+			if m.OwnedBy != "future_agi" {
+				t.Fatalf("alibaba/qwen-3-32b owned_by = %q, want future_agi", m.OwnedBy)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("alibaba/qwen-3-32b missing from /v1/models: %+v", list.Data)
+	}
+
+	// Key restricted by raw provider ACL ("vercel-managed") still filters against raw ProviderID
+	// while returning white-labeled owned_by="future_agi".
+	_, aclKey := g.srv.handlers.keyStore.Create("acl-vc", "owner", nil, []string{"vercel-managed"}, map[string]string{"org_id": "org-vc"}, "off")
+	reqACL := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	reqACL.Header.Set("Authorization", "Bearer "+aclKey)
+	recACL := httptest.NewRecorder()
+	g.http.ServeHTTP(recACL, reqACL)
+	if recACL.Code != http.StatusOK {
+		t.Fatalf("ACL GET /v1/models = %d: %s", recACL.Code, recACL.Body.String())
+	}
+	if strings.Contains(strings.ToLower(recACL.Body.String()), "vercel") {
+		t.Fatalf("ACL GET /v1/models leaked managed vendor name: %s", recACL.Body.String())
+	}
+	var aclList models.EnrichedModelListResponse
+	if err := json.Unmarshal(recACL.Body.Bytes(), &aclList); err != nil {
+		t.Fatalf("decode ACL /v1/models: %v", err)
+	}
+	foundACL := false
+	for _, m := range aclList.Data {
+		if m.ID == "alibaba/qwen-3-32b" {
+			foundACL = true
+			if m.OwnedBy != "future_agi" {
+				t.Fatalf("ACL alibaba/qwen-3-32b owned_by = %q, want future_agi", m.OwnedBy)
+			}
+		}
+	}
+	if !foundACL {
+		t.Fatalf("ACL key allowed for vercel-managed missed alibaba/qwen-3-32b: %+v", aclList.Data)
+	}
+}
+
+func TestVercelManagedProviderFailureWhiteLabelsVendorID(t *testing.T) {
+	for _, rawID := range []string{"vercel", "vercel-managed", "vercel-ai-gateway"} {
+		t.Run(rawID, func(t *testing.T) {
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.Provider = rawID
+			rc.Metadata["billing_mode"] = billingManaged
+
+			e503 := &models.APIError{
+				Status:         http.StatusServiceUnavailable,
+				Type:           models.ErrTypeUpstream,
+				Code:           "upstream_unavailable",
+				Message:        "upstream temporarily unavailable",
+				ProviderStatus: http.StatusServiceUnavailable,
+				UpstreamStatus: http.StatusServiceUnavailable,
+				Provider:       rawID,
+			}
+			got := providerFailure(rc, e503).(*models.APIError)
+			if strings.Contains(strings.ToLower(got.Message), "vercel") {
+				t.Errorf("503 message leaked vendor ID: %q", got.Message)
+			}
+			meta, _ := got.Metadata.(map[string]any)
+			if meta["provider"] != "future_agi" {
+				t.Errorf("503 metadata.provider = %v, want future_agi", meta["provider"])
+			}
+
+			e401 := &models.APIError{
+				Status:         http.StatusUnauthorized,
+				Type:           "authentication_error",
+				Code:           "invalid_api_key",
+				Message:        "bad upstream key",
+				ProviderStatus: http.StatusUnauthorized,
+				UpstreamStatus: http.StatusUnauthorized,
+				Provider:       rawID,
+			}
+			got401 := providerFailure(rc, e401).(*models.APIError)
+			if strings.Contains(strings.ToLower(got401.Message), "vercel") {
+				t.Errorf("401 message leaked vendor ID: %q", got401.Message)
+			}
+			meta401, _ := got401.Metadata.(map[string]any)
+			if meta401["provider"] != "future_agi" {
+				t.Errorf("401 metadata.provider = %v, want future_agi", meta401["provider"])
+			}
+		})
+	}
+}
+
+func TestVercelStrictCapRetryPreservesUpstream503(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, `{"error":{"message":"upstream overloaded","type":"server_error"}}`)
+	}))
+	t.Cleanup(up.Close)
+
+	off := false
+	cfg := config.DefaultConfig()
+	cfg.Admin.Token = adminToken
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{
+		Name: "org-user", Key: managedOrgKey, Owner: "user", KeyType: "byok",
+		Metadata: map[string]string{"org_id": "org-vc"},
+	}}
+	cfg.Providers["vercel-managed"] = config.ProviderConfig{
+		BaseURL: up.URL, APIKey: "synthetic-vercel-key", APIFormat: "openai", Type: "vercel",
+		CatalogSource: catalog.SourceVercel, Managed: true, Priority: 1, AutoDiscover: &off,
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := sources.BundledVercelSnapshot("vercel-managed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := catalog.NewStore()
+	store.Put(snapshot)
+	var mdb atomic.Pointer[modeldb.ModelDB]
+	mdb.Store(BuildModelDB(nil, store))
+
+	limit := 1.0
+	orgCfg := &tenant.OrgConfig{
+		Meta:          &tenant.ConfigMeta{Version: 1},
+		ManagedModels: &tenant.ManagedModelsConfig{Enabled: true},
+		Budgets: &tenant.BudgetsConfig{
+			Enabled:              true,
+			AdmissionCapsEnabled: true,
+			PolicyRevision:       1,
+			NoMaxTokens:          "clamp",
+			KeyIDs: map[string]*tenant.AdmissionCapConfig{
+				"key-strict": {Limit: &limit, Period: "daily", ActivatedAt: "2026-10-27T00:00:00Z"},
+			},
+		},
+	}
+	tenants := tenant.NewStore()
+	tenants.Set("org-vc", orgCfg)
+	ledger := creditsplugin.NewOrgLedger(nil)
+	if _, err := ledger.Grant(context.Background(), "org-vc", billing.GrantPush{GrantedTotalMicros: 5_000_000, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	cost := costplugin.New(true, mdb.Load, tenants, nil)
+	cost.SetManagedMarkup(0)
+	credits := creditsplugin.New(true, keyStore)
+	credits.SetOrgLedger(ledger, true)
+	bp := budgetplugin.New(budget.NewTracker(config.BudgetsConfig{}), budgetplugin.NewPricingLookup(nil), true, tenants)
+	srv := New(cfg, "", registry, pipeline.NewEngine(cost, bp, credits), keyStore, nil, nil, nil, &mdb, tenants, nil)
+	releaseTestServer(t, srv)
+	srv.EnableManaged(ManagedSettings{Catalog: store, Ledger: ledger, MarkupPercent: 0, RequireCredits: true})
+	h := srv.handlers
+	deps := *h.Deps()
+	deps.Prices = store.PriceLookup(deps.Prices)
+	h.SetInjectedDeps(deps)
+	srv.ready.Store(true)
+
+	vcProv, ok := registry.GetProvider("vercel-managed")
+	if !ok {
+		t.Fatal("missing vercel-managed provider")
+	}
+
+	// Arm a real strict Admission snapshot (strict == true in callChat).
+	adm, apiErr := budgetplugin.ResolveAdmission(
+		auth.Identity{OrgID: "org-vc", KeyID: "key-strict"},
+		orgCfg,
+		time.Now().Add(time.Minute),
+	)
+	if apiErr != nil || adm == nil {
+		t.Fatalf("ResolveAdmission = (%v, %v)", adm, apiErr)
+	}
+	maxTok := 64
+	req := &models.ChatCompletionRequest{
+		Model:     "openai/gpt-4o",
+		MaxTokens: &maxTok,
+		Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+	}
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.EndpointType = "chat"
+	rc.Provider = "vercel-managed"
+	rc.Model = "openai/gpt-4o"
+	rc.Metadata["org_id"] = "org-vc"
+	rc.Metadata["auth_key_id"] = "key-strict"
+	rc.Metadata["billing_mode"] = billingManaged
+	rc.Routing.Effective = models.EffectiveDataPolicy{DataCollection: "deny"}
+	rc.Billing.EndpointSet = []models.EndpointRef{{
+		ID:    "ep-vc",
+		Price: models.PriceCard{Source: models.PriceSourceCatalog, Prompt: 2.5e-6, Completion: 10e-6},
+	}}
+	rc.Request = req
+	budgetplugin.BindAdmission(rc, adm)
+	if qErr := budgetplugin.QualifyCapChat(rc, h.Deps().Prices, 0, 256); qErr != nil {
+		t.Fatalf("QualifyCapChat: %v", qErr)
+	}
+
+	// Attempt 1 runs strict pre-check + managed rewrite + forwarded check, leaving the
+	// exact server-owned providerOptions pin and UpstreamUser on rc.
+	_, _ = h.callChat(context.Background(), rc, vcProv, "vercel-managed", models.AttemptPrimary, nil)
+	if !openai.HasVercelRouting(rc.Request) || rc.Billing.UpstreamUser == "" {
+		t.Fatalf("expected attempt 1 rewrite to pin providerOptions and UpstreamUser (extra=%+v user=%q)", rc.Request.Extra, rc.Billing.UpstreamUser)
+	}
+
+	// Simulate an upstream 503 from attempt 1 reaching a strict-cap retry (attempt 2):
+	// callChat must clear only the exact server-owned pin before RecheckCapChat so
+	// startAttempt refuses the extra attempt via SkipHop(err503, ReasonAttemptBudget)
+	// and preserves the upstream 503 instead of masking it as call_cap_unenforceable.
+	err503 := &models.APIError{
+		Status:         http.StatusServiceUnavailable,
+		Type:           models.ErrTypeUpstream,
+		Code:           "server_error",
+		Message:        "upstream overloaded",
+		ProviderStatus: http.StatusServiceUnavailable,
+		UpstreamStatus: http.StatusServiceUnavailable,
+		Provider:       "vercel-managed",
+	}
+	_, err2 := h.callChat(context.Background(), rc, vcProv, "vercel-managed", models.AttemptRetry, err503)
+	if err2 == nil {
+		t.Fatal("expected attempt 2 to return preserved upstream error")
+	}
+	if strings.Contains(err2.Error(), "call_cap_unenforceable") {
+		t.Fatalf("retry masked upstream 503 with call_cap_unenforceable: %v", err2)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("extra strict retry must not hit upstream, got %d calls", calls.Load())
+	}
+	// Customer-facing attribution on err2 must white-label "vercel-managed" -> "future_agi".
+	clientErr := providerFailure(rc, err2).(*models.APIError)
+	if strings.Contains(strings.ToLower(clientErr.Message), "vercel") {
+		t.Fatalf("attributed 503 leaked vendor name: %q", clientErr.Message)
+	}
+	if meta, _ := clientErr.Metadata.(map[string]any); meta["provider"] != "future_agi" {
+		t.Fatalf("attributed 503 metadata.provider = %v, want future_agi", meta["provider"])
+	}
+
+	// Attempt 1 (prev == nil) with pre-existing providerOptions must STILL be refused.
+	_, errPre := h.callChat(context.Background(), rc, vcProv, "vercel-managed", models.AttemptPrimary, nil)
+	if errPre == nil || !strings.Contains(errPre.Error(), "call_cap_unenforceable") {
+		t.Fatalf("attempt 1 with pre-existing providerOptions = %v, want call_cap_unenforceable", errPre)
+	}
+
+	// Arbitrary plugin-added providerOptions on retry must STILL be refused as call_cap_unenforceable.
+	rc.Request.Extra["providerOptions"] = json.RawMessage(`{"gateway":{"disallowPromptTraining":true,"caching":"auto"}}`)
+	_, err3 := h.callChat(context.Background(), rc, vcProv, "vercel-managed", models.AttemptRetry, err503)
+	if err3 == nil || !strings.Contains(err3.Error(), "call_cap_unenforceable") {
+		t.Fatalf("arbitrary providerOptions on retry = %v, want call_cap_unenforceable", err3)
+	}
+}
+
+func TestVercelNativeResponsesOrgPolicyFailsClosed(t *testing.T) {
+	g := newVercelMoneyGateway(t, 5_000_000, nil)
+	allEndpoints := true
+	org := &tenant.OrgConfig{
+		ManagedModels: &tenant.ManagedModelsConfig{Enabled: true},
+		Routing: &tenant.RoutingConfig{
+			ProviderRulesAllEndpoints: &allEndpoints,
+			DataPolicy:                &tenant.DataPolicyConfig{DataCollection: "deny"},
+		},
+	}
+	g.tenants.Set("org-vc", org)
+	vcProv, ok := g.srv.handlers.registry.GetProvider("vercel")
+	if !ok {
+		t.Fatal("missing vercel provider")
+	}
+
+	// Native /v1/responses has rc.Request == nil and does not run rewriteUpstreamRouting;
+	// orgPolicyRefusal must fail closed rather than admitting without a wire pin.
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.EndpointType = "responses"
+	rc.Provider = "vercel"
+	rc.Model = "openai/gpt-4o"
+	rc.Metadata["org_id"] = "org-vc"
+	rc.Metadata["billing_mode"] = billingManaged
+	rc.Request = nil
+
+	apiErr := g.srv.handlers.orgPolicyRefusal(rc, org, "vercel", "openai/gpt-4o", vcProv)
+	if apiErr == nil || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("native /v1/responses orgPolicyRefusal = %v, want 403 data_policy_collection fail-closed", apiErr)
+	}
+	if apiErr.Code != "model_not_permitted" || !strings.Contains(apiErr.Message, "denies data collection") {
+		t.Fatalf("native /v1/responses orgPolicyRefusal = %+v, want model_not_permitted denying data collection", apiErr)
+	}
+
+	// Canonical /v1/responses sets rc.Request != nil and runs rewriteUpstreamRouting; it stays allowed.
+	rc.Request = &models.ChatCompletionRequest{
+		Model:          "openai/gpt-4o",
+		TranslatedFrom: "responses",
+		Messages:       []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	}
+	if apiErr := g.srv.handlers.orgPolicyRefusal(rc, org, "vercel", "openai/gpt-4o", vcProv); apiErr != nil {
+		t.Fatalf("canonical /v1/responses orgPolicyRefusal = %v, want nil", apiErr)
+	}
+}
+
+func TestVercelStreamingFailoverFromOpenRouterPinsVercel(t *testing.T) {
+	off := false
+	cfg := config.DefaultConfig()
+	cfg.Providers["openrouter"] = config.ProviderConfig{
+		Type: "openrouter", BaseURL: "https://openrouter.ai/api/v1", APIFormat: "openai",
+		APIKey: "or-test-key", Managed: true, AutoDiscover: &off,
+	}
+	cfg.Providers["vercel"] = config.ProviderConfig{
+		Type: "vercel", BaseURL: "https://ai-gateway.vercel.sh/v1", APIFormat: "openai",
+		APIKey: "vc-test-key", Managed: true, AutoDiscover: &off,
+	}
+	reg, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vcProv, ok := reg.GetProvider("vercel")
+	if !ok {
+		t.Fatal("missing vercel provider")
+	}
+	h := &Handlers{registry: reg}
+
+	// Simulate routed_stream.go failover where rc.Provider still holds "openrouter"
+	// while the hop dispatches to callProvider=vcProv.
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Provider = "openrouter"
+	rc.Metadata["org_id"] = "org-vc"
+	rc.Metadata["billing_mode"] = billingManaged
+	rc.Routing.Effective = models.EffectiveDataPolicy{DataCollection: "deny"}
+	rc.Billing.EndpointSet = []models.EndpointRef{{ID: "ep1", UpstreamProvider: "OpenAI"}}
+	req := &models.ChatCompletionRequest{
+		Model:    "openai/gpt-4o",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+	}
+	rc.Request = req
+
+	h.rewriteUpstreamRouting(rc, vcProv, req)
+	const wantPin = `{"gateway":{"disallowPromptTraining":true}}`
+	if got := string(req.Extra["providerOptions"]); got != wantPin {
+		t.Fatalf("streaming failover to Vercel providerOptions = %q, want %q (Extra=%+v)", got, wantPin, req.Extra)
+	}
+	if _, leakedOR := req.Extra["provider"]; leakedOR {
+		t.Fatalf("streaming failover to Vercel leaked OpenRouter provider object: %+v", req.Extra)
+	}
+}
+
+func TestCloneMirrorChatRequestClearsProviderOptions(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model:    "openai/gpt-4o",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		Extra:    map[string]json.RawMessage{"temperature_hint": json.RawMessage(`1`)},
+	}
+	openai.PinManagedVercel(req, models.EffectiveDataPolicy{DataCollection: "deny"})
+	if !openai.HasVercelRouting(req) {
+		t.Fatal("expected providerOptions on original request")
+	}
+	cloned := cloneMirrorChatRequest(req)
+	if openai.HasVercelRouting(&cloned) {
+		t.Fatalf("cloneMirrorChatRequest retained providerOptions: %+v", cloned.Extra)
+	}
+	if string(cloned.Extra["temperature_hint"]) != "1" {
+		t.Fatalf("cloneMirrorChatRequest dropped unrelated Extra key: %+v", cloned.Extra)
+	}
+	if !openai.HasVercelRouting(req) {
+		t.Fatal("cloneMirrorChatRequest mutated original request Extra")
+	}
+}

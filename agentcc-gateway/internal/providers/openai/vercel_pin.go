@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -44,4 +45,17 @@ func HasVercelRouting(req *models.ChatCompletionRequest) bool {
 	}
 	_, ok := req.Extra[extraProviderOptions]
 	return ok
+}
+
+// ClearManagedNoTrainingPin removes providerOptions from req only when its value
+// is the exact zero-cost server-owned no-training pin written by PinManagedVercel.
+// Arbitrary caller or plugin-added providerOptions remain untouched so strict
+// budget rechecks continue to reject them.
+func ClearManagedNoTrainingPin(req *models.ChatCompletionRequest) {
+	if req == nil || len(req.Extra) == 0 {
+		return
+	}
+	if raw, ok := req.Extra[extraProviderOptions]; ok && bytes.Equal(raw, managedNoTrainingOptions) {
+		delete(req.Extra, extraProviderOptions)
+	}
 }

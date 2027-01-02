@@ -140,13 +140,32 @@ func hasPassThrough(o *models.RoutingOptions) bool {
 // openRouterTarget reports whether a dispatch to p goes to OpenRouter: p's
 // base URL is OpenRouter's, or the gateway provider it serves (rc.Provider,
 // or p itself) is configured with type openrouter.
+// routingTargetID returns the actual provider ID for this dispatch hop,
+// preferring p.ID() over rc.Provider so streaming failover hops (where
+// rc.Provider may still name the previous provider) are classified accurately.
+func routingTargetID(rc *models.RequestContext, p providers.Provider) string {
+	if p != nil && p.ID() != "" {
+		return p.ID()
+	}
+	if rc != nil {
+		return rc.Provider
+	}
+	return ""
+}
+
 func (h *Handlers) openRouterTarget(rc *models.RequestContext, p providers.Provider) bool {
 	if o, ok := p.(interface{ IsOpenRouter() bool }); ok && o.IsOpenRouter() {
 		return true
 	}
-	for _, mp := range h.registry.ManagedProviders() {
-		if mp.Type == openRouterType && (mp.ID == rc.Provider || mp.ID == p.ID()) {
-			return true
+	if v, ok := p.(interface{ IsVercelAPI() bool }); ok && v.IsVercelAPI() {
+		return false
+	}
+	targetID := routingTargetID(rc, p)
+	if h.registry != nil && targetID != "" {
+		for _, mp := range h.registry.ManagedProviders() {
+			if mp.Type == openRouterType && mp.ID == targetID {
+				return true
+			}
 		}
 	}
 	return false
@@ -158,9 +177,16 @@ func (h *Handlers) vercelTarget(rc *models.RequestContext, p providers.Provider)
 	if v, ok := p.(interface{ IsVercelAPI() bool }); ok && v.IsVercelAPI() {
 		return true
 	}
+	if o, ok := p.(interface{ IsOpenRouter() bool }); ok && o.IsOpenRouter() {
+		return false
+	}
+	targetID := routingTargetID(rc, p)
+	if targetID == "" {
+		return false
+	}
 	if h.registry != nil {
 		for _, mp := range h.registry.ManagedProviders() {
-			if config.IsVercel(mp.Type) && (mp.ID == rc.Provider || (p != nil && mp.ID == p.ID())) {
+			if config.IsVercel(mp.Type) && mp.ID == targetID {
 				return true
 			}
 		}
@@ -168,7 +194,7 @@ func (h *Handlers) vercelTarget(rc *models.RequestContext, p providers.Provider)
 	if h.catalog != nil {
 		if cat := h.catalog.Load(); cat != nil {
 			for _, snap := range cat.Snapshots() {
-				if snap.CatalogSource == catalog.SourceVercel && (snap.ProviderID == rc.Provider || (p != nil && snap.ProviderID == p.ID())) {
+				if snap.CatalogSource == catalog.SourceVercel && snap.ProviderID == targetID {
 					return true
 				}
 			}

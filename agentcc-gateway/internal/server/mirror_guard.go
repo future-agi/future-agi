@@ -13,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -413,6 +414,7 @@ func cloneMirrorChatRequest(req *models.ChatCompletionRequest) models.ChatComple
 	}
 	if req.Extra != nil {
 		reqCopy.Extra = maps.Clone(req.Extra)
+		openai.ClearVercelRouting(&reqCopy)
 	}
 	return reqCopy
 }

@@ -137,12 +137,14 @@ func (c *checker) requireNoCollection() (string, string) {
 }
 
 // vercelAllowsPinnedNoTraining reports whether a managed endpoint serves a
-// chat-compatible model whose upstream dispatch pins disallowPromptTraining on
-// the wire (/v1/chat/completions, /v1/messages, /v1/responses). Non-chat modes
-// (including evaluation / System One) never send that wire pin and stay
+// chat-compatible model whose canonical dispatch pins disallowPromptTraining on
+// the wire via rewriteUpstreamRouting (/v1/chat/completions, managed
+// /v1/messages, and canonical /v1/responses). Native pass-through dispatches
+// (UnpinnedNativePassThrough, e.g. native /v1/responses) and non-chat modes
+// (including evaluation / System One) do not send that wire pin and stay
 // fail-closed.
 func (c *checker) vercelAllowsPinnedNoTraining() bool {
-	if !c.in.Managed || c.in.Entry == nil {
+	if !c.in.Managed || c.in.Entry == nil || c.in.UnpinnedNativePassThrough {
 		return false
 	}
 	return c.in.Entry.Mode == "" || c.in.Entry.Mode == modeldb.ModeChat

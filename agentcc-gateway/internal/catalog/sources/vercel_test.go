@@ -496,3 +496,24 @@ func TestParseAndApplyVercelEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVercelSkipsMetaRouterModels(t *testing.T) {
+	body := []byte(`{"data":[
+		{"id":"vercel/auto","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":"Vercel/Router","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":" vercel/fast ","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":"openai/gpt-4o","type":"language","no_training":"all","pricing":{"input":"0.0000025","output":"0.00001"}}
+	]}`)
+	got, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	for _, meta := range []string{"vercel/auto", "Vercel/Router", " vercel/fast "} {
+		if _, ok := got[meta]; ok {
+			t.Errorf("ParseVercel ingested meta-router %q; must skip vercel/* on live refresh", meta)
+		}
+	}
+	if _, ok := got["openai/gpt-4o"]; !ok {
+		t.Fatal("ParseVercel dropped valid model openai/gpt-4o")
+	}
+}

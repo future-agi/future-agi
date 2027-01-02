@@ -125,7 +125,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 
 	out := make(map[string]*catalog.Model, len(resp.Data))
 	for _, d := range resp.Data {
-		if d.ID == "" {
+		if d.ID == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(d.ID)), "vercel/") {
 			continue
 		}
 		ctxLen := d.ContextWindow

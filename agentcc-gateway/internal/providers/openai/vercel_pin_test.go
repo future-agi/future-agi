@@ -87,3 +87,23 @@ func TestClearVercelRouting(t *testing.T) {
 		t.Fatalf("ClearVercelRouting/HasVercelRouting on plain request allocated %v times, want 0", allocs)
 	}
 }
+
+func TestClearManagedNoTrainingPinOnlyClearsExactServerPin(t *testing.T) {
+	req := &models.ChatCompletionRequest{Model: "openai/gpt-4o"}
+	PinManagedVercel(req, models.EffectiveDataPolicy{DataCollection: "deny"})
+	ClearManagedNoTrainingPin(req)
+	if HasVercelRouting(req) {
+		t.Fatalf("ClearManagedNoTrainingPin left exact pin: %+v", req.Extra)
+	}
+
+	arbitrary := &models.ChatCompletionRequest{
+		Model: "openai/gpt-4o",
+		Extra: map[string]json.RawMessage{
+			"providerOptions": json.RawMessage(`{"gateway":{"disallowPromptTraining":true,"caching":"auto"}}`),
+		},
+	}
+	ClearManagedNoTrainingPin(arbitrary)
+	if !HasVercelRouting(arbitrary) {
+		t.Fatal("ClearManagedNoTrainingPin cleared non-exact providerOptions")
+	}
+}
