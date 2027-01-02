@@ -198,6 +198,16 @@
       "reason": "Requires LangChain 1.x breaking major upgrade (pinned <0.4 in pyproject.toml)."
     },
     {
+      "package": "pypdf",
+      "version": "6.21.4",
+      "id": "CVE-2026-150312",
+      "severity": "HIGH",
+      "fix_versions": [
+        "7.2.0"
+      ],
+      "reason": "Temporary allowlist-prep exception on main; upgraded to pypdf 7.4.2 in the upcoming v1.69.0 release."
+    },
+    {
       "package": "soupsieve",
       "version": "2.10",
       "id": "CVE-2026-126190",
