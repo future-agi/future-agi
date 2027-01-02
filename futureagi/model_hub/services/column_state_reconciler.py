@@ -355,16 +355,14 @@ def _probe_column_workflow_state(
             else None
         )
 
-        if not coord_wf_id and not batch_wf_ids:
-            return None
+        if not coord_wf_id:
+            return "unknown"
 
-        coord_status: str | None = None
-        if coord_wf_id:
-            coord_status = _describe_import_workflow_status(coord_wf_id)
-            if coord_status == "running":
-                return "running"
-            if coord_status is None:
-                return "unknown"
+        coord_status = _describe_import_workflow_status(coord_wf_id)
+        if coord_status == "running":
+            return "running"
+        if coord_status is None:
+            return "unknown"
 
         # Coordinator failed/timed_out/terminated/canceled:
         # Only fast-fail when explicitly confirmed 0 batches were spawned OR

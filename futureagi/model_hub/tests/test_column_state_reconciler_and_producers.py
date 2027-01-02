@@ -837,7 +837,7 @@ class TestReconcilerDecisionRules:
                 == "terminal"
             )
 
-        # 8. Stale batch metadata from an older coordinator workflow is ignored -> "unknown".
+        # 8. Stale batch metadata from an older coordinator workflow or missing dispatch ID -> "unknown".
         ds_mismatched_coord = SimpleNamespace(
             dataset_config={
                 "file_media_dispatch_workflow_id": "wf-coord-new",
@@ -846,12 +846,23 @@ class TestReconcilerDecisionRules:
                 MEDIA_BATCH_COUNT_KEY: 1,
             }
         )
+        ds_missing_dispatch_id = SimpleNamespace(
+            dataset_config={
+                MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY: "wf-coord-1",
+                MEDIA_BATCH_COUNT_KEY: 0,
+                MEDIA_BATCH_WORKFLOW_IDS_KEY: [],
+            }
+        )
         with patch(
             "model_hub.services.column_state_reconciler._describe_import_workflow_status",
             return_value="completed",
         ):
             assert (
                 _probe_column_workflow_state(media_col, ds_mismatched_coord, now)
+                == "unknown"
+            )
+            assert (
+                _probe_column_workflow_state(media_col, ds_missing_dispatch_id, now)
                 == "unknown"
             )
 
@@ -2107,44 +2118,53 @@ class TestProducerFixContracts:
             reason="Media processing failed",
         )
 
-        # 1. Ambiguous/missing coordinator ownership under lock -> fails closed (zero cell updates).
-        ds_qs_ambiguous = MagicMock()
-        ds_qs_ambiguous.select_for_update.return_value = ds_qs_ambiguous
-        ds_qs_ambiguous.filter.return_value = ds_qs_ambiguous
-        ds_qs_ambiguous.first.return_value = SimpleNamespace(
-            id=ds_id,
-            dataset_config={
+        # 1. Ambiguous/missing coordinator ownership under lock (missing batch owner OR
+        # missing dispatch workflow ID even when batch_count == 0) -> fails closed (zero updates).
+        for ambiguous_cfg in (
+            {
                 "file_media_dispatch_workflow_id": "wf-coord-1",
                 MEDIA_BATCH_COUNT_KEY: 0,
                 # Missing MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY -> ambiguous!
             },
-        )
-        col_qs_ambiguous = MagicMock()
-        with (
-            patch(
-                "model_hub.views.datasets.create.file_upload.force_primary",
-                return_value=nullcontext(),
-            ),
-            patch(
-                "model_hub.views.datasets.create.file_upload.transaction.atomic",
-                return_value=nullcontext(),
-            ),
-            patch(
-                "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
-                return_value=ds_qs_ambiguous,
-            ),
-            patch(
-                "model_hub.views.datasets.create.file_upload.Column.no_workspace_objects.using",
-                return_value=col_qs_ambiguous,
-            ),
-            patch(
-                "model_hub.views.datasets.create.file_upload._finalize_media_columns"
-            ) as mock_fin,
+            {
+                # Missing file_media_dispatch_workflow_id -> ambiguous even with batch_count=0!
+                MEDIA_BATCH_COORDINATOR_WORKFLOW_ID_KEY: "wf-coord-1",
+                MEDIA_BATCH_COUNT_KEY: 0,
+            },
         ):
-            _fail_running_media_cells(str(ds_id), coordinator_failure_marker=True)
+            ds_qs_ambiguous = MagicMock()
+            ds_qs_ambiguous.select_for_update.return_value = ds_qs_ambiguous
+            ds_qs_ambiguous.filter.return_value = ds_qs_ambiguous
+            ds_qs_ambiguous.first.return_value = SimpleNamespace(
+                id=ds_id,
+                dataset_config=ambiguous_cfg,
+            )
+            col_qs_ambiguous = MagicMock()
+            with (
+                patch(
+                    "model_hub.views.datasets.create.file_upload.force_primary",
+                    return_value=nullcontext(),
+                ),
+                patch(
+                    "model_hub.views.datasets.create.file_upload.transaction.atomic",
+                    return_value=nullcontext(),
+                ),
+                patch(
+                    "model_hub.views.datasets.create.file_upload.Dataset.no_workspace_objects.using",
+                    return_value=ds_qs_ambiguous,
+                ),
+                patch(
+                    "model_hub.views.datasets.create.file_upload.Column.no_workspace_objects.using",
+                    return_value=col_qs_ambiguous,
+                ),
+                patch(
+                    "model_hub.views.datasets.create.file_upload._finalize_media_columns"
+                ) as mock_fin,
+            ):
+                _fail_running_media_cells(str(ds_id), coordinator_failure_marker=True)
 
-        col_qs_ambiguous.select_for_update.assert_not_called()
-        mock_fin.assert_not_called()
+            col_qs_ambiguous.select_for_update.assert_not_called()
+            mock_fin.assert_not_called()
 
         # 2. Valid matching coordinator ownership excludes dispatched cells inside lock.
         ds_qs_valid = MagicMock()

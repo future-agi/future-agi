@@ -613,8 +613,10 @@ def _fail_running_media_cells(
                 and batch_count >= 0
                 else None
             )
-            coord_matches = not coord_wf_id or (
-                bool(batch_coord_wf_id) and batch_coord_wf_id == coord_wf_id
+            coord_matches = (
+                bool(coord_wf_id)
+                and bool(batch_coord_wf_id)
+                and batch_coord_wf_id == coord_wf_id
             )
             if (
                 batch_count_int is None
