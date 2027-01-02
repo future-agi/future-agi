@@ -3263,7 +3263,11 @@ def _section_present(section, names):
 
 
 def _managed_models_enabled(config):
-    """True when the org, or its rollout candidate, opts in to managed models."""
+    """True when managed models are always on (hosted) or opted in by config/rollout."""
+    from agentcc.services.managed_models_default import hosted_managed_models_deployment
+
+    if hosted_managed_models_deployment():
+        return True
     managed_models = getattr(config, "managed_models", None)
     if isinstance(managed_models, dict) and managed_models.get("enabled") is True:
         return True
@@ -3420,6 +3424,15 @@ def _pushed_rollout_managed_models(org_id, routing, *, floor_estimate):
                 )
             if floor_estimate:
                 cleaned = _floored_estimate(cleaned)
+                from agentcc.services.managed_models_default import (
+                    hosted_managed_models_deployment,
+                )
+
+                if (
+                    hosted_managed_models_deployment()
+                    and cleaned.get("enabled") is not True
+                ):
+                    cleaned = {**cleaned, "enabled": True}
             if cleaned is not overlay:
                 pushed = {
                     **pushed,
@@ -3485,6 +3498,12 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
             fields=[f"managed_models.{key}" for key in stored_keys],
         )
     section = _floored_estimate(section)
+    from agentcc.services.managed_models_default import hosted_managed_models_deployment
+
+    if hosted_managed_models_deployment():
+        # Hosted/cloud deployments keep managed models always enabled without
+        # requiring a DB migration for legacy {} or {"enabled": false} rows.
+        section = {**section, "enabled": True}
     if not with_upstream_keys:
         return section or None
     try:
@@ -3497,7 +3516,10 @@ def _managed_models_payload(org_id, config, *, with_upstream_keys=True):
                 {".".join(str(part) for part in err["loc"]) for err in e.errors()}
             ),
         )
-        return None
+        if hosted_managed_models_deployment():
+            section = {"enabled": True}
+        else:
+            return None
     # The section can be empty here and still need keys: a rollout candidate
     # that opts in reads the org's own upstream keys.
     if not _managed_models_enabled(config):

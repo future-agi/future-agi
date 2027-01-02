@@ -326,11 +326,9 @@ function routeColumns(row) {
       cellRenderer: ({ data, value }) => (
         <Box sx={WRAP_CELL}>
           <FactText>{value}</FactText>
-          {!data.on && (
+          {!data.on && !data.managed && (
             <FactText sx={{ color: "warning.main" }}>
-              {data.managed
-                ? "Off for your organization"
-                : data.statusReason || "Not synced to the gateway"}
+              {data.statusReason || "Not synced to the gateway"}
             </FactText>
           )}
         </Box>
@@ -357,7 +355,7 @@ function RouteCards({ row, routes }) {
           : null,
       ]}
       renderStatus={(route) =>
-        route.on ? null : (
+        route.on || route.managed ? null : (
           <Box
             component="span"
             sx={{
@@ -367,9 +365,7 @@ function RouteCards({ row, routes }) {
               textAlign: "right",
             }}
           >
-            {route.managed
-              ? "Off for your organization"
-              : route.statusReason || "Not synced to the gateway"}
+            {route.statusReason || "Not synced to the gateway"}
           </Box>
         )
       }

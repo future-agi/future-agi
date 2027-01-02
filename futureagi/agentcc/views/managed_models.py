@@ -22,6 +22,10 @@ from agentcc.serializers.managed_models import (
 # which reads the same gateway catalog.
 from agentcc.services.console_models import CATALOG_CACHE_KEY, CATALOG_CACHE_SECONDS
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.managed_models_default import (
+    ensure_first_org_config,
+    hosted_managed_models_deployment,
+)
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.general_methods import GeneralMethods
 
@@ -181,23 +185,34 @@ class AgentccManagedModelsViewSet(ViewSet):
         ).first()
         result = {
             "available": False,
-            "enabled": _managed_models_enabled(active),
+            "enabled": False,
             "balance_usd": None,
         }
         managed_models = getattr(active, "managed_models", None)
-        if (
-            isinstance(managed_models, dict)
-            and "allow_data_collection" in managed_models
-        ):
-            result["allow_data_collection"] = bool(
-                managed_models["allow_data_collection"]
-            )
+        hosted = hosted_managed_models_deployment()
+        stored_enabled = _managed_models_enabled(active)
         try:
             credits = get_gateway_client().get_org_credits(str(org.id))
+            # Hosted/cloud deployments keep managed models always enabled; on a
+            # self-hosted gateway with its own managed provider, respect the
+            # org's stored opt-in. Gateways with no managed providers hit 404
+            # managed_models_disabled and stay available=False, enabled=False.
             result.update(
                 available=True,
+                enabled=hosted or stored_enabled,
                 balance_usd=credits.get("balance_usd"),
             )
+            if hosted and active is None:
+                ensure_first_org_config(
+                    org, user=getattr(request, "user", None), offered=True
+                )
+            if (
+                isinstance(managed_models, dict)
+                and "allow_data_collection" in managed_models
+            ):
+                result["allow_data_collection"] = bool(
+                    managed_models["allow_data_collection"]
+                )
         except GatewayClientError as e:
             logger.info(
                 "managed_models_unavailable", code=e.code, status_code=e.status_code
