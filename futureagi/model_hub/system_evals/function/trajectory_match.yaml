@@ -54,7 +54,9 @@ config:
                         # OpenAI calls keep the name under "function", next to a random id.
                         call = item.get("function")
                         name = call.get("name") if isinstance(call, dict) else None
-                        r.append(item.get("name", item.get("action", name or str(item))))
+                        if not isinstance(name, str) or not name:
+                            name = str(item)
+                        r.append(item.get("name", item.get("action", name)))
                     else:
                         r.append(str(item))
                 return r

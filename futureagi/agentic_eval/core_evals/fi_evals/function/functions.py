@@ -4350,7 +4350,8 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
     - superset: Actual is subset of expected
 
     Args:
-        output: Actual trajectory (JSON list of action names/dicts).
+        output: Actual trajectory (JSON list of action names or objects with
+            "name" or OpenAI "function.name").
         expected: Expected trajectory (same format).
         mode: Matching mode (strict/unordered/subset/superset).
 
@@ -4374,9 +4375,9 @@ def trajectory_match(output, expected, mode="strict", **kwargs):
                     # OpenAI calls keep the name under "function", next to a random id.
                     call = item.get("function")
                     name = call.get("name") if isinstance(call, dict) else None
-                    result.append(
-                        item.get("name", item.get("action", name or str(item)))
-                    )
+                    if not isinstance(name, str) or not name:
+                        name = str(item)
+                    result.append(item.get("name", item.get("action", name)))
                 else:
                     result.append(str(item))
             return result
