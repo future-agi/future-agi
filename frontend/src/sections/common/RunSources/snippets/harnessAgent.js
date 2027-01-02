@@ -13,7 +13,6 @@ import {
   isOpenHandsV1,
   permissionOf,
   profileOf,
-  toolsOn,
   turnsOf,
 } from "../recipe/recipeModel";
 import { RECORD_FILES, parserLines, parserOf } from "./harnessParsers";
@@ -241,7 +240,9 @@ const DEFAULT_BUILTIN_TOOLS = new Set(
 
 function hasCustomToolRestrictions(recipe, id) {
   if (id === "claude_code") return false;
-  const active = new Set(toolsOn(recipe));
+  const active = new Set(
+    BUILTIN_TOOLS.filter((t) => recipe.builtin_tools?.[t.id]).map((t) => t.id),
+  );
   if (active.size !== DEFAULT_BUILTIN_TOOLS.size) return true;
   for (const t of DEFAULT_BUILTIN_TOOLS) if (!active.has(t)) return true;
   return false;
