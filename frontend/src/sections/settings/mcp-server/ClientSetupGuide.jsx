@@ -212,7 +212,9 @@ export default function ClientSetupGuide({ config }) {
       </Typography>
       <Typography sx={{ typography: "s1", color: "text.secondary", mb: 2.5 }}>
         All you need is this URL. Authentication happens automatically via
-        OAuth.
+        OAuth. Your assistant sees the most used tools and searches for the
+        rest. Add <code>?toolsets=all</code> to the URL to list every tool, or{" "}
+        <code>?read_only=true</code> so that it can&apos;t change data.
       </Typography>
 
       {/* MCP URL */}

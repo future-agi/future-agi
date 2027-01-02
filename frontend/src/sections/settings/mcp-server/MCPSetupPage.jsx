@@ -66,7 +66,7 @@ export default function MCPSetupPage() {
           }}
           onClick={() => {
             window.open(
-              "https://docs.futureagi.com/docs/tracing/auto/mcp/",
+              "https://docs.futureagi.com/docs/falcon-ai/guides/use-the-mcp-server",
               "_blank",
             );
           }}

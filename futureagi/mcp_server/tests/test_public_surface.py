@@ -289,6 +289,7 @@ def test_a_tool_the_caller_may_not_use_is_neither_listed_nor_found():
         ("add a chart to a dashboard", "create_dashboard_widget"),
         ("get_usage_overview", "get_usage_overview"),
         ("how much did we spend this month", "get_usage_overview"),
+        ("token usage by model", "query_dashboard_metrics"),
         ("start a prompt optimization", "create_optimization_run"),
         ("human annotation queue items", "list_annotation_queue_items"),
         ("run simulated calls against my agent", "run_environment"),

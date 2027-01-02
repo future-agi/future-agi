@@ -2229,7 +2229,7 @@
     },
     {
       "name": "list_prompt_templates",
-      "description": "List the prompts saved in the workspace, newest first, with their IDs, names and descriptions but no text. Open one with get_prompt_template. The ID also goes to list_prompt_versions and to run_prompt, which runs a prompt or saves new text.",
+      "description": "List the prompts saved in the workspace, newest first, with their IDs, names and descriptions but no text. Open one with get_prompt_template, or with get_prompt_run on a read-only connection. The ID also goes to list_prompt_versions and to run_prompt, which runs a prompt or saves new text.",
       "group": "prompts",
       "inputSchema": {
         "type": "object",
