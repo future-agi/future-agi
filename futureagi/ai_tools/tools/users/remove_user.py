@@ -51,6 +51,7 @@ class RemoveUserTool(BaseTool):
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
+            is_last_active_owner,
             revoke_user_sessions_in_atomic,
         )
         from ai_tools.tools.users._membership import (
@@ -94,9 +95,10 @@ class RemoveUserTool(BaseTool):
                     target_user_id=params.user_id,
                     lock_invites=True,
                     lock_seats=True,
-                    include_owner_rows=False,
                 )
-                if not locked.active_by_id.get(actor.pk):
+                # Another change can have come first: see deactivate_user.
+                actor = User.objects.get(pk=actor.pk)
+                if not actor.is_active:
                     return ToolResult.error(
                         "You do not have permission to remove users. "
                         "Only Owner or Admin roles can remove users.",
@@ -135,6 +137,12 @@ class RemoveUserTool(BaseTool):
                     return ToolResult.error(
                         "Only Owners can remove another Admin.",
                         error_code="PERMISSION_DENIED",
+                    )
+
+                if is_last_active_owner(target_user, org):
+                    return ToolResult.error(
+                        "The last Owner cannot be removed.",
+                        error_code="VALIDATION_ERROR",
                     )
 
                 has_other_orgs = workspace_members.is_member_elsewhere(target_user, org)

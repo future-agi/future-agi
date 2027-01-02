@@ -217,13 +217,24 @@ def _wait_for_blocked(count):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("tool", LEAVE)
-def test_two_owners_at_the_same_time_leave_one(tool_context, tool):
-    here = tool_context.organization
+@pytest.mark.parametrize("linked_only", [False, True])
+@pytest.mark.parametrize("elsewhere", [False, True])
+def test_two_owners_at_the_same_time_leave_one(
+    tool_context, tool, linked_only, elsewhere
+):
+    """Also where both are older accounts without a membership record here."""
+    here, other = tool_context.organization, Organization.objects.create(name="Other")
     OrganizationMembership.no_workspace_objects.filter(organization=here).delete()
     User.objects.filter(organization=here).update(organization=None)
     owners = [_account(here) for _ in range(2)]
     for owner in owners:
-        _membership(owner, here, role=OrganizationRoles.OWNER, level=Level.OWNER)
+        if linked_only:
+            owner.organization_role = OrganizationRoles.OWNER
+            owner.save(update_fields=["organization_role"])
+        else:
+            _membership(owner, here, role=OrganizationRoles.OWNER, level=Level.OWNER)
+        if elsewhere:
+            _membership(owner, other)
     results = {}
 
     def leave(actor, target):
@@ -251,7 +262,6 @@ def test_two_owners_at_the_same_time_leave_one(tool_context, tool):
         thread.join(timeout=30)
 
     assert sorted(result.is_error for result in results.values()) == [False, True]
-    left = OrganizationMembership.no_workspace_objects.filter(
-        organization=here, is_active=True
-    )
-    assert left.count() == 1
+    left = [User.objects.get(pk=owner.pk) for owner in owners]
+    levels = [owner.get_membership_level(here) for owner in left if owner.is_active]
+    assert [level for level in levels if level is not None] == [Level.OWNER]
