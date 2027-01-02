@@ -14,6 +14,7 @@ import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { availabilityOfReport } from "../runSourceAvailability";
 import SourcePicker from "../SourcePicker";
 import HarnessPaths from "../recipe/HarnessPaths";
+import * as ScriptBlockMod from "../ScriptBlock";
 import { catalogEntry } from "../catalog";
 
 const h = vi.hoisted(() => ({ availability: null }));
@@ -53,6 +54,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   setLaunchOverrideForTest(null);
 });
@@ -258,28 +260,44 @@ describe("Agent harness", () => {
     );
     cleanup();
 
-    // A dataset whose only column has role "expected" (even named "prompt") must never leak into INPUT_COLUMN.
-    window.history.replaceState({}, "", "/dashboard/develop/ds-1");
-    render(
-      <SourcePicker
-        {...props}
-        sdkContext={{
-          dataset: {
-            id: "ds-1",
-            name: "RefOnly",
-            sample: {
-              columns: [{ name: "prompt", role: "expected" }],
-              rows: [],
+    // A dataset whose only column has role "expected" (even named "input" or "prompt")
+    // must never leak that column into INPUT_COLUMN in CLI agent.py, SDK script, or standalone agent.py.
+    for (const colName of ["input", "prompt"]) {
+      const dlSpy = vi
+        .spyOn(ScriptBlockMod, "downloadText")
+        .mockImplementation(() => {});
+      window.history.replaceState({}, "", "/dashboard/develop/ds-1");
+      render(
+        <SourcePicker
+          {...props}
+          sdkContext={{
+            dataset: {
+              id: "ds-1",
+              name: "RefOnly",
+              sample: {
+                columns: [{ name: colName, role: "expected" }],
+                rows: [],
+              },
             },
-          },
-        }}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("source-card-harness"));
-    fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
-    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
-    expect(screen.getByTestId("sdk-door-script").textContent).toContain(
-      'INPUT_COLUMN = "input"',
-    );
+          }}
+        />,
+      );
+      fireEvent.click(screen.getByTestId("source-card-harness"));
+      fireEvent.click(screen.getByTestId("catalog-tile-claude_code"));
+      fireEvent.click(screen.getByTestId("sdk-door-download-agent"));
+      const [, cliAgent] = dlSpy.mock.calls.at(-1);
+      expect(cliAgent).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+      expect(cliAgent).not.toContain(`INPUT_COLUMN = "${colName}"`);
+      fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+      const sdkScript = screen.getByTestId("sdk-door-script").textContent;
+      expect(sdkScript).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+      expect(sdkScript).not.toContain(`INPUT_COLUMN = "${colName}"`);
+      fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
+      const standaloneAgent = agentFile();
+      expect(standaloneAgent).toContain('INPUT_COLUMN = "YOUR_INPUT_COLUMN"');
+      expect(standaloneAgent).not.toContain(`INPUT_COLUMN = "${colName}"`);
+      dlSpy.mockRestore();
+      cleanup();
+    }
   });
 });

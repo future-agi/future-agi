@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   INPUT_SYNONYMS,
+  PLACEHOLDER_INPUT_COLUMN,
   RUN_ON_ROWS_MAX_IDS,
   inferDatasetInputColumn,
   inputColumnFor,
   parseRunOnRows,
+  pickFallbackInputColumn,
   runOnRowsHref,
   runOnRowsTarget,
 } from "../runOnRows";
@@ -146,5 +148,32 @@ describe("inferDatasetInputColumn", () => {
         { name: "prompt_text" },
       ]),
     ).toBeNull();
+  });
+});
+
+describe("pickFallbackInputColumn", () => {
+  it("returns undefined only when schema columns are absent", () => {
+    expect(pickFallbackInputColumn([])).toBeUndefined();
+    expect(pickFallbackInputColumn(undefined)).toBeUndefined();
+  });
+
+  it("never collides with an excluded column named input", () => {
+    expect(
+      pickFallbackInputColumn([{ name: "input", role: "expected" }]),
+    ).toBe(PLACEHOLDER_INPUT_COLUMN);
+    expect(
+      pickFallbackInputColumn([{ name: "prompt", role: "expected" }]),
+    ).toBe(PLACEHOLDER_INPUT_COLUMN);
+    expect(
+      pickFallbackInputColumn([
+        { name: PLACEHOLDER_INPUT_COLUMN, role: "expected" },
+      ]),
+    ).toBe(`${PLACEHOLDER_INPUT_COLUMN}_2`);
+    expect(
+      pickFallbackInputColumn([
+        { name: "input", role: "expected" },
+        { name: "prompt_text" },
+      ]),
+    ).toBe("prompt_text");
   });
 });

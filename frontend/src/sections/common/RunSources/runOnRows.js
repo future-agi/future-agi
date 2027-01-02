@@ -168,6 +168,27 @@ export function inputColumnFor(
 
 const EXCLUDED_INPUT_ROLE =
   /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
+const INPUT_HINT_COLUMN =
+  /(prompt|input|question|query|task|instruction|message|text)/i;
+export const PLACEHOLDER_INPUT_COLUMN = "YOUR_INPUT_COLUMN";
+
+const isExcludedInputColumn = (c) =>
+  EXCLUDED_INPUT_ROLE.test(String(c?.role ?? "").trim()) ||
+  EXCLUDED_INPUT_ROLE.test(String(nameOf(c)).trim());
+
+function nonCollidingInputPlaceholder(columns) {
+  const taken = new Set(
+    (columns ?? []).map((c) => norm(nameOf(c))).filter(Boolean),
+  );
+  if (!taken.has(norm(PLACEHOLDER_INPUT_COLUMN))) {
+    return PLACEHOLDER_INPUT_COLUMN;
+  }
+  let suffix = 2;
+  while (taken.has(norm(`${PLACEHOLDER_INPUT_COLUMN}_${suffix}`))) {
+    suffix += 1;
+  }
+  return `${PLACEHOLDER_INPUT_COLUMN}_${suffix}`;
+}
 
 /**
  * Pick the default dataset input column for experiment run-source snippets:
@@ -185,5 +206,26 @@ export function inferDatasetInputColumn(columns) {
       list.filter((c) => !EXCLUDED_INPUT_ROLE.test(String(c?.role ?? "").trim())),
     )?.column ??
     null
+  );
+}
+
+/**
+ * Pick an input column from dataset sample columns for generated snippets.
+ * Returns `undefined` when no schema columns are available (so snippets keep
+ * the conventional `"input"` default), or a non-colliding placeholder when the
+ * schema exists but every column is excluded (e.g. `{name: "input", role: "expected"}`).
+ * @param {Array<string|{name?: string, role?: string}>} columns
+ * @returns {string|undefined}
+ */
+export function pickFallbackInputColumn(columns) {
+  const list = (columns ?? []).filter((c) => nameOf(c));
+  if (!list.length) return undefined;
+  return (
+    list.find((c) => norm(c?.role) === "input")?.name ??
+    list.find(
+      (c) => INPUT_HINT_COLUMN.test(nameOf(c)) && !isExcludedInputColumn(c),
+    )?.name ??
+    list.find((c) => !isExcludedInputColumn(c))?.name ??
+    nonCollidingInputPlaceholder(list)
   );
 }
