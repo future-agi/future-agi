@@ -364,6 +364,27 @@ def test_public_reference_envelope_authority_and_explicit_unverified_evals(monke
     assert len(winner_calls(reader)) == 1
 
 
+@pytest.mark.parametrize(
+    ("stored_input", "expected_input"),
+    [('{"score": NaN}', {"score": "NaN"}), (None, None)],
+)
+def test_public_reference_renders_nonfinite_content_and_preserves_missing_input(
+    monkeypatch, stored_input, expected_input
+):
+    reader = reader_mock()
+    row = winner(input=stored_input, output="[NaN, Infinity, -Infinity, 0.5]")
+    reader.execute_ch_query.return_value = SimpleNamespace(data=[row])
+
+    response, _, _ = public_get(monkeypatch, selector(), reader)
+
+    assert response.status_code == 200, response.data
+    body = json.loads(JSONRenderer().render(response.data))
+    span = body["result"]["observation_span"]
+    assert span["_version"] == "2"
+    assert span["input"] == expected_input
+    assert span["output"] == ["NaN", "Infinity", "-Infinity", 0.5]
+
+
 def test_unauthorized_project_cannot_construct_ch_service(monkeypatch):
     reader = MagicMock()
     response, manager, service = public_get(

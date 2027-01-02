@@ -1,4 +1,4 @@
-"""Regression tests for plain-text span input/output on span detail API."""
+"""Regression tests for span input/output on trace and span detail APIs."""
 
 import json
 import uuid
@@ -232,3 +232,64 @@ def test_span_detail_keeps_structured_defaults_for_non_json_model_params_and_tag
     assert span["output"] == "Plain reply"
     assert span["model_parameters"] == {}
     assert span["tags"] == []
+
+
+def _reject_constant(token):
+    pytest.fail(f"Invalid JSON number in rendered response: {token}")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", ["trace", "observation-span"])
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("NaN", "NaN"),
+        ("Infinity", "Infinity"),
+        ("-Infinity", "-Infinity"),
+        ('"NaN"', "NaN"),
+        ('"Infinity"', "Infinity"),
+        ('"-Infinity"', "-Infinity"),
+        ('{"score": NaN}', {"score": "NaN"}),
+        ('{"score": Infinity}', {"score": "Infinity"}),
+        ('{"score": -Infinity}', {"score": "-Infinity"}),
+        (
+            '{"steps": [{"scores": [NaN, Infinity, -Infinity, 0.25, null]}]}',
+            {"steps": [{"scores": ["NaN", "Infinity", "-Infinity", 0.25, None]}]},
+        ),
+        (
+            {"items": [float("nan"), float("inf"), float("-inf"), -0.5, "42"]},
+            {"items": ["NaN", "Infinity", "-Infinity", -0.5, "42"]},
+        ),
+        ("1e400", "1e400"),
+        ("-12.75", -12.75),
+        (
+            '{"score": 1.25, "text": "NaN in text"}',
+            {"score": 1.25, "text": "NaN in text"},
+        ),
+    ],
+)
+def test_detail_renders_readable_numbers(
+    auth_client, observe_project, monkeypatch, endpoint, stored, expected
+):
+    trace_id = str(uuid.uuid4())
+    span_id = f"span-{uuid.uuid4().hex[:12]}"
+    row = _span_row(observe_project.id, trace_id, span_id, input=stored, output=stored)
+    analytics = _FakeSpanAnalytics([row])
+    module = "trace" if endpoint == "trace" else "observation_span"
+    monkeypatch.setattr(
+        f"tracer.views.{module}.V2AnalyticsQueryService", lambda: analytics
+    )
+    detail_id = trace_id if endpoint == "trace" else span_id
+    response = auth_client.get(
+        f"/tracer/{endpoint}/{detail_id}/", {"project_id": str(observe_project.id)}
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    result = json.loads(response.content, parse_constant=_reject_constant)["result"]
+    if endpoint == "trace":
+        assert result["trace"]["output"] == expected
+        span = result["observation_spans"][0]["observation_span"]
+    else:
+        span = result["observation_span"]
+    assert span["output"] == expected
+    assert span["input"] == expected
