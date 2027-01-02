@@ -5,6 +5,9 @@ class DummyEvaluator:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
 
+    def _evaluate(self, **_):
+        raise AssertionError("no judge without the documents")
+
 
 def test_system_prompt_includes_multiple_kb_ids():
     prompt = _build_eval_system_prompt(

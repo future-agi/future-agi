@@ -167,13 +167,26 @@ def _evaluate(source_id, scope, context):
     )
 
 
+@pytest.fixture(autouse=True)
+def readable_knowledge_bases():
+    """The search itself is covered in test_knowledge_base_search.py."""
+    from model_hub.services.knowledge_base_search import Contents, Found, Passage
+
+    with patch(
+        "model_hub.services.knowledge_base_search.closest_passages",
+        return_value=Found([Passage("Discount < 5%", 0.4, "a")], Contents(ready=1)),
+    ) as search:
+        yield search
+
+
 def _make_kb(organization, workspace, name):
-    from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 
     kb = KnowledgeBaseFile.objects.create(
         name=name,
         organization=organization,
         workspace=workspace,
+        status="Completed",
         created_by="Test User",
     )
     if workspace is None:
@@ -184,6 +197,7 @@ def _make_kb(organization, workspace, name):
     if workspace is None:
         assert kb.workspace_id is None
     assert kb.workspace == workspace
+    kb.files.add(Files.objects.create(name="policy.pdf", status="Completed"))
     return kb
 
 

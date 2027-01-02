@@ -26,7 +26,10 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
-from evaluations.api_call_log import record_eval_call_error
+from evaluations.api_call_log import (
+    record_eval_call_error,
+    without_a_knowledge_base,
+)
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.billing import (
     OWN_KEY_EVENT_PROPERTIES,
@@ -135,13 +138,31 @@ except ImportError:
     log_and_deduct_cost_for_api_request = None
 
 
+def _judge_gave_no_answer(error: BaseException) -> bool:
+    """Whether a run failed because nobody answered for its model, whatever the
+    evaluator made of the lost connection or the timeout."""
+    from agentic_eval.core.llm.completion_result import is_model_unreachable
+
+    code = getattr(error, "code", None)
+    if code == "upstream_unavailable":
+        return True
+    # Any other code of the agent evaluator says that its judge did answer.
+    answered = isinstance(error, ValueError) and code not in (None, "upstream_error")
+    return not answered and is_model_unreachable(error)
+
+
 def failed_evaluation_reason(error: BaseException) -> str:
     """The reason recorded for a run that failed with ``error``.
 
-    A failed Jev run gets its fixed text, and a setup error or a missing input
-    its own text; any other failure gets ``EVALUATION_FAILED_REASON``, never
-    its own text.
+    A failed Jev run gets its fixed text, and a setup error, a missing input or
+    a model that did not answer its own text; any other failure gets
+    ``EVALUATION_FAILED_REASON``, never its own text.
     """
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_AT_ITS_LIMIT,
+        EVAL_MODEL_NOT_ANSWERING,
+        UpstreamUnavailableError,
+    )
     from tfc.ee_gates import jev_error_message
 
     jev_message = jev_error_message(error)
@@ -153,7 +174,14 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return str(error)
     if isinstance(error, ProviderRequestRefusalError):
         return str(error)
+    if isinstance(error, UpstreamUnavailableError):
+        return error.told
+    if _judge_gave_no_answer(error):
+        return EVAL_MODEL_NOT_ANSWERING
     if isinstance(error, ValueError):
+        # The agent evaluator's code for a 429 that outlasted its retries.
+        if getattr(error, "code", None) == "rate_limited":
+            return EVAL_MODEL_AT_ITS_LIMIT
         msg = str(error)
         if MISSING_INPUT_MESSAGE.fullmatch(msg):
             return msg
@@ -161,6 +189,23 @@ def failed_evaluation_reason(error: BaseException) -> str:
         if kwarg_match:
             return f"Mapping is missing '{kwarg_match.group(1)}'"
     return EVALUATION_FAILED_REASON
+
+
+def _did_not_answer(error: BaseException) -> bool:
+    """Whether the run failed because a file, model serving or the judge's model
+    did not answer. That is no fault of the server; a model that somebody has to
+    set up is."""
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        UpstreamUnavailableError,
+        UpstreamWithoutModelError,
+    )
+
+    if isinstance(error, UpstreamWithoutModelError):
+        return False
+    return isinstance(
+        error,
+        (MediaNotAccessibleError, ServingUnavailableError, UpstreamUnavailableError),
+    ) or _judge_gave_no_answer(error)
 
 
 def _resolve_preview_examples_for_run(
@@ -1178,7 +1223,7 @@ def run_eval_func(
         # The ledger already records RATE_LIMITED with no charge.
         raise
     except Exception as e:
-        if isinstance(e, MissingEvalResult):
+        if isinstance(e, MissingEvalResult) or without_a_knowledge_base(e):
             # No result: record the error and reverse the reservation, so
             # nothing is charged for an evaluation that produced no verdict.
             record_eval_call_error(api_call_log_row, e)
@@ -1221,6 +1266,8 @@ def run_eval_func(
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
+        elif _did_not_answer(e):
+            logger.warning("evaluation_source_unavailable", error_type=type(e).__name__)
         elif isinstance(e, CodeEvalUserScriptError):
             logger.warning(
                 "evaluation_user_code_failed",

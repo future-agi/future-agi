@@ -20,6 +20,8 @@ import pytest
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from model_hub.services.knowledge_base_search import Contents, Found, Passage
 from model_hub.utils.kb_indexer import (
     KB_EMBEDDINGS_UNAVAILABLE_ERROR,
     KB_INDEX_COL_NAME,
@@ -282,6 +284,7 @@ class TestProcessContent:
             "file_id",
             "chunk_id",
             KB_INDEX_COL_NAME,
+            "exact_text",
             "organization_id",
         }
 
@@ -422,18 +425,30 @@ class TestProcessS3File:
 class TestSearchAndDelete:
     """Thin delegations — assert the arguments handed to the embedding manager."""
 
-    def test_search_queries_the_kb_table(self, indexer):
-        indexer._test_embedding_manager.retrieve_avg_rag_based_examples.return_value = [
-            {"chunk_text": "hit"}
-        ]
+    @pytest.fixture
+    def closest(self, mocker):
+        return mocker.patch(
+            f"{MODULE}.closest_passages", return_value=Found([], Contents())
+        )
+
+    def test_search_returns_the_closest_passages(self, indexer, closest):
+        closest.return_value = Found([Passage("hit", 0.4, "file-1")], Contents())
 
         results = indexer.search("kb-1", "what is x")
 
-        assert results == [{"chunk_text": "hit"}]
-        kwargs = indexer._test_embedding_manager.retrieve_avg_rag_based_examples.call_args.kwargs
-        assert kwargs["eval_id"] == "kb-1"
-        assert kwargs["table_name"] == KB_TABLE_NAME
-        assert kwargs["input_cols"] == [KB_INDEX_COL_NAME]
+        assert results == [{KB_INDEX_COL_NAME: "hit", "file_id": "file-1"}]
+        closest.assert_called_once_with("kb-1", "what is x", KB_SEARCH_DEFAULT_RESULTS)
+
+    def test_search_refuses_a_base_that_is_still_being_read_in(self, indexer, closest):
+        """The older evaluators: no verdict on a part of the documents."""
+        contents = Contents(ready=1, in_work=2)
+        closest.return_value = Found([Passage("hit", 0.4, "file-1")], contents)
+
+        with pytest.raises(UpstreamUnavailableError) as raised:
+            indexer.search("kb-1", "what is x")
+
+        assert "1 of 3 files is ready" in raised.value.told
+        assert "Run the evaluation again" in raised.value.told
 
     def test_get_subset_kb_id_delegates_with_index_col_type(self, indexer):
         indexer._test_embedding_manager.get_relevant_chunks.return_value = ["doc-1"]
@@ -464,50 +479,23 @@ class TestSearchAndDelete:
 
         assert indexer.get_subset_kb_id("query", "kb-1") == []
 
-    def test_get_data_subset_passes_top_k_and_threshold(self, indexer):
-        indexer.get_data_subset_kb_id(["a", "b"], "kb-1", top_k=7)
-
-        kwargs = indexer._test_embedding_manager.retrieve_avg_rag_based_examples.call_args.kwargs
-        assert kwargs["top_k"] == 7
-        assert kwargs["threshold"] == 0.35
-        # one input_col per query
-        assert kwargs["input_cols"] == [KB_INDEX_COL_NAME] * 2
-
-    def test_search_embeds_the_whole_query_and_returns_top_k(self, indexer, mocker):
-        """Runs the real retrieval over a faked vector search, nearest first."""
-        manager = object.__new__(EmbeddingManager)
-        mocker.patch(
-            "agentic_eval.core.embeddings.embedding_manager.serving_available",
-            return_value=True,
-        )
-        nearest = [
-            (
-                f"id-{i}",
-                [0.1],
-                {"item_id": f"item-{i}", KB_INDEX_COL_NAME: f"chunk {i}"},
-                i / 10,
-            )
-            for i in range(8)
-        ]
-        vector_search = mocker.patch.object(
-            manager, "retrieve_rag_based_examples", return_value=nearest
-        )
-        indexer.embedding_manager = manager
-
-        found = indexer.search(
-            kb_id="kb-1", query="refund policy for damaged items", top_k=7
+    def test_get_data_subset_takes_the_nearest_chunks_of_every_text(
+        self, indexer, closest
+    ):
+        found = {
+            "question": ["q1", "both", "q3"],
+            "answer": ["a1", "q3", "both"],
+            "context": [],
+        }
+        closest.side_effect = lambda _kb_id, text, _limit: Found(
+            [Passage(chunk, 0.5, "file-1") for chunk in found[text]], Contents()
         )
 
-        vector_search.assert_called_once()
-        assert vector_search.call_args.args[:4] == (
-            "refund policy for damaged items",
-            KB_TABLE_NAME,
-            "kb-1",
-            KB_INDEX_COL_NAME,
-        )
-        assert [chunk[KB_INDEX_COL_NAME] for chunk in found] == [
-            f"chunk {i}" for i in range(7)
-        ]
+        chunks = indexer.get_data_subset_kb_id(list(found), "kb-1", top_k=3)
+
+        assert [c[KB_INDEX_COL_NAME] for c in chunks] == ["q1", "a1", "both"]
+        assert closest.call_count == 3
+        assert indexer.get_data_subset_kb_id([], "kb-1") == []
 
     @pytest.mark.parametrize(
         ("asked", "used"),
@@ -522,13 +510,10 @@ class TestSearchAndDelete:
             ("many", KB_SEARCH_DEFAULT_RESULTS),
         ],
     )
-    def test_search_makes_any_top_k_usable(self, indexer, asked, used):
+    def test_search_makes_any_top_k_usable(self, indexer, closest, asked, used):
         indexer.search(kb_id="kb-1", query="refund policy", top_k=asked)
 
-        retrieve = indexer._test_embedding_manager.retrieve_avg_rag_based_examples
-        kwargs = retrieve.call_args.kwargs
-        assert kwargs["top_k"] == used
-        assert kwargs["inputs"] == ["refund policy"]
+        closest.assert_called_once_with("kb-1", "refund policy", used)
 
     def test_remove_chunks_returns_ids_on_success(self, indexer):
         result = indexer.remove_chunks_from_kb("file-1", "kb-1", "org-1")

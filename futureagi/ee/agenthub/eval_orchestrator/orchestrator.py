@@ -30,6 +30,7 @@ import structlog
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from ee.agenthub.eval_orchestrator.prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from ee.agenthub.eval_orchestrator.tools import (
     ORCHESTRATOR_TOOLS_BASE,
@@ -84,6 +85,7 @@ class EvalConfig:
 
     eval_template_id: str | None = None  # for feedback retrieval; None on first run
     kb_id: str | None = None  # connected KB id, or None
+    knowledge_text: str = ""  # its passages closest to the criteria
     available_resources: dict | None = None  # from gather_available_resources()
 
     # Caller scope. When set, data reads are limited to this organization and
@@ -462,6 +464,11 @@ class EvalOrchestrator:
             "## AVAILABLE RESOURCES",
             json.dumps(available, indent=2),
             "",
+            *(
+                ["## KNOWLEDGE BASE", self.eval_config.knowledge_text, ""]
+                if self.eval_config.knowledge_text
+                else []
+            ),
             "## AVAILABLE TOOLS",
             self._build_tools_description(self.tools),
         ]
@@ -1034,6 +1041,8 @@ class EvalOrchestrator:
             if "kb" not in self._resources_used:
                 self._resources_used.append("kb")
             return {"kb_id": kb_id, "query": query, "chunks": chunks}
+        except UpstreamUnavailableError as e:
+            return {"error": e.told, "chunks": []}
         except Exception as e:
             logger.error("_tool_search_kb failed", kb_id=kb_id, error=str(e))
             return {"error": _TOOL_CALL_ERROR_MESSAGE, "chunks": []}

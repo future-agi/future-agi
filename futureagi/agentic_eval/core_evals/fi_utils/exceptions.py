@@ -42,12 +42,72 @@ class EvalConfigError(ValueError):
 
 
 class UpstreamUnavailableError(ValueError):
-    """Raised when the model gateway could not be reached for an evaluation
-    call: connection error, timeout or gateway 5xx, after the retries. Never
-    for a 4xx/auth error or a missing gateway client.
+    """Raised when the model of an evaluation call gave no answer: connection
+    error, timeout or gateway 5xx, after the retries. Never for a 4xx/auth
+    error (but see UpstreamWithoutModelError) or a missing gateway client.
 
-    The request itself was not at fault and may be retried. A ValueError, so
-    callers that already catch ValueError keep handling it as before."""
+    The request itself was not at fault. ``told`` is what a person reads about
+    it; the message is for the log only. A ValueError, so callers that already
+    catch ValueError keep handling it as before."""
+
+    def __init__(self, message: str = "", *, told: str | None = None):
+        super().__init__(message)
+        self.told = told or EVAL_MODEL_NOT_ANSWERING
+
+
+class UpstreamWithoutModelError(UpstreamUnavailableError):
+    """Raised when the gateway has no such model, or this installation may not
+    use it. No retry helps until somebody sets it up, so it is logged as an
+    error."""
+
+
+class KnowledgeBaseNotReadError(UpstreamUnavailableError):
+    """Raised instead of a verdict when an evaluation has a knowledge base and no
+    passage of it reached the judge. Nothing is booked for such a run."""
+
+    code = "knowledge_base_not_read"
+
+    def __init__(self, told: str):
+        super().__init__("no document of the knowledge base was read", told=told)
+
+
+# What a person reads when the model of an evaluation gave no answer. Trying
+# again is suggested only where it can help.
+EVAL_MODEL_NOT_ANSWERING = (
+    "The model of this evaluation did not answer or could not be reached, so "
+    "there is no result. Try again in a few minutes. If it happens again, select "
+    "another model."
+)
+EVAL_MODEL_AT_ITS_LIMIT = (
+    "The rate limit of the judge's model was reached. Wait a moment and run the "
+    "evaluation again."
+)
+NO_DOCUMENT_READ = (
+    "This eval has a knowledge base, but no document was read, so there is no verdict."
+)
+KB_NOT_SEARCHED = (
+    "The knowledge base of this evaluation could not be searched, so there is no "
+    "result. Try again in a few minutes."
+)
+KB_WITHOUT_TEXT = (
+    "The knowledge base of this evaluation holds no text that can be searched, so "
+    "there is no result. Check that its files are completely processed, then run the "
+    "evaluation again."
+)
+# Follows the sentence that says how far a knowledge base has been read in.
+KB_RUN_AGAIN = "There is no result yet. Run the evaluation again when it is ready."
+PROTECT_TIMED_OUT = (
+    "Protect took too long to answer, so there is no result. Try again in a few "
+    "minutes."
+)
+PROTECT_NOT_REACHED = (
+    "Protect is not available right now: its model server could not be reached. "
+    "Trying again at once will not help; try again when the server is back."
+)
+PROTECT_NOT_SET_UP = (
+    "Protect is not set up on this server. Trying again will not help until an "
+    "administrator sets it up."
+)
 
 
 class CodeEvalSetupError(ValueError):

@@ -416,6 +416,29 @@ class EvaluateWithAgentTool(BaseTool):
             if not eval_template_visible_to_context(params.eval_template_id, context):
                 return ToolResult.not_found("Eval template", params.eval_template_id)
 
+        knowledge_text = ""
+        if params.kb_id:
+            # Before any model, so that an unusable knowledge base costs nothing.
+            from agentic_eval.core_evals.fi_utils.exceptions import (
+                KnowledgeBaseNotReadError,
+            )
+            from evaluations.engine.knowledge import RunKnowledge, passages_for_judge
+
+            knowledge = RunKnowledge(
+                [params.kb_id],
+                str(context.organization_id),
+                str(context.workspace.id) if context.workspace is not None else None,
+                params.criteria,
+                organization_wide=context.workspace is None,
+            )
+            try:
+                knowledge.open()
+                knowledge_text = passages_for_judge(knowledge.first_passages({}))
+            except KnowledgeBaseNotReadError as error:
+                return ToolResult.error(
+                    error.told, error_code="KNOWLEDGE_BASE_NOT_READ"
+                )
+
         # The scout and the orchestrator call managed models that the
         # organization pays for in AI credits: check before the first call.
         refusal = _usage_refusal(context)
@@ -477,6 +500,7 @@ class EvaluateWithAgentTool(BaseTool):
                 choices=params.choices,
                 eval_template_id=params.eval_template_id,
                 kb_id=params.kb_id,
+                knowledge_text=knowledge_text,
                 available_resources=available_resources,
                 organization_id=str(context.organization_id),
                 workspace=context.workspace,

@@ -1,6 +1,8 @@
 import json
 import re
 
+import httpx
+
 
 class EmptyCompletionError(ValueError):
     def __init__(self, *, from_fallback: bool = False):
@@ -43,6 +45,48 @@ _SECRET_PATTERNS = (
         r"\1[REDACTED]\2",
     ),
     (re.compile(r"(https?://)[^/@\s]+@"), r"\1[REDACTED]@"),
+)
+
+
+# A host or an IP address. Names of models and of request fields have dots as well, so
+# a host needs a port or one of the endings that hosts have.
+_ADDRESS = re.compile(
+    r"(?<![\w.@-])(?:"
+    r"\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?"
+    r"|\[(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\](?::\d+)?"
+    r"|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
+    r"|(?:[0-9a-f]{1,4}:)*(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:)*[0-9a-f]{1,4}"
+    r"|(?=[\d.:-]*[a-z])[a-z0-9-]+(?:\.[a-z0-9-]+)*:\d{2,5}(?=/|\b)"
+    r"|(?:[a-z0-9-]+\.)+(?:com|net|org|io|ai|dev|app|cloud|internal|local|svc|cluster"
+    r"|lan|corp|intra|test|invalid|example)(?:\.[a-z]+)*"
+    r")(?:/[^\s'\"]*)?(?![\w-])",
+    re.IGNORECASE,
+)
+_CLASS_NAME = re.compile(r"\.?\b(?:\w+\.)*[A-Z]\w*(?:Error|Exception)\b:?\s*")
+# What the AI gateway answers when no provider of it has the requested model.
+_MODEL_NOT_IN_GATEWAY = re.compile(
+    r'model "[^"]*" not found in any configured provider'
+)
+# Our own sentence. A name can hold an address, an account or a key.
+MODEL_NOT_IN_GATEWAY = (
+    "The AI gateway does not have this model. Trying again will not help until it is "
+    "set up there."
+)
+# The managed gateway's codes for no connection, no answer in time and an HTTP 5xx.
+_NO_ANSWER_CODES = frozenset(
+    {"GATEWAY_UNREACHABLE", "GATEWAY_TIMEOUT", "SERVICE_ERROR"}
+)
+# A lost connection or a timeout in the clients of the providers, by class name:
+# OpenAI and LiteLLM (also with a made-up status 500), then Amazon Bedrock.
+_NO_ANSWER_ERRORS = frozenset(
+    {
+        "APIConnectionError",
+        "EndpointConnectionError",
+        "ConnectionClosedError",
+        "ProxyConnectionError",
+        "ConnectTimeoutError",
+        "ReadTimeoutError",
+    }
 )
 
 
@@ -153,6 +197,9 @@ def sanitize_provider_refusal_message(
                 candidate = parsed
         raw_msg = candidate
 
+    if _MODEL_NOT_IN_GATEWAY.search(raw_msg):
+        return MODEL_NOT_IN_GATEWAY
+
     # httpx's own status text names the request URL and a docs link.
     raw_msg = re.sub(r"\s+for url '[^']*'", "", raw_msg)
     raw_msg = re.sub(r"\s*For more information check:\s*\S+", "", raw_msg)
@@ -163,6 +210,8 @@ def sanitize_provider_refusal_message(
     cleaned = re.sub(r"^(?:OpenAIException|APIError)\s*-\s*", "", cleaned)
     for pattern, repl in _SECRET_PATTERNS:
         cleaned = pattern.sub(repl, cleaned)
+    cleaned = _ADDRESS.sub("[address]", cleaned)
+    cleaned = _CLASS_NAME.sub("", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
 
     if not cleaned:
@@ -189,6 +238,23 @@ def extract_provider_refusal(error: BaseException) -> tuple[int | None, str] | N
     return status_code, sanitize_provider_refusal_message(
         error, status_code=status_code
     )
+
+
+def is_model_unreachable(error: BaseException) -> bool:
+    """Whether the model gave no answer at all: no connection, no answer in time,
+    or a gateway that says so (408, 502, 503, 504). An activation that could not be
+    done just now counts too: nothing was asked, and the next try may work."""
+    for node in _walk_exception_chain(error):
+        if (
+            isinstance(node, (httpx.TransportError, TimeoutError))
+            or getattr(node, "temporary", False) is True
+            or getattr(node, "code", None) in _NO_ANSWER_CODES
+            or not _NO_ANSWER_ERRORS.isdisjoint(
+                base.__name__ for base in type(node).__mro__
+            )
+        ):
+            return True
+    return _extract_status_code(error) in (408, 502, 503, 504)
 
 
 def is_blank(content) -> bool:

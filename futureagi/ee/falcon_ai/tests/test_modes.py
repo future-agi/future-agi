@@ -36,7 +36,8 @@ def test_core_and_common_tools_all_resolve():
 
 
 # Categories a specific mode offers that general/auto mode deliberately does
-# not: "web" is opt-in per mode, and "visualization" is Imagine-only (its
+# not: "web" is opt-in per mode (only its search_knowledge_base is in every
+# chat, through COMMON_TOOLS), and "visualization" is Imagine-only (its
 # render_widget is kept out of general chat).
 MODE_ONLY_CATEGORIES = {"web", "visualization"}
 
@@ -383,3 +384,14 @@ def test_message_filter_keeps_its_limit_after_many_recent_tools():
     assert set(recent) <= _names(filtered)
     # Only the recent tools and the fixed core, none by relevance.
     assert len(filtered) < 70
+
+
+@pytest.mark.parametrize("mode", sorted(MODES))
+def test_every_chat_can_search_a_knowledge_base(mode):
+    """Also when the message does not say "knowledge base". Web search stays
+    with the modes that ask for it."""
+    tools = load_tools_for_mode(mode)
+    picked = _names(filter_tools_for_message(tools, "How long is the warranty?"))
+
+    assert "search_knowledge_base" in picked
+    assert ("web_search" in _names(tools)) == ("web" in MODES[mode]["categories"])

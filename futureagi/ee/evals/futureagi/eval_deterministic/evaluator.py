@@ -18,6 +18,7 @@ from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
 from agentic_eval.core_evals.fi_evals.eval_type import FutureAgiEvalTypeId
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from agentic_eval.core_evals.fi_utils.fi_model import Model
+from evaluations.engine.knowledge import current_knowledge
 
 logger = structlog.get_logger(__name__)
 
@@ -526,6 +527,7 @@ class DeterministicEvaluator(LLM):
                 knowledge_base_id=self.knowledge_base_id,
                 organization_id=self.organization_id,
                 workspace_id=self.workspace_id,
+                knowledge=current_knowledge(),
             )
             score_results = agent.evaluate(chat_history)
             # For Turing path, tokens accumulate on agent.turing_client but

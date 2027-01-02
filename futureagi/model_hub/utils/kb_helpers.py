@@ -14,6 +14,7 @@ from django.db import transaction
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from model_hub.services.knowledge_base_search import EXACT, READ_AGAIN, file_notes
 from tfc.utils.private_storage import stat_private_object
 from tfc.utils.storage_client import get_storage_client
 
@@ -80,9 +81,20 @@ def update_kb_status_from_files(
             return None
 
         if completed_file_ids:
-            Files.objects.filter(id__in=completed_file_ids).update(
-                status=StatusType.COMPLETED.value
-            )
+            read_in = [
+                file
+                for file in Files.objects.select_for_update().filter(
+                    id__in=completed_file_ids
+                )
+                # One that is being removed stays so, or a search would find it again.
+                if file.status != StatusType.DELETING.value
+            ]
+            for file in read_in:
+                notes = {**file_notes(file.metadata), EXACT: True}
+                notes.pop(READ_AGAIN, None)
+                file.status = StatusType.COMPLETED.value
+                file.metadata = json.dumps(notes)
+            Files.objects.bulk_update(read_in, ["status", "metadata"], batch_size=500)
 
         if failed_file_ids:
             Files.objects.filter(id__in=failed_file_ids).update(

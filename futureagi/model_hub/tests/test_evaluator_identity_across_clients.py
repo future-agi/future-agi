@@ -649,7 +649,6 @@ USED = {
         "choices",
         "data_injection",
         "few_shot_examples",
-        "kb_binding",
         "knowledge_base_id",
         "knowledge_bases",
         "model",
@@ -719,6 +718,7 @@ def built(metric, monkeypatch):
 
     def judge(**kwargs):
         seen.update(kwargs)
+        return SimpleNamespace(_evaluate=None)
 
     template = copy.deepcopy(metric.template)
     config = copy.deepcopy(metric.config)

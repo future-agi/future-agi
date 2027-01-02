@@ -12,13 +12,14 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core_evals.fi_utils.exceptions import KnowledgeBaseNotReadError
 from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
 from ee.agenthub.eval_orchestrator.orchestrator import EvalConfig, EvalOrchestrator
 from ee.agenthub.text_eval_agent.eval_text_llm import EvalTextLLM
 from ee.evals.futureagi.eval_deterministic.evaluator import DeterministicEvaluator
 from evaluations.engine.instance import create_eval_instance
-from model_hub.models.choices import OwnerChoices
-from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import clear_workspace_context
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -26,11 +27,18 @@ from tfc.settings.settings import UPLOAD_BUCKET_NAME
 pytestmark = pytest.mark.django_db
 
 
-def _storage_client_for(kb_id):
+def _finished_file(kb, name):
+    """A file that is completely read in, and its key in the storage."""
+    file = Files.objects.create(name=name, status=StatusType.COMPLETED.value)
+    kb.files.add(file)
+    return f"knowledge-base/{kb.pk}/{file.pk}.{name.rsplit('.', 1)[1]}"
+
+
+def _storage_client_for(kb):
     client = Mock()
     client.bucket_exists.return_value = True
     client.list_objects.return_value = [
-        SimpleNamespace(object_name=f"knowledge-base/{kb_id}/secret.pdf"),
+        SimpleNamespace(object_name=_finished_file(kb, "secret.pdf")),
     ]
     return client
 
@@ -71,12 +79,14 @@ def org_kbs():
         name="Caller KB A",
         organization=org_a,
         workspace=ws_a,
+        status=StatusType.COMPLETED.value,
         created_by="Test User",
     )
     kb_b = KnowledgeBaseFile.no_workspace_objects.create(
         name="Caller KB B",
         organization=org_b,
         workspace=ws_b,
+        status=StatusType.COMPLETED.value,
         created_by="Test User",
     )
 
@@ -95,7 +105,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     foreign_url = f"https://storage.test/knowledge-base/{org_kbs.kb_b.id}/secret.pdf"
     own_url = f"https://storage.test/knowledge-base/{org_kbs.kb_a.id}/secret.pdf"
 
-    foreign_client = _storage_client_for(org_kbs.kb_b.id)
+    foreign_client = _storage_client_for(org_kbs.kb_b)
     with (
         patch("tfc.utils.storage.get_storage_client", return_value=foreign_client),
         patch("tfc.utils.storage.get_presigned_object_url", return_value=foreign_url),
@@ -118,7 +128,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
     foreign_client.list_objects.assert_not_called()
 
     # An agent without organization_id also fails closed.
-    own_client = _storage_client_for(org_kbs.kb_a.id)
+    own_client = _storage_client_for(org_kbs.kb_a)
     with (
         patch("tfc.utils.storage.get_storage_client", return_value=own_client),
         patch("tfc.utils.storage.get_presigned_object_url", return_value=own_url),
@@ -145,7 +155,7 @@ def test_deterministic_agent_blocks_foreign_org_kb_in_config_and_inputs(org_kbs)
 
 def test_deterministic_agent_hands_models_signed_kb_urls_once_per_file(org_kbs):
     kb_id = str(org_kbs.kb_a.id)
-    key = f"knowledge-base/{kb_id}/notes.txt"
+    key = _finished_file(org_kbs.kb_a, "notes.txt")
     client = Mock()
     client.bucket_exists.return_value = True
     client.list_objects.return_value = [SimpleNamespace(object_name=key)]
@@ -206,9 +216,11 @@ def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
     foreign_url = f"https://storage.test/knowledge-base/{org_kbs.kb_b.id}/secret.pdf"
     own_url = f"https://storage.test/knowledge-base/{org_kbs.kb_a.id}/secret.pdf"
 
-    def run_with_kb(kb_id, url):
-        captured = []
-        client = _storage_client_for(kb_id)
+    asked = []
+
+    def run_with_kb(kb, url):
+        captured = asked
+        client = _storage_client_for(kb)
 
         def fake_call_llm(self, messages, model=None, stage="", **kwargs):
             captured.append(messages)
@@ -228,7 +240,7 @@ def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
                 DeterministicEvaluator,
                 template,
                 model="turing_large",
-                kb_id=str(kb_id),
+                kb_id=str(kb.pk),
                 organization_id=str(org_kbs.org_a.id),
                 workspace_id=str(org_kbs.ws_a.id),
                 is_futureagi=True,
@@ -236,13 +248,79 @@ def test_deterministic_evaluator_propagates_org_scope_from_engine(org_kbs):
             evaluator._evaluate(input="hello")
         return captured, client
 
-    foreign_messages, foreign_client = run_with_kb(org_kbs.kb_b.id, foreign_url)
-    assert foreign_url not in str(foreign_messages)
-    foreign_client.list_objects.assert_not_called()
+    # A base of another organization is no document: no model is asked.
+    with pytest.raises(KnowledgeBaseNotReadError):
+        run_with_kb(org_kbs.kb_b, foreign_url)
+    assert asked == []
 
-    own_messages, own_client = run_with_kb(org_kbs.kb_a.id, own_url)
+    own_messages, own_client = run_with_kb(org_kbs.kb_a, own_url)
     assert own_url in str(own_messages)
     own_client.list_objects.assert_called_once()
+
+
+@pytest.mark.parametrize("found", [True, False], ids=["rows", "nothing"])
+def test_a_deterministic_judge_without_files_gets_the_passages(org_kbs, found):
+    """A base that was filled from a dataset has rows and no file."""
+    from evaluations.engine.knowledge import RunKnowledge
+    from model_hub.services.knowledge_base_search import Contents, Found, Passage
+
+    knowledge = RunKnowledge(
+        [str(org_kbs.kb_a.pk)], str(org_kbs.org_a.pk), str(org_kbs.ws_a.pk)
+    )
+    passages = [Passage("Discount < 5%", 0.4, "row", is_row=True)] if found else []
+    client = Mock()
+    client.bucket_exists.return_value = True
+    client.list_objects.return_value = []
+    with (
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch(
+            "model_hub.services.knowledge_base_search.closest_passages",
+            return_value=Found(passages, Contents(may_hold_rows=True)),
+        ) as search,
+    ):
+        agent = DeterministicAgent(
+            model_name="turing_large",
+            organization_id=str(org_kbs.org_a.id),
+            workspace_id=str(org_kbs.ws_a.id),
+            knowledge=knowledge,
+        )
+        asked = {
+            "inputs": ["We give six percent."],
+            "input_type": ["text"],
+            "rule_prompt": "Check {{variable_1}}",
+        }
+        if not found:
+            with pytest.raises(KnowledgeBaseNotReadError):
+                agent._get_prompt(asked)
+            return
+        content, _ = agent._get_prompt(asked)
+
+    assert search.call_args_list[0].args[1] == "We give six percent."
+    assert "Discount < 5%" in str(content)
+    knowledge.require_read()
+
+
+def test_storage_hands_over_only_finished_files(org_kbs):
+    from tfc.utils.storage import get_file_from_s3
+
+    kb = org_kbs.kb_a
+    ready = _finished_file(kb, "ready.pdf")
+    keys = [ready, f"knowledge-base/{kb.pk}/{uuid.uuid4()}.pdf"]
+    for state in (StatusType.PROCESSING, StatusType.FAILED, StatusType.DELETING):
+        key = _finished_file(kb, f"{state.value}.pdf")
+        Files.objects.filter(name=f"{state.value}.pdf").update(status=state.value)
+        keys.append(key)
+    with (
+        patch("tfc.utils.storage.list_kb_object_keys", return_value=keys),
+        patch("tfc.utils.storage.kb_file_url", side_effect=lambda key: key),
+    ):
+        handed_over = get_file_from_s3(
+            str(kb.pk),
+            organization_id=str(org_kbs.org_a.pk),
+            workspace_id=str(org_kbs.ws_a.pk),
+        )
+
+    assert handed_over == [(ready, ready)]
 
 
 def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
@@ -299,6 +377,7 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     ]
 
     # Owned KB falls back to KBIndexer with the owned id when S3 listing fails.
+    indexer.get_data_subset_kb_id.return_value = [{"chunk_text": "five days"}]
     with (
         patch(
             "ee.agenthub.text_eval_agent.eval_text_llm.get_file_from_s3",
@@ -319,6 +398,7 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     indexer.get_data_subset_kb_id.assert_called_once()
     _, fallback_kb_id = indexer.get_data_subset_kb_id.call_args[0]
     assert fallback_kb_id == str(org_kbs.kb_a.id)
+    assert "five days" in str(fake_llm._get_completion_content.call_args)
 
     # Owned KB proceeds to list the organization's KB prefix when S3 succeeds.
     own_client = Mock()
@@ -336,6 +416,35 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     own_client.list_objects.assert_called_once()
     _, call_kwargs = own_client.list_objects.call_args
     assert call_kwargs["prefix"] == f"knowledge-base/{org_kbs.kb_a.id}/"
+
+
+@pytest.mark.parametrize(
+    ("found", "told"),
+    [([], "KB_WITHOUT_TEXT"), (ConnectionError("store"), "KB_NOT_SEARCHED")],
+)
+def test_eval_text_llm_gives_no_verdict_on_a_base_it_could_not_read(
+    org_kbs, found, told
+):
+    from agentic_eval.core_evals.fi_utils import exceptions
+
+    indexer = Mock()
+    indexer.get_data_subset_kb_id.side_effect = [found]
+    with (
+        patch(
+            "ee.agenthub.text_eval_agent.eval_text_llm.get_file_from_s3",
+            side_effect=ValueError("storage unavailable"),
+        ),
+        patch("model_hub.utils.kb_indexer.KBIndexer", return_value=indexer),
+        pytest.raises(exceptions.UpstreamUnavailableError) as raised,
+    ):
+        EvalTextLLM(
+            llm=Mock(),
+            knowledge_base_id=str(org_kbs.kb_a.id),
+            organization_id=str(org_kbs.org_a.id),
+            workspace_id=str(org_kbs.ws_a.id),
+        ).generate_cot_response("Evaluate", {"output": "answer"}, "Plan", [])
+
+    assert raised.value.told == getattr(exceptions, told)
 
 
 def test_eval_orchestrator_search_kb_reads_only_the_callers_org_kb(org_kbs):

@@ -215,6 +215,7 @@ from model_hub.utils.workspace_scope import (
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
+    failed_evaluation_reason,
     run_eval_func,
     run_eval_func_task,
 )
@@ -9406,6 +9407,11 @@ def _execute_playground_eval(
             return gm.bad_request(
                 "Provider rate limit or quota exceeded. Check your provider account and retry."
             )
+        reason = failed_evaluation_reason(exc)
+        if reason != EVALUATION_FAILED_REASON:
+            # The same words as in a dataset cell. The runner has recorded and
+            # logged the failed run.
+            return gm.bad_request(reason)
         logger.error(
             "eval_playground_execution_failed",
             error_type=type(exc).__name__,

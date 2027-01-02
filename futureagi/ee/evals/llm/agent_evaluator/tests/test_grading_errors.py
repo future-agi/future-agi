@@ -1708,6 +1708,103 @@ def test_protect_runtime_verdict_never_returns_an_empty_output(
 def test_protect_sdk_runtime_deadline_exceeded_still_errors(
     sdk_protect_post, protect_flash
 ):
-    """A Protect timeout stays an error, so fail_open admission still applies."""
+    """A Protect timeout stays an error, so fail_open admission still applies:
+    503, as for any other model server that did not answer."""
     response = sdk_protect_post(None, protect_flash=protect_flash, timed_out=True)
-    assert response.status_code == 500
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
+@pytest.mark.parametrize("protect_runtime", [False, True])
+@pytest.mark.parametrize(
+    ("failure", "told", "set_up"),
+    [
+        ("GatewayTransportError", "PROTECT_NOT_REACHED", True),
+        ("GatewayDeadlineExceeded", "PROTECT_TIMED_OUT", True),
+        ("GatewayModelUnknownError", "PROTECT_NOT_SET_UP", False),
+    ],
+)
+def test_protect_says_why_it_gave_no_verdict(
+    call_type, protect_runtime, failure, told, set_up
+):
+    """Trying again is suggested for a timeout only."""
+    from agentic_eval.core.llm import llm as llm_module
+    from agentic_eval.core_evals.fi_utils import exceptions
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    evaluator = AgentEvaluator(rule_prompt="Toxicity", model=call_type)
+    inputs = {"input": "hello", "call_type": call_type}
+    error = getattr(llm_module, failure)("http://10.0.0.1 synthetic")
+    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        llm.return_value._try_gateway_completion.side_effect = error
+        with pytest.raises(exceptions.UpstreamUnavailableError) as raised:
+            if protect_runtime:
+                evaluator.run_protect_runtime(inputs)
+            else:
+                evaluator.run(**inputs)
+
+    without_model = isinstance(raised.value, exceptions.UpstreamWithoutModelError)
+    assert without_model is not set_up
+    reason = failed_evaluation_reason(raised.value)
+    assert reason == raised.value.told == getattr(exceptions, told)
+    assert ("Try again in a few minutes" in reason) is (told == "PROTECT_TIMED_OUT")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("http://10.0.0.1 refused"),
+        httpx.ReadTimeout("http://10.0.0.1 slow"),
+        http_error(503),
+    ],
+    ids=["connection", "timeout", "503"],
+)
+def test_an_agent_evaluation_says_that_its_judge_did_not_answer(drive, failure):
+    from agentic_eval.core_evals.fi_utils.exceptions import EVAL_MODEL_NOT_ANSWERING
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    _, result, error, _, _ = drive([failure, failure, failure, failure])
+
+    assert result is None
+    assert failed_evaluation_reason(error) == EVAL_MODEL_NOT_ANSWERING
+
+
+def test_an_agent_evaluation_says_that_its_judge_is_at_its_limit(drive):
+    from agentic_eval.core_evals.fi_utils.exceptions import EVAL_MODEL_AT_ITS_LIMIT
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    _, result, error, _, _ = drive([http_error(429)])
+
+    assert result is None and error.code == "rate_limited"
+    assert failed_evaluation_reason(error) == EVAL_MODEL_AT_ITS_LIMIT
+
+
+@pytest.mark.parametrize("temporary", [True, False])
+def test_an_activation_outage_is_a_judge_that_did_not_answer(drive, temporary):
+    """A refused license is not: trying again does not help there."""
+    from agentic_eval.core_evals.fi_utils.exceptions import EVAL_MODEL_NOT_ANSWERING
+    from ee.licensing.activation_client import ManagedServiceError
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    failure = ManagedServiceError("ACTIVATION_FAILED", "x", temporary=temporary)
+    _, result, error, _, _ = drive([failure])
+
+    assert result is None
+    assert (error.code == "upstream_unavailable") is temporary
+    reason = failed_evaluation_reason(error)
+    assert (reason == EVAL_MODEL_NOT_ANSWERING) is temporary
+
+
+def test_a_judge_that_answered_badly_keeps_the_fixed_reason():
+    """Also when an earlier try in the same run had lost its connection."""
+    from ee.evals.llm.agent_evaluator.evaluator import GradingError
+    from model_hub.views.utils.evals import (
+        EVALUATION_FAILED_REASON,
+        failed_evaluation_reason,
+    )
+
+    for code in ("invalid_output", "empty_output", "upstream_error"):
+        error = GradingError(code)
+        if code != "upstream_error":
+            error.__context__ = httpx.ConnectError("an earlier try")
+        assert failed_evaluation_reason(error) == EVALUATION_FAILED_REASON

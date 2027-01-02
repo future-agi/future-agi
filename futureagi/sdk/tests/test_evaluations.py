@@ -746,6 +746,36 @@ class TestStandaloneEvalV1API:
         # The internal error text is never sent to the caller.
         assert str(error) not in str(response.data)
 
+    @pytest.mark.parametrize("without_model", [False, True])
+    def test_a_guardrail_without_an_answer_says_why(
+        self, sdk_client, eval_template, without_model
+    ):
+        """503, and the words the error carries for a person."""
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            UpstreamUnavailableError,
+            UpstreamWithoutModelError,
+        )
+
+        kind = UpstreamWithoutModelError if without_model else UpstreamUnavailableError
+        error = kind("http://10.0.0.1 synthetic", told="What a person reads.")
+        with (
+            patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
+            patch("evaluations.engine.run_eval", side_effect=error),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/eval/",
+                {
+                    "inputs": [{"input": "hello"}],
+                    "config": {str(eval_template.eval_id): {}},
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.data["code"] == "service_unavailable"
+        assert response.data["message"] == "What a person reads."
+
     def test_protect_failure_logs_only_the_class(self, auth_client, eval_template):
         """The view's catch-all keeps the judge's text out of the logs."""
         from structlog.testing import capture_logs

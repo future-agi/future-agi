@@ -443,6 +443,7 @@ class TestActivationBackoff:
                 call_managed_service(json_body={})
         assert local.value.code == "ACTIVATION_FAILED"
         assert local.value.detail == "Could not prepare license activation"
+        assert local.value.temporary is True
         post.assert_called_once()
         assert await asyncio.to_thread(get_service_token) is None
         assert post.call_count == 2
@@ -454,10 +455,40 @@ class TestActivationBackoff:
             await anext(stream_managed_service(json_body={}))
         assert cooldown.value.code == "ACTIVATION_FAILED"
         assert "not recognized" in cooldown.value.detail
+        assert cooldown.value.temporary is False
         assert post.call_count == 2
         clock.monotonic.return_value += 1
         assert await asyncio.to_thread(get_service_token) is not None
         assert post.call_count == 3
+
+    @pytest.mark.parametrize(
+        ("answer", "temporary"),
+        [
+            (httpx.ConnectError("refused"), True),
+            (httpx.ReadTimeout("slow"), True),
+            (httpx.Response(503), True),
+            (httpx.Response(429), True),
+            (httpx.Response(401, json={"error": "invalid_license"}), False),
+            (httpx.Response(403, json={"error": "license_expired"}), False),
+            (httpx.Response(404), False),
+            (httpx.Response(200, json={}), False),
+        ],
+        ids=lambda value: (
+            getattr(value, "status_code", type(value).__name__)
+            if not isinstance(value, bool)
+            else None
+        ),
+    )
+    def test_an_outage_is_told_from_a_refusal(self, activation, answer, temporary):
+        """Also during the wait for the next try, when nothing is asked."""
+        post, _ = activation
+        post.side_effect = [answer]
+        for _ in range(2):
+            with pytest.raises(ManagedServiceError) as raised:
+                call_managed_service(json_body={})
+            assert raised.value.code == "ACTIVATION_FAILED"
+            assert raised.value.temporary is temporary
+        post.assert_called_once()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

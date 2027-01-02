@@ -263731,6 +263731,11 @@
                     "title": "Error",
                     "type": "string",
                     "x-nullable": true
+                },
+                "read_again": {
+                    "title": "Read again",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },

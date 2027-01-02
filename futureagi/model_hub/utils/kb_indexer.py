@@ -6,6 +6,7 @@ import re
 import tempfile
 import threading
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -17,10 +18,19 @@ from agentic_eval.core.embeddings.embedding_manager import (
     log_performance,
 )
 from agentic_eval.core.embeddings.serving_client import SERVING_START_HINT
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    KB_RUN_AGAIN,
+    UpstreamUnavailableError,
+)
 from model_hub.services.document_text import (
     DocumentTextError,
     extract_document_text,
     extract_pdf_reader_text,
+)
+from model_hub.services.knowledge_base_search import (
+    EXACT,
+    closest_passages,
+    stored_text,
 )
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.private_storage import fget_private_object, resolve_private_bucket
@@ -244,6 +254,7 @@ class KBIndexer:
                         "file_id": chunk.file_id,
                         "chunk_id": chunk.chunk_id,
                         KB_INDEX_COL_NAME: chunk.text,
+                        EXACT: stored_text(chunk.text),
                         "organization_id": chunk.organization_id,
                     }
                     for chunk in new_chunks
@@ -361,24 +372,17 @@ class KBIndexer:
 
     def get_data_subset_kb_id(
         self, query: list[str], kb_id: str, top_k: int = 4
-    ) -> str:
-        """
+    ) -> list[dict[str, Any]]:
+        """The ``top_k`` chunks closest to the texts in ``query``, each chunk once.
 
-        Args:
-            query: Query to find relevant chunks
-            kb_id: Original document ID
+        The nearest one of every text comes first, then the second nearest.
         """
-        input_cols = [KB_INDEX_COL_NAME] * len(query)
-        metadata = self.embedding_manager.retrieve_avg_rag_based_examples(
-            inputs=query,
-            table_name=KB_TABLE_NAME,
-            eval_id=kb_id,
-            input_cols=input_cols,
-            top_k=top_k,
-            threshold=0.35,
-        )
-
-        return metadata
+        ranked = [self.search(kb_id, text, top_k) for text in query]
+        chunks: dict[str, dict[str, Any]] = {}
+        for place in zip_longest(*ranked):
+            for chunk in filter(None, place):
+                chunks.setdefault(chunk[KB_INDEX_COL_NAME], chunk)
+        return list(chunks.values())[:top_k]
 
     def search(
         self,
@@ -387,7 +391,11 @@ class KBIndexer:
         top_k: int = KB_SEARCH_DEFAULT_RESULTS,
         min_similarity: float = 0.0,
     ) -> list[dict[str, Any]]:
-        """The ``top_k`` chunks closest to ``query``, nearest first."""
+        """The ``top_k`` chunks closest to ``query``, nearest first.
+
+        Raises when the search fails or documents are still being read in; an empty
+        list means that there is no text.
+        """
         # A model fills in top_k, so an unusable value falls back to the
         # default instead of failing the search.
         try:
@@ -395,16 +403,18 @@ class KBIndexer:
         except (TypeError, ValueError, OverflowError):
             limit = KB_SEARCH_DEFAULT_RESULTS
 
-        res = self.embedding_manager.retrieve_avg_rag_based_examples(
-            eval_id=kb_id,
-            # One input per column. A bare string would be read as a list of
-            # characters, and only its first one would be embedded.
-            inputs=[query],
-            input_cols=[KB_INDEX_COL_NAME],
-            table_name=KB_TABLE_NAME,
-            top_k=max(1, min(limit, KB_SEARCH_MAX_RESULTS)),
+        found = closest_passages(
+            str(kb_id), query, max(1, min(limit, KB_SEARCH_MAX_RESULTS))
         )
-        return res
+        if still_reading := found.contents.still_reading:
+            raise UpstreamUnavailableError(
+                "knowledge base is being read in",
+                told=f"{still_reading} {KB_RUN_AGAIN}",
+            )
+        return [
+            {KB_INDEX_COL_NAME: passage.text, "file_id": passage.document}
+            for passage in found.passages
+        ]
 
     def download_s3_file(
         self,
@@ -465,7 +475,12 @@ class KBIndexer:
             raise ValueError(f"No content extracted from file with ID: {file_id}")
 
     def process_s3_file(
-        self, filepath: str, file_id: str, kb_id: str, organization_id: str
+        self,
+        filepath: str,
+        file_id: str,
+        kb_id: str,
+        organization_id: str,
+        again: bool = False,
     ) -> str | None:
         """Process a single file from an S3 folder using folder_name, folder_id, and file_name.
 
@@ -473,6 +488,9 @@ class KBIndexer:
             folder_name: The name of the folder (e.g., 'uploads')
             folder_id: The folder ID in S3
             file_name: The name of the file to process
+            again: The file was read before; its earlier pieces go first. When
+                that fails the file fails, or old and new text would stand side
+                by side.
 
         Returns:
             str: Document ID if successful, None otherwise
@@ -490,6 +508,10 @@ class KBIndexer:
                 urlsplit(filepath).path.split(".")[-1],
             )
 
+            if again:
+                self.embedding_manager.soft_delete_file_chunks(
+                    file_id, kb_id, KB_TABLE_NAME, organization_id
+                )
             # Process the file
             self.process_file(localpath, file_id, kb_id, organization_id)
             return {"file_id": file_id, "kb_id": kb_id}

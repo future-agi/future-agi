@@ -22,7 +22,11 @@ from agentic_eval.core.llm.protect_deadline import (
     positive_timeout_seconds,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    EVAL_MODEL_NOT_ANSWERING,
+    UpstreamUnavailableError,
+    UpstreamWithoutModelError,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -478,12 +482,21 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
-        except UpstreamUnavailableError:
-            # An exhausted request budget and a gateway outage are both retryable.
-            logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
+        except UpstreamUnavailableError as e:
+            # An exhausted request budget and a gateway outage are both retryable; a
+            # model that the gateway does not have is not.
+            logger.warning(
+                "sdk_protect_upstream_unavailable",
+                eval_id=eval_id,
+                model_set_up=not isinstance(e, UpstreamWithoutModelError),
+            )
+            # The sentence of this route, unless the check knows more.
+            told = e.told
+            if told == EVAL_MODEL_NOT_ANSWERING:
+                told = get_error_message("PROTECT_UPSTREAM_UNAVAILABLE")
             return self._gm.custom_error_response(
                 503,
-                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+                told,
                 code="service_unavailable",
             )
         except StandaloneEvaluationError as e:

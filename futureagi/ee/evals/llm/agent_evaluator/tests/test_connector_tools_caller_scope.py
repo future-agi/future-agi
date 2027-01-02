@@ -89,7 +89,6 @@ def test_connector_tools_do_not_load_without_resolved_caller_scope(context):
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
-        patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch(
             "ee.falcon_ai.mcp_tools.load_mcp_tools", return_value=[read_only]
         ) as mock_load_mcp,
@@ -137,7 +136,6 @@ def test_connector_tools_pass_resolved_caller_to_both_mcp_loaders():
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
-        patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch(
             "ee.falcon_ai.mcp_tools.load_mcp_tools", return_value=[direct_ro]
         ) as mock_load_mcp,
@@ -265,7 +263,6 @@ def test_build_tool_context_blocks_connector_loading_for_unauthorized_callers(
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
-        patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch("ee.falcon_ai.mcp_tools.load_mcp_tools") as mock_load_mcp,
         patch("ee.falcon_ai.mcp_tools.load_gateway_mcp_tools") as mock_load_gw,
     ):

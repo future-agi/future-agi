@@ -14,6 +14,7 @@ from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
     ProviderRequestRefusalError,
     is_blank,
+    is_model_unreachable,
 )
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.eval_judge import (
@@ -696,6 +697,15 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             rendered_prompt_length=len(rendered_prompt),
         )
 
+        from evaluations.engine.knowledge import current_knowledge, passages_for_judge
+
+        knowledge = current_knowledge()
+        if knowledge is not None:
+            # This judge cannot search, so it gets what lies closest to its inputs.
+            passages = knowledge.first_passages(kwargs)
+            rendered_prompt += f"\n\n{passages_for_judge(passages)}"
+            knowledge.reached(passages)
+
         # Build user message — multimodal if media present (images, audio, PDFs)
         # Uses the same pattern as DeterministicEvaluator for proven multimodal support
         user_text = (
@@ -955,9 +965,28 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
                         "check license activation or use a decision model or your own provider key."
                     ) from e
                 detail = str(e).strip()
-                raise ValueError(
-                    detail
-                    or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                if code == "RATE_LIMITED":
+                    from agentic_eval.core_evals.fi_utils.exceptions import (
+                        EVAL_MODEL_AT_ITS_LIMIT,
+                        UpstreamUnavailableError,
+                    )
+
+                    raise UpstreamUnavailableError(
+                        "the model of the evaluation is at its rate limit",
+                        told=EVAL_MODEL_AT_ITS_LIMIT,
+                    ) from e
+                if not is_model_unreachable(e):
+                    raise ValueError(
+                        detail
+                        or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                    ) from e
+            if is_model_unreachable(e):
+                from agentic_eval.core_evals.fi_utils.exceptions import (
+                    UpstreamUnavailableError,
+                )
+
+                raise UpstreamUnavailableError(
+                    "the model of the evaluation gave no answer"
                 ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug

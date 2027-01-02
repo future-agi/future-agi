@@ -29,6 +29,9 @@ COMMON_TOOLS = [
     "list_experiments",
     "list_dashboards",
     "list_dashboard_metrics",
+    # The only tool of the category "web" that every chat has: it reads the
+    # workspace's own documents.
+    "search_knowledge_base",
     "list_users",
     "get_user",
     "save_memory",
@@ -272,6 +275,8 @@ def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_to
         "list_error_feed_alert_rules",
         "list_slack_alert_integrations",
         "list_knowledge_bases",
+        # A question about a document seldom says "knowledge base".
+        "search_knowledge_base",
     }
 
     must_include = []

@@ -43,6 +43,7 @@ from agentic_eval.core.llm.completion_result import (
     _walk_exception_chain,
     extract_provider_refusal,
     is_blank,
+    is_model_unreachable,
     require_choice,
     sanitize_provider_refusal_message,
 )
@@ -147,6 +148,36 @@ class GatewayTransportError(Exception):
     or an HTTP 5xx from the gateway. Raised by ``_try_gateway_completion``
     only when its caller opts in; a 4xx/auth error, a missing gateway client
     or a skipped gateway is never this error."""
+
+
+class GatewayModelUnknownError(Exception):
+    """The gateway has no model of the requested name (404), or this
+    installation may not use it. Raised by ``_try_gateway_completion`` under
+    the same opt-in, without a retry."""
+
+
+_MANAGED_NOT_SET_UP = frozenset(
+    {
+        "NO_ENTERPRISE_LICENSE",
+        "FEATURE_DENIED",
+        "ACTIVATION_FAILED",
+        "GATEWAY_UNAUTHORIZED",
+        "GATEWAY_UNCONFIGURED",
+    }
+)
+
+
+def _managed_failure(
+    exc: BaseException,
+) -> GatewayModelUnknownError | GatewayTransportError | None:
+    """The typed error for a managed call that got no answer, else None."""
+    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+    not_set_up = getattr(exc, "code", None) in _MANAGED_NOT_SET_UP
+    if status_code == 404 or (not_set_up and not getattr(exc, "temporary", False)):
+        return GatewayModelUnknownError("managed gateway cannot serve the model")
+    if is_model_unreachable(exc):
+        return GatewayTransportError("managed gateway gave no answer")
+    return None
 
 
 def _is_gateway_transport_error(exc: BaseException) -> bool:
@@ -1340,7 +1371,8 @@ class LLM:
 
         With ``raise_on_transport_failure``, a run whose every attempt failed
         in transport (connection, timeout, gateway 5xx) raises
-        ``GatewayTransportError`` instead of returning None. A refusal by the
+        ``GatewayTransportError`` instead of returning None, and a 404 raises
+        ``GatewayModelUnknownError`` at once. A refusal by the
         organization's provider lock or data policy is raised. Any other
         failure, a missing client and a skipped gateway still return None."""
         if self._managed_route_active():
@@ -1367,9 +1399,17 @@ class LLM:
                 "messages": sanitize_judge_messages(payload["messages"]),
             }
         if self._requires_managed_transport(model):
-            return self._try_managed_ai_completion(
-                payload, tools=tools, deadline_monotonic=deadline_monotonic
-            )
+            try:
+                return self._try_managed_ai_completion(
+                    payload, tools=tools, deadline_monotonic=deadline_monotonic
+                )
+            except GatewayDeadlineExceeded:
+                raise
+            except Exception as exc:
+                failure = _managed_failure(exc) if raise_on_transport_failure else None
+                if failure is None:
+                    raise
+                raise failure from exc
 
         if self._uses_caller_api_key():
             return self._try_org_byok_gateway_completion(
@@ -1450,6 +1490,14 @@ class LLM:
                     attempt=attempt + 1,
                     max_attempts=max_attempts,
                 )
+                if (
+                    raise_on_transport_failure
+                    and isinstance(gw_err, APIStatusError)
+                    and gw_err.status_code == 404
+                ):
+                    raise GatewayModelUnknownError(
+                        "gateway has no model of this name"
+                    ) from gw_err
                 if deadline_monotonic is not None:
                     # Checked on every attempt, the last included: a bounded
                     # caller whose wall has passed gets a typed timeout, not

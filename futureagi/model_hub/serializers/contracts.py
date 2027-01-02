@@ -1150,6 +1150,9 @@ class LegacyKnowledgeBaseFileRowSerializer(serializers.Serializer):
     updated = serializers.DateTimeField()
     updated_by = serializers.CharField(allow_blank=True, allow_null=True)
     error = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    read_again = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class LegacyKnowledgeBaseFilesResultSerializer(serializers.Serializer):

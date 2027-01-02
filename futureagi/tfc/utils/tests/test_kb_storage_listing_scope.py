@@ -17,11 +17,13 @@ from model_hub.models.choices import (
     DataTypeChoices,
     OwnerChoices,
     SourceChoices,
+    StatusType,
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import (
     Column,
     Dataset,
+    Files,
     KnowledgeBaseFile,
     Row,
 )
@@ -39,11 +41,13 @@ pytestmark = pytest.mark.django_db
 
 
 def _make_storage_client(kb_id):
+    """A storage with one file of the knowledge base that is completely read in."""
+    file = Files.objects.create(name="doc.pdf", status=StatusType.COMPLETED.value)
+    KnowledgeBaseFile.no_workspace_objects.get(pk=kb_id).files.add(file)
     client = Mock()
+    client.key = f"knowledge-base/{kb_id}/{file.pk}.pdf"
     client.bucket_exists.return_value = True
-    client.list_objects.return_value = [
-        SimpleNamespace(object_name=f"knowledge-base/{kb_id}/doc.pdf"),
-    ]
+    client.list_objects.return_value = [SimpleNamespace(object_name=client.key)]
     return client
 
 
@@ -177,7 +181,7 @@ def test_get_file_from_s3_lists_files_for_owned_knowledge_bases(kb_tenants):
 
     for kb, org_id, ws_id in cases:
         client = _make_storage_client(kb.id)
-        expected_key = f"knowledge-base/{kb.id}/doc.pdf"
+        expected_key = client.key
         expected_url = f"https://storage.test/{expected_key}?X-Amz-Signature=sig"
         with (
             patch("tfc.utils.storage.get_storage_client", return_value=client),
@@ -441,7 +445,7 @@ def test_auto_annotate_passes_tenant_scope_to_deterministic_agent(kb_tenants):
 def test_get_file_from_s3_logs_unresolved_kb_ids_only(kb_tenants):
     kb = kb_tenants.kb_a_default
     client = _make_storage_client(kb.id)
-    expected_key = f"knowledge-base/{kb.id}/doc.pdf"
+    expected_key = client.key
     expected_url = f"https://storage.test/{expected_key}?X-Amz-Signature=sig"
     with (
         capture_logs() as logs,

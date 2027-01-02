@@ -425,7 +425,6 @@ def test_evaluator_offers_gateway_only_and_saved_falcon_connectors_with_write_fi
             "_build_llm_override",
             return_value={"provider": "openai", "model": "test-model"},
         ),
-        patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
         patch(
             "ee.falcon_ai.mcp_tools.load_mcp_tools",
             return_value=[saved_falcon],

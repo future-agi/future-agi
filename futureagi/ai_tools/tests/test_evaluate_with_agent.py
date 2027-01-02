@@ -20,10 +20,12 @@ import pytest
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from agentic_eval.core_evals.fi_utils.exceptions import KB_WITHOUT_TEXT
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tests.fixtures import make_trace
-from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.services.knowledge_base_search import Contents, Found, Passage
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 
 # ---------------------------------------------------------------------------
@@ -100,13 +102,26 @@ def trace(tool_context):
     return make_trace(tool_context)
 
 
-def _make_kb(tool_context, workspace, name="Eval Policies"):
-    return KnowledgeBaseFile.objects.create(
+def _make_kb(tool_context, workspace, name="Eval Policies", file_status="Completed"):
+    kb = KnowledgeBaseFile.objects.create(
         name=name,
         organization=tool_context.organization,
         workspace=workspace,
+        status="Completed",
         created_by="Test User",
     )
+    kb.files.add(Files.objects.create(name="policy.pdf", status=file_status))
+    return kb
+
+
+@pytest.fixture(autouse=True)
+def readable_knowledge_bases():
+    """The search itself is covered in test_knowledge_base_search.py."""
+    with patch(
+        "model_hub.services.knowledge_base_search.closest_passages",
+        return_value=Found([Passage("Discount < 5%", 0.4, "a")], Contents(ready=1)),
+    ) as search:
+        yield search
 
 
 @pytest.fixture
@@ -533,6 +548,43 @@ class TestOptionalParams:
         eval_config = kwargs.get("eval_config") or MockOrchestrator.call_args[0][0]
         assert eval_config.kb_id == kb_id
         assert eval_config.eval_template_id == template_id
+        # The judge has the passages before it thinks of searching.
+        assert "Discount < 5%" in eval_config.knowledge_text
+
+    @pytest.mark.parametrize(
+        ("file_status", "told"),
+        [("Failed", KB_WITHOUT_TEXT), ("Processing", "still being read in")],
+    )
+    def test_a_base_that_cannot_be_used_costs_nothing(
+        self,
+        tool_context,
+        mock_orchestrator,
+        readable_knowledge_bases,
+        file_status,
+        told,
+    ):
+        readable_knowledge_bases.return_value = Found([], Contents(failed=1))
+        MockScout, MockOrchestrator = mock_orchestrator
+        kb = _make_kb(tool_context, tool_context.workspace, file_status=file_status)
+
+        with patch(
+            "ai_tools.tools.evaluations.evaluate_with_agent._usage_refusal"
+        ) as usage:
+            result = run_tool(
+                "evaluate_with_agent",
+                {
+                    "source_id": _FAKE_TRACE_ID,
+                    "input_scope": "trace",
+                    "criteria": "Check accuracy",
+                    "kb_id": str(kb.pk),
+                },
+                tool_context,
+            )
+
+        assert result.is_error and result.error_code == "KNOWLEDGE_BASE_NOT_READ"
+        assert told in result.content
+        for model in (MockScout, MockOrchestrator, usage):
+            model.assert_not_called()
 
     def test_kb_in_another_workspace_is_not_found(
         self, tool_context, mock_orchestrator

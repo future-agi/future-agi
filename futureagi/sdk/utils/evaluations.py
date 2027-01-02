@@ -8,7 +8,10 @@ import structlog
 
 from agentic_eval.core.llm.protect_deadline import ProtectDeadline
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    UpstreamUnavailableError,
+    UpstreamWithoutModelError,
+)
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
 )
@@ -1590,10 +1593,14 @@ def _run_protect(
 
             unsupported_protect = _is_unsupported_protect_rule(e)
             if isinstance(e, UpstreamUnavailableError):
+                if isinstance(e, UpstreamWithoutModelError):
+                    # Somebody has to set the model up: an error-level log.
+                    logger.error("protect_eval_model_not_set_up", user_id=str(user.id))
+                else:
+                    logger.warning(
+                        "protect_eval_upstream_unavailable", user_id=str(user.id)
+                    )
                 # A failure writing the cost row must not mask the retryable error.
-                logger.warning(
-                    "protect_eval_upstream_unavailable", user_id=str(user.id)
-                )
                 _mark_log_row_error(api_call_log_row, failed_evaluation_reason(e))
                 raise
             if unsupported_protect:

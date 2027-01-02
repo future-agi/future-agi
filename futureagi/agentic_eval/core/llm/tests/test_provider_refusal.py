@@ -2,17 +2,22 @@
 
 from unittest.mock import patch
 
+import httpx
 import litellm
 import pytest
+from botocore.exceptions import EndpointConnectionError, ReadTimeoutError
 
 from agentic_eval.core.llm.completion_result import (
     ProviderRequestRefusalError,
+    extract_provider_refusal,
+    is_model_unreachable,
     sanitize_provider_refusal_message,
 )
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
     CustomPromptEvaluator,
 )
+from ee.licensing.activation_client import ManagedServiceError
 
 
 def _make_llm(api_key="sk-test-secret-1234567890", model="gpt-5"):
@@ -61,6 +66,39 @@ class TestSanitizeProviderRefusalMessage:
         assert "sk-live-secret9876543210" not in msg
         assert "supersecret" not in msg
         assert "[REDACTED]" in msg
+
+    @pytest.mark.parametrize(
+        ("said", "shown"),
+        [
+            (
+                "UpstreamError: gpu-7.internal:8000 refused max_tokens",
+                "[address] refused max_tokens",
+            ),
+            (
+                "No route to 10.1.2.3:443 or 10.1.2.3",
+                "No route to [address] or [address]",
+            ),
+            ("Cannot reach [fd00::1:2]:8000 now", "Cannot reach [address] now"),
+            (
+                "litellm.exceptions.BadRequestError: see judge.example.com/v1/x",
+                "see [address]",
+            ),
+            # Names of models and of fields have dots and numbers too.
+            *(
+                (text, text)
+                for text in (
+                    "Model us.anthropic.claude-sonnet-4-5-20250929-v1:0 is not found",
+                    "gpt-4.1 takes at most 128000 tokens; messages.0.content is 200,001",
+                    "temperature must be 0.0 to 2.0, at 10:30",
+                )
+            ),
+        ],
+    )
+    def test_names_no_address_and_no_class(self, said, shown):
+        exc = litellm.BadRequestError(message=said, model="m", llm_provider="openai")
+        exc.body = {"error": {"message": said}}
+
+        assert sanitize_provider_refusal_message(exc).endswith(f": {shown}")
 
     def test_truncates_overlong_provider_message(self):
         exc = litellm.AuthenticationError(
@@ -450,3 +488,131 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
         assert out == "ok"
         assert len(primary_calls) == 3
         assert priced_models == [ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name]
+
+
+def _with_status(status_code, **body):
+    request = httpx.Request("POST", "http://gateway.invalid/v1/chat/completions")
+    response = httpx.Response(status_code, request=request, **body)
+    return httpx.HTTPStatusError("failed", request=request, response=response)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "openai/judge-x",
+        "falcon_ai",
+        "operator@example.invalid",
+        "inference.INTERNAL/judge",
+        "http://10.0.0.1:8000/judge",
+        "arn:aws:bedrock:us-east-1:123456789012:profile/judge",
+        "sk-live-secret9876543210",
+    ],
+)
+def test_a_model_that_the_gateway_lacks_is_told_without_its_name(model):
+    """A name can hold an address, an account or a key."""
+    message = (
+        f'model "{model}" not found in any configured provider. '
+        "Configure model_map or use 'provider/model' format."
+    )
+    error = _with_status(404, json={"error": {"message": message}})
+
+    status_code, reason = extract_provider_refusal(error)
+
+    assert status_code == 404
+    assert reason == (
+        "The AI gateway does not have this model. Trying again will not help until it "
+        "is set up there."
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (httpx.ConnectError("refused"), True),
+        (httpx.ReadTimeout("slow"), True),
+        (TimeoutError("the run took too long"), True),
+        # LiteLLM gives a lost connection the status 500.
+        (litellm.APIConnectionError("x", llm_provider="openai", model="m"), True),
+        (litellm.Timeout("x", llm_provider="openai", model="m"), True),
+        (EndpointConnectionError(endpoint_url="https://bedrock.invalid"), True),
+        (ReadTimeoutError(endpoint_url="https://bedrock.invalid"), True),
+        (_with_status(408), True),
+        (_with_status(502), True),
+        (_with_status(503), True),
+        (_with_status(504), True),
+        (_with_status(500), False),
+        (_with_status(404), False),
+        (_with_status(429), False),
+        (ValueError("bad answer"), False),
+        (ManagedServiceError("ACTIVATION_FAILED", "x", temporary=True), True),
+        (ManagedServiceError("ACTIVATION_FAILED", "x"), False),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
+)
+def test_is_model_unreachable(error, expected):
+    assert is_model_unreachable(error) is expected
+    wrapped = ValueError("LLM call failed")
+    wrapped.__cause__ = error
+    assert is_model_unreachable(wrapped) is expected
+
+
+@pytest.mark.parametrize("model", ["gpt-5", "turing_large"])
+@pytest.mark.parametrize("answered", [False, True], ids=["no-answer", "bad-answer"])
+def test_an_llm_evaluation_says_that_its_model_did_not_answer(
+    monkeypatch, model, answered
+):
+    """The address of the model is not told. Any other failure stays as it was."""
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_NOT_ANSWERING,
+        UpstreamUnavailableError,
+    )
+
+    # A Turing judge fetches its gateway client when it is made.
+    monkeypatch.setattr(LLM, "_init_client", lambda *_args, **_kwargs: None)
+    evaluator = CustomPromptEvaluator(
+        rule_prompt="Grade {{input}}", model=model, api_key="sk-secret-value-1234"
+    )
+    if answered:
+        failure: Exception = RuntimeError("no verdict in the answer")
+    elif model == "gpt-5":
+        failure = httpx.ConnectError("http://10.0.0.1:8000 refused")
+    else:
+        from ee.licensing.activation_client import ManagedServiceError
+
+        failure = ManagedServiceError("GATEWAY_UNREACHABLE", "http://10.0.0.1:8000")
+
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(evaluator, "call_llm", fail)
+    monkeypatch.setattr("ee.turing.client.TuringClient.chat_completion", fail)
+    with pytest.raises(ValueError) as raised:
+        evaluator._evaluate(required_keys=["input"], input="hello")
+
+    assert isinstance(raised.value, UpstreamUnavailableError) is not answered
+    if not answered:
+        assert raised.value.told == EVAL_MODEL_NOT_ANSWERING
+        assert "10.0.0.1" not in str(raised.value)
+
+
+def test_a_managed_model_at_its_limit_says_so(monkeypatch):
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        EVAL_MODEL_AT_ITS_LIMIT,
+        UpstreamUnavailableError,
+    )
+
+    monkeypatch.setattr(LLM, "_init_client", lambda *_args, **_kwargs: None)
+    evaluator = CustomPromptEvaluator(
+        rule_prompt="Grade {{input}}", model="turing_large", api_key="x"
+    )
+
+    def fail(*_args, **_kwargs):
+        raise ManagedServiceError("RATE_LIMITED", "HTTP 429 from http://10.0.0.1:8000")
+
+    monkeypatch.setattr(evaluator, "call_llm", fail)
+    monkeypatch.setattr("ee.turing.client.TuringClient.chat_completion", fail)
+    with pytest.raises(UpstreamUnavailableError) as raised:
+        evaluator._evaluate(required_keys=["input"], input="hello")
+
+    assert raised.value.told == EVAL_MODEL_AT_ITS_LIMIT
+    assert "10.0.0.1" not in str(raised.value)
