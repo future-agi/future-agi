@@ -8,6 +8,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from simulate.constants.harness_environment import environment_name_error
 from simulate.constants.run_plan import RunPlanEditableField
 from simulate.models import AgentVersion, HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.selectors.harness_run_plan import latest_environment_blocker_candidate
@@ -205,6 +206,10 @@ def patch_environment_settings(
         raise ValueError("Provide at least one editable setting to update")
     if cleaned_name is not None and not cleaned_name:
         raise ValueError("name must not be blank")
+    if cleaned_name is not None:
+        name_error = environment_name_error(cleaned_name)
+        if name_error is not None:
+            raise ValueError(name_error)
 
     with transaction.atomic():
         advisory_xact_lock(f"harness-env-settings:{environment.id}")

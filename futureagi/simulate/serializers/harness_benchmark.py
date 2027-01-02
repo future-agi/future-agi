@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from rest_framework import serializers
 
+from simulate.constants.harness_environment import environment_name_error
 from simulate.models import HostedHarnessJob
 from tfc.utils.api_serializers import ViewerReadOnlyErrorSerializer
 
@@ -320,6 +321,13 @@ class HarnessBenchmarkImportCreateSerializer(serializers.Serializer):
     )
     supersedes_environment_id = serializers.UUIDField(required=False, allow_null=True)
 
+    def validate_name(self, value: str | None) -> str | None:
+        if value:
+            error = environment_name_error(value)
+            if error is not None:
+                raise serializers.ValidationError(error)
+        return value
+
 
 class HarnessBenchmarkParityCheckRequestSerializer(serializers.Serializer):
     runtime_config = HarnessBenchmarkRuntimeConfigSerializer(required=False)
@@ -335,6 +343,13 @@ class HarnessBenchmarkLockRequestSerializer(serializers.Serializer):
     name = serializers.CharField(
         max_length=255, required=False, allow_blank=True, allow_null=True
     )
+
+    def validate_name(self, value: str | None) -> str | None:
+        if value:
+            error = environment_name_error(value)
+            if error is not None:
+                raise serializers.ValidationError(error)
+        return value
 
 
 class HarnessBenchmarkParityRowSerializer(serializers.Serializer):

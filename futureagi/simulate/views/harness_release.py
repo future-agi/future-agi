@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.constants.harness_environment import FIT_PROGRESS_ID_CHARS
 from simulate.models import HostedHarnessJob
 from simulate.serializers.harness_job import HarnessJobReadSerializer
@@ -107,7 +108,7 @@ def _no_organization() -> Response:
     )
 
 
-class HarnessReleaseViewSet(viewsets.ViewSet):
+class HarnessReleaseViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(responses={200: HarnessReleaseListResponseSerializer})
@@ -312,7 +313,7 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         return HostedHarnessProvider().continue_customization(request, job_id)
 
 
-class HarnessAdaptationViewSet(viewsets.ViewSet):
+class HarnessAdaptationViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     @viewer_denied("adapt an agent")
@@ -366,7 +367,7 @@ class HarnessAdaptationViewSet(viewsets.ViewSet):
         return Response({"id": str(job.id)}, status=status.HTTP_202_ACCEPTED)
 
 
-class HarnessHostedAgentViewSet(viewsets.ViewSet):
+class HarnessHostedAgentViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     @viewer_denied("create an environment")
@@ -413,7 +414,7 @@ class HarnessHostedAgentViewSet(viewsets.ViewSet):
         )
 
 
-class HarnessDesignViewSet(viewsets.ViewSet):
+class HarnessDesignViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     """Environment designs: the harness designs an environment from requirements (and a root
     template and documents) and seals it as the organization's own release. The job is followed
     like any harness job."""

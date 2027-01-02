@@ -76,6 +76,7 @@ from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.http.request import split_domain_port
 from django.utils import timezone
 
+from accounts.authentication import require_workspace_write
 from accounts.stream_access import astream_while_member
 from simulate.models import (
     HarnessEnvironmentRelease,
@@ -1363,6 +1364,8 @@ def open_session(request, playable: Playable) -> RlSession:
     refused here, before anything is made for it."""
     from simulate.services.rl_training_runs import parse_attempt_labels
 
+    require_workspace_write(request)
+
     training_run_name, round_value, checkpoint = parse_attempt_labels(
         training_run=request.headers.get("X-FI-Training-Run"),
         round_value=request.headers.get("X-FI-Round"),
@@ -1515,6 +1518,7 @@ def cancel_sessions(sessions, reason: str) -> int:
 def live_session(request, session_id: str | None) -> RlSession:
     """The caller's live session with its idle deadline moved forward, or the refusal for
     one that has ended: 410, with the code saying how."""
+    require_workspace_write(request)
     return touch_session(session_of(request, session_id))
 
 
@@ -2054,6 +2058,7 @@ def discover_tools(
     hit = _cached_or_negative(playable, normalized)
     if hit is not None:
         return hit
+    require_workspace_write(request)
 
     live = _ready_session_for(request, playable)
     if live is not None:

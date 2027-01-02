@@ -5,6 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.selectors import harness_named_suites as suite_selectors
 from simulate.serializers.harness_named_suites import (
     HarnessNamedSuiteCreateSerializer,
@@ -19,7 +20,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
 
-class HarnessNamedSuiteViewSet(viewsets.ViewSet):
+class HarnessNamedSuiteViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     """Versioned named scenario suites pinned at per-scenario revisions."""
 
     permission_classes = [IsAuthenticated]

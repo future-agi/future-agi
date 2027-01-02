@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 from typing import Literal
 
@@ -109,3 +110,34 @@ FIT_PROGRESS_ID_PATTERN = rf"^{FIT_PROGRESS_ID_CHARS}$"
 # What a hand edit of an environment's contract changes, and how.
 HAND_EDIT_KINDS = ("rule", "use_case", "objective", "tool")
 HAND_EDIT_OPS = ("add", "edit", "remove")
+
+_ENVIRONMENT_NAME_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+_ENVIRONMENT_NAME_DISALLOWED_RE = re.compile(r"(?:\.{2,}|[/\\@\x00-\x1f\x7f])")
+
+
+def environment_name_error(value: str) -> str | None:
+    """Return an error message if an environment name uses disallowed characters."""
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if (
+        "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or cleaned == "."
+        or "@" in cleaned
+    ):
+        return "Environment name cannot contain '/', '\\', '..', '@', or be '.'."
+    if _ENVIRONMENT_NAME_CONTROL_CHARS.search(cleaned):
+        return "Environment name cannot contain control characters."
+    return None
+
+
+def sanitize_environment_name(value: str) -> str:
+    """Replace disallowed characters in a product-filled environment name with '-'."""
+    cleaned = value.strip()
+    if not cleaned:
+        return cleaned
+    if cleaned == ".":
+        return "-"
+    return _ENVIRONMENT_NAME_DISALLOWED_RE.sub("-", cleaned)

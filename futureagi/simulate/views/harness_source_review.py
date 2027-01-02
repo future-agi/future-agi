@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.serializers.harness_source_review import (
     HarnessSourceReviewAcceptSerializer,
     HarnessSourceReviewCancelSerializer,
@@ -18,7 +19,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
 
 
-class HarnessSourceReviewViewSet(viewsets.ViewSet):
+class HarnessSourceReviewViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
 
     def handle_exception(self, exc):

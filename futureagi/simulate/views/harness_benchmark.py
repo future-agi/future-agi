@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkCatalogListSerializer,
     HarnessBenchmarkImportCreateSerializer,
@@ -46,7 +47,7 @@ def _no_organization() -> Response:
     )
 
 
-class HarnessBenchmarkViewSet(viewsets.ViewSet):
+class HarnessBenchmarkViewSet(RefusesSupportWritesMixin, viewsets.ViewSet):
     """Catalog and 4-step import workflow for public benchmarks."""
 
     permission_classes = [IsAuthenticated]
