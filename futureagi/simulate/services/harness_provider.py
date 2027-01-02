@@ -6548,7 +6548,9 @@ class HostedHarnessProvider:
                 status=status.HTTP_202_ACCEPTED,
             )
         if build.payload is None:
-            release_image_world_claim(inspection)
+            release_image_world_claim(
+                inspection, claim_updated_at=build.claim_updated_at
+            )
             return Response(
                 build_error_envelope(
                     "Container image build payload was not prepared.",
@@ -6562,10 +6564,14 @@ class HostedHarnessProvider:
                 request, organization, build.payload, build.idempotency_key
             )
         except Exception:
-            release_image_world_claim(inspection)
+            release_image_world_claim(
+                inspection, claim_updated_at=build.claim_updated_at
+            )
             raise
         if response.status_code != status.HTTP_202_ACCEPTED:
-            release_image_world_claim(inspection)
+            release_image_world_claim(
+                inspection, claim_updated_at=build.claim_updated_at
+            )
             return response
         job_id = (response.data.get("job") or {}).get("job_id")
         if job_id:
@@ -6608,11 +6614,17 @@ class HostedHarnessProvider:
             )
         except Exception:
             if claimed_inspection is not None:
-                release_image_world_claim(claimed_inspection)
+                release_image_world_claim(
+                    claimed_inspection,
+                    claim_updated_at=claimed_inspection.updated_at,
+                )
             raise
         if claimed_inspection is not None:
             if response.status_code != status.HTTP_202_ACCEPTED:
-                release_image_world_claim(claimed_inspection)
+                release_image_world_claim(
+                    claimed_inspection,
+                    claim_updated_at=claimed_inspection.updated_at,
+                )
             else:
                 new_job_id = (response.data.get("job") or {}).get("job_id")
                 if new_job_id:

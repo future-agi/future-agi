@@ -1092,12 +1092,44 @@ def _find(review_id, scope: dict, *, lock=False) -> HarnessSourceReview:
         review_id = UUID(str(review_id))
     except (ValueError, TypeError):
         raise _not_found() from None
-    queryset = (
-        HarnessSourceReview.objects.select_related("owner").select_for_update()
-        if lock
-        else HarnessSourceReview.objects
-    )
-    row = queryset.filter(
+    if lock:
+        owner_id = (
+            HarnessSourceReview.objects.filter(
+                pk=review_id,
+                owner__deleted=False,
+                owner__organization_id=scope["organization_id"],
+                owner__workspace_id=scope["workspace_id"],
+            )
+            .filter(**scope)
+            .values_list("owner_id", flat=True)
+            .first()
+        )
+        if owner_id is None:
+            raise _not_found()
+        # Lock the owner job before the review to match design approval lock order.
+        owner = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .filter(
+                pk=owner_id,
+                deleted=False,
+                organization_id=scope["organization_id"],
+                workspace_id=scope["workspace_id"],
+            )
+            .first()
+        )
+        if owner is None:
+            raise _not_found()
+        row = (
+            HarnessSourceReview.objects.select_for_update()
+            .filter(pk=review_id, owner_id=owner.pk)
+            .filter(**scope)
+            .first()
+        )
+        if row is None:
+            raise _not_found()
+        row.owner = owner
+        return row
+    row = HarnessSourceReview.objects.filter(
         pk=review_id,
         owner__deleted=False,
         owner__organization_id=scope["organization_id"],
@@ -1747,14 +1779,15 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
 
 @transaction.atomic
 def _record_acceptance(review_id, attempt, user, staged, applied) -> None:
-    row = (
-        HarnessSourceReview.objects.select_related("owner")
-        .select_for_update()
-        .get(pk=review_id)
+    owner_id = HarnessSourceReview.objects.values_list("owner_id", flat=True).get(
+        pk=review_id
     )
+    # Lock the owner job before the review to match design approval lock order.
+    owner = HostedHarnessJob._base_manager.select_for_update().get(pk=owner_id)
+    row = HarnessSourceReview.objects.select_for_update().get(pk=review_id)
+    row.owner = owner
     if row.state != State.ACCEPTING or _attempt(row) != attempt:
         return
-    owner = row.owner
     _required_basis(row, owner)
     pending = row.acceptance or {}
     decisions = pending["decisions"]

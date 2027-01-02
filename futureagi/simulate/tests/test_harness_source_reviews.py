@@ -517,6 +517,9 @@ def test_accept_waiting_across_expiry_never_reads_staging(
 
     with ThreadPoolExecutor(1) as pool:
         with transaction.atomic():
+            reviews.HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                pk=row.owner_id
+            )
             reviews.HarnessSourceReview.objects.select_for_update().get(pk=row.id)
             future = pool.submit(accept)
             assert waiting.wait(10)

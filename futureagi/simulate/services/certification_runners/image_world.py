@@ -91,7 +91,9 @@ class ImageWorldRunner(CaseRunner):
             job = build.existing_job
         else:
             if build.payload is None:
-                release_image_world_claim(inspection)
+                release_image_world_claim(
+                    inspection, claim_updated_at=build.claim_updated_at
+                )
                 raise CertificationError(
                     "build_payload_missing",
                     "container image build payload was not prepared",
@@ -111,7 +113,9 @@ class ImageWorldRunner(CaseRunner):
                 )
                 bind_image_world_build(inspection, job)
             except Exception:
-                release_image_world_claim(inspection)
+                release_image_world_claim(
+                    inspection, claim_updated_at=build.claim_updated_at
+                )
                 raise
 
         case.hosted_harness_job = job

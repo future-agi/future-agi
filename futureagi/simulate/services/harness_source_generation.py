@@ -783,7 +783,7 @@ def _merge_additions(files, existing, patch, cases, approved_ids):
 @transaction.atomic
 def _apply(generation_id, archive, digest, generated):
     generation = (
-        Generation.objects.select_for_update()
+        Generation.objects.select_for_update(of=("self",))
         .select_related("review")
         .get(pk=generation_id)
     )

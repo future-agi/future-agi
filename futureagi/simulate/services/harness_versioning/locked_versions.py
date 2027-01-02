@@ -1459,6 +1459,22 @@ def split_board(job: HostedHarnessJob) -> SplitBoard:
             locked_version=current.label, tasks=rows, preview=lock_preview(job)
         )
     assigned = _assigned(tasks)
+    line = ready_line(job)
+    if line is not None:
+        plan = _ready_plan(tasks, assigned, line)
+        rows = [
+            SplitBoardTask(
+                scenario_id=task.scenario_id,
+                key=task.key,
+                name=names.get(task.scenario_id, ""),
+                category=task.category,
+                split=plan.splits[task.scenario_id],
+                source="fixed",
+            )
+            for task in tasks
+            if task.scenario_id in plan.splits
+        ]
+        return SplitBoard(locked_version=None, tasks=rows, preview=lock_preview(job))
     chosen = _chosen(tasks, assigned)
     plan = plan_with_choices(tasks, str(job.id))
     rows = [
@@ -1507,6 +1523,13 @@ def choose_split(
                 "version_already_locked",
                 f"Lock {current.label} already fixed these splits. Edit the "
                 "environment or its scenarios to make a new version, then choose.",
+                status_code=409,
+            )
+        if ready_line(locked) is not None:
+            raise HostedHarnessError(
+                "ready_split_fixed",
+                "This environment inherits its train and test split from its ready "
+                "environment, so tasks can't be moved.",
                 status_code=409,
             )
         tasks = _board_tasks(locked, pair)
