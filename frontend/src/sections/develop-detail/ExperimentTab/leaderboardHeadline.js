@@ -332,7 +332,22 @@ export function bestLikeForLike(runs, rateOf, baseline) {
           (r) => hasKnownTotal(r) && r.progress.total >= maxTotal,
         )
       : basePool;
-  const pool = fullPool.length ? fullPool : basePool;
+  const isFullyScored = (r) => {
+    const info = rateOf(r);
+    const scored = isNum(info?.total)
+      ? info.total
+      : isNum(info?.n)
+        ? info.n
+        : null;
+    const expected = hasKnownTotal(r) ? r.progress.total : maxTotal;
+    return scored == null || !(expected > 0) || scored >= expected;
+  };
+  const fullyScoredPool = fullPool.filter(isFullyScored);
+  const pool = fullyScoredPool.length
+    ? fullyScoredPool
+    : fullPool.length
+      ? fullPool
+      : basePool;
   const run = [...pool].sort(
     (a, b) =>
       rateOf(b).rate - rateOf(a).rate ||
@@ -346,7 +361,8 @@ export function bestLikeForLike(runs, rateOf, baseline) {
     rate: rateOf(run).rate,
     run,
     rule:
-      (like.length && baseline) || (maxTotal > 0 && fullPool.length < basePool.length)
+      (like.length && baseline) ||
+      (maxTotal > 0 && pool.length < basePool.length)
         ? `Best = the highest success rate among runs on all ${total ?? "the"} rows${v != null ? ` of v${v}` : ""}.`
         : "Best = the highest success rate among finished runs.",
   };

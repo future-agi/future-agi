@@ -208,12 +208,38 @@ describe("SDK upload content-equivalent dataset versions", () => {
     });
     const matrixRateOf = (r) =>
       r.run_id === nativeMatrixScored.run_id
-        ? { rate: 2 / 3 }
+        ? { rate: 2 / 3, passed: 2, total: 3 }
         : r.success_rate
-          ? { rate: r.success_rate.passed / r.success_rate.total }
+          ? {
+              rate: r.success_rate.passed / r.success_rate.total,
+              passed: r.success_rate.passed,
+              total: r.success_rate.total,
+            }
           : null;
     expect(
       bestLikeForLike([partial, nativeMatrixScored], matrixRateOf, null)?.label,
+    ).toBe("#2");
+
+    // A completed 3-row native run with only 1 scored pass (100% of 1) must
+    // not beat a fully scored 2/3 run when fully scored candidates exist.
+    const partiallyScoredNative = run("#3", 1.0, {
+      ordinal: 3,
+      dataset_version: { id: "ver-cur", content_hash: hash },
+      progress: { done: 3, total: 3 },
+      success_rate: null,
+    });
+    const partialScoreRateOf = (r) => {
+      if (r.run_id === partiallyScoredNative.run_id) {
+        return { rate: 1.0, passed: 1, total: 1 };
+      }
+      return matrixRateOf(r);
+    };
+    expect(
+      bestLikeForLike(
+        [partiallyScoredNative, nativeMatrixScored],
+        partialScoreRateOf,
+        null,
+      )?.label,
     ).toBe("#2");
   });
 });
