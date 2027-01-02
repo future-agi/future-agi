@@ -339,7 +339,9 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
 
     assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0")
     assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.0014")
-    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.0011")
+    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal(
+        "0.0011"
+    )
 
     # Sandbox runtime emission produces idempotent vCPU-second and GiB-second events
     emitted = []
