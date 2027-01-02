@@ -5,7 +5,7 @@ Following the same patterns as simulate.views.agent_prompt_optimiser.
 """
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from django.http import Http404
 from django.db.models import Avg, Count, Q
 from django.utils import timezone
@@ -112,6 +112,45 @@ def _mark_pending_dispatch_failed(run_id, error_message: str) -> bool:
                 updated_at=now,
             )
     return bool(updated)
+
+
+def _mark_pending_dispatch_failed_with_retry(
+    run_id,
+    run_id_str: str,
+    error_message: str,
+    *,
+    max_attempts: int = 3,
+) -> tuple[bool, bool]:
+    """Retry conditional PENDING -> FAILED cleanup on transient DB errors.
+
+    Returns ``(marked_failed, cleanup_ok)``. Never raises so ``on_commit``
+    callbacks cannot drop unhandled exceptions.
+    """
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return _mark_pending_dispatch_failed(run_id, error_message), True
+        except Exception:
+            if attempt < max_attempts:
+                logger.warning(
+                    "dataset_optimization_mark_failed_retry",
+                    optimization_id=run_id_str,
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                )
+                try:
+                    close_old_connections()
+                except (DatabaseError, OSError):
+                    logger.warning(
+                        "dataset_optimization_close_old_connections_failed",
+                        optimization_id=run_id_str,
+                    )
+            else:
+                logger.exception(
+                    "dataset_optimization_mark_failed_error",
+                    optimization_id=run_id_str,
+                    attempts=max_attempts,
+                )
+    return False, False
 
 
 class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
@@ -300,10 +339,11 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             run_id_str = str(run_id)
             error_message = get_error_message("FAILED_TO_OPTIMISE_PROMPT")
 
-            # If an outer request transaction is still open (ATOMIC_REQUESTS),
-            # defer workflow dispatch until commit so the worker never races
-            # ahead of uncommitted DB state.
-            if transaction.get_connection().settings_dict.get("ATOMIC_REQUESTS"):
+            # If an outer transaction is still open (either ATOMIC_REQUESTS or
+            # an enclosing transaction.atomic() block), defer workflow dispatch
+            # until commit so rollbacks never launch Temporal workflows and
+            # workers never race ahead of uncommitted DB state.
+            if transaction.get_connection().in_atomic_block:
 
                 def _dispatch_after_commit(
                     opt_id_str: str = run_id_str,
@@ -321,13 +361,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                             "dataset_optimization_workflow_start_failed",
                             optimization_id=opt_id_str,
                         )
-                        try:
-                            _mark_pending_dispatch_failed(opt_id, fail_msg)
-                        except Exception:
-                            logger.exception(
-                                "dataset_optimization_mark_failed_error",
-                                optimization_id=opt_id_str,
-                            )
+                        _mark_pending_dispatch_failed_with_retry(
+                            opt_id, opt_id_str, fail_msg
+                        )
 
                 transaction.on_commit(_dispatch_after_commit)
                 return Response(
@@ -348,16 +384,12 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "dataset_optimization_workflow_start_failed",
                     optimization_id=run_id_str,
                 )
-                try:
-                    marked_failed = _mark_pending_dispatch_failed(run_id, error_message)
-                except Exception:
-                    logger.exception(
-                        "dataset_optimization_mark_failed_error",
-                        optimization_id=run_id_str,
-                    )
-                    return self._gm.internal_server_error_response(error_message)
+                marked_failed, cleanup_ok = _mark_pending_dispatch_failed_with_retry(
+                    run_id, run_id_str, error_message
+                )
                 if (
-                    not marked_failed
+                    cleanup_ok
+                    and not marked_failed
                     and OptimizeDataset.no_workspace_objects.filter(
                         id=run_id,
                         status__in=[
@@ -371,7 +403,11 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                         serializer.data,
                         status=status.HTTP_201_CREATED,
                     )
-                return self._gm.bad_request(error_message)
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    error_message,
+                    code="service_unavailable",
+                )
 
             return Response(
                 serializer.data,

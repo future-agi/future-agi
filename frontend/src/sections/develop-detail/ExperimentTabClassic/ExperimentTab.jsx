@@ -143,7 +143,7 @@ const ExperimentTab = React.forwardRef(
     );
 
     // ── Columns (TanStack format → DataTable) ────────────────────────
-    const columns = useClassicExperimentColumns(refetch);
+    const columns = useClassicExperimentColumns(refetch, { isPlaceholderData });
 
     // ── Read error ───────────────────────────────────────────────────
     // A failed read is not an empty list: with no experiments loaded to

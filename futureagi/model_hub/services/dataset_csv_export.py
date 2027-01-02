@@ -130,10 +130,13 @@ def _parse_persona_payload(text: str) -> str:
     except ValueError:
         try:
             parsed = ast.literal_eval(stripped)
-        except (ValueError, SyntaxError, TypeError):
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
             return text
     if isinstance(parsed, (dict, list)):
-        return _utf8_safe_text(json.dumps(parsed, ensure_ascii=False))
+        try:
+            return _utf8_safe_text(json.dumps(parsed, ensure_ascii=False))
+        except (TypeError, ValueError):
+            return _utf8_safe_text(text)
     return text
 
 

@@ -152,17 +152,30 @@ def test_persona_surrogate_json_and_legacy_literals_stream_without_truncation() 
     assert formatted_lone == '{"bad": "\ufffd"}'
     assert formatted_lone.encode("utf-8")
 
-    # Multi-batch streaming (chunk_size=1) with surrogate-escaped JSON in batch 2
-    # must emit every batch cleanly without raising UnicodeEncodeError.
+    # Multi-batch streaming (chunk_size=1) with surrogate-escaped JSON AND
+    # non-JSON-serializable Python literals (e.g. bytes values) must emit every
+    # batch cleanly without raising TypeError/UnicodeEncodeError or truncating.
     col_persona = uuid.uuid4()
     row_1 = uuid.uuid4()
     row_2 = uuid.uuid4()
     row_3 = uuid.uuid4()
-    row_batches = [[(row_1, 0)], [(row_2, 1)], [(row_3, 2)], []]
+    row_4 = uuid.uuid4()
+    row_5 = uuid.uuid4()
+    bytes_literal = "{'name': b'Ada'}"
+    row_batches = [
+        [(row_1, 0)],
+        [(row_2, 1)],
+        [(row_3, 2)],
+        [(row_4, 3)],
+        [(row_5, 4)],
+        [],
+    ]
     cell_batches = [
         [(row_1, col_persona, "{'name': 'First'}", CellStatus.PASS.value)],
         [(row_2, col_persona, surrogate_json, CellStatus.PASS.value)],
         [(row_3, col_persona, lone_surrogate, CellStatus.PASS.value)],
+        [(row_4, col_persona, bytes_literal, CellStatus.PASS.value)],
+        [(row_5, col_persona, "{'name': 'AfterBytes'}", CellStatus.PASS.value)],
     ]
     row_iter = iter(row_batches)
     cell_iter = iter(cell_batches)
@@ -197,13 +210,15 @@ def test_persona_surrogate_json_and_legacy_literals_stream_without_truncation() 
             )
         )
 
-    assert len(chunks) == 4  # header + 3 row batches
+    assert len(chunks) == 6  # header + 5 row batches
     parsed = list(csv.reader(io.StringIO(b"".join(chunks).decode("utf-8"))))
     assert parsed == [
         ["persona"],
         ['{"name": "First"}'],
         ['{"name": "🚀", "city": "café"}'],
         ['{"bad": "\ufffd"}'],
+        ["{'name': b'Ada'}"],
+        ['{"name": "AfterBytes"}'],
     ]
 
 
@@ -298,7 +313,7 @@ def test_download_dataset_view_sanitizes_web_but_keeps_exact_for_api_key() -> No
         name="my-ds",
         organization_id=uuid.uuid4(),
     )
-    user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+    user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
     col_persona = uuid.uuid4()
     specs = [(col_persona, "profile", DataTypeChoices.PERSONA.value)]
 
@@ -357,7 +372,7 @@ def test_dataset_split_export_filters_columns_pushes_limit_and_blanks_errors() -
     row_id = uuid.uuid4()
     col_a = uuid.uuid4()
     col_b = uuid.uuid4()
-    user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+    user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
 
     req: Any = factory.get(
         f"/model-hub/datasets/{ds_id}/splits/export/",
@@ -469,7 +484,10 @@ def test_optimization_create_dispatch_commit_order_conditional_fail_and_lost_ack
             organization=SimpleNamespace(id=uuid.uuid4()),
         ),
     )
-    autocommit_conn = SimpleNamespace(settings_dict={"ATOMIC_REQUESTS": False})
+    autocommit_conn = SimpleNamespace(
+        in_atomic_block=False,
+        settings_dict={"ATOMIC_REQUESTS": False},
+    )
 
     # 1. Happy path: workflow starts strictly AFTER transaction.atomic() exits.
     with (
@@ -501,7 +519,7 @@ def test_optimization_create_dispatch_commit_order_conditional_fail_and_lost_ack
         "start_workflow",
     ]
 
-    # 2. Dispatch failure while still PENDING: conditional update fails run + steps -> 400.
+    # 2. Dispatch failure while still PENDING: conditional update fails run + steps -> 503.
     events.clear()
     opt_qs = MagicMock()
     opt_qs.update.return_value = 1
@@ -535,7 +553,7 @@ def test_optimization_create_dispatch_commit_order_conditional_fail_and_lost_ack
     ):
         fail_resp = viewset.create(req)
 
-    assert fail_resp.status_code == 400
+    assert fail_resp.status_code == 503
     assert (
         mock_opt_filter.call_args.kwargs["status"] == OptimizeDataset.StatusType.PENDING
     )
@@ -585,37 +603,184 @@ def test_optimization_create_dispatch_commit_order_conditional_fail_and_lost_ack
     assert lost_ack_resp.status_code == 201
     step_qs_untouched.update.assert_not_called()
 
-    # 4. ATOMIC_REQUESTS=True defers workflow dispatch via transaction.on_commit.
-    atomic_conn = SimpleNamespace(settings_dict={"ATOMIC_REQUESTS": True})
-    on_commit_callbacks: list[Any] = []
-    started_after_commit: list[str] = []
+    # 4. Outer transaction.atomic() (even with ATOMIC_REQUESTS=False):
+    #    - Rollback discards on_commit callback -> 0 Temporal dispatches.
+    #    - Commit fires on_commit callback AFTER outer commit -> 1 dispatch.
+    #    - Failure inside on_commit retries conditional cleanup and logs if exhausted.
+    class FakeOuterAtomicConnection:
+        def __init__(self) -> None:
+            self.depth = 0
+            self.settings_dict = {"ATOMIC_REQUESTS": False}
+            self.callbacks: list[Any] = []
+
+        @property
+        def in_atomic_block(self) -> bool:
+            return self.depth > 0
+
+        def atomic(self) -> Any:
+            conn = self
+
+            class _Block:
+                def __enter__(self) -> _Block:
+                    conn.depth += 1
+                    return self
+
+                def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+                    conn.depth -= 1
+                    if conn.depth == 0:
+                        if exc_type is not None:
+                            conn.callbacks.clear()
+                        else:
+                            queued = list(conn.callbacks)
+                            conn.callbacks.clear()
+                            for cb in queued:
+                                cb()
+
+            return _Block()
+
+        def on_commit(self, cb: Any) -> None:
+            if self.in_atomic_block:
+                self.callbacks.append(cb)
+            else:
+                cb()
+
+    # 4a. Outer atomic rolls back -> 0 dispatches!
+    rollback_conn = FakeOuterAtomicConnection()
+    dispatched_on_rollback: list[str] = []
     with (
         patch(
             "model_hub.views.dataset_optimization.transaction.atomic",
-            return_value=TrackingAtomic(),
+            side_effect=rollback_conn.atomic,
         ),
         patch(
             "model_hub.views.dataset_optimization.transaction.get_connection",
-            return_value=atomic_conn,
+            return_value=rollback_conn,
         ),
         patch(
             "model_hub.views.dataset_optimization.transaction.on_commit",
-            side_effect=on_commit_callbacks.append,
+            side_effect=rollback_conn.on_commit,
         ),
         patch(
             "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
         ),
         patch(
             "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
-            side_effect=started_after_commit.append,
+            side_effect=dispatched_on_rollback.append,
         ),
     ):
-        atomic_resp = viewset.create(req)
-        assert atomic_resp.status_code == 201
-        assert started_after_commit == []
-        assert len(on_commit_callbacks) == 1
-        on_commit_callbacks[0]()
-        assert started_after_commit == [str(run_instance.id)]
+        try:
+            with rollback_conn.atomic():
+                rb_resp = viewset.create(req)
+                assert rb_resp.status_code == 201
+                assert dispatched_on_rollback == []
+                raise RuntimeError("outer caller rolled back")
+        except RuntimeError:
+            pass
+    assert dispatched_on_rollback == []
+
+    # 4b. Outer atomic commits -> dispatches strictly after commit!
+    commit_conn = FakeOuterAtomicConnection()
+    dispatched_on_commit: list[str] = []
+    with (
+        patch(
+            "model_hub.views.dataset_optimization.transaction.atomic",
+            side_effect=commit_conn.atomic,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=commit_conn,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.on_commit",
+            side_effect=commit_conn.on_commit,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
+        ),
+        patch(
+            "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
+            side_effect=dispatched_on_commit.append,
+        ),
+    ):
+        with commit_conn.atomic():
+            cm_resp = viewset.create(req)
+            assert cm_resp.status_code == 201
+            assert dispatched_on_commit == []
+    assert dispatched_on_commit == [str(run_instance.id)]
+
+    # 4c. On-commit dispatch failure retries conditional mark-failed after transient DB error
+    #     and emits a structured error log if all cleanup attempts fail.
+    retry_conn = FakeOuterAtomicConnection()
+    with (
+        patch(
+            "model_hub.views.dataset_optimization.transaction.atomic",
+            side_effect=retry_conn.atomic,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=retry_conn,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.on_commit",
+            side_effect=retry_conn.on_commit,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
+        ),
+        patch(
+            "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
+            side_effect=RuntimeError("temporal unavailable"),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization._mark_pending_dispatch_failed",
+            side_effect=[RuntimeError("transient db error"), True],
+        ) as mock_mark_retry,
+        patch(
+            "model_hub.views.dataset_optimization.close_old_connections",
+        ) as mock_close_conns,
+    ):
+        with retry_conn.atomic():
+            viewset.create(req)
+    assert mock_mark_retry.call_count == 2
+    mock_close_conns.assert_called_once()
+
+    exhausted_conn = FakeOuterAtomicConnection()
+    with (
+        patch(
+            "model_hub.views.dataset_optimization.transaction.atomic",
+            side_effect=exhausted_conn.atomic,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.get_connection",
+            return_value=exhausted_conn,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.transaction.on_commit",
+            side_effect=exhausted_conn.on_commit,
+        ),
+        patch(
+            "model_hub.views.dataset_optimization.create_dataset_optimization_steps",
+        ),
+        patch(
+            "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow",
+            side_effect=RuntimeError("temporal unavailable"),
+        ),
+        patch(
+            "model_hub.views.dataset_optimization._mark_pending_dispatch_failed",
+            side_effect=RuntimeError("db persistently down"),
+        ) as mock_mark_fail,
+        patch(
+            "model_hub.views.dataset_optimization.close_old_connections",
+        ),
+        patch("model_hub.views.dataset_optimization.logger.exception") as mock_err_log,
+    ):
+        with exhausted_conn.atomic():
+            viewset.create(req)
+    assert mock_mark_fail.call_count == 3
+    assert any(
+        call.args and call.args[0] == "dataset_optimization_mark_failed_error"
+        for call in mock_err_log.call_args_list
+    )
 
 
 def test_optimization_list_queryset_filters_deleted_trials_in_count() -> None:
@@ -746,7 +911,7 @@ def test_get_datasets_names_applies_visible_datasets_excludes_scenarios_and_orde
     None
 ):
     factory = APIRequestFactory()
-    user = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
+    user: Any = SimpleNamespace(id=uuid.uuid4(), is_authenticated=True)
     req: Any = factory.get("/model-hub/develops/get-datasets-names/")
     force_authenticate(req, user=user)
 

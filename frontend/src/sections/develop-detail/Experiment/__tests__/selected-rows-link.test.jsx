@@ -223,3 +223,41 @@ it("fails closed on ?new_experiment=1 when dataset access is unavailable", async
   expect(store().openRunExperiment).toBe(false);
   expect(window.location.search).toBe("?tab=data");
 });
+
+it("keeps ?new_experiment=1 blocked while dataset access is loading and opens only after permission resolves", async () => {
+  let resolveAccess;
+  const pendingAccess = new Promise((resolve) => {
+    resolveAccess = resolve;
+  });
+  h.get.mockImplementation((url) => {
+    if (String(url).includes("/access/")) {
+      return pendingAccess;
+    }
+    return Promise.resolve({ data: { status: true, result: {} } });
+  });
+
+  await load("?tab=data&new_experiment=1");
+  // While ACL is still loading: drawer MUST remain closed, URL intact, no false-denial snackbar.
+  expect(store().openRunExperiment).toBe(false);
+  expect(h.snack).not.toHaveBeenCalled();
+  expect(window.location.search).toBe("?tab=data&new_experiment=1");
+
+  // Once ACL resolves with run: true, create mode opens cleanly.
+  await act(async () => {
+    resolveAccess({
+      data: {
+        me: {
+          perms: {
+            view: true,
+            download: true,
+            edit: true,
+            run: true,
+            manage: false,
+          },
+        },
+      },
+    });
+  });
+  await waitFor(() => expect(store().openRunExperiment).toBe(true));
+  expect(h.snack).not.toHaveBeenCalled();
+});

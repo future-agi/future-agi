@@ -3,6 +3,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
 } from "@testing-library/react";
@@ -80,8 +81,13 @@ vi.mock("../DataTab/Splits/AssignSplitsMenu", () => ({
 vi.mock("src/sections/common/Access/useDatasetAccess", () => ({
   default: () => mocks.access,
 }));
+vi.mock("../DataTab/DataGrid/useDataGridView", () => ({
+  useDataGridView: () => ({ splitIds: [], setSplitIds: vi.fn() }),
+  useDataGridViewStore: { getState: () => ({}) },
+}));
 
 import ManageSplitsDialog from "../DataTab/Splits/ManageSplitsDialog";
+import SplitFilterButton from "../DataTab/Splits/SplitFilterButton";
 import { useManageSplitsStore } from "../DataTab/Splits/splitStores";
 import {
   dedupeParquetColumns,
@@ -166,6 +172,23 @@ describe("Track E Splits Viewer gate & Export fixes", () => {
     expect(screen.getByDisplayValue("train")).toBeDisabled();
     expect(screen.getByLabelText("Delete train")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Create split" })).toBeDisabled();
+  });
+
+  it("SplitFilterButton fails closed when access is missing/undefined", () => {
+    setLaunchOverrideForTest({ launch: false });
+    // Rendering outside QueryClientProvider passes access=null into SplitFilterButtonInner.
+    render(
+      <AuthContext.Provider value={{ authenticated: true, role: "Owner" }}>
+        <ThemeProvider theme={theme}>
+          <SplitFilterButton datasetId="ds-1" />
+        </ThemeProvider>
+      </AuthContext.Provider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "All splits" }));
+    expect(
+      screen.getByRole("button", { name: "Manage splits…" }),
+    ).toBeDisabled();
   });
 
   it("dedupeParquetColumns suffixes duplicate column labels and builds valid Parquet bytes", () => {
