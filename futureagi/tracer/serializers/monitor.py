@@ -1157,9 +1157,12 @@ class AgentAlertLogSerializer(serializers.ModelSerializer):
         """The text names the project as well. Without it the metric, its value and the
         threshold stay."""
         if log.alert.project_id is None or log.project_is_shown:
-            return log.message
-        text, found = _PROJECT_IN_MESSAGE.subn(" ", log.message)
-        return text if found else "The alert fired."
+            return str(log.message)
+        # The name of the rule comes first, and it may hold the same words.
+        start = f"Metric '{log.alert.name}'"
+        start = start if log.message.startswith(start) else ""
+        text, found = _PROJECT_IN_MESSAGE.subn(" ", log.message[len(start) :])
+        return start + text if found else "The alert fired."
 
     def get_link(self, log) -> str | None:
         is_shown = log.alert.project_id is None or log.project_is_shown

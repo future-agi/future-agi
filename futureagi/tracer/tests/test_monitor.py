@@ -888,6 +888,12 @@ class TestUserAlertMonitorListAPI:
                 "Metric 'm' (5.00) is outside its expected range (1.00 to 2.00; mean "
                 "1.50 over the last 9 hours).",
             ),
+            (
+                "Metric 'Latency for project 'Europe' (p95)' for Project 'Plan (B)'"
+                "(5.00) breached the critical threshold (greater_than 1.0).",
+                "Metric 'Latency for project 'Europe' (p95)' (5.00) breached the "
+                "critical threshold (greater_than 1.0).",
+            ),
             ("Plan (B) 'x' is slow", "The alert fired."),
         ],
     )
@@ -896,7 +902,8 @@ class TestUserAlertMonitorListAPI:
 
         from tracer.serializers.monitor import AgentAlertLogSerializer
 
-        rule = SimpleNamespace(project_id=uuid.uuid4())
+        name = "Latency for project 'Europe' (p95)"
+        rule = SimpleNamespace(project_id=uuid.uuid4(), name=name)
         log = SimpleNamespace(alert=rule, message=message, project_is_shown=False)
         assert AgentAlertLogSerializer().get_message(log) == said
         log.project_is_shown = True
