@@ -264,6 +264,12 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.column_state_reconciler import (
+    ACTIVE_COLUMN_STATUSES,
+    reconcile_dataset_columns,
+    sanitize_copied_cell_status,
+    sanitize_copied_dataset_config,
+)
 from model_hub.services.dataset_agents import DatasetAgentsError, change_agents
 from model_hub.services.dataset_append_lock import (
     live_rows_in_batches,
@@ -325,6 +331,11 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.file_import_state import (
+    ACTIVE_FILE_IMPORT_STATUSES,
+    refresh_file_import_status,
+)
+from model_hub.services.file_media_dispatch import refresh_media_dispatch
 from model_hub.services.gateway_provider_keys import (
     gateway_provider_connected,
     get_gateway_provider_summaries,
@@ -421,6 +432,7 @@ from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
 )
+from model_hub.views.utils.dataset_readiness import dataset_import_refusal
 from model_hub.views.utils.disabled_code import (
     code_execution_disabled_message,
     code_refusal_applies,
@@ -444,10 +456,11 @@ from tfc.constants.api_calls import (
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
-from tfc.routers import primary_required, uses_db
+from tfc.routers import force_primary, primary_required, uses_db
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
@@ -1586,32 +1599,27 @@ class CloneDatasetView(APIView):
             )
             if not source_dataset:
                 return self._gm.not_found("Dataset not found")
-            if log_and_deduct_cost_for_resource_request is not None:
-                call_log_row_entry = log_and_deduct_cost_for_resource_request(
-                    organization=_request_organization(request),
-                    api_call_type=APICallTypeChoices.DATASET_ADD.value,
-                    workspace=request.workspace,
-                )
-                refusal = dataset_add_refusal(call_log_row_entry)
-                if refusal is not None:
-                    return refusal
-                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
-                call_log_row_entry.save()
-            new_dataset_name = request.data.get(
-                "new_dataset_name", f"Copy of {source_dataset.name}"
-            )
+            import_refusal = dataset_import_refusal(source_dataset)
+            if import_refusal is not None:
+                return import_refusal
 
+            organization = _request_organization(request)
             from model_hub.validators.dataset_validators import (
+                available_dataset_copy_name,
                 validate_dataset_name_unique,
             )
 
-            try:
-                validate_dataset_name_unique(
-                    new_dataset_name,
-                    _request_organization(request),
+            raw_name = request.data.get("new_dataset_name")
+            if isinstance(raw_name, str) and raw_name.strip():
+                new_dataset_name = raw_name.strip()
+                try:
+                    validate_dataset_name_unique(new_dataset_name, organization)
+                except Exception as validation_err:
+                    return self._gm.bad_request(str(validation_err.detail[0]))
+            else:
+                new_dataset_name = available_dataset_copy_name(
+                    source_dataset.name, organization
                 )
-            except Exception as validation_err:
-                return self._gm.bad_request(str(validation_err.detail[0]))
 
             # ------------------- Added Row Check -------------------
             # The rows the grid shows: a copy keeps no row status, so an archived
@@ -1620,9 +1628,22 @@ class CloneDatasetView(APIView):
                 Row.objects.filter(dataset=source_dataset, deleted=False)
             )
             row_count = source_rows.count()
+
+            # Check usage limits after validation so failed requests do not consume quota.
+            call_log_row_entry = None
+            call_log_row = None
             if log_and_deduct_cost_for_resource_request is not None:
+                call_log_row_entry = log_and_deduct_cost_for_resource_request(
+                    organization=organization,
+                    api_call_type=APICallTypeChoices.DATASET_ADD.value,
+                    workspace=request.workspace,
+                )
+                refusal = dataset_add_refusal(call_log_row_entry)
+                if refusal is not None:
+                    return refusal
+
                 call_log_row = log_and_deduct_cost_for_resource_request(
-                    _request_organization(request),
+                    organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": row_count},
                     workspace=request.workspace,
@@ -1632,10 +1653,17 @@ class CloneDatasetView(APIView):
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
                     return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                call_log_row_entry.status = APICallStatusChoices.SUCCESS.value
+                call_log_row_entry.save()
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            if source_dataset.dataset_config.get("eval_recommendations", None) is None:
+            source_config = (
+                source_dataset.dataset_config
+                if isinstance(source_dataset.dataset_config, dict)
+                else {}
+            )
+            if source_config.get("eval_recommendations", None) is None:
                 get_recommendations(source_dataset)
 
             new_dataset = self._write_copy(
@@ -1668,7 +1696,9 @@ class CloneDatasetView(APIView):
                 organization=_request_organization(request),
                 workspace=getattr(request, "workspace", None),
                 model_type=source_dataset.model_type,
-                dataset_config=source_dataset.dataset_config,
+                dataset_config=sanitize_copied_dataset_config(
+                    source_dataset.dataset_config
+                ),
                 user=request.user,
             )
 
@@ -1743,11 +1773,7 @@ class CloneDatasetView(APIView):
                                 value=old_cell.value,
                                 value_infos=old_cell.value_infos,
                                 # A failed cell holds an error, not data.
-                                status=(
-                                    CellStatus.ERROR.value
-                                    if old_cell.status == CellStatus.ERROR.value
-                                    else CellStatus.PASS.value
-                                ),
+                                status=sanitize_copied_cell_status(old_cell.status),
                             )
                         )
 
@@ -3369,6 +3395,24 @@ class GetDatasetTableView(APIView):
                         },
                         status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
+            if not snapshot_bound:
+                initial_config = (
+                    dataset.dataset_config
+                    if isinstance(dataset.dataset_config, dict)
+                    else {}
+                )
+                from model_hub.services.file_media_dispatch import (
+                    _is_read_only_transaction,
+                )
+
+                if not _is_read_only_transaction():
+                    if _is_active_file_import_status(initial_config):
+                        with force_primary():
+                            initial_config = refresh_file_import_status(dataset)
+                    if initial_config.get("file_media_dispatch_status") == "pending":
+                        with force_primary():
+                            refresh_media_dispatch(dataset)
+
             # ``order`` is not unique.  The UUID tie-breaker makes adjacent
             # bounded pages deterministic instead of allowing equal-order rows
             # to move between page requests.
@@ -3413,6 +3457,17 @@ class GetDatasetTableView(APIView):
                 qs = qs.order_by("-created_at", "id")
             exact_checkpoint(before_statement=True)
             all_columns = list(qs)
+            if not snapshot_bound and any(
+                col.status in ACTIVE_COLUMN_STATUSES for col in all_columns
+            ):
+                reconciled = reconcile_dataset_columns(
+                    dataset, columns=all_columns, include_evals=False
+                )
+                column_updates = reconciled.get("column_updates") or {}
+                if column_updates:
+                    for col in all_columns:
+                        if col.id in column_updates:
+                            col.status = column_updates[col.id]
             columns_map = {str(col.id): col for col in all_columns}
 
             # Names of EVALUATION_REASON columns in this dataset. Reason columns
@@ -4332,6 +4387,15 @@ class GetDatasetTableView(APIView):
             )
 
     def _get_dataset_status(self, dataset, all_cells=None, *, deadline=None):
+        dataset_config = (
+            dataset.dataset_config if isinstance(dataset.dataset_config, dict) else {}
+        )
+        media_types = [
+            DataTypeChoices.IMAGE.value,
+            DataTypeChoices.IMAGES.value,
+            DataTypeChoices.AUDIO.value,
+            DataTypeChoices.DOCUMENT.value,
+        ]
         if all_cells is None:
             if deadline is not None:
                 deadline.set_statement_timeout()
@@ -4339,11 +4403,6 @@ class GetDatasetTableView(APIView):
                 row__dataset=dataset, row__deleted=False, deleted=False
             )
         if all_cells:
-            dataset_config = (
-                dataset.dataset_config
-                if isinstance(dataset.dataset_config, dict)
-                else {}
-            )
             synthetic_error = dataset_config.get("synthetic_generation_error")
             if synthetic_error:
                 return {
@@ -4354,15 +4413,13 @@ class GetDatasetTableView(APIView):
                 if deadline is not None:
                     deadline.set_statement_timeout()
                 columns_status = list(
-                    all_cells.filter(
-                        column__data_type__in=[
-                            DataTypeChoices.IMAGE.value,
-                            DataTypeChoices.AUDIO.value,
-                        ]
-                    ).values_list("column__status", flat=True)
+                    all_cells.filter(column__data_type__in=media_types).values_list(
+                        "column__status", flat=True
+                    )
                 )
                 if columns_status and any(
-                    status == StatusType.UPLOADING.value for status in columns_status
+                    col_status == StatusType.UPLOADING.value
+                    for col_status in columns_status
                 ):
                     return {"dataset_status": DatasetStatus.PARTIAL_UPLOAD.value}
 
@@ -4371,10 +4428,7 @@ class GetDatasetTableView(APIView):
                 failed_cells = list(
                     all_cells.filter(
                         status=CellStatus.ERROR.value,
-                        column__data_type__in=[
-                            DataTypeChoices.IMAGE.value,
-                            DataTypeChoices.AUDIO.value,
-                        ],
+                        column__data_type__in=media_types,
                     )
                 )
                 reasons = []
@@ -4387,7 +4441,11 @@ class GetDatasetTableView(APIView):
                             if cell.value_infos and isinstance(cell.value_infos, str)
                             else cell.value_infos
                         )
-                        reasons.append(value_infos.get("reason"))
+                        reasons.append(
+                            value_infos.get("reason")
+                            if isinstance(value_infos, dict)
+                            else None
+                        )
                     except (json.JSONDecodeError, AttributeError):
                         reasons.append(None)
 
@@ -4402,7 +4460,22 @@ class GetDatasetTableView(APIView):
             else:
                 return {"dataset_status": DatasetStatus.COMPLETED.value}
         else:
-            return {"dataset_status": DatasetStatus.RUNNING.value}
+            synthetic_error = dataset_config.get("synthetic_generation_error")
+            if synthetic_error:
+                return {
+                    "dataset_status": DatasetStatus.FAILED.value,
+                    "reason": synthetic_error,
+                }
+            if dataset_config.get("file_processing_status") == "failed" or (
+                getattr(dataset, "status", None) == StatusType.FAILED.value
+            ):
+                return {"dataset_status": DatasetStatus.FAILED.value}
+            if _is_active_file_import_status(dataset_config) or (
+                dataset.synthetic_dataset_config
+                and getattr(dataset, "status", None) == StatusType.RUNNING.value
+            ):
+                return {"dataset_status": DatasetStatus.RUNNING.value}
+            return {"dataset_status": DatasetStatus.COMPLETED.value}
 
     def _get_annotation_status(self, feedback_info, cell_value):
         """Helper method to determine annotation status"""
@@ -6960,7 +7033,7 @@ class AddDataRowsView(APIView):
             )
 
 
-_ACTIVE_FILE_PROCESSING_STATUSES = frozenset({"queued", "processing", "creating_cells"})
+_ACTIVE_FILE_PROCESSING_STATUSES = ACTIVE_FILE_IMPORT_STATUSES
 
 
 def _is_active_file_import_status(dataset_config: Any) -> bool:
@@ -8256,14 +8329,56 @@ class UpdateColumnTypeView(APIView):
             if preview:
                 return self._validate_conversion(column, new_data_type, force_update)
 
-            # Update column status to running (preserve value_infos so
-            # DatatypeConverter can retain document_name during conversion).
-            column.data_type = new_data_type
-            column.status = StatusType.RUNNING.value
-            Cell.objects.filter(
-                column=column, deleted=False, row__deleted=False
-            ).update(status=CellStatus.RUNNING.value)
-            column.save()
+            # Keep column.data_type unchanged until perform_conversion succeeds;
+            # lock in canonical Dataset -> Column (id) -> Cell (id) order and
+            # stamp a fencing conversion_id so delayed markers never clobber a
+            # newer or completed conversion. Preserve cell value_infos so
+            # DatatypeConverter can retain document_name during conversion.
+            conversion_id = str(uuid.uuid4())
+            with transaction.atomic(using="default"):
+                now = timezone.now()
+                Dataset.no_workspace_objects.using("default").select_for_update(
+                    of=("self",), no_key=True
+                ).filter(id=dataset.id, deleted=False).first()
+                locked_col = (
+                    Column.no_workspace_objects.using("default")
+                    .select_for_update()
+                    .filter(id=column.id, dataset_id=dataset.id, deleted=False)
+                    .order_by("id")
+                    .first()
+                )
+                if locked_col is None:
+                    raise Http404("Column not found")
+                metadata = (
+                    dict(locked_col.metadata)
+                    if isinstance(locked_col.metadata, dict)
+                    else {}
+                )
+                metadata["conversion_id"] = conversion_id
+                metadata.pop("conversion_workflow_id", None)
+                metadata.pop("conversion_error", None)
+                Column.no_workspace_objects.using("default").filter(
+                    id=locked_col.id, deleted=False
+                ).update(
+                    status=StatusType.RUNNING.value,
+                    metadata=metadata,
+                    updated_at=now,
+                )
+                cell_ids = list(
+                    Cell.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",))
+                    .filter(column=locked_col, deleted=False, row__deleted=False)
+                    .order_by("id")
+                    .values_list("id", flat=True)
+                )
+                if cell_ids:
+                    Cell.no_workspace_objects.using("default").filter(
+                        id__in=cell_ids
+                    ).update(
+                        status=CellStatus.RUNNING.value,
+                        updated_at=now,
+                    )
+                column.status = StatusType.RUNNING.value
 
             force_update = True
 
@@ -8273,7 +8388,33 @@ class UpdateColumnTypeView(APIView):
             response_status = StatusType.RUNNING.value
             response_message = "Column type conversion started"
             try:
-                perform_conversion.apply_async(args=(column.id, new_data_type))
+                task_result = perform_conversion.apply_async(
+                    args=(column.id, new_data_type, conversion_id)
+                )
+                workflow_id = getattr(task_result, "id", None)
+                if isinstance(workflow_id, str) and workflow_id.strip():
+                    with transaction.atomic(using="default"):
+                        Dataset.no_workspace_objects.using("default").select_for_update(
+                            of=("self",), no_key=True
+                        ).filter(id=dataset.id, deleted=False).first()
+                        wf_col = (
+                            Column.no_workspace_objects.using("default")
+                            .select_for_update()
+                            .filter(id=column.id, deleted=False)
+                            .order_by("id")
+                            .first()
+                        )
+                        if (
+                            wf_col is not None
+                            and wf_col.status == StatusType.RUNNING.value
+                            and isinstance(wf_col.metadata, dict)
+                            and wf_col.metadata.get("conversion_id") == conversion_id
+                        ):
+                            wf_meta = dict(wf_col.metadata)
+                            wf_meta["conversion_workflow_id"] = workflow_id.strip()
+                            Column.no_workspace_objects.using("default").filter(
+                                id=wf_col.id, deleted=False
+                            ).update(metadata=wf_meta)
             except Exception:
                 logger.exception(
                     "Column type conversion dispatch failed; running synchronously"
@@ -8281,7 +8422,7 @@ class UpdateColumnTypeView(APIView):
                 conversion_sync = getattr(
                     perform_conversion, "_original_func", perform_conversion
                 )
-                conversion_sync(column.id, new_data_type)
+                conversion_sync(column.id, new_data_type, conversion_id)
                 response_status = StatusType.COMPLETED.value
                 response_message = "Column type conversion completed"
 
@@ -8655,51 +8796,198 @@ class UpdateColumnTypeView(APIView):
             raise ValueError(f"Validation failed: {str(e)}")  # noqa: B904
 
 
-@temporal_activity(time_limit=3600, queue="tasks_s")
-def perform_conversion(column_id, new_data_type):
+def _conversion_token_matches(
+    metadata: dict[str, Any], conversion_id: str | None
+) -> bool:
+    """Return True iff ``conversion_id`` matches the column's active token.
+
+    When ``metadata`` carries a non-empty ``conversion_id`` (v2 conversion),
+    a legacy 2-arg call with ``conversion_id=None`` is rejected as stale so
+    it can never clobber a newer conversion. ``conversion_id=None`` is only
+    accepted when the column also has no active ``conversion_id``.
     """
-    Perform datatype conversion with all-or-nothing guarantee.
-    Either all cells convert successfully, or none are modified.
+    active_conversion_id = metadata.get("conversion_id")
+    if isinstance(active_conversion_id, str) and active_conversion_id.strip():
+        return conversion_id == active_conversion_id
+    return conversion_id is None
+
+
+def _settle_failed_column_conversion(
+    column_id,
+    error_message: str,
+    *,
+    conversion_id: str | None = None,
+) -> None:
+    """Restore still-RUNNING cells to PASS and mark the column FAILED.
+
+    Locks in canonical ``Dataset -> Column (id) -> Cell (id)`` order and fences
+    on ``conversion_id`` and ``status == RUNNING`` so a delayed marker or v1
+    activity never clobbers a completed or newer conversion.
     """
-    column = None
-    try:
-        column = get_object_or_404(Column, id=column_id)
-        dataset = column.dataset
-        dataset_config = dataset.dataset_config
-
-        if dataset_config.get("dataset_source_local"):
-            dataset_config.pop("dataset_source_local")
-            dataset.dataset_config = dataset_config
-            dataset.save()
-
-        cells = Cell.objects.filter(column=column, deleted=False, row__deleted=False)
-
-        # Convert cells - in lenient mode, failed cells keep their original values
-        # In strict mode, any failure aborts the entire operation
-        converter = DatatypeConverter(
-            new_data_type,
-            column.dataset_id,
-            allow_partial_failure=True,  # Keep original values for failed cells
-            organization_id=dataset.organization_id if dataset is not None else None,
+    now = timezone.now()
+    with force_primary(), transaction.atomic(using="default"):
+        dataset_id = (
+            Column.no_workspace_objects.using("default")
+            .filter(id=column_id, deleted=False)
+            .values_list("dataset_id", flat=True)
+            .first()
         )
-        converter.convert(cells)
+        if dataset_id is None:
+            return
+        Dataset.no_workspace_objects.using("default").select_for_update(
+            of=("self",), no_key=True
+        ).filter(id=dataset_id, deleted=False).first()
+        column = (
+            Column.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(id=column_id, deleted=False)
+            .order_by("id")
+            .first()
+        )
+        if column is None or column.status != StatusType.RUNNING.value:
+            return
+        metadata = dict(column.metadata) if isinstance(column.metadata, dict) else {}
+        if not _conversion_token_matches(metadata, conversion_id):
+            return
 
-        # Only reached if conversion succeeded
-        column.data_type = new_data_type
-        column.status = StatusType.COMPLETED.value
-        column.error_message = None
-        column.save()
+        running_cell_ids = list(
+            Cell.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(
+                column_id=column.id,
+                status=CellStatus.RUNNING.value,
+                deleted=False,
+            )
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+        if running_cell_ids:
+            Cell.no_workspace_objects.using("default").filter(
+                id__in=running_cell_ids,
+                status=CellStatus.RUNNING.value,
+            ).update(status=CellStatus.PASS.value, updated_at=now)
+
+        metadata["conversion_error"] = str(error_message or "Conversion failed")[:1000]
+        metadata.pop("conversion_id", None)
+        metadata.pop("conversion_workflow_id", None)
+        Column.no_workspace_objects.using("default").filter(
+            id=column.id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=StatusType.FAILED.value,
+            metadata=metadata,
+            updated_at=now,
+        )
+
+
+@temporal_activity(
+    time_limit=3600,
+    queue="tasks_l",
+    workflow_class=MarksFailedTaskWorkflow,
+)
+def perform_conversion(column_id, new_data_type, conversion_id=None):
+    """
+    Perform datatype conversion with all-or-nothing atomic commit and fencing.
+
+    Cell updates, ``column.data_type``, and ``column.status = COMPLETED`` commit
+    together in a single ``transaction.atomic(using="default")`` under canonical
+    ``Dataset -> Column (id) -> Cell (id)`` locks.
+    """
+    try:
+        with force_primary(), transaction.atomic(using="default"):
+            initial_col = get_object_or_404(Column, id=column_id)
+            dataset = initial_col.dataset
+            if dataset is not None:
+                Dataset.no_workspace_objects.using("default").select_for_update(
+                    of=("self",), no_key=True
+                ).filter(id=dataset.id).first()
+            column = (
+                Column.no_workspace_objects.using("default")
+                .select_for_update()
+                .filter(id=initial_col.id, deleted=False)
+                .order_by("id")
+                .first()
+            )
+            if column is None:
+                column = initial_col
+            metadata = (
+                dict(column.metadata) if isinstance(column.metadata, dict) else {}
+            )
+            if not _conversion_token_matches(metadata, conversion_id):
+                logger.info(
+                    "column_conversion_superseded",
+                    column_id=str(column_id),
+                    conversion_id=conversion_id,
+                )
+                return
+
+            dataset_config = (
+                dict(dataset.dataset_config)
+                if dataset is not None and isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            if dataset is not None and dataset_config.get("dataset_source_local"):
+                dataset_config.pop("dataset_source_local")
+                dataset.dataset_config = dataset_config
+                dataset.save(update_fields=["dataset_config", "updated_at"])
+
+            # Acquire Cell locks in deterministic id order (of=("self",) avoids
+            # locking joined Row rows) before converting inside the same tx.
+            list(
+                Cell.no_workspace_objects.using("default")
+                .select_for_update(of=("self",))
+                .filter(column=column, deleted=False, row__deleted=False)
+                .order_by("id")
+                .values_list("id", flat=True)
+            )
+            cells = (
+                Cell.objects.using("default")
+                .filter(column=column, deleted=False, row__deleted=False)
+                .order_by("id")
+            )
+
+            # Convert cells - in lenient mode, failed cells keep their original values
+            # In strict mode, any failure aborts the entire operation
+            converter = DatatypeConverter(
+                new_data_type,
+                column.dataset_id,
+                allow_partial_failure=True,  # Keep original values for failed cells
+                organization_id=(
+                    dataset.organization_id if dataset is not None else None
+                ),
+            )
+            converter.convert(cells)
+
+            # Commit converted cells and column metadata/type/status atomically.
+            metadata.pop("conversion_error", None)
+            metadata.pop("conversion_id", None)
+            metadata.pop("conversion_workflow_id", None)
+            column.data_type = new_data_type
+            column.status = StatusType.COMPLETED.value
+            column.metadata = metadata
+            column.save(update_fields=["data_type", "status", "metadata", "updated_at"])
 
     except Exception as e:
         logger.exception(
-            f"Error in perform_conversion for column {column_id}: {str(e)}"
+            "column_conversion_failed",
+            column_id=str(column_id),
+            error=str(e),
         )
-        # No data was modified - cells are still in original state
-        if column:
-            column.status = StatusType.FAILED.value
-            column.error_message = str(e)
-            column.save()
+        _settle_failed_column_conversion(column_id, str(e), conversion_id=conversion_id)
         raise  # Re-raise so Temporal knows the activity failed
+
+
+@failure_marker("perform_conversion")
+def mark_column_type_conversion_failed(
+    column_id, new_data_type=None, conversion_id=None
+):
+    """Idempotently settle a column type conversion whose activity died."""
+    _settle_failed_column_conversion(
+        column_id,
+        "Column type conversion was interrupted before completion.",
+        conversion_id=conversion_id,
+    )
 
 
 class DatatypeConverter:
@@ -15591,6 +15879,8 @@ def run_evaluation_task(evaluation_data):
         == SourceChoices.OPTIMISATION_EVALUATION.value
         else None
     )
+    tracked_metric_ids: list[Any] = []
+    rerun_token = str(uuid.uuid4())
     try:
         logger.info("-----INSIDE run_evaluation_task -----")
 
@@ -15598,6 +15888,7 @@ def run_evaluation_task(evaluation_data):
             build_from_version_enabled,
             resolve_version_for_tracking,
         )
+        from tfc.utils.distributed_state import evaluation_tracker
 
         # Update status for all metrics. Only join pinned_version when building
         # from saved versions is enabled so switch-off version-table outages
@@ -15611,7 +15902,23 @@ def run_evaluation_task(evaluation_data):
             *metric_related
         )
         metric_map = {str(metric.id): metric for metric in list(metrics)}
-        metrics.update(status=StatusType.RUNNING.value)
+        rerun_started_at = timezone.now()
+        metrics.update(status=StatusType.RUNNING.value, updated_at=rerun_started_at)
+        for mid in metric_ids:
+            try:
+                if evaluation_tracker.mark_running(
+                    mid,
+                    runner_info={
+                        "source": "dataset_eval_rerun",
+                        "run_token": rerun_token,
+                    },
+                ):
+                    tracked_metric_ids.append(mid)
+            except Exception:  # noqa: BLE001 - tracker outage must not block rerun
+                logger.warning(
+                    "dataset_eval_rerun_tracker_mark_failed",
+                    metric_id=str(mid),
+                )
 
         if (
             evaluation_data.get("column_source", "")
@@ -15621,7 +15928,7 @@ def run_evaluation_task(evaluation_data):
                 row_id__in=row_ids,
                 column_id=evaluation_data.get("column"),
                 deleted=False,
-            ).update(status=CellStatus.RUNNING.value)
+            ).update(status=CellStatus.RUNNING.value, updated_at=rerun_started_at)
             optimize = OptimizationDataset.objects.filter(
                 id=evaluation_data.get("column_source_id").split("-sourceid-")[0]
             ).first()
@@ -15633,11 +15940,14 @@ def run_evaluation_task(evaluation_data):
                 "column": col,
             }
         else:
-            # Mark existing cells as running
+            # Mark existing cells as running with fresh updated_at
             Cell.objects.filter(
                 row_id__in=row_ids, column__source_id__in=metric_ids, deleted=False
             ).update(
-                status=CellStatus.RUNNING.value, value=None, value_infos=json.dumps({})
+                status=CellStatus.RUNNING.value,
+                value=None,
+                value_infos=json.dumps({}),
+                updated_at=rerun_started_at,
             )
             args = {
                 "is_only_eval": True,
@@ -15825,9 +16135,10 @@ def run_evaluation_task(evaluation_data):
         # Record final statuses before reporting: every row has finished, so an
         # analytics failure must not relabel completed metrics as FAILED.
         _refresh_task_connection()
+        rerun_finished_at = timezone.now()
         if failed_metric_ids:
             UserEvalMetric.objects.filter(id__in=failed_metric_ids).update(
-                status=StatusType.FAILED.value
+                status=StatusType.FAILED.value, updated_at=rerun_finished_at
             )
         from django.db.models import Count, Q
 
@@ -15872,7 +16183,9 @@ def run_evaluation_task(evaluation_data):
                     else:
                         col_status = StatusType.COMPLETED.value
                     if col.status != col_status:
-                        Column.objects.filter(id=col.id).update(status=col_status)
+                        Column.objects.filter(id=col.id).update(
+                            status=col_status, updated_at=rerun_finished_at
+                        )
 
         completed_metric_ids = [
             metric_id
@@ -15887,7 +16200,7 @@ def run_evaluation_task(evaluation_data):
             # condition is part of the UPDATE, so a racing FAILED still wins.
             UserEvalMetric.objects.filter(id__in=completed_metric_ids).exclude(
                 status=StatusType.FAILED.value
-            ).update(status=StatusType.COMPLETED.value)
+            ).update(status=StatusType.COMPLETED.value, updated_at=rerun_finished_at)
 
         for metric_id in metric_ids:
             metric = metric_map.get(str(metric_id))
@@ -15917,9 +16230,21 @@ def run_evaluation_task(evaluation_data):
         # Handle exceptions and log errors
         _refresh_task_connection()
         UserEvalMetric.objects.filter(id__in=metric_ids).update(
-            status=StatusType.FAILED.value
+            status=StatusType.FAILED.value, updated_at=timezone.now()
         )
-        logger.error(f"Error in evaluation task: {str(e)}")
+        logger.error("dataset_eval_rerun_failed", error=str(e))
+    finally:
+        if tracked_metric_ids:
+            from tfc.utils.distributed_state import evaluation_tracker
+
+            for mid in tracked_metric_ids:
+                try:
+                    evaluation_tracker.mark_completed(mid, run_token=rerun_token)
+                except Exception:  # noqa: BLE001 - best-effort lease release
+                    logger.warning(
+                        "dataset_eval_rerun_tracker_release_failed",
+                        metric_id=str(mid),
+                    )
 
 
 @row_activity_requests
@@ -15934,7 +16259,8 @@ class DuplicateRowsView(APIView):
     def post(self, request, dataset_id, *args, **kwargs):
         try:
             request_data = request.validated_data
-            row_ids = request_data.get("row_ids", [])
+            raw_row_ids = request_data.get("row_ids", [])
+            row_ids = list(dict.fromkeys(raw_row_ids)) if raw_row_ids else []
             selected_all_rows = request_data.get("selected_all_rows", False)
             num_copies = request_data.get("num_copies", 1)
 
@@ -16021,6 +16347,13 @@ class DuplicateRowsView(APIView):
                     for cell in live_cells:
                         cells_by_row.setdefault(cell.row_id, []).append(cell)
 
+                # Preserve source row metadata on duplicated rows.
+                source_row_metadata = dict(
+                    Row.objects.filter(
+                        id__in=copied_row_ids, dataset=dataset, deleted=False
+                    ).values_list("id", "metadata")
+                )
+
                 # Get max order to append new rows at the end
                 last_order = (
                     Row.all_objects.filter(dataset=dataset)
@@ -16033,11 +16366,19 @@ class DuplicateRowsView(APIView):
                 # Create multiple copies
                 current_order = max_order + 1
                 for source_row_id in copied_row_ids:
+                    raw_row_meta = source_row_metadata.get(source_row_id)
                     # Create specified number of copies for each source row
                     for _copy_num in range(num_copies):
                         # Create new row
                         new_row = Row(
-                            id=uuid.uuid4(), dataset=dataset, order=current_order
+                            id=uuid.uuid4(),
+                            dataset=dataset,
+                            order=current_order,
+                            metadata=(
+                                copy.deepcopy(raw_row_meta)
+                                if isinstance(raw_row_meta, dict)
+                                else {}
+                            ),
                         )
                         new_rows.append(new_row)
                         current_order += 1
@@ -16057,7 +16398,16 @@ class DuplicateRowsView(APIView):
                                             if source_cell.value_infos
                                             else json.dumps({})
                                         ),
-                                        status=source_cell.status,
+                                        column_metadata=(
+                                            copy.deepcopy(source_cell.column_metadata)
+                                            if isinstance(
+                                                source_cell.column_metadata, dict
+                                            )
+                                            else {}
+                                        ),
+                                        status=sanitize_copied_cell_status(
+                                            source_cell.status
+                                        ),
                                     )
                                 )
 
@@ -16269,7 +16619,7 @@ class DuplicateDatasetView(APIView):
                                     if cell.value_infos
                                     else json.dumps({})
                                 ),
-                                status=cell.status,
+                                status=sanitize_copied_cell_status(cell.status),
                                 deleted=False,
                             )
                         )
@@ -16543,7 +16893,7 @@ class MergeDatasetView(APIView):
                                         if cell.value_infos
                                         else json.dumps({})
                                     ),
-                                    status=cell.status,
+                                    status=sanitize_copied_cell_status(cell.status),
                                 )
                             )
 

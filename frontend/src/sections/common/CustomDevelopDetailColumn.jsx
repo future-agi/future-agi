@@ -445,7 +445,11 @@ export const CustomDevelopDetailColumn = (props) => {
     }
 
     const isQueued = status === "NotStarted";
-    const isRunning = RefreshStatus.includes(status) && !isQueued;
+    const isRunning =
+      (RefreshStatus.includes(status) ||
+        status === "Uploading" ||
+        status === "Processing") &&
+      !isQueued;
     // Backend column failures are written as StatusType.FAILED ("Failed");
     // keep accepting "error"/"Error" too.
     const normalizedStatus = String(status).toLowerCase();
@@ -466,18 +470,29 @@ export const CustomDevelopDetailColumn = (props) => {
       );
     }
     if (isRunning) {
+      const runningTitle =
+        status === "Uploading"
+          ? "Uploading media for this column…"
+          : "Processing this column…";
       return (
-        <Box
-          data-testid="column-status-running"
-          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
-        >
-          <CircularProgress size={14} sx={{ color: "info.main" }} />
-        </Box>
+        <Tooltip title={runningTitle} arrow>
+          <Box
+            data-testid="column-status-running"
+            sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+          >
+            <CircularProgress size={14} sx={{ color: "info.main" }} />
+          </Box>
+        </Tooltip>
       );
     }
     if (isError) {
+      const originType = col?.originType ?? col?.origin_type;
+      const errorTitle =
+        originType === "OTHERS"
+          ? "This column failed to process. Edit cells or re-import to fix."
+          : "This column failed to run. Open the column menu to retry.";
       return (
-        <Tooltip title="This column failed to run. Open the column menu to retry.">
+        <Tooltip title={errorTitle} arrow>
           <Box
             data-testid="column-status-error"
             sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
