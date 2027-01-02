@@ -26,7 +26,9 @@ def test_first_checks_marks_keys_complete_when_openrouter_gateway_credential_exi
     AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
         provider_name="openrouter",
-        encrypted_credentials=b"enc:v1:stub-openrouter-value",
+        encrypted_credentials=CredentialManager.encrypt(
+            {"api_key": "synthetic-openrouter-key"}
+        ),
         is_active=True,
         deleted=False,
     )
@@ -69,10 +71,10 @@ def test_first_checks_marks_keys_complete_for_org_or_teammate_provider_api_key(
 
 
 @pytest.mark.django_db
-def test_first_checks_ignores_rejected_or_empty_provider_api_keys(
+def test_first_checks_ignores_rejected_empty_or_metadata_only_provider_api_keys(
     auth_client, user, organization, workspace
 ):
-    """Rejected or empty ApiKey rows must not mark the Add model provider keys step done."""
+    """Rejected, empty, or metadata-only ApiKey rows must not mark keys done."""
     ApiKey.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
@@ -97,6 +99,14 @@ def test_first_checks_ignores_rejected_or_empty_provider_api_keys(
         key="   ",
         user=user,
     )
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.BEDROCK.value,
+        key=None,
+        config_json={"aws_region_name": "us-east-1"},
+        user=user,
+    )
 
     resp = auth_client.get("/accounts/first-checks/")
     assert resp.status_code == status.HTTP_200_OK
@@ -104,14 +114,45 @@ def test_first_checks_ignores_rejected_or_empty_provider_api_keys(
 
 
 @pytest.mark.django_db
-def test_first_checks_ignores_unusable_or_rejected_gateway_credentials(
+def test_first_checks_rejected_workspace_key_shadows_valid_org_key(
+    auth_client, user, organization, workspace
+):
+    """A rejected workspace key for a provider must not be bypassed by a valid org key."""
+    org_key = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        provider=LiteLlmModelProvider.OPENAI.value,
+        key="synthetic-valid-org-openai-key",
+        user=None,
+    )
+    ApiKey.no_workspace_objects.filter(pk=org_key.pk).update(workspace=None)
+
+    ApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider=LiteLlmModelProvider.OPENAI.value,
+        key="synthetic-rejected-ws-openai-key",
+        user=user,
+        auth_failed_at=timezone.now(),
+        auth_error_class="AuthenticationError",
+    )
+
+    resp = auth_client.get("/accounts/first-checks/")
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"]["keys"] is False
+
+
+@pytest.mark.django_db
+def test_first_checks_ignores_unusable_corrupt_or_rejected_gateway_credentials(
     auth_client, organization
 ):
-    """Empty, corrupt, or auth-rejected gateway credentials must not mark keys done."""
+    """Empty, corrupt, metadata-only, or rejected gateway credentials do not mark keys done."""
     AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
         provider_name="openai",
-        encrypted_credentials=CredentialManager.encrypt({"api_key": "synthetic-gw-key"}),
+        encrypted_credentials=CredentialManager.encrypt(
+            {"api_key": "synthetic-gw-key"}
+        ),
         extra_config={"auth_rejected": True},
         is_active=True,
         deleted=False,
@@ -120,6 +161,13 @@ def test_first_checks_ignores_unusable_or_rejected_gateway_credentials(
         organization=organization,
         provider_name="anthropic",
         encrypted_credentials=CredentialManager.encrypt({"api_key": ""}),
+        is_active=True,
+        deleted=False,
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="openrouter",
+        encrypted_credentials=b"enc:v1:corrupt-unencrypted-stub",
         is_active=True,
         deleted=False,
     )
@@ -134,6 +182,13 @@ def test_first_checks_ignores_unusable_or_rejected_gateway_credentials(
         organization=organization,
         provider_name="groq",
         encrypted_credentials=b"",
+        is_active=True,
+        deleted=False,
+    )
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=organization,
+        provider_name="bedrock",
+        encrypted_credentials=CredentialManager.encrypt({"aws_region": "us-east-1"}),
         is_active=True,
         deleted=False,
     )
@@ -182,7 +237,9 @@ def test_first_checks_workspace_scoping_matches_provider_status(
         organization=organization,
         workspace=ws_b,
         provider_name="openrouter",
-        encrypted_credentials=CredentialManager.encrypt({"api_key": "synthetic-ws-b-gw"}),
+        encrypted_credentials=CredentialManager.encrypt(
+            {"api_key": "synthetic-ws-b-gw"}
+        ),
         is_active=True,
         deleted=False,
     )
@@ -203,7 +260,9 @@ def test_first_checks_workspace_scoping_matches_provider_status(
         organization=organization,
         workspace=None,
         provider_name="anthropic",
-        encrypted_credentials=CredentialManager.encrypt({"api_key": "synthetic-org-gw"}),
+        encrypted_credentials=CredentialManager.encrypt(
+            {"api_key": "synthetic-org-gw"}
+        ),
         is_active=True,
         deleted=False,
     )
