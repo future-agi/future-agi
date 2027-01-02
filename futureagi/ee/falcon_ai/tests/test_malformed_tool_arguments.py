@@ -199,6 +199,7 @@ class TestMalformedCreateApiKeyArguments:
             '"alpha"',
             "123",
             "   ",
+            pytest.param('{"name": ' + "[" * 100_000 + "]" * 100_000 + "}", id="deep"),
         ],
     )
     async def test_malformed_and_non_object_arguments_never_dispatch_tool(

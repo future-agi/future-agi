@@ -275,6 +275,10 @@ def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
             f"Invalid JSON in tool arguments ({e.msg} at position {e.pos}). "
             "Please resend the complete JSON object."
         ) from e
+    except RecursionError as e:
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: nested too deeply. Please resend a flatter JSON object."
+        ) from e
     if not isinstance(parsed, dict):
         raise _MalformedToolArgumentsError(
             "Invalid tool arguments: expected a JSON object, "
