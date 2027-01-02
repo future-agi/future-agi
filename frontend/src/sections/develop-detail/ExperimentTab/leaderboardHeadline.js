@@ -244,10 +244,20 @@ const isActive = (run) => {
 export function coverageOf(run, baseline) {
   const v = run?.dataset_version?.number ?? null;
   const bv = baseline?.dataset_version?.number ?? null;
+  const runVerId = run?.dataset_version?.id ?? null;
+  const baseVerId = baseline?.dataset_version?.id ?? null;
   const runHash = run?.dataset_version?.content_hash || null;
   const baseHash = baseline?.dataset_version?.content_hash || null;
   const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
-  const sameVersion = v == null || bv == null || v === bv || sameContent;
+  const sameVersion = !baseline
+    ? true
+    : runHash && baseHash
+      ? sameContent
+      : v != null && bv != null
+        ? v === bv
+        : runVerId && baseVerId
+          ? runVerId === baseVerId
+          : true;
   const done = run?.progress?.total;
   const total = baseline?.progress?.total;
   const full = !isNum(done) || !isNum(total) || done >= total;
@@ -260,6 +270,12 @@ export function coverageOf(run, baseline) {
     total: isNum(total) ? total : null,
   };
 }
+
+const versionGroupKey = (r) =>
+  r?.dataset_version?.content_hash ||
+  (r?.dataset_version?.number != null ? `v:${r.dataset_version.number}` : null) ||
+  r?.dataset_version?.id ||
+  null;
 
 /**
  * IT-R3 G2 P3: the one `best` rule on the tab, the Charts line and the
@@ -281,11 +297,26 @@ export function bestLikeForLike(runs, rateOf, baseline) {
       !isUnrankedRun(r) &&
       rateOf(r)?.rate != null,
   );
-  const like = done.filter((r) => coverageOf(r, baseline).likeForLike);
+  if (!done.length) return null;
+  let ref = baseline;
+  if (!ref) {
+    // Scope to the latest dataset version present so an older/unrelated version
+    // with more rows cannot displace the current version's complete runs.
+    const keyed = done.filter((r) => versionGroupKey(r) != null);
+    if (keyed.length) {
+      ref = [...keyed].sort(
+        (a, b) =>
+          (b.dataset_version?.number ?? -1) - (a.dataset_version?.number ?? -1) ||
+          (b.ordinal ?? -1) - (a.ordinal ?? -1),
+      )[0];
+    }
+  }
+  const like = baseline
+    ? done.filter((r) => coverageOf(r, baseline).likeForLike)
+    : ref
+      ? done.filter((r) => coverageOf(r, ref).sameVersion)
+      : done;
   const basePool = like.length ? like : done;
-  if (!basePool.length) return null;
-  // Never let a partial subset run (e.g. 1/1) beat full runs (e.g. 3/3) when
-  // no baseline pins a full row count or the baseline itself is partial.
   const hasKnownTotal = (r) => isNum(r?.progress?.total) && r.progress.total > 0;
   const maxTotal = Math.max(
     0,
@@ -294,7 +325,7 @@ export function bestLikeForLike(runs, rateOf, baseline) {
   const fullPool =
     maxTotal > 0
       ? basePool.filter(
-          (r) => !hasKnownTotal(r) || r.progress.total >= maxTotal,
+          (r) => hasKnownTotal(r) && r.progress.total >= maxTotal,
         )
       : basePool;
   const pool = fullPool.length ? fullPool : basePool;
@@ -304,15 +335,16 @@ export function bestLikeForLike(runs, rateOf, baseline) {
       (b.progress?.total ?? 0) - (a.progress?.total ?? 0) ||
       (costPerTask(a) ?? Infinity) - (costPerTask(b) ?? Infinity),
   )[0];
-  const total = baseline?.progress?.total;
-  const v = baseline?.dataset_version?.number;
+  const total = maxTotal > 0 ? maxTotal : baseline?.progress?.total;
+  const v = (baseline ?? ref)?.dataset_version?.number;
   return {
     label: run.label,
     rate: rateOf(run).rate,
     run,
-    rule: like.length
-      ? `Best = the highest success rate among runs on all ${total ?? "the"} rows${v != null ? ` of v${v}` : ""}.`
-      : "Best = the highest success rate among finished runs.",
+    rule:
+      (like.length && baseline) || (maxTotal > 0 && fullPool.length < basePool.length)
+        ? `Best = the highest success rate among runs on all ${total ?? "the"} rows${v != null ? ` of v${v}` : ""}.`
+        : "Best = the highest success rate among finished runs.",
   };
 }
 

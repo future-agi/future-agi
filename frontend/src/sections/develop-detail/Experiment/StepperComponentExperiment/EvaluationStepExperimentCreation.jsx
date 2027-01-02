@@ -1055,6 +1055,15 @@ const EvaluationStepExperimentCreation = ({
       });
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const cleanTemplateConfig = Object.fromEntries(
+      Object.entries(templateConfig).filter(
+        ([k, v]) =>
+          !["threshold", "pass_threshold"].includes(k) ||
+          (v !== null &&
+            v !== undefined &&
+            (typeof v !== "string" || v.trim() !== "")),
+      ),
+    );
     const codeParams =
       evalConfig.params && Object.keys(evalConfig.params).length > 0
         ? evalConfig.params
@@ -1065,12 +1074,16 @@ const EvaluationStepExperimentCreation = ({
     // (threshold, judge model), and the run scores with the same values.
     const rawThreshold =
       evalConfig.pass_threshold ??
-      templateConfig.pass_threshold ??
+      cleanTemplateConfig.pass_threshold ??
       evalConfig.evalTemplate?.pass_threshold;
+    const trimmedThreshold =
+      typeof rawThreshold === "string" ? rawThreshold.trim() : rawThreshold;
     const savedThreshold =
-      rawThreshold === null || rawThreshold === undefined || rawThreshold === ""
+      trimmedThreshold === null ||
+      trimmedThreshold === undefined ||
+      trimmedThreshold === ""
         ? NaN
-        : Number(rawThreshold);
+        : Number(trimmedThreshold);
     const thresholdOf = Number.isFinite(savedThreshold)
       ? { threshold: savedThreshold, pass_threshold: savedThreshold }
       : {};
@@ -1120,7 +1133,7 @@ const EvaluationStepExperimentCreation = ({
         ? { passThreshold: savedThreshold }
         : {}),
       config: {
-        ...templateConfig,
+        ...cleanTemplateConfig,
         ...thresholdOf,
         ...knobConfig,
         mapping: translated,

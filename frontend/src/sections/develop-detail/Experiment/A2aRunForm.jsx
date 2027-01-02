@@ -62,16 +62,17 @@ const EXPECTED_COL =
   /^(expected|output|answer|label|target|ground_truth|reference|gold)/i;
 const ID_COL = /(^|_)(id|uuid|key|ref|index)$/i;
 
-/** The input column a message text part defaults to (role input, synonym, or non-ID text). */
+/** The input column a message text part defaults to (role input, text synonym, or non-ID text). */
 export function defaultTextColumn(columns = []) {
   const textCols = columns.filter((c) =>
     /text|string/.test(c.data_type ?? "text"),
   );
-  const synName = inputColumnFor("input", columns)?.column;
+  const synHit = inputColumnFor("input", textCols);
+  const synName = synHit && !synHit.path ? synHit.column : null;
   return (
     textCols.find((c) => c.role === "input") ??
     columns.find((c) => c.role === "input") ??
-    (synName ? columns.find((c) => c.name === synName) : null) ??
+    (synName ? textCols.find((c) => c.name === synName) : null) ??
     textCols.find(
       (c) =>
         c?.name && !EXPECTED_COL.test(c.name) && !ID_COL.test(c.name),
@@ -200,7 +201,7 @@ export default function A2aRunForm({
             url,
             method: "POST",
             headers,
-            body: a2aMessageBody(text, rowId),
+            body: a2aMessageBody(text, rowId, a2a.card),
           },
         }),
       );

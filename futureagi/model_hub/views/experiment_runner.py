@@ -1286,24 +1286,22 @@ class ExperimentRunner:
 
         experiment_dataset = eac.experiment_dataset
 
-        agent_nodes = (
-            Node.objects.filter(
-                graph_version=eac.graph_version,
-                deleted=False,
-            )
-            .filter(
-                Q(
-                    node_template__name__in=(
-                        "llm_prompt",
-                        "deterministic_text",
-                        "http_request",
-                        "code_execution",
-                    )
-                )
+        base_nodes = Node.objects.filter(
+            graph_version=eac.graph_version,
+            deleted=False,
+        ).select_related("node_template")
+        agent_nodes = list(
+            base_nodes.filter(
+                Q(node_template__name__in=("llm_prompt", "deterministic_text"))
                 | Q(type=NodeType.SUBGRAPH)
             )
-            .select_related("node_template")
         )
+        if not agent_nodes:
+            agent_nodes = list(
+                base_nodes.filter(
+                    node_template__name__in=("http_request", "code_execution")
+                )
+            )
 
         node_column_mapping = {}
         terminal_column_ids = []

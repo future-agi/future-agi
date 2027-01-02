@@ -164,20 +164,38 @@ describe("SDK upload content-equivalent dataset versions", () => {
     });
   });
 
-  it("never lets a 1-of-3 partial run beat complete 3-of-3 runs as Best", () => {
-    const full = run("#1", 0.9, {
+  it("never lets a higher-rate 1-of-3 partial run beat complete 3-of-3 runs or cross incompatible versions", () => {
+    const hash = "c".repeat(64);
+    const full = run("#1", 0.67, {
+      ordinal: 1,
+      dataset_version: { id: "ver-cur", content_hash: hash },
       progress: { done: 3, total: 3 },
-      success_rate: { passed: 3, total: 3 },
+      success_rate: { passed: 2, total: 3 },
     });
     const partial = run("#10", 1.0, {
+      ordinal: 10,
+      dataset_version: { id: "ver-cur", content_hash: hash },
       progress: { done: 1, total: 1 },
       success_rate: { passed: 1, total: 1 },
+    });
+    const otherVersionLarger = run("#0", 1.0, {
+      ordinal: 0,
+      dataset_version: { id: "ver-old", content_hash: "d".repeat(64) },
+      progress: { done: 10, total: 10 },
+      success_rate: { passed: 10, total: 10 },
     });
     const rateOf = (r) =>
       r.success_rate
         ? { rate: r.success_rate.passed / r.success_rate.total }
         : null;
-    expect(bestLikeForLike([partial, full], rateOf, null)?.label).toBe("#1");
+    expect(coverageOf(otherVersionLarger, full).sameVersion).toBe(false);
+    const noBase = bestLikeForLike(
+      [otherVersionLarger, partial, full],
+      rateOf,
+      null,
+    );
+    expect(noBase?.label).toBe("#1");
+    expect(noBase?.rule).toContain("all 3 rows");
     expect(bestLikeForLike([partial, full], rateOf, partial)?.label).toBe("#1");
   });
 });

@@ -38,15 +38,48 @@ def validate_nodes(request, versions):
     version_ids = [version.pk for version in versions]
     if not version_ids:
         return
-    nodes = scope_to_caller(
+    scoped = scope_to_caller(
         Node.no_workspace_objects.filter(
             graph_version_id__in=version_ids,
-            node_template__name="deterministic_text",
+            node_template__name__in=(
+                "deterministic_text",
+                "http_request",
+                "code_execution",
+            ),
             deleted=False,
-        ),
+        ).select_related("node_template", "graph_version__graph"),
         request,
         organization_field="graph_version__graph__organization",
         workspace_field="graph_version__graph__workspace",
     )
-    for config in nodes.values_list("config", flat=True):
-        validate_config(config)
+    for node in scoped:
+        template_name = node.node_template.name if node.node_template_id else ""
+        config = node.config or {}
+        if template_name == "deterministic_text":
+            validate_config(config)
+        elif template_name == "http_request":
+            from django.core.exceptions import ValidationError
+
+            from agent_playground.services.http_request_config import (
+                validate_http_request_config,
+            )
+
+            try:
+                validate_http_request_config(config, complete=True)
+            except ValidationError as exc:
+                raise ValueError("; ".join(exc.messages) or str(exc)) from exc
+        elif template_name == "code_execution":
+            from agent_playground.services.engine.utils.code_execution import (
+                code_config_errors,
+            )
+            from agent_playground.templates.code_execution import (
+                CODE_NODE_DISABLED_MESSAGE,
+                code_node_enabled,
+            )
+
+            org_id = str(node.graph_version.graph.organization_id)
+            if not code_node_enabled(org_id):
+                raise ValueError(CODE_NODE_DISABLED_MESSAGE)
+            errors = code_config_errors(config, partial=False)
+            if errors:
+                raise ValueError("; ".join(errors))

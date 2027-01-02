@@ -105,6 +105,48 @@ describe("A2A agent card requests", () => {
         configuration: { blocking: true },
       },
     });
+    const v1Card = {
+      name: "Hello A2A 1.0",
+      supportedInterfaces: [
+        { url: "https://hello.a2aregistry.org/rpc", protocolBinding: "JSONRPC" },
+      ],
+    };
+    expect(JSON.parse(a2aMessageBody("hi", "r2", v1Card))).toEqual({
+      jsonrpc: "2.0",
+      id: "r2",
+      method: "SendMessage",
+      params: {
+        message: {
+          role: "ROLE_USER",
+          messageId: "r2",
+          parts: [{ text: "hi" }],
+        },
+        configuration: { returnImmediately: false },
+      },
+    });
+    expect(
+      a2aReplyOf({
+        result: { message: { parts: [{ text: "Hello from 1.0" }] } },
+      }),
+    ).toMatchObject({ text: "Hello from 1.0", error: null });
+    expect(
+      a2aReplyOf({
+        result: {
+          task: {
+            id: "t1",
+            status: { state: "TASK_STATE_COMPLETED" },
+            artifacts: [{ parts: [{ text: "Task done" }] }],
+          },
+        },
+      }),
+    ).toMatchObject({ text: "Task done", error: null, state: "completed" });
+    expect(
+      a2aReplyOf({
+        result: {
+          task: { id: "t2", status: { state: "TASK_STATE_FAILED" } },
+        },
+      }).error,
+    ).toMatch(/ended as failed/);
   });
 
   it("sends auth as secret references only", () => {

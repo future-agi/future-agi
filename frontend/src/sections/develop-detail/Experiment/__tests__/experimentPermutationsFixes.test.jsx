@@ -40,11 +40,12 @@ vi.mock(
 );
 
 describe("Experiment live-audit permutation fixes", () => {
-  it("preserves runId and ranWith on existing models when adding a model in Edit mode", () => {
+  it("preserves runId and ranWith on both Controller and rest.onChange when adding a model in Edit mode", () => {
     let latest = null;
+    let callbackModels = null;
     const ranWith = { promptVersion: "v1", model: "gpt-4o-mini" };
     function FormHost() {
-      const { control, watch } = useForm({
+      const { control, watch, setValue } = useForm({
         defaultValues: {
           promptConfig: [
             {
@@ -67,6 +68,10 @@ describe("Experiment live-audit permutation fixes", () => {
           modelObjectKey={null}
           multiple
           control={control}
+          onChange={(e) => {
+            callbackModels = e?.target?.value ?? [];
+            setValue("promptConfig.0.model", callbackModels);
+          }}
         />
       );
     }
@@ -74,7 +79,13 @@ describe("Experiment live-audit permutation fixes", () => {
     render(<FormHost />);
     fireEvent.click(screen.getByTestId("mock-model-add"));
     expect(latest).toHaveLength(2);
+    expect(callbackModels).toHaveLength(2);
     expect(latest[0]).toMatchObject({
+      value: "gpt-4o-mini",
+      runId: "run-existing-a",
+      ranWith,
+    });
+    expect(callbackModels[0]).toMatchObject({
       value: "gpt-4o-mini",
       runId: "run-existing-a",
       ranWith,
@@ -83,7 +94,7 @@ describe("Experiment live-audit permutation fixes", () => {
     expect(latest[1].runId).toBeUndefined();
   });
 
-  it("defaults A2A text column to question or prompt_text instead of case_id", () => {
+  it("defaults A2A text column to question or prompt_text and ignores JSON conversation columns", () => {
     expect(
       defaultTextColumn([
         { id: "c1", name: "case_id", data_type: "text" },
@@ -94,6 +105,7 @@ describe("Experiment live-audit permutation fixes", () => {
 
     expect(
       defaultTextColumn([
+        { id: "c0", name: "conversation", data_type: "json" },
         { id: "c1", name: "ticket_ref", data_type: "text" },
         { id: "c2", name: "prompt_text", data_type: "text" },
         { id: "c3", name: "expected_output", data_type: "text" },

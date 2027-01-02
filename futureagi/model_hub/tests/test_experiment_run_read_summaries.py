@@ -408,3 +408,48 @@ def test_results_catalog_hides_completion_as_success_rate_when_evaluators_unscor
         "passed": len(row_ids),
         "total": len(row_ids),
     }
+
+
+def test_result_summaries_excludes_unscored_completions_from_mixed_scored_pass_rate():
+    run_id = uuid.uuid4()
+    fake_run = SimpleNamespace(
+        id=run_id,
+        evaluator_versions=[_pass_fail_binding("m1")],
+    )
+    rows = [
+        (
+            run_id,
+            "completed",
+            None,
+            100.0,
+            [{"metric_id": "m1", "value": 0, "status": "assessed"}],
+        ),
+        (run_id, "completed", None, 200.0, []),
+    ]
+    with (
+        patch.object(
+            experiment_run_read.ExperimentRun,
+            "no_workspace_objects",
+            _FakeQuerySet([fake_run]),
+        ),
+        patch.object(
+            experiment_run_read.ExperimentRunItem,
+            "no_workspace_objects",
+            _FakeQuerySet(rows),
+        ),
+        patch.object(
+            experiment_run_read,
+            "_bindings",
+            return_value={"m1": _pass_fail_binding("m1")},
+        ),
+    ):
+        summary = experiment_run_read.result_summaries(
+            [run_id], include_scored_total=True
+        )[run_id]
+
+    assert summary["passed"] == 0
+    assert summary["scored_total"] == 1
+    assert summary["pass_rate"] == 0.0
+    assert summary["completed"] == 2
+    assert summary["total"] == 2
+    assert summary["scored"] is True

@@ -27,7 +27,7 @@ from model_hub.serializers.experiment_http_configs import (
     HttpExperimentHeaderSerializer,
     HttpExperimentSettingsSerializer,
     _a2a_auth_headers,
-    _a2a_jsonrpc_url,
+    _a2a_jsonrpc_target,
     _HttpStrictSerializer,
 )
 from model_hub.serializers.experiment_http_configs import (
@@ -899,7 +899,7 @@ class A2aExperimentSettingsSerializer(_HttpStrictSerializer):
                     )
                 }
             )
-        url = _a2a_jsonrpc_url(data["card"])
+        url, is_v1 = _a2a_jsonrpc_target(data["card"])
         try:
             HttpExperimentSettingsSerializer().validate_url(url)
         except serializers.ValidationError as exc:
@@ -916,7 +916,7 @@ class A2aExperimentSettingsSerializer(_HttpStrictSerializer):
             headers = _a2a_auth_headers(data.get("auth"))
         except serializers.ValidationError as exc:
             raise serializers.ValidationError({"auth": exc.detail}) from exc
-        return {**data, "agent_url": url, "headers": headers}
+        return {**data, "agent_url": url, "is_v1": is_v1, "headers": headers}
 
 
 class A2aExperimentEntrySerializer(_HttpStrictSerializer):
@@ -931,9 +931,13 @@ class A2aExperimentEntrySerializer(_HttpStrictSerializer):
         from model_hub.services.http_experiment_source import (
             A2A_BODY_TEMPLATE,
             A2A_TEXT_VARIABLE,
+            A2A_V1_BODY_TEMPLATE,
         )
 
         settings = data["a2a"]
+        body_template = (
+            A2A_V1_BODY_TEMPLATE if settings.get("is_v1") else A2A_BODY_TEMPLATE
+        )
         entry = {
             "target_type": "http",
             "http": {
@@ -941,7 +945,7 @@ class A2aExperimentEntrySerializer(_HttpStrictSerializer):
                 "url": settings["agent_url"],
                 "method": "POST",
                 "headers": settings["headers"],
-                "body_template": A2A_BODY_TEMPLATE,
+                "body_template": body_template,
                 "output_path": "",
                 "streaming": False,
                 "audio": "text",

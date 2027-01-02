@@ -39,6 +39,7 @@ const CustomModelDropdownControl = ({
             <CustomModelDropdown
               {...rest}
               onChange={(e) => {
+                let nextEvent = e;
                 if (rest.multiple) {
                   // Preserve existing run identity (runId, ranWith) when adding or
                   // removing models in experiment Edit mode so unchanged runs stay kept.
@@ -64,27 +65,24 @@ const CustomModelDropdownControl = ({
                           }
                         : m;
                     });
-                    onChange(
-                      e?.target
-                        ? { ...e, target: { ...e.target, value: preserved } }
-                        : preserved,
-                    );
-                  } else {
-                    onChange(e);
+                    nextEvent = e?.target
+                      ? { ...e, target: { ...e.target, value: preserved } }
+                      : preserved;
                   }
+                  onChange(nextEvent);
                 } else {
-                  const value = {
+                  const nextVal = {
                     target: {
                       ...e.target,
                       value: e?.target?.value?.model_name,
                     },
                   };
-                  onChange(value);
+                  onChange(nextVal);
                 }
                 if (modelObjectKey) {
-                  field?.onChange?.(e);
+                  field?.onChange?.(nextEvent);
                 }
-                rest?.onChange?.(e);
+                rest?.onChange?.(nextEvent);
               }}
               modelRef={ref}
               value={value}

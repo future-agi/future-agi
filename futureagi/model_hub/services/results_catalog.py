@@ -916,19 +916,23 @@ def project_run(
     recorded = sum(counts.values())
     counts["not_started"] = max(planned - recorded, 0) if planned is not None else None
     if run.task_kind == "external" and summary is None:
-        summary = result_summaries([run.id])[run.id]
+        summary = result_summaries([run.id], include_scored_total=True)[run.id]
     # A "Your code" run without evaluators uses its uploaded completion counts
     # as its pass rate. When a run has pinned evaluators (HTTP, A2A, MCP, or a
     # scored external run) and none yielded pass/fail verdicts, never report
     # execution completion as 100% success_rate.
     has_evaluators = bool(run.evaluator_versions)
     counted = summary is not None and summary["total"] > 0
-    has_success_rate = counted and (
-        not has_evaluators or bool(summary.get("scored"))
+    scored = bool(summary and summary.get("scored"))
+    rate_total = (
+        summary.get("scored_total", summary["total"])
+        if summary is not None and scored
+        else (summary["total"] if summary is not None else 0)
     )
+    has_success_rate = counted and rate_total > 0 and (not has_evaluators or scored)
     result = {
         "success_rate": (
-            {"passed": summary["passed"], "total": summary["total"]}
+            {"passed": summary["passed"], "total": rate_total}
             if has_success_rate
             else None
         ),

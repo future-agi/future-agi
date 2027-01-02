@@ -362,30 +362,46 @@ def _is_jsonrpc_transport(value) -> bool:
     )
 
 
-def _a2a_jsonrpc_url(card):
-    """The card's JSON-RPC URL: `url` when its preferred transport is JSON-RPC
-    (A2A 0.3 default), else a JSONRPC entry of additionalInterfaces or A2A 1.0
-    supportedInterfaces."""
+def _a2a_jsonrpc_target(card) -> tuple[str, bool]:
+    """Return ``(url, is_v1)`` for a card's JSON-RPC endpoint (0.3 or 1.0)."""
+    if not isinstance(card, dict):
+        raise serializers.ValidationError({"card": "Enter a valid A2A agent card."})
     if (
         _is_jsonrpc_transport(card.get("preferredTransport") or "JSONRPC")
         and isinstance(card.get("url"), str)
         and card["url"].strip()
     ):
-        return card["url"].strip()
-    interfaces = [
-        *(card.get("additionalInterfaces") or []),
-        *(card.get("supportedInterfaces") or []),
-    ]
-    for interface in interfaces:
-        if (
-            isinstance(interface, dict)
-            and _is_jsonrpc_transport(
-                interface.get("protocolBinding") or interface.get("transport")
-            )
-            and isinstance(interface.get("url"), str)
-            and interface["url"].strip()
-        ):
-            return interface["url"].strip()
+        return card["url"].strip(), False
+    additional = card.get("additionalInterfaces")
+    if isinstance(additional, list):
+        for interface in additional:
+            if (
+                isinstance(interface, dict)
+                and _is_jsonrpc_transport(
+                    interface.get("protocolBinding") or interface.get("transport")
+                )
+                and isinstance(interface.get("url"), str)
+                and interface["url"].strip()
+            ):
+                return interface["url"].strip(), False
+    supported = card.get("supportedInterfaces")
+    if isinstance(supported, list):
+        for interface in supported:
+            if (
+                isinstance(interface, dict)
+                and _is_jsonrpc_transport(
+                    interface.get("protocolBinding") or interface.get("transport")
+                )
+                and isinstance(interface.get("url"), str)
+                and interface["url"].strip()
+            ):
+                version = str(
+                    interface.get("protocolVersion")
+                    or card.get("protocolVersion")
+                    or ""
+                ).strip()
+                is_v1 = not version or version.startswith("1.")
+                return interface["url"].strip(), is_v1
     raise serializers.ValidationError(
         {
             "card": (
@@ -394,6 +410,14 @@ def _a2a_jsonrpc_url(card):
             )
         }
     )
+
+
+def _a2a_jsonrpc_url(card):
+    """The card's JSON-RPC URL: `url` when its preferred transport is JSON-RPC
+    (A2A 0.3 default), else a JSONRPC entry of additionalInterfaces or A2A 1.0
+    supportedInterfaces."""
+    url, _ = _a2a_jsonrpc_target(card)
+    return url
 
 
 def _a2a_auth_headers(auth, *, target_label="A2A agents"):
