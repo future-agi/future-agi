@@ -13,11 +13,7 @@ from agentcc.tests.test_request_log_workspace_visibility import (
     scope as scope,
 )
 from agentcc.views.analytics import AgentccAnalyticsViewSet
-from mcp_server.api_executor import (
-    APIExecutionError,
-    DjangoAPIExecutor,
-    MCPRequestContext,
-)
+from mcp_server.api_executor import DjangoAPIExecutor, MCPRequestContext
 from mcp_server.generated_registry import registry
 from tfc.tests.published_contract import assert_documented
 
@@ -176,8 +172,6 @@ def test_the_guardrail_tool_takes_a_range_and_a_key_and_no_page(scope, actor):
     assert rules() == {"pii", "secrets"}
     assert rules(api_key_id="key-a") == {"pii"}
     assert rules(start=week_ago, end=two_days_ago) == {"injection"}
+    # v1.68.3 offered them, and the route never read them.
     for name in ("page", "limit"):
-        with pytest.raises(
-            APIExecutionError, match=f"list_guardrail_rules has no input {name}"
-        ):
-            rules(**{name: 1})
+        assert rules(**{name: 1}) == {"pii", "secrets"}

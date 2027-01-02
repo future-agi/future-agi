@@ -22,6 +22,11 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
 from accounts.permissions import RefusesSupportSession
+from mcp_server.earlier_inputs import (
+    earlier_inputs_notice,
+    with_earlier_inputs,
+    with_notice,
+)
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import (
@@ -577,9 +582,16 @@ class DjangoAPIExecutor:
         try:
             tool.validator.validate(arguments)
         except ValidationError as exc:
-            raise APIExecutionError(
-                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(tool, exc)}", status_code=400
-            ) from exc
+            earlier = with_earlier_inputs(tool, arguments)
+            if earlier is None:
+                raise APIExecutionError(
+                    f"{ARGUMENT_ERROR_PREFIX}{_argument_error(tool, exc)}",
+                    status_code=400,
+                ) from exc
+            return with_notice(
+                self.execute_sync(earlier, arguments, context),
+                earlier_inputs_notice(tool, arguments),
+            )
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"
         if annotation_detail and (

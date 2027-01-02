@@ -2,7 +2,8 @@
 
 The guides drop inputs that only the web app needs or that nobody used. The API still
 knows them, so a call that sends one must be refused with its name, never answered as
-if it had not been sent.
+if it had not been sent. A call that was right in v1.68.3 still runs with the input,
+see test_earlier_inputs.py.
 """
 
 from pathlib import Path
@@ -67,7 +68,8 @@ async def test_a_dropped_input_is_refused_by_name(
     )
     tool = registry.get(name)
     async with protocol_client() as session:
-        for refused in await _run(session, name, {**_required(tool), field: "x"}):
+        # No dropped input ever took a fraction, so v1.68.3 refused this call too.
+        for refused in await _run(session, name, {**_required(tool), field: 1.5}):
             assert refused.isError
             error = refused.structuredContent["error"]
             assert error["code"] == "HTTP_400"
