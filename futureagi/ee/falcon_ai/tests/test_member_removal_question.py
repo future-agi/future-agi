@@ -21,12 +21,12 @@ SAYS = {
     "remove_user": (
         "- Remove `bob@example.com` from the whole organization, "
         "not only from this workspace. "
-        "Without another active organization they can no longer sign in."
+        "This can also turn off their account, and then they can no longer sign in."
     ),
     "deactivate_user": (
         "- Deactivate `bob@example.com` in the whole organization, not only in this "
         "workspace. They lose access to all of its workspaces, and their data is kept. "
-        "Without another active organization they can no longer sign in."
+        "This can also turn off their account, and then they can no longer sign in."
     ),
 }
 

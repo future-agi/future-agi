@@ -31,7 +31,7 @@ ACCESS_CHANGE_TOOL_NAMES = frozenset(
 
 # Both take a person out of the whole organization.
 MEMBER_REMOVAL_TOOLS = frozenset({"deactivate_user", "remove_user"})
-SIGN_IN = "Without another active organization they can no longer sign in"
+SIGN_IN = "This can also turn off their account, and then they can no longer sign in"
 
 _MEMBER_ROLE_TOOLS = frozenset(
     {
