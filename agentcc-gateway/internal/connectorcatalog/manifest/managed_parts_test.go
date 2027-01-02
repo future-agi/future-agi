@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -75,5 +76,34 @@ func TestManagedVendorOptionalCredentialParts(t *testing.T) {
 			"  kind: managed_vendor\n  managedBy: futureagi\n  credentialParts:\n    - in: url_variable\n      name: token\n      secret: true\n",
 		)
 		wantLoadError(t, fsys, p, "/auth/credentialParts/0/in: a managed_vendor credential part must be in header or query")
+	})
+
+	t.Run("managed_vendor on rest provider rejects credentialParts", func(t *testing.T) {
+		restManaged := &Provider{
+			App:  "cohere",
+			ID:   "managed",
+			Kind: KindREST,
+			Auth: Auth{
+				Kind:            AuthManagedVendor,
+				ManagedBy:       "futureagi",
+				CredentialParts: []CredentialPart{{In: "header", Name: "x-api-key", Secret: true}},
+			},
+		}
+		errs := checkCredentialParts(restManaged)
+		found := false
+		for _, err := range errs {
+			if strings.Contains(err.Error(), "/auth/credentialParts: a managed_vendor provider may declare credentialParts only when kind is vendor_mcp") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected kind==vendor_mcp error for rest managed_vendor with credentialParts, got %v", errs)
+		}
+
+		// A rest managed_vendor provider with no credentialParts stays valid (Bearer to restmcp).
+		restManaged.Auth.CredentialParts = nil
+		if errs := checkCredentialParts(restManaged); len(errs) != 0 {
+			t.Fatalf("rest managed_vendor without credentialParts should be valid, got %v", errs)
+		}
 	})
 }

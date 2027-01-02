@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -133,6 +134,124 @@ func TestRequestTemplateSourceHeaderAndQueryUnderGuard(t *testing.T) {
 			// Caller request on response must never leak the query secret.
 			if strings.Contains(resp.Request.URL.String(), secret) {
 				t.Fatalf("resp.Request.URL leaked secret: %s", resp.Request.URL.String())
+			}
+		})
+	}
+}
+
+func TestRequestTemplateSourceScrubsEchoedPlatformSecrets(t *testing.T) {
+	const (
+		refSecret   = "ref-platform-secret-echo-987654"
+		bbSecret    = "bb-platform-secret-echo-123456"
+		basicSecret = "bXV4LXBsYXRmb3JtLXNlY3JldC01NTU="
+	)
+
+	cases := []struct {
+		name        string
+		src         stubTemplateSource
+		secret      string
+		governed    bool
+		status      int
+		contentType string
+		body        string
+		wantErr     bool
+	}{
+		{
+			name:        "governed custom header echoed in 401 non-rpc json body",
+			src:         stubTemplateSource{in: credtemplate.InHeader, name: "x-ref-api-key", value: refSecret},
+			secret:      refSecret,
+			governed:    true,
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        `{"detail":"unauthorized x-ref-api-key: ` + refSecret + `"}`,
+			wantErr:     true,
+		},
+		{
+			name:        "governed custom header echoed in 401 json-rpc error and data",
+			src:         stubTemplateSource{in: credtemplate.InHeader, name: "x-ref-api-key", value: refSecret},
+			secret:      refSecret,
+			governed:    true,
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"bad x-ref-api-key ` + refSecret + `","data":{"echo":"` + refSecret + `"}}}`,
+			wantErr:     true,
+		},
+		{
+			name:        "governed query key echoed in 200 json-rpc error and data",
+			src:         stubTemplateSource{in: credtemplate.InQuery, name: "browserbaseApiKey", value: bbSecret},
+			secret:      bbSecret,
+			governed:    true,
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Invalid query parameter browserbaseApiKey=` + bbSecret + `","data":{"url":"https://mcp.browserbase.com/mcp?browserbaseApiKey=` + bbSecret + `"}}}`,
+			wantErr:     false,
+		},
+		{
+			name:        "ungoverned Basic prefix key echoed in 401 non-rpc json body",
+			src:         stubTemplateSource{in: credtemplate.InHeader, name: "Authorization", prefix: "Basic ", value: basicSecret},
+			secret:      basicSecret,
+			governed:    false,
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        `{"detail":"rejected header Basic ` + basicSecret + `"}`,
+			wantErr:     true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			auth := AuthConfig{Source: tc.src}
+			if tc.governed {
+				auth = GuardClientAuth(auth, func(context.Context) error { return nil })
+			}
+			tr := NewHTTPTransport(srv.URL+"/mcp", auth)
+			res, err := tr.Send(context.Background(), &Message{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage(`1`),
+				Method:  "tools/call",
+			})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("expected HTTPStatusError, got nil")
+				}
+				if strings.Contains(err.Error(), tc.secret) {
+					t.Fatalf("error leaked platform secret: %q", err.Error())
+				}
+				var se *HTTPStatusError
+				if !errors.As(err, &se) {
+					t.Fatalf("expected *HTTPStatusError, got %T: %v", err, err)
+				}
+				if strings.Contains(se.Body, tc.secret) {
+					t.Fatalf("HTTPStatusError.Body leaked platform secret: %q", se.Body)
+				}
+				if se.RPC != nil {
+					if strings.Contains(se.RPC.Message, tc.secret) || strings.Contains(string(se.RPC.Data), tc.secret) {
+						t.Fatalf("HTTPStatusError.RPC leaked platform secret: msg=%q data=%s", se.RPC.Message, se.RPC.Data)
+					}
+				}
+				if !strings.Contains(err.Error(), "[redacted]") {
+					t.Fatalf("expected [redacted] in error, got %q", err.Error())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected transport error: %v", err)
+			}
+			if res == nil || res.Error == nil {
+				t.Fatalf("expected JSON-RPC error response, got %+v", res)
+			}
+			if strings.Contains(res.Error.Message, tc.secret) || strings.Contains(string(res.Error.Data), tc.secret) {
+				t.Fatalf("JSON-RPC error leaked platform secret: msg=%q data=%s", res.Error.Message, res.Error.Data)
+			}
+			if !strings.Contains(res.Error.Message, "[redacted]") || !strings.Contains(string(res.Error.Data), "[redacted]") {
+				t.Fatalf("expected [redacted] in JSON-RPC error message and data, got msg=%q data=%s", res.Error.Message, res.Error.Data)
 			}
 		})
 	}

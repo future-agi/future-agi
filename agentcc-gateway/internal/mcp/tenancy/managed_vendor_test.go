@@ -105,18 +105,35 @@ func (s *stubPlacedManagedCreds) ManagedAuthWithPlacement(orgID, serverID, appID
 	return s.ManagedAuth(orgID, serverID, appID)
 }
 
-type stubManagedPartsCatalog map[string][]credtemplate.Declared
+type stubManagedPartsEntry struct {
+	kind  string
+	parts []credtemplate.Declared
+}
+
+type stubManagedPartsCatalog map[string]stubManagedPartsEntry
 
 func (c stubManagedPartsCatalog) CredentialParts(app, provider string) (string, []credtemplate.Declared, bool) {
+	e, ok := c[app+"/"+provider]
+	return "1.0.0", e.parts, ok
+}
+
+func (c stubManagedPartsCatalog) ProviderKind(app, provider string) string {
+	return c[app+"/"+provider].kind
+}
+
+type stubNoKindCatalog map[string][]credtemplate.Declared
+
+func (c stubNoKindCatalog) CredentialParts(app, provider string) (string, []credtemplate.Declared, bool) {
 	parts, ok := c[app+"/"+provider]
 	return "1.0.0", parts, ok
 }
 
 func TestManagedVendorOrgServerUsesCatalogCredentialPlacement(t *testing.T) {
 	cat := stubManagedPartsCatalog{
-		"ref/managed":         {{In: credtemplate.InHeader, Name: "x-ref-api-key", Secret: true}},
-		"browserbase/managed": {{In: credtemplate.InQuery, Name: "browserbaseApiKey", Secret: true}},
-		"elevenlabs/managed":  {},
+		"ref/managed":         {kind: "vendor_mcp", parts: []credtemplate.Declared{{In: credtemplate.InHeader, Name: "x-ref-api-key", Secret: true}}},
+		"browserbase/managed": {kind: "vendor_mcp", parts: []credtemplate.Declared{{In: credtemplate.InQuery, Name: "browserbaseApiKey", Secret: true}}},
+		"elevenlabs/managed":  {kind: "rest"},
+		"cohere/managed":      {kind: "rest", parts: []credtemplate.Declared{{In: credtemplate.InHeader, Name: "x-api-key", Secret: true}}},
 	}
 
 	// 1. ref/managed passes header x-ref-api-key placement to ManagedAuthWithPlacement.
@@ -197,5 +214,60 @@ func TestManagedVendorOrgServerUsesCatalogCredentialPlacement(t *testing.T) {
 	}
 	if stubEL.placed {
 		t.Fatalf("elevenlabs REST managed should keep default Bearer ManagedAuthForURL, not custom placement")
+	}
+
+	// 4. REST managed provider MUST keep default Bearer even if credentialParts were present.
+	spCohere, err := orgSpec("cohere", tenant.MCPServerSettings{
+		URL:               "https://connectors.test/cohere/mcp",
+		Transport:         "http",
+		Era:               "auto",
+		CatalogRef:        "cohere/managed@1.0.0",
+		CredentialMode:    "none",
+		CredentialState:   "active",
+		ManagedByPlatform: true,
+		BillingMode:       "managed",
+	}, cat)
+	if err != nil {
+		t.Fatalf("orgSpec(cohere): %v", err)
+	}
+	stubCohere := &stubPlacedManagedCreds{}
+	_, _, cleanupCohere, err := constructionAuth(context.Background(), "org-1", spCohere, nil, &mcp.Deps{
+		ManagedVendorCredentials: stubCohere,
+	})
+	defer cleanupCohere()
+	if err != nil {
+		t.Fatalf("constructionAuth(cohere): %v", err)
+	}
+	if stubCohere.placed {
+		t.Fatalf("cohere REST managed must stay Bearer even if credentialParts are declared")
+	}
+
+	// 5. Catalog without ProviderKind fails closed to default Bearer.
+	noKindCat := stubNoKindCatalog{
+		"ref/managed": {{In: credtemplate.InHeader, Name: "x-ref-api-key", Secret: true}},
+	}
+	spFailClosed, err := orgSpec("ref", tenant.MCPServerSettings{
+		URL:               "https://api.ref.tools/mcp",
+		Transport:         "http",
+		Era:               "auto",
+		CatalogRef:        "ref/managed@1.0.0",
+		CredentialMode:    "none",
+		CredentialState:   "active",
+		ManagedByPlatform: true,
+		BillingMode:       "managed",
+	}, noKindCat)
+	if err != nil {
+		t.Fatalf("orgSpec(noKind): %v", err)
+	}
+	stubNoKind := &stubPlacedManagedCreds{}
+	_, _, cleanupNoKind, err := constructionAuth(context.Background(), "org-1", spFailClosed, nil, &mcp.Deps{
+		ManagedVendorCredentials: stubNoKind,
+	})
+	defer cleanupNoKind()
+	if err != nil {
+		t.Fatalf("constructionAuth(noKind): %v", err)
+	}
+	if stubNoKind.placed {
+		t.Fatalf("catalog without ProviderKind must fail closed to default Bearer")
 	}
 }

@@ -462,9 +462,14 @@ type managedAuthPlacement struct {
 	prefix string
 }
 
+type providerKindCatalog interface {
+	ProviderKind(app, provider string) string
+}
+
 // catalogManagedPlacement returns the single secret header or query placement
-// declared on a managed_vendor provider's manifest, or nil when absent (e.g.
-// default Bearer or REST managed providers served through restmcp).
+// declared on a vendor_mcp managed_vendor provider's manifest, or nil when
+// absent or for non-vendor_mcp providers (e.g. REST managed providers served
+// through restmcp, which must keep Authorization: Bearer).
 func catalogManagedPlacement(cat credtemplate.Catalog, catalogRef string) *managedAuthPlacement {
 	if cat == nil || catalogRef == "" {
 		return nil
@@ -477,37 +482,28 @@ func catalogManagedPlacement(cat credtemplate.Catalog, catalogRef string) *manag
 	if provider == "" {
 		return nil
 	}
+	kc, ok := cat.(providerKindCatalog)
+	if !ok || kc.ProviderKind(app, provider) != "vendor_mcp" {
+		return nil
+	}
 	_, declared, ok := cat.CredentialParts(app, provider)
-	if !ok || len(declared) == 0 {
+	if !ok || len(declared) != 1 {
 		return nil
 	}
-	var secret *credtemplate.Declared
-	for i := range declared {
-		d := &declared[i]
-		if d.Customer || d.Host != nil {
-			return nil
-		}
-		if !d.Secret {
-			continue
-		}
-		if secret != nil {
-			return nil
-		}
-		secret = d
-	}
-	if secret == nil || secret.Name == "" {
+	d := &declared[0]
+	if !d.Secret || d.Customer || d.Host != nil || d.Name == "" {
 		return nil
 	}
-	if secret.In != credtemplate.InHeader && secret.In != credtemplate.InQuery {
+	if d.In != credtemplate.InHeader && d.In != credtemplate.InQuery {
 		return nil
 	}
 	prefix := ""
-	if secret.In == credtemplate.InHeader {
-		prefix = secret.Prefix
+	if d.In == credtemplate.InHeader {
+		prefix = d.Prefix
 	}
 	return &managedAuthPlacement{
-		in:     string(secret.In),
-		name:   secret.Name,
+		in:     string(d.In),
+		name:   d.Name,
 		prefix: prefix,
 	}
 }

@@ -192,6 +192,7 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 			if err != nil {
 				return rejectCredentialRequest(req, err)
 			}
+			recordTemplateScrubber(req.Context(), sourceTpl)
 		} else {
 			headers, err := auth.Source.Header(req.Context())
 			if err != nil {
@@ -214,6 +215,7 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 	var resp *http.Response
 	var err error
 	if auth.Template != nil {
+		recordTemplateScrubber(req.Context(), auth.Template)
 		resp, err = auth.Template.RoundTripper(next).RoundTrip(cloned)
 	} else {
 		resp, err = next.RoundTrip(cloned)

@@ -325,6 +325,9 @@ func checkCredentialParts(p *Provider) []error {
 		fail("an api_key credential needs at least one secret part")
 	}
 	if p.Auth.Kind == AuthManagedVendor && len(parts) > 0 {
+		if p.Kind != KindVendorMCP {
+			fail("/auth/credentialParts: a managed_vendor provider may declare credentialParts only when kind is vendor_mcp")
+		}
 		if len(parts) != 1 {
 			fail("/auth/credentialParts: a managed_vendor provider declares a single secret part, not %d parts", len(parts))
 		}

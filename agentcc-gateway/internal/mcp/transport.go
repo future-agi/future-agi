@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -84,15 +85,135 @@ func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("http %d", e.Status)
 }
 
+type responseScrubberKey struct{}
+
+// responseScrubber collects per-request credtemplate.Template scrubbers while
+// an upstream HTTP round-trip runs so echoed non-Bearer secrets (custom
+// headers, query params, Basic credentials) are scrubbed before reaching
+// callers, without retaining keys past the request or breaking sealed custody.
+type responseScrubber struct {
+	mu    sync.Mutex
+	funcs []func(string) string
+}
+
+func newResponseScrubber(ctx context.Context, tpl *credtemplate.Template) (context.Context, *responseScrubber) {
+	s := &responseScrubber{}
+	if tpl != nil {
+		s.add(tpl.Scrub)
+	}
+	return context.WithValue(ctx, responseScrubberKey{}, s), s
+}
+
+func (s *responseScrubber) add(fn func(string) string) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.funcs = append(s.funcs, fn)
+	s.mu.Unlock()
+}
+
+func (s *responseScrubber) fn() func(string) string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	fns := slices.Clone(s.funcs)
+	s.mu.Unlock()
+	if len(fns) == 0 {
+		return nil
+	}
+	return func(text string) string {
+		for _, fn := range fns {
+			text = fn(text)
+		}
+		return text
+	}
+}
+
+func recordTemplateScrubber(ctx context.Context, tpl *credtemplate.Template) {
+	if tpl == nil || ctx == nil {
+		return
+	}
+	if s, ok := ctx.Value(responseScrubberKey{}).(*responseScrubber); ok && s != nil {
+		s.add(tpl.Scrub)
+	}
+}
+
+func scrubRPCError(rpcErr *RPCError, scrub func(string) string) {
+	if rpcErr == nil {
+		return
+	}
+	msg := rpcErr.Message
+	if scrub != nil {
+		msg = scrub(msg)
+	}
+	rpcErr.Message = models.RedactForCaller(msg)
+	if scrub != nil && len(rpcErr.Data) > 0 {
+		rpcErr.Data = scrubJSONStrings(rpcErr.Data, scrub)
+	}
+}
+
+func scrubJSONStrings(raw json.RawMessage, scrub func(string) string) json.RawMessage {
+	if scrub == nil || len(raw) == 0 {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return raw
+	}
+	scrubbed, changed := scrubJSONValue(v, scrub)
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(scrubbed)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func scrubJSONValue(v any, scrub func(string) string) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		s := scrub(x)
+		return s, s != x
+	case []any:
+		changed := false
+		for i := range x {
+			if nv, c := scrubJSONValue(x[i], scrub); c {
+				x[i] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	case map[string]any:
+		changed := false
+		for k, mv := range x {
+			if nv, c := scrubJSONValue(mv, scrub); c {
+				x[k] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	default:
+		return v, false
+	}
+}
+
 // statusError builds the error of a non-2xx reply.
-func statusError(rep wire.Reply) error {
+func statusError(rep wire.Reply, scrub func(string) string) error {
 	e := &HTTPStatusError{Status: rep.Status}
 	var m Message
 	if json.Unmarshal(rep.Message, &m) == nil && m.Error != nil {
-		m.Error.Message = models.RedactForCaller(m.Error.Message)
+		scrubRPCError(m.Error, scrub)
 		e.RPC = m.Error
 	} else if len(rep.Message) > 0 {
-		e.Body = models.ReadForCaller(bytes.NewReader(rep.Message), 4096)
+		body := rep.Message
+		if scrub != nil {
+			body = []byte(scrub(string(body)))
+		}
+		e.Body = models.ReadForCaller(bytes.NewReader(body), 4096)
 	}
 	return e
 }
@@ -186,6 +307,7 @@ func (t sourceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return nil, err
 		}
+		recordTemplateScrubber(req.Context(), tpl)
 		next = tpl.RoundTripper(next)
 	} else {
 		h, err := t.src.Header(req.Context())
@@ -291,7 +413,8 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 	}
 	maxBytes := contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)
 	sid := t.session()
-	rep, err := wire.Post(ctx, wire.Exchange{
+	postCtx, scrubber := newResponseScrubber(ctx, t.auth.Template)
+	rep, err := wire.Post(postCtx, wire.Exchange{
 		Client:    t.client,
 		URL:       t.url,
 		Header:    t.headers(http.MethodPost, msg.Method, opts),
@@ -337,7 +460,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 	case rep.Status == http.StatusNotFound && sid != "":
 		return nil, errSessionNotFound
 	case rep.Status/100 != 2:
-		return nil, statusError(rep)
+		return nil, statusError(rep, scrubber.fn())
 	}
 	t.healthy.Store(true)
 	if msg.IsNotification() || msg.IsResponse() {
@@ -348,7 +471,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
 	}
 	if result.Error != nil {
-		result.Error.Message = models.RedactForCaller(result.Error.Message)
+		scrubRPCError(result.Error, scrubber.fn())
 	}
 	return &result, nil
 }
@@ -546,7 +669,8 @@ func (t *SSETransport) sendWith(ctx context.Context, msg *Message, opts sendOpti
 	if msg.IsResponse() {
 		id = nil // an answer to the server's own request waits for nothing
 	}
-	raw, err := s.Send(ctx, id, body, header, opts.auth == nil)
+	postCtx, scrubber := newResponseScrubber(ctx, t.auth.Template)
+	raw, err := s.Send(postCtx, id, body, header, opts.auth == nil)
 	if err != nil || id == nil {
 		return nil, err
 	}
@@ -560,6 +684,9 @@ func (t *SSETransport) sendWith(ctx context.Context, msg *Message, opts sendOpti
 	})
 	if err != nil {
 		return nil, err
+	}
+	if result.Error != nil {
+		scrubRPCError(result.Error, scrubber.fn())
 	}
 	return &result, nil
 }
