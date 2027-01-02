@@ -423,7 +423,8 @@ export function fieldName(unit, columnId) {
 // a span-name or span-id filter means nothing to traces, and the Spans panel
 // names a span's name `span_name`, never `name`.
 const OWN_COLUMNS = {
-  traces: new Set(["span_id", "span_name"]),
+  // The Trace list filters bookmarks with its own flag.
+  traces: new Set(["span_id", "span_name", "trace_bookmarked"]),
   spans: new Set(["name"]),
 };
 const FAMILY = {

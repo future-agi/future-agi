@@ -177,6 +177,19 @@ describe("a filter moving to another unit", () => {
     });
   });
 
+  it("drops Bookmarked when Ask switches from Spans to Traces", () => {
+    const bookmark = filter("trace_bookmarked", {
+      col_type: "SYSTEM_METRIC",
+      filter_type: "boolean",
+      filter_op: "equals",
+      filter_value: true,
+    });
+    expect(filtersForUnit([STATUS, bookmark], "spans", "traces")).toEqual({
+      kept: [STATUS],
+      dropped: [bookmark],
+    });
+  });
+
   it("is dropped between traces, sessions and users", () => {
     const COST = filter("total_cost", {
       filter_op: "greater_than",

@@ -287,8 +287,6 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         if order.expression != "start_time" or re.search(r"\bSELECT\b", filter_sql):
             return whole
         start_date, end_date = self.parse_time_range(self.filters)
-        if start_date is None or end_date is None:
-            return whole
         low, high = _epoch_us(start_date), _epoch_us(end_date)
         if keyset is not None:
             hour = int(keyset[0]) // _HOUR_US * _HOUR_US

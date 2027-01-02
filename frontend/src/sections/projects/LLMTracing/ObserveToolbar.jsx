@@ -261,8 +261,7 @@ const ObserveToolbar = ({
   onToggleErrors,
   showNonAnnotated,
   onToggleNonAnnotated,
-  // Trace list "Bookmarked" filter (traces tab only: the caller passes the
-  // handler only there).
+  // Filter traces and their spans by the parent trace's bookmark.
   bookmarkedOnly = false,
   onToggleBookmarked,
   // Group
@@ -328,7 +327,12 @@ const ObserveToolbar = ({
   const canSaveView = Boolean(canSaveViewProp) && !isViewer;
   const addEvalsDisabledReason = isViewer
     ? viewerCant("add evaluators")
-    : undefined;
+    : isSpansView && bookmarkedOnly && !isSimulator
+      ? "Turn off Bookmarked to add evaluators. Saved tasks cannot filter by bookmark."
+      : undefined;
+  const bookmarkHint = isSpansView
+    ? "Show spans from the 5,000 most recently bookmarked traces"
+    : "Show bookmarked traces only";
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
   // DisplayPanel) and a view with a compareDisabledReason draw none, so they
@@ -726,10 +730,7 @@ const ObserveToolbar = ({
                   width={14}
                 />
               </ListItemIcon>
-              <ListItemText
-                primary="Bookmarked"
-                secondary="Show bookmarked traces only"
-              />
+              <ListItemText primary="Bookmarked" secondary={bookmarkHint} />
             </ListItemButton>
           )}
           <ListItemButton
@@ -790,7 +791,7 @@ const ObserveToolbar = ({
             )}
             {onAddEvals && (
               <ListItemButton
-                disabled={isViewer}
+                disabled={Boolean(addEvalsDisabledReason)}
                 onClick={actFromSheet(onAddEvals)}
               >
                 <ListItemText
@@ -956,7 +957,7 @@ const ObserveToolbar = ({
           {showBookmarked && !isPhone && (
             <CustomTooltip
               show
-              title="Bookmarked"
+              title={isSpansView ? bookmarkHint : "Bookmarked"}
               placement="bottom"
               arrow
               size="small"

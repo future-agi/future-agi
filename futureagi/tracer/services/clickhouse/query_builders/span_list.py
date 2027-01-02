@@ -1888,6 +1888,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
     # Phase 1: Paginated span list
     # ------------------------------------------------------------------
 
+    def _translate_span_filters(
+        self, fb: ClickHouseFilterBuilder
+    ) -> tuple[str, dict[str, Any]]:
+        return fb.translate(self.filters)
+
     def build(self, since: Any = None) -> tuple[str, dict[str, Any]]:
         """Build the Phase-1 query for paginated span data.
 
@@ -1916,7 +1921,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             project_id=self.project_id,
             project_ids=self.project_ids,
         )
-        extra_where, extra_params = fb.translate(self.filters)
+        extra_where, extra_params = self._translate_span_filters(fb)
         self.params.update(extra_params)
         datetime_predicate, datetime_params = (
             BaseQueryBuilder.bounded_datetime_exclusion_sql(
@@ -2172,7 +2177,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             strict_trace_project_correlation=project_eval_config_ids is not None,
             trace_project_eval_config_ids=project_eval_config_ids,
         )
-        extra_where, extra_params = fb.translate(self.filters)
+        extra_where, extra_params = self._translate_span_filters(fb)
         self.params.update(extra_params)
         datetime_predicate, datetime_params = (
             BaseQueryBuilder.bounded_datetime_exclusion_sql(
@@ -2329,7 +2334,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             project_id=self.project_id,
             project_ids=self.project_ids,
         )
-        extra_where, extra_params = fb.translate(self.filters)
+        extra_where, extra_params = self._translate_span_filters(fb)
         params = dict(self.params)
         params.update(extra_params)
         datetime_predicate, datetime_params = (

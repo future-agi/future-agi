@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from django.conf import settings
 
@@ -26,9 +27,12 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     ceil_hour,
     floor_hour,
 )
+from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    UnsupportedFilterShapeError,
     _parts,
     partition_span_filter_plans,
+    span_bookmark_predicate,
 )
 from tracer.services.clickhouse.query_builders.span_list import (
     SpanListQueryBuilder,
@@ -41,6 +45,10 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
     rewrite_v1_sql_to_v2,
+)
+from tracer.services.trace_bookmarks import (
+    bookmarked_trace_pairs,
+    is_span_bookmark_filter,
 )
 
 # Every stored CH25 ``spans`` column every install has, in the declared order
@@ -184,6 +192,78 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         "observation_type",
         "service_name",
     )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._request_filters = self.filters
+        self.bookmark_filter_truncated = False
+        self.bounded_filter_scope_empty = False
+        bookmark = next(
+            (item for item in self.filters if is_span_bookmark_filter(item)), None
+        )
+        if bookmark is None:
+            return
+
+        # Bind once after project authorization. The cursor and attestation
+        # still describe the public filter, never the list of private keys.
+        projects = self.project_ids or ([self.project_id] if self.project_id else [])
+        if not projects or not all(projects):
+            raise UnsupportedFilterShapeError("Span bookmarks require a project")
+        pairs, self.bookmark_filter_truncated = bookmarked_trace_pairs(projects)
+        keys = tuple(pairs)
+        self.bounded_filter_scope_empty = not keys
+        self.filters = [
+            item for item in self.filters if not is_span_bookmark_filter(item)
+        ]
+        self.filters.append({**bookmark, "_bookmarked_trace_keys": keys})
+
+    def _translate_span_filters(
+        self, fb: ClickHouseFilterBuilder
+    ) -> tuple[str, dict[str, Any]]:
+        # build(), build_count_query() and build_id_query() use row predicates.
+        # Handle bookmarks here so the generic translator cannot skip one.
+        ordinary = []
+        bookmark = None
+        for item in self.filters:
+            if is_span_bookmark_filter(item):
+                bookmark = item
+            else:
+                ordinary.append(item)
+        if bookmark is None:
+            return super()._translate_span_filters(fb)
+        scope, binds = span_bookmark_predicate(
+            bookmark.get("_bookmarked_trace_keys"),
+            multi_project=self.project_ids is not None,
+            param="bookmarked_traces",
+        )
+        if any(
+            not (item.get("filter_config") or item.get("filterConfig"))
+            for item in ordinary
+        ):
+            raise UnsupportedFilterShapeError("Missing span filter configuration")
+        where, params = fb.translate(ordinary, strict=True)
+        return (f"({where}) AND {scope}" if where else scope), {**params, **binds}
+
+    def parse_time_range(  # type: ignore[override]
+        self, filters: list[dict]
+    ) -> tuple[datetime, datetime]:
+        # The selector still has the public filters. Both it and the SQL must
+        # use the same default end time, even after binding the bookmarks.
+        start, end = (
+            self._bounded_request_window
+            if filters is self._request_filters
+            else super().parse_time_range(filters)
+        )
+        if start is None or end is None:
+            raise UnsupportedFilterShapeError("Span queries require a bounded window")
+        return start, end
+
+    @staticmethod
+    def _plan_uses_indexed_anchor(plan: Any) -> bool:
+        # An empty bookmark set needs no candidate scan, even on a busy page.
+        if plan.seed_predicate == "0":
+            return True
+        return SpanListQueryBuilder._plan_uses_indexed_anchor(plan)
 
     def supports_filter_population_time_discovery(self):
         """Thin raw-column gap discovery, independent of statement abort caps.

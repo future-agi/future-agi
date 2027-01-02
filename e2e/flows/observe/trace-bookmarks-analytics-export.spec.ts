@@ -41,6 +41,7 @@ test(
         'seed two traces across today and yesterday, create a numeric score label with scores on both traces, and create a default annotation queue',
         'bookmark today trace from the LLMTracing grid star button and confirm it persists across reload without opening the trace drawer',
         'toggle the Bookmarked filter and confirm only the bookmarked trace is listed with bookmarked=true in the URL',
+        'switch to Spans and back with Bookmarked on and off, checking the root and child of each trace',
         'click header select-all while Bookmarked is active, choose Actions -> Add to annotation queue, and confirm only the bookmarked trace is enqueued',
         'run a bulk export while Bookmarked is active, download the CSV, and open Export options and Manage schedules dialogs cleanly',
         'verify live bookmark controls render on phone width (390px)',
@@ -175,6 +176,31 @@ test(
           page.locator(`.clean-data-table:visible .ag-row[row-id="${todayId}"]`),
         ).toHaveCount(1);
         expect(page.url()).toContain('bookmarked=true');
+      });
+
+      await test.step('Bookmarked follows the trace across both lists', async () => {
+        const group = page.getByRole('group', { name: 'Group traces by' });
+        const filter = page.getByRole('button', { name: 'Bookmarked', exact: true });
+        const today = [seeded.names.todayRoot, seeded.names.todayChild].sort();
+        const all = [...today, seeded.names.yesterdayRoot, seeded.names.yesterdayChild].sort();
+        const checkRows = async (column: string, expected: string[]) => {
+          const state = { clicks: 0 };
+          await expect
+            .poll(() => readRows(page, column, (name) => all.includes(name), state), {
+              timeout: UI_READY,
+            })
+            .toEqual(expected);
+        };
+        await group.getByRole('button', { name: 'Spans', exact: true }).click();
+        await expect(filter).toHaveAttribute('aria-pressed', 'true');
+        await checkRows('span_name', today);
+        await filter.click();
+        await checkRows('span_name', all);
+        await group.getByRole('button', { name: 'Trace', exact: true }).click();
+        await expect(filter).toHaveAttribute('aria-pressed', 'false');
+        await checkRows('trace_name', both);
+        await filter.click();
+        await checkRows('trace_name', [seeded.names.todayRoot]);
       });
 
       await test.step('select-all under Bookmarked adds only the bookmarked trace to annotation queue', async () => {

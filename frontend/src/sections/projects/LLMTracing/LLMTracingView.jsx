@@ -513,6 +513,17 @@ const ComponentLoader = () => (
   </Box>
 );
 
+// The span list accepts structured filters. The top-level bookmarked flag
+// belongs to the trace list only.
+const BOOKMARKED_TRACE_FILTER = {
+  column_id: "trace_bookmarked",
+  filter_config: {
+    filter_type: "boolean",
+    filter_op: "equals",
+    filter_value: true,
+  },
+};
+
 const defaultFilterBase = {
   column_id: "",
   filter_config: {
@@ -907,7 +918,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // matching banner is shown only while the grid's `selectAll` is true
   // and the corresponding flag is false.
   const [filterSelectionMode, setFilterSelectionMode] = useState(false); // trace tab
-  const [spanFilterSelectionMode, setSpanFilterSelectionMode] = useState(false); // spans tab
+  const [spanFilterOptIn, setSpanFilterSelectionMode] = useState(false);
+  const spanFilterSelectionMode = spanFilterOptIn && !bookmarkedOnly;
   // Simulator CallLogsGrid has its own client-side selection (paginated,
   // no ag-grid server-side inverted-select-all). Banner visibility keys
   // off `simCallMeta.isAllOnPageSelected && totalCount > pageLimit`.
@@ -1121,6 +1133,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // tab URL key. Detect saved view via readActiveViewTabId — any
       // `view-` tab counts here, including a bare `view-` with no id.
       const onSavedView = readActiveViewTabId(isUserMode) !== null;
+      const bookmarkQuery = bookmarkedOnly ? "&bookmarked=true" : "";
 
       switch (groupKey) {
         case "none":
@@ -1129,10 +1142,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             setActiveViewConfigFromCtx(null);
             switchSelectedTab("trace");
             if (isUserMode) {
-              navigate("?userTab=traces&selectedTab=trace", { replace: true });
+              navigate(`?userTab=traces&selectedTab=trace${bookmarkQuery}`, {
+                replace: true,
+              });
             } else {
               navigate(
-                `/dashboard/observe/${observeId}/llm-tracing?tab=traces&selectedTab=trace`,
+                `/dashboard/observe/${observeId}/llm-tracing?tab=traces&selectedTab=trace${bookmarkQuery}`,
                 { replace: true },
               );
             }
@@ -1148,10 +1163,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               // User Detail has a single "Trace" fixed tab that hosts the
               // selectedTab toggle, so we land on userTab=traces with
               // selectedTab=spans.
-              navigate("?userTab=traces&selectedTab=spans", { replace: true });
+              navigate(`?userTab=traces&selectedTab=spans${bookmarkQuery}`, {
+                replace: true,
+              });
             } else {
               navigate(
-                `/dashboard/observe/${observeId}/llm-tracing?tab=traces&selectedTab=spans`,
+                `/dashboard/observe/${observeId}/llm-tracing?tab=traces&selectedTab=spans${bookmarkQuery}`,
                 { replace: true },
               );
             }
@@ -1187,6 +1204,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       }
     },
     [
+      bookmarkedOnly,
       observeId,
       navigate,
       switchSelectedTab,
@@ -1807,9 +1825,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     () => [...userScopeFilter, ...primaryTraceValidatedFiltersRaw],
     [userScopeFilter, primaryTraceValidatedFiltersRaw],
   );
+  const filterBookmarkedSpans = Boolean(bookmarkedOnly) && !isSimulatorProject;
   const primarySpanValidatedFilters = useMemo(
-    () => [...userScopeFilter, ...primarySpanValidatedFiltersRaw],
-    [userScopeFilter, primarySpanValidatedFiltersRaw],
+    () => [
+      ...userScopeFilter,
+      ...primarySpanValidatedFiltersRaw,
+      ...(filterBookmarkedSpans ? [BOOKMARKED_TRACE_FILTER] : []),
+    ],
+    [userScopeFilter, primarySpanValidatedFiltersRaw, filterBookmarkedSpans],
   );
 
   // Drop filter-mode opt-in when the selection becomes inconsistent (grid
@@ -1884,8 +1907,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     [userScopeFilter, compareTraceValidatedFiltersRaw],
   );
   const compareSpansValidatedFilters = useMemo(
-    () => [...userScopeFilter, ...compareSpansValidatedFiltersRaw],
-    [userScopeFilter, compareSpansValidatedFiltersRaw],
+    () => [
+      ...userScopeFilter,
+      ...compareSpansValidatedFiltersRaw,
+      ...(filterBookmarkedSpans ? [BOOKMARKED_TRACE_FILTER] : []),
+    ],
+    [userScopeFilter, compareSpansValidatedFiltersRaw, filterBookmarkedSpans],
   );
 
   // Every visualization must describe the same selected row set as its grid.
@@ -5325,7 +5352,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               }
               bookmarkedOnly={Boolean(bookmarkedOnly)}
               onToggleBookmarked={
-                selectedTab === "trace" &&
                 projectSource !== PROJECT_SOURCE.SIMULATOR
                   ? () => setBookmarkedOnly((current) => !current)
                   : undefined
@@ -6473,6 +6499,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   visible={
                     selectedTab === "spans" &&
                     traceListProjectReady &&
+                    !filterBookmarkedSpans &&
                     isSpanPageSelectAll &&
                     effectiveSpanSelectionCount.count > 0
                   }

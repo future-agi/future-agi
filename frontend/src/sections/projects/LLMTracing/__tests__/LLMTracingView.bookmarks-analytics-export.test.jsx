@@ -11,6 +11,7 @@ import {
   renderWithRouter,
   screen,
   waitFor,
+  within,
 } from "src/utils/test-utils";
 
 const mocks = vi.hoisted(() => ({
@@ -133,7 +134,11 @@ vi.mock("src/sections/projects/UsersView/useProjectFilterField", () => ({
   default: () => null,
 }));
 
-vi.mock("../GraphSection/PrimaryGraph", () => ({ default: () => null }));
+vi.mock("../GraphSection/PrimaryGraph", () => ({
+  default: ({ filters }) => (
+    <div data-testid="chart-filters">{JSON.stringify(filters)}</div>
+  ),
+}));
 
 vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -185,11 +190,6 @@ vi.mock("../useLLMTracingFilters", async () => {
   };
 });
 
-vi.mock("../SpanGrid", async () => {
-  const ReactModule = await import("react");
-  return { default: ReactModule.forwardRef(() => null) };
-});
-
 vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
   const ReactModule = await import("react");
   return {
@@ -216,9 +216,16 @@ vi.mock("ag-grid-react", async (importOriginal) => {
   const ReactModule = await import("react");
   const AgGridReact = ReactModule.forwardRef(
     function MockAgGridReact(props, ref) {
+      // Suspense can discard a render before the grid ever mounts.
       const instanceKey = ReactModule.useRef({});
-      mocks.agGridProps = props;
-      mocks.agGridInstances.set(instanceKey.current, props);
+      ReactModule.useLayoutEffect(() => {
+        const key = instanceKey.current;
+        mocks.agGridProps = props;
+        mocks.agGridInstances.set(key, props);
+        return () => {
+          mocks.agGridInstances.delete(key);
+        };
+      }, [props]);
       ReactModule.useImperativeHandle(ref, () => ({ api: null }), []);
       return <div data-testid="mock-ag-grid" />;
     },
@@ -226,6 +233,7 @@ vi.mock("ag-grid-react", async (importOriginal) => {
   return { ...(await importOriginal()), AgGridReact };
 });
 
+import { ASK_SEED_PARAM, readHandoff } from "../../observeHandoff";
 import TraceGrid from "../TraceGrid";
 import LLMTracingView from "../LLMTracingView";
 import { TRACE_BOOKMARK_COLUMN_ID } from "../Renderers/bookmarkColumn";
@@ -269,6 +277,8 @@ beforeEach(() => {
   mocks.readQuery.mockReset();
   mocks.agGridProps = null;
   mocks.agGridInstances.clear();
+  // The default view restores Compare and display toggles on the next mount.
+  localStorage.removeItem("observe-display-u1-ws-1-project-1");
   mocks.callLogsGridProps = null;
   mocks.urlState = {};
   mocks.observeHeader.setHeaderConfig.mockClear();
@@ -495,6 +505,10 @@ describe("Trace Bookmarks mounted in TraceGrid", () => {
 });
 
 describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk Export", () => {
+  const viewReady = { timeout: 5000 };
+  const waitForToolbar = () =>
+    screen.findByRole("button", { name: "Display" }, viewReady);
+
   const renderTracingView = () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -511,13 +525,138 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
     const user = userEvent.setup();
     renderTracingView();
 
-    await screen.findByRole("button", { name: "Display" });
+    await waitForToolbar();
     const bookmarkedBtn = screen.getByRole("button", { name: "Bookmarked" });
     expect(bookmarkedBtn).toHaveAttribute("aria-pressed", "false");
 
     await user.click(bookmarkedBtn);
     expect(bookmarkedBtn).toHaveAttribute("aria-pressed", "true");
   });
+
+  const checkSpans = async (active, truncated = false) => {
+    expect(screen.getByRole("button", { name: "Bookmarked" })).toHaveAttribute(
+      "aria-pressed",
+      String(active),
+    );
+    mocks.readQuery.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          table: [],
+          config: [],
+          metadata: { total_rows: 0, bookmark_filter_truncated: truncated },
+        },
+      },
+    });
+    const spanGrids = () =>
+      Array.from(mocks.agGridInstances.values()).filter(
+        (grid) =>
+          grid.context?.entityType === "span" && grid.serverSideDatasource,
+      );
+    await waitFor(() => expect(spanGrids()).toHaveLength(2), viewReady);
+    mocks.readQuery.mockClear();
+    await act(async () => {
+      await Promise.all(
+        spanGrids().map((grid) =>
+          grid.serverSideDatasource.getRows({
+            request: { startRow: 0, endRow: 30 },
+            api: { isDestroyed: () => false, forEachNode: vi.fn() },
+            success: vi.fn(),
+            fail: vi.fn(),
+          }),
+        ),
+      );
+    });
+    const calls = mocks.readQuery.mock.calls.filter(
+      ([url]) => url === "/tracer/observation-span/list_spans_observe/",
+    );
+    expect(calls).toHaveLength(1);
+    const { params } = calls[0][1];
+    expect(params).not.toHaveProperty("bookmarked");
+    expect(JSON.parse(params.filters)).toEqual(active ? [bookmarkFilter] : []);
+  };
+
+  it("filters the comparison grid and both span charts", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = {
+      selectedTab: "spans",
+      bookmarked: true,
+      showCompare: true,
+    };
+    renderTracingView();
+    const comparison = await screen.findByRole(
+      "tab",
+      { name: "Comparison Graph" },
+      viewReady,
+    );
+    await user.click(comparison);
+    expect(comparison).toHaveAttribute("aria-selected", "true");
+    await checkSpans(true, true);
+    expect(
+      await screen.findByText(/Showing spans from the 5,000/, {}, viewReady),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      const charts = screen.getAllByTestId("chart-filters");
+      expect(charts).toHaveLength(2);
+      for (const chart of charts) {
+        expect(JSON.parse(chart.textContent)).toEqual([bookmarkFilter]);
+      }
+    }, viewReady);
+    await user.click(screen.getByRole("button", { name: "Bookmarked" }));
+    await checkSpans(false);
+    expect(screen.queryByText(/Showing spans from the 5,000/)).toBeNull();
+    for (const chart of screen.getAllByTestId("chart-filters")) {
+      expect(JSON.parse(chart.textContent)).toEqual([]);
+    }
+  });
+
+  it("hands Bookmarked to Ask and blocks unscoped evaluators", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { selectedTab: "spans", bookmarked: true };
+    renderTracingView();
+    await waitForToolbar();
+    await user.click(screen.getByRole("button", { name: "Evaluate" }));
+    const add = await screen.findByRole("menuitem", { name: /Add evaluators/ });
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).toHaveTextContent("Turn off Bookmarked");
+    await user.click(screen.getByRole("menuitem", { name: /Ask a question/ }));
+    const url = new URL(
+      mocks.navigate.mock.lastCall[0],
+      window.location.origin,
+    );
+    expect(readHandoff(url.searchParams.get(ASK_SEED_PARAM))).toMatchObject({
+      unit: "spans",
+      filters: [bookmarkFilter],
+    });
+  });
+
+  it.each([true, false])(
+    "keeps Bookmarked %s across Trace and Spans and scopes the span request",
+    async (enabled) => {
+      const user = userEvent.setup();
+      renderTracingView();
+      const bookmark = () => screen.getByRole("button", { name: "Bookmarked" });
+      const tab = (name) => {
+        const group = screen.getByRole("group", { name: "Group traces by" });
+        return within(group).getByRole("button", { name });
+      };
+      const switchTo = async (name) => {
+        await user.click(tab(name));
+        expect(tab(name)).toHaveAttribute("aria-pressed", "true");
+      };
+      await waitForToolbar();
+      if (enabled) await user.click(bookmark());
+      await switchTo("Spans");
+      await checkSpans(enabled);
+      await switchTo("Trace");
+      expect(bookmark()).toHaveAttribute("aria-pressed", String(enabled));
+      await switchTo("Spans");
+      await user.click(bookmark());
+      await checkSpans(!enabled);
+      await switchTo("Trace");
+      expect(bookmark()).toHaveAttribute("aria-pressed", String(!enabled));
+    },
+  );
 
   it("mounts the Bulk Export entry point in LLMTracingView wired to /tracer/bulk-exports/ and /tracer/export-schedules/", async () => {
     const user = userEvent.setup();
@@ -528,7 +667,7 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
 
     renderTracingView();
 
-    await screen.findByRole("button", { name: "Display" });
+    await waitForToolbar();
     const exportBtn = screen.getByRole("button", { name: "Export" });
     await user.click(exportBtn);
 
@@ -637,6 +776,14 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
     expect(scoreRoute).toBeDefined();
   });
 
+  const bookmarkFilter = {
+    column_id: "trace_bookmarked",
+    filter_config: {
+      filter_type: "boolean",
+      filter_op: "equals",
+      filter_value: true,
+    },
+  };
   const allToggles = {
     hasEvalFilter: true,
     showErrors: true,
@@ -675,7 +822,7 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
       data: { id: "job-1", status: "queued" },
     });
     renderTracingView();
-    await screen.findByRole("button", { name: "Display" });
+    await waitForToolbar();
 
     await waitFor(() =>
       expect(lastHeaderConfig()?.filterTrace).toEqual(toggleFilters),
@@ -720,11 +867,14 @@ describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk E
       data: { id: "job-1", status: "queued" },
     });
     renderTracingView();
-    await screen.findByRole("button", { name: "Display" });
+    await waitForToolbar();
 
     await waitFor(() => {
       expect(lastHeaderConfig()?.selectedTab).toBe("spans");
-      expect(lastHeaderConfig()?.filterSpan).toEqual(toggleFilters);
+      expect(lastHeaderConfig()?.filterSpan).toEqual([
+        bookmarkFilter,
+        ...toggleFilters,
+      ]);
     });
     const header = lastHeaderConfig();
 

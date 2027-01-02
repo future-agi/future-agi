@@ -280,6 +280,10 @@ from tracer.services.topics.observe_filter import (
     project_of_version,
     topic_not_applied,
 )
+from tracer.services.trace_bookmarks import (
+    TRACE_BOOKMARK_FILTER_MAX_IDS,
+    bookmarked_trace_pairs,
+)
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
 from tracer.utils.annotations import (
@@ -360,9 +364,6 @@ TRACE_DETAIL_SPAN_LIMIT_MESSAGE = (
 # remaining time; concurrent finite page hydration therefore cannot extend the
 # endpoint beyond that wall deadline.
 TRACE_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
-# Upper bound on the bookmarked-trace id set bound into the list's IN/NOT IN
-# predicate (most recently bookmarked first).
-TRACE_BOOKMARK_FILTER_MAX_IDS = 5000
 TRACE_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 TRACE_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # The recording gate of a page of trace rows (the trace row list, the trace
@@ -887,22 +888,14 @@ def _trace_bookmark_filter_scope(bookmarked, project_ids, *, reused_id_probe=Non
     """
     if bookmarked is None:
         return None, False
-    from tracer.models.trace import TraceOverlay
-
     proj_list = [str(p) for p in (project_ids or []) if p]
-    pairs = list(
-        TraceOverlay.objects.filter(
-            project_id__in=proj_list, bookmarked=True, deleted=False
-        )
-        .order_by("-updated_at")
-        .values_list("project_id", "trace_id")[: TRACE_BOOKMARK_FILTER_MAX_IDS + 1]
+    pairs, truncated = bookmarked_trace_pairs(
+        proj_list, limit=TRACE_BOOKMARK_FILTER_MAX_IDS
     )
-    truncated = len(pairs) > TRACE_BOOKMARK_FILTER_MAX_IDS
     if truncated:
         logger.warning(
             "trace_bookmark_filter_truncated", limit=TRACE_BOOKMARK_FILTER_MAX_IDS
         )
-        pairs = pairs[:TRACE_BOOKMARK_FILTER_MAX_IDS]
     projects_by_id: dict[str, set[str]] = {}
     for bookmark_project_id, trace_id in pairs:
         projects_by_id.setdefault(str(trace_id), set()).add(str(bookmark_project_id))
@@ -9611,7 +9604,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         except (UnsupportedFilterShapeError, FilterPrincipalContextError):
             return self._gm.bad_request("Agent graph filter configuration is invalid")
         except Exception as exc:
-            if is_clickhouse_api_read_unavailable_error(exc):
+            if isinstance(exc, GraphActionUnavailable) or (
+                is_clickhouse_api_read_unavailable_error(exc)
+            ):
                 logger.warning(
                     "agent_graph_query_unavailable",
                     project_id=str(project_id or ""),

@@ -20,6 +20,7 @@ import pytest
 from django.core.cache import cache
 
 from tracer.models.insights import InsightRun, InsightUnit
+from tracer.models.trace import TraceOverlay
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
 from tracer.services.clickhouse import exact_graph_reads
@@ -413,6 +414,30 @@ def _counted_and_picked(project, unit, filters=(WINDOW,)):
         )
         assert set(extents) == {rid for rid, _ in picked}
     return population.count, {rid for rid, _ in picked}
+
+
+def test_ask_counts_and_picks_only_spans_of_bookmarked_traces(
+    seeded, ch_client, observe_project
+):
+    bookmark = {
+        "column_id": "trace_bookmarked",
+        "filter_config": {
+            "filter_type": "boolean",
+            "filter_op": "equals",
+            "filter_value": True,
+        },
+    }
+    filters = [WINDOW, bookmark]
+    assert _counted_and_picked(observe_project, "spans", filters) == (0, set())
+
+    trace_id, _other = _root_traces(ch_client, observe_project, seeded["U3"])
+    TraceOverlay.objects.create(
+        project_id=observe_project.id, trace_id=trace_id, bookmarked=True
+    )
+    assert _counted_and_picked(observe_project, "spans", filters) == (
+        2,
+        {f"{trace_id}-root", f"{trace_id}-llm"},
+    )
 
 
 def test_deleted_rows_are_not_counted_or_picked_before_their_parts_merge(
