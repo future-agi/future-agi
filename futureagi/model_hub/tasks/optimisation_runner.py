@@ -6,6 +6,7 @@ from django.db import close_old_connections
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.views.develop_optimiser import DevelopOptimizer
+from tfc.capabilities.optimization import check_self_hosted_optimization
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 
@@ -48,6 +49,7 @@ def process_optimization(optimization):
         if not claimed:
             return
         try:
+            check_self_hosted_optimization(activity=True)
             optimizer = DevelopOptimizer(optim_obj_id=optimization.id)
             optimizer.run()
         except Exception:

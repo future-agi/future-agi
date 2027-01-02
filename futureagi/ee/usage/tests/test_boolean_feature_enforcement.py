@@ -154,6 +154,7 @@ class TestBooleanFeatureEnforcement:
         from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 
         view = DatasetOptimizationViewSet()
+        view.action = "create"
 
         request = MagicMock()
         request.user.organization.id = "org-1"

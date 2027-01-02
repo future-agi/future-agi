@@ -41,6 +41,7 @@ from simulate.utils.agent_prompt_optimiser import (
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
 from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+from tfc.capabilities.optimization import check_self_hosted_optimization
 from tfc.temporal.common.evaluation_denials import (
     terminal_evaluation_denial,
     terminal_missing_package,
@@ -142,6 +143,7 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            check_self_hosted_optimization(activity=True)
             optimiser_type = run.optimiser_type
             configuration = run.configuration or {}
 
@@ -225,6 +227,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            check_self_hosted_optimization(activity=True)
             total_trials = _compute_total_trials(
                 run.optimiser_type, run.configuration or {}
             )

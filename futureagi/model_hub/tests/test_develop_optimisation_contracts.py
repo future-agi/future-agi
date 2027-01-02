@@ -14,6 +14,9 @@ from model_hub.models.choices import (
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
 
 def response_rows(response):
@@ -141,6 +144,7 @@ def test_optimisation_create_rejects_unknown_request_fields(auth_client):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("optimization_license")
 def test_optimisation_authenticated_lifecycle_scopes_dataset_rows(
     auth_client, organization, workspace, user, monkeypatch
 ):
@@ -265,6 +269,7 @@ def test_optimisation_routes_reject_same_org_other_workspace_and_cross_org_rows(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("optimization_license")
 def test_optimisation_create_and_update_reject_columns_outside_selected_dataset(
     auth_client, organization, workspace, user, monkeypatch
 ):

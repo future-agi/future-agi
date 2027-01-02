@@ -277,7 +277,7 @@ await provider.shutdown(); // 스크립트가 종료되기 전에 트레이스 �
 실패 원인을 해결하는 변경 사항을 찾아 배포 전에 검증합니다.
 
 - <b>[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)</b>\*: 실패한 실행에서 출발해 기존 통과 사례를 깨뜨리지 않으면서 실패 사례를 해결하는 에이전트 버전을 찾습니다. 변경을 허용할 대상(지침, 도구, 설정, 코드)과 비용 및 응답 시간 한도를 직접 정합니다. 탐색 과정에서 보지 않은 사례로 결과를 검증합니다. 변경 내역을 검토한 뒤 배포 여부를 결정하면 됩니다.
-- <b>[프롬프트 최적화](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>: 데이터셋을 대상으로 GEPA, ProTeGi, PromptWizard, 베이지안 탐색, 메타 프롬프팅 또는 무작위 탐색을 사용해 프롬프트를 개선하고 시도별 변경 내역을 비교합니다.
+- <b>[프롬프트 최적화](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>\*: 데이터셋을 대상으로 GEPA, ProTeGi, PromptWizard, 베이지안 탐색, 메타 프롬프팅 또는 무작위 탐색을 사용해 프롬프트를 개선하고 시도별 변경 내역을 비교합니다.
 
 <a id="gateway-and-guardrails"></a>
 
@@ -369,7 +369,7 @@ Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워�
 
 ## 오픈 소스와 데이터
 
-핵심 기능에는 Apache 2.0 라이선스가 적용됩니다. 이름이 `ee/`인 디렉터리의 코드에는 [Future AGI Enterprise 라이선스](../../LICENSE-EE)가 적용됩니다. 자체 호스팅 환경에서 Error Feed, Insights, Instant eval, Turing models, Protect models, Epoch를 사용하려면 해당 기능이 명시된 Enterprise 라이선스 키가 필요합니다. Falcon AI에는 Enterprise 요금제가 필요합니다. 자세한 내용은 [Enterprise Edition 참조 문서](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)를 확인하세요. Jev 평가는 자체 TypeSafe 또는 OpenRouter 키로 모든 에디션에서 사용할 수 있습니다. [NOTICE](../../NOTICE)도 참고하세요.
+핵심 기능에는 Apache 2.0 라이선스가 적용됩니다. 이름이 `ee/`인 디렉터리의 코드에는 [Future AGI Enterprise 라이선스](../../LICENSE-EE)가 적용됩니다. 자체 호스팅 환경에서 Error Feed, Insights, Instant eval, 프롬프트 최적화, Turing models, Protect models, Epoch를 사용하려면 해당 기능이 명시된 Enterprise 라이선스 키가 필요합니다. Falcon AI에는 Enterprise 요금제가 필요합니다. 자세한 내용은 [Enterprise Edition 참조 문서](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)를 확인하세요. Jev 평가는 자체 TypeSafe 또는 OpenRouter 키로 모든 에디션에서 사용할 수 있습니다. [NOTICE](../../NOTICE)도 참고하세요.
 
 <a id="telemetry"></a>
 

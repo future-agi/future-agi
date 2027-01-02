@@ -17,14 +17,12 @@ from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.tests.test_dataset_optimization import create_optimization_run
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("optimization_license")]
 START = "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow"
-
-
-@pytest.fixture(autouse=True)
-def _entitled(monkeypatch):
-    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *_, **__: None)
 
 
 @pytest.fixture

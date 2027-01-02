@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import { render, screen } from "src/utils/test-utils";
 import TestExecutionDetailTabs from "../TestExecutionDetailTabs";
 import FixMyAgentHeader from "../FixMyAgentDrawer/FixMyAgentHeader";
@@ -41,6 +42,10 @@ describe("Run Simulation's Debug failures panel", () => {
 
   // Environments opens the same optimization form from "Launch optimization".
   it("offers to launch an optimization", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["capabilities"], {
+      data: { features: { optimization: { allowed: true } } },
+    });
     render(
       <FixableRecommendations
         summary="Callers are put on hold too long."
@@ -48,6 +53,7 @@ describe("Run Simulation's Debug failures panel", () => {
         agentLevelFixableRecommendations={[]}
         refetch={vi.fn()}
       />,
+      { queryClient },
     );
     expect(
       screen.getByRole("button", { name: "Launch optimization" }),

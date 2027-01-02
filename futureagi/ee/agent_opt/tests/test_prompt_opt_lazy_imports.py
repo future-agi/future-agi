@@ -14,6 +14,9 @@ from unittest.mock import Mock
 import pytest
 from temporalio.exceptions import ActivityError, ApplicationError
 
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 from tfc.ee_loader import is_missing_ee
 from tfc.temporal.agent_prompt_optimiser import activities as agent_activities
 from tfc.temporal.common.evaluation_denials import evaluation_denial_message
@@ -267,6 +270,7 @@ def stored_run(monkeypatch):
     return run
 
 
+@pytest.mark.usefixtures("optimization_license")
 def test_agent_run_is_skipped_only_when_ee_is_missing(monkeypatch, stored_run):
     from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser
 

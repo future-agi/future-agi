@@ -32,8 +32,8 @@ class FeatureDefinition:
     # by default and run FREE on self-hosted deployments (OSS or EE, any
     # license state). Setting oss_locked=True additionally requires a valid
     # license off-cloud — reserved for managed compute, the error feed,
-    # Instant eval, Insights, Topics, Epoch (fix_my_agent), and Enterprise
-    # security / governance / retention / privacy features.
+    # Instant eval, Insights, Topics, Epoch (fix_my_agent), prompt
+    # optimization and Enterprise security / governance / retention / privacy.
     oss_locked: bool = False
     required_service: str | None = None
     metering_dimension: str | None = None
@@ -217,6 +217,7 @@ FEATURE_FIX_MY_AGENT = FeatureDefinition(
 
 FEATURE_OPTIMIZATION = FeatureDefinition(
     id="optimization",
+    oss_locked=True,
     display_name="Optimization",
     oss_baseline=False,
     requires_license=True,
@@ -453,10 +454,8 @@ PAID_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.requires_license
 )
 
-# Paid features that stay license-gated even off-cloud (managed compute,
-# Error Feed, Instant eval, Insights, Topics, Epoch, and Enterprise security /
-# governance / retention / privacy features). Everything else in
-# PAID_FEATURES, Jev included, is free on self-hosted.
+# Self-hosted installations need a license for these features. The rest
+# of PAID_FEATURES, including Jev and agentic evals, stays free off Cloud.
 OSS_LOCKED_FEATURES: frozenset[str] = frozenset(
     f.id for f in _ALL_FEATURES if f.oss_locked
 )

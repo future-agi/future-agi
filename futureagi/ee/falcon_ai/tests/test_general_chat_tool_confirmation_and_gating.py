@@ -126,6 +126,10 @@ def test_drop_unentitled_tools_hides_all_entitled_tools_on_service_failure(
         raise RuntimeError("entitlement service unavailable")
 
     monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", _boom)
+    # Self-hosted keeps existing optimization runs reachable without this service.
+    monkeypatch.setattr(
+        "tfc.capabilities.optimization.uses_cloud_optimization_plan", lambda: True
+    )
     all_general = load_tools_for_mode("general")
     entitled_names = {
         t.name

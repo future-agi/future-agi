@@ -46,6 +46,7 @@ from simulate.utils.agent_prompt_optimiser import (
     get_agent_prompt_optimiser_run_graph_data,
     get_agent_prompt_optimiser_run_steps,
 )
+from tfc.capabilities.optimization import check_self_hosted_optimization
 from tfc.temporal.agent_prompt_optimiser.client import (
     start_agent_prompt_optimiser_workflow,
 )
@@ -268,6 +269,8 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     )
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        # Both start and rerun create a run. Refuse before validation or writes.
+        check_self_hosted_optimization()
         try:
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():

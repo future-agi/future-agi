@@ -1,5 +1,7 @@
 import asyncio
-from types import SimpleNamespace
+from collections.abc import Callable, Iterator
+from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +24,9 @@ from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationCreateSerializer,
     DatasetOptimizationListSerializer,
+)
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
 )
 from tfc.tests.published_contract import assert_documented
 
@@ -52,13 +57,11 @@ def workspace(db, organization, user):
 
 
 @pytest.fixture
-def auth_client(user, workspace, monkeypatch):
+def auth_client(
+    user: User, workspace: Workspace, optimization_license: Callable[[bool], None]
+) -> Iterator[Any]:
     from conftest import WorkspaceAwareAPIClient
 
-    monkeypatch.setattr(
-        "tfc.ee_gating.check_ee_feature",
-        lambda *args, **kwargs: None,
-    )
     client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
     client.set_workspace(workspace)
@@ -865,6 +868,51 @@ class TestCreateDeprecatedModelGuard:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "no longer available" in str(response.json())
 
+    @pytest.mark.parametrize("rerun", [False, True])
+    def test_license_required_to_run_but_history_stays_readable(
+        self,
+        auth_client: Any,
+        output_column: Column,
+        ai_model: AIModel,
+        user_eval_metric: UserEvalMetric,
+        optimization_license: Callable[[bool], None],
+        rerun: bool,
+        django_capture_on_commit_callbacks: Callable[..., Any],
+    ) -> None:
+        path = "/model-hub/dataset-optimization/"
+        run = create_optimization_run(output_column, optimizer_model=ai_model)
+        optimization_license(False)
+        listing = auth_client.get(path)
+        assert listing.status_code == 200
+        assert str(run.id) in {row["id"] for row in listing.json()["result"]["table"]}
+        detail = auth_client.get(f"{path}{run.id}/")
+        assert detail.status_code == 200
+        assert detail.json()["result"]["optimiser_name"] == run.name
+
+        # The rerun drawer resubmits the old configuration as a new run.
+        payload = self._payload(
+            output_column,
+            name="Rerun" if rerun else "New run",
+            optimizer_model_id="gpt-4o-mini",
+            optimizer_config=run.optimizer_config if rerun else {"num_variations": 2},
+            user_eval_template_ids=[str(user_eval_metric.id)],
+        )
+        with patch(
+            "tfc.temporal.dataset_optimization.client.start_dataset_optimization_workflow"
+        ) as start:
+            with django_capture_on_commit_callbacks(execute=True):
+                response = auth_client.post(path, payload, format="json")
+            assert response.status_code == 402
+            assert response.json()["error"]["code"] == "LICENSE_MISSING"
+            start.assert_not_called()
+            assert not OptimizeDataset.objects.filter(name=payload["name"]).exists()
+
+            optimization_license(True)
+            with django_capture_on_commit_callbacks(execute=True):
+                response = auth_client.post(path, payload, format="json")
+            assert response.status_code == 201
+            start.assert_called_once()
+
     def test_create_allows_available_model(
         self, auth_client, output_column, ai_model, user_eval_metric
     ):
@@ -1164,13 +1212,32 @@ class _NoopHeartbeater:
 
 
 @pytest.fixture
-def optimization_activities(monkeypatch):
+def optimization_activities(
+    monkeypatch: pytest.MonkeyPatch, optimization_license: Callable[[bool], None]
+) -> ModuleType:
     from tfc.temporal.dataset_optimization import activities
 
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setattr(activities, "Heartbeater", _NoopHeartbeater)
-    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **kw: None)
     return activities
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("entry", ["setup_run_activity", "run_optimization_activity"])
+def test_dataset_worker_rechecks_license(
+    optimization_activities: ModuleType,
+    output_column: Column,
+    optimization_license: Callable[[bool], None],
+    entry: str,
+) -> None:
+    run = create_optimization_run(output_column)
+    optimization_license(False)
+    with pytest.raises(ApplicationError) as caught:
+        asyncio.run(getattr(optimization_activities, entry)({"run_id": str(run.id)}))
+    assert caught.value.non_retryable
+    assert caught.value.type == "CapabilityDenied"
+    run.refresh_from_db()
+    assert run.status == OptimizeDataset.StatusType.PENDING
 
 
 @pytest.mark.django_db(transaction=True)

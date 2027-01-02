@@ -41,6 +41,7 @@ def create_optimization_run(
     from model_hub.models.develop_dataset import Column
     from model_hub.models.optimize_dataset import OptimizeDataset
     from model_hub.utils.workspace_scope import workspace_filter
+    from tfc.capabilities.optimization import check_self_hosted_optimization
 
     if algorithm not in VALID_ALGORITHMS:
         return ServiceError(
@@ -66,6 +67,7 @@ def create_optimization_run(
 
     dataset = column.dataset
 
+    check_self_hosted_optimization()
     # Create optimization run
     opt_run = OptimizeDataset.objects.create(
         name=name,

@@ -107,7 +107,10 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
     useCapabilities: () => ({
       data: {
         coding_agent_attempts_enabled: codingAgentOn(),
-        features: { insights: { allowed: insightsAllowed() } },
+        features: {
+          insights: { allowed: insightsAllowed() },
+          optimization: { allowed: true },
+        },
       },
       isLoading: false,
       isError: false,

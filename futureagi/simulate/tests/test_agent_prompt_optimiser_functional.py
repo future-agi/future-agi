@@ -1,6 +1,8 @@
 """Functional CRUD + sub-resource + trial-route coverage for the agent prompt optimiser viewset."""
 
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -24,6 +26,9 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
     TrialItemResult,
+)
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
 )
 
 
@@ -216,8 +221,10 @@ def mock_provider_logo(monkeypatch):
 
 
 @pytest.fixture
-def mock_optimiser_side_effects(monkeypatch):
-    calls = {"api_key": [], "steps": [], "workflow": []}
+def mock_optimiser_side_effects(
+    monkeypatch: pytest.MonkeyPatch, optimization_license: Callable[[bool], None]
+) -> dict[str, list[Any]]:
+    calls: dict[str, list[Any]] = {"api_key": [], "steps": [], "workflow": []}
 
     def fake_get_api_key_for_model(**kwargs):
         calls["api_key"].append(kwargs)
@@ -332,6 +339,43 @@ class TestAgentPromptOptimiserCRUD:
 
         assert rows == expected
         assert many_run_trial_queries == one_run_trial_queries
+
+    @pytest.mark.parametrize("rerun", [False, True])
+    def test_license_required_to_run_but_history_stays_readable(
+        self,
+        auth_client: Any,
+        active_fixture: SimpleNamespace,
+        mock_provider_logo: None,
+        mock_optimiser_side_effects: dict[str, list[Any]],
+        optimization_license: Callable[[bool], None],
+        rerun: bool,
+    ) -> None:
+        path = "/simulate/api/agent-prompt-optimiser/"
+        run = active_fixture.run
+        optimization_license(False)
+        listing = auth_client.get(path)
+        assert listing.status_code == 200
+        assert str(run.id) in {row["id"] for row in listing.data["result"]["table"]}
+        detail = auth_client.get(f"{path}{run.id}/")
+        assert detail.status_code == 200
+        assert detail.data["result"]["optimiser_name"] == run.name
+
+        payload = _create_payload(active_fixture.test_execution.id)
+        if rerun:
+            payload.update(name=f"{run.name} - Rerun", model=run.model)
+        runs = AgentPromptOptimiserRun.no_workspace_objects.filter(
+            test_execution=active_fixture.test_execution
+        )
+        before = runs.count()
+        response = auth_client.post(path, payload, format="json")
+        assert response.status_code == 402
+        assert response.json()["error"]["code"] == "LICENSE_MISSING"
+        assert runs.count() == before
+        assert not any(mock_optimiser_side_effects.values())
+
+        optimization_license(True)
+        assert auth_client.post(path, payload, format="json").status_code == 201
+        assert len(mock_optimiser_side_effects["workflow"]) == 1
 
     def test_create_persists_run_scoped_to_workspace(
         self,

@@ -22,6 +22,9 @@ from simulate.models import (
     TestExecution,
     TrialItemResult,
 )
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
 RUN_ID = "00000000-0000-4000-8000-000000001020"
 TRIAL_ID = "00000000-0000-4000-8000-000000001021"
@@ -334,6 +337,7 @@ def test_agent_prompt_optimiser_read_routes_scope_to_request_workspace(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("optimization_license")
 def test_agent_prompt_optimiser_create_scopes_test_execution_before_work(
     auth_client, organization, workspace, user, monkeypatch
 ):

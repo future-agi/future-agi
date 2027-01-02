@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import React, { useState } from "react";
 import {
   SuggestionAccordion,
@@ -47,6 +48,7 @@ const FixableRecommendations = ({
     selectedFixableRecommendations: s.selectedFixableRecommendations,
     toggleSelectedFixableRecommendation: s.toggleSelectedFixableRecommendation,
   }));
+  const runAccess = useOptimizationAccess();
   const theme = useTheme();
   const { getGridApi } = useTestDetail();
   const gridApi = getGridApi();
@@ -168,11 +170,12 @@ const FixableRecommendations = ({
                   startIcon={
                     <SvgColor src="/assets/icons/navbar/ic_optimize.svg" />
                   }
+                  disabled={runAccess.blocked}
                   onClick={() => {
                     setCreateEditOptimizationOpen(true);
                   }}
                 >
-                  Launch optimization
+                  {runAccess.label("Launch optimization")}
                 </Button>
               </Box>
             </Box>

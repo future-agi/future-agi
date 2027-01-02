@@ -22,6 +22,9 @@ def evaluation_denial_message(error):
     if isinstance(error, ApplicationError) and error.type == "EvaluationDenied":
         denial = error.details[0]
         return f"{denial['code']}: {denial['message']}"
-    if isinstance(error, ApplicationError) and error.type == "FeatureUnavailable":
+    if isinstance(error, ApplicationError) and error.type in (
+        "FeatureUnavailable",
+        "CapabilityDenied",
+    ):
         return error.message
     return None

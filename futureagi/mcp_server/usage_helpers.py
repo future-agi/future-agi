@@ -13,6 +13,7 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.models.usage import MCPUsageRecord
+from tfc.capabilities.optimization import allows_unlicensed_run_tool
 from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
@@ -299,7 +300,11 @@ def get_enabled_tools(connection):
             and tool.name not in disabled_tools
             and tool.is_available()
             and tool.is_switched_on()
-            and (tool.entitlement is None or has_entitlement(tool.entitlement))
+            and (
+                tool.entitlement is None
+                or allows_unlicensed_run_tool(tool.name, tool.entitlement)
+                or has_entitlement(tool.entitlement)
+            )
         ):
             enabled_tool_names.add(tool.name)
 

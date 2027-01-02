@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { localProviderLogo } from "src/utils/localProviderLogo";
 /* eslint-disable react/prop-types */
 import {
@@ -39,6 +40,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
     provider_logo: providerLogo,
     start_time: startTime,
   } = optimization || {};
+  const runAccess = useOptimizationAccess();
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [createEditOptimizationModalOpen, setCreateEditOptimizationModalOpen] =
     useState(null);
@@ -157,6 +159,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
             <Button
               variant="outlined"
               size="small"
+              disabled={runAccess.blocked}
               sx={{ borderColor: "divider" }}
               startIcon={
                 <SvgColor src={"/assets/icons/navbar/ic_evaluate.svg"} />
@@ -167,7 +170,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
                 )
               }
             >
-              Rerun Optimization
+              {runAccess.label("Rerun Optimization")}
             </Button>
 
             {/* <Button

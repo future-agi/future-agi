@@ -4909,12 +4909,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="improve-prompt")
     def improve_prompt(self, request):
+        from tfc.capabilities.optimization import uses_cloud_optimization_plan
         from tfc.ee_gating import EEFeature, check_ee_feature
 
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        if uses_cloud_optimization_plan():
+            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
         return _prompt_job_unavailable()
 
     @action(detail=True, methods=["get"], url_path="get-sdk-code/(?P<language>[^/.]+)?")

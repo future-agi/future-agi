@@ -9,8 +9,11 @@ import pytest
 from model_hub.models.ai_model import AIModel
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.tasks import prompt_template_optimizer
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("optimization_license")]
 
 QUOTED_MODEL_ID = "model-a') OR OrgID != ('"
 QUOTED_VERSION = "v1' OR 1=1 OR ModelVersion = '"

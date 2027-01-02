@@ -31,6 +31,7 @@ from model_hub.utils.dataset_optimization import (
     update_dataset_optimization_step,
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
+from tfc.capabilities.optimization import check_self_hosted_optimization
 from tfc.ee_loader import is_missing_ee
 from tfc.temporal.common.evaluation_denials import (
     terminal_evaluation_denial,
@@ -173,6 +174,7 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except OptimizeDataset.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            check_self_hosted_optimization(activity=True)
             optimizer_algorithm = run.optimizer_algorithm
             configuration = run.optimizer_config or {}
 

@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import React, {
   useCallback,
   useEffect,
@@ -161,6 +162,7 @@ export default function DatasetHeaderBar({
   const [baseOpen, setBaseOpen] = useState(false);
   const [compareSel, setCompareSel] = useState({ ids: [], values: [] });
   const [copied, flash] = useCopiedFlash();
+  const runAccess = useOptimizationAccess();
   const { setOpenRunOptimization } = useRunOptimizationStore();
   const { processingComplete } = useDatasetOriginStore();
 
@@ -319,11 +321,13 @@ export default function DatasetHeaderBar({
         ]),
     {
       id: "optimize",
-      label: "Optimize",
+      label: runAccess.label("Optimize"),
       icon: "solar:magic-stick-3-linear",
       tooltip: "Improve a prompt's accuracy on these rows",
-      disabled: blocked || !canEdit,
-      reason: !canEdit ? "Viewers can't start optimizations" : "Add rows first",
+      disabled: runAccess.blocked || blocked || !canEdit,
+      reason:
+        runAccess.reason ||
+        (!canEdit ? "Viewers can't start optimizations" : "Add rows first"),
       run: () => setOpenRunOptimization(true),
     },
     // The DSX metadata editor is held independently; keep the legacy rename door.
@@ -425,6 +429,7 @@ export default function DatasetHeaderBar({
     [
       dataset,
       blocked,
+      runAccess.reason,
       canEdit,
       canCreate,
       canDelete,

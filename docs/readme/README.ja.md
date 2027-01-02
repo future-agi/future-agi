@@ -277,7 +277,7 @@ await provider.shutdown(); // スクリプトの終了前にトレースを送�
 失敗を解消する変更を見つけ、リリース前に効果を検証します。
 
 - <b>[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)</b>\*：失敗した実行を出発点に、合格済みのケースを壊さずに失敗を解消できるエージェントの変更案を探します。変更を許可する範囲（指示、ツール、設定、コード）と、コストや応答時間の上限は自分で指定します。探索に使っていないケースで結果を検証します。差分を確認し、リリースするかどうかを判断できます。
-- <b>[プロンプトの最適化](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>：データセット上で GEPA、ProTeGi、PromptWizard、ベイズ探索、メタプロンプティング、ランダム探索を使ってプロンプトを改善し、各試行の差分を比較できます。
+- <b>[プロンプトの最適化](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>\*：データセット上で GEPA、ProTeGi、PromptWizard、ベイズ探索、メタプロンプティング、ランダム探索を使ってプロンプトを改善し、各試行の差分を比較できます。
 
 <a id="gateway-and-guardrails"></a>
 
@@ -369,7 +369,7 @@ Future AGI はオープンなインターフェースを使うので、既存の
 
 ## オープンソースとデータの取り扱い
 
-コア部分には Apache 2.0 ライセンスが適用されます。`ee/` という名前のディレクトリにあるコードには [Future AGI Enterprise License](../../LICENSE-EE) が適用されます。セルフホスト環境で Error Feed、Insights、Instant eval、Turing models、Protect models、Epoch を使うには、該当する機能が明記された Enterprise ライセンスキーが必要です。Falcon AI には Enterprise プランが必要です。詳細は [Enterprise Edition リファレンス](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)を参照してください。Jev による評価は、自分の TypeSafe または OpenRouter のキーを使えば、どのエディションでも利用できます。[NOTICE](../../NOTICE) も参照してください。
+コア部分には Apache 2.0 ライセンスが適用されます。`ee/` という名前のディレクトリにあるコードには [Future AGI Enterprise License](../../LICENSE-EE) が適用されます。セルフホスト環境で Error Feed、Insights、Instant eval、プロンプトの最適化、Turing models、Protect models、Epoch を使うには、該当する機能が明記された Enterprise ライセンスキーが必要です。Falcon AI には Enterprise プランが必要です。詳細は [Enterprise Edition リファレンス](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)を参照してください。Jev による評価は、自分の TypeSafe または OpenRouter のキーを使えば、どのエディションでも利用できます。[NOTICE](../../NOTICE) も参照してください。
 
 <a id="telemetry"></a>
 

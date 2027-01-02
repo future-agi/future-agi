@@ -8,6 +8,9 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.column_config import ColumnConfig
 from model_hub.models.metric import Metric
 from model_hub.models.optimize_dataset import OptimizeDataset
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
 
 def assert_unknown_field(response, field_name):
@@ -386,6 +389,7 @@ def test_legacy_optimize_dataset_result_routes_tolerate_clickhouse_read_errors(
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("optimization_license")
 def test_legacy_optimize_dataset_model_create_scopes_model_and_metrics(
     auth_client, organization, workspace, user, monkeypatch
 ):
@@ -526,6 +530,7 @@ def template_dispatches(monkeypatch):
         ("Corpus", "Corpus"),
     ],
 )
+@pytest.mark.usefixtures("optimization_license")
 def test_optimize_dataset_create_accepts_environment_label_or_code(
     auth_client,
     organization,

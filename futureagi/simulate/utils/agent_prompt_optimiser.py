@@ -335,12 +335,14 @@ def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
             the ee package itself the run is skipped instead.
     """
     from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+    from tfc.capabilities.optimization import check_self_hosted_optimization
 
     prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
     # Checked before any data is read.
     count_optimiser_trials(
         prompt_optimiser_run.optimiser_type, prompt_optimiser_run.configuration or {}
     )
+    check_self_hosted_optimization(activity=True)
     try:
         from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
     except ImportError as exc:

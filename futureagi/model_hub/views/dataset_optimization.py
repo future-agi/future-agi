@@ -233,8 +233,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     serializer_class = DatasetOptimizationSerializer
 
     def initial(self, request, *args, **kwargs):
-        """Enforce feature entitlement and refuse OSS optimization create clearly."""
+        """Reruns also use create. Keep history and stop available off Cloud."""
         from tfc.capabilities import service as capability_service
+        from tfc.capabilities.optimization import uses_cloud_optimization_plan
         from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
         from tfc.ee_loader import has_ee
         from tfc.licensing.types import DenialReason, DeploymentFlavor
@@ -243,8 +244,12 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         org = request_organization(request)
         if org is None:
             raise PermissionDenied("Organization context is required.")
-        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
-        if self.action == "create" and (
+        cloud = uses_cloud_optimization_plan()
+        if cloud:
+            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        if self.action != "create":
+            return
+        if (
             capability_service.get_deployment_flavor() == DeploymentFlavor.OSS
             or not has_ee("ee.agenthub")
             or not has_ee("ee.agent_opt")
@@ -254,6 +259,8 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                 detail="Dataset optimization requires Enterprise Edition (EE).",
                 code=DenialReason.EE_CODE_UNAVAILABLE.value,
             )
+        if not cloud:
+            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
 
     def get_queryset(self):
         user_organization = request_organization(self.request)

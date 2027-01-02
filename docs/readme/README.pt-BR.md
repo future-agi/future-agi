@@ -277,7 +277,7 @@ Transforme [sessões de produção, chamadas, transcrições ou linhas de conjun
 Encontre uma mudança que corrija as falhas e comprove o resultado antes de colocá-la em produção.
 
 - **[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)**\*: parte de uma execução com falha e busca uma versão do agente que corrija os casos com falha sem quebrar os que já passavam. Você decide o que ele pode mudar (instruções, ferramentas, configurações ou código) e define limites de custo e tempo de resposta. O Epoch verifica o resultado em casos que não viu durante a busca. Você revisa o diff e decide se coloca a mudança em produção.
-- **[Otimização de prompts](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**: melhore um prompt em um conjunto de dados com GEPA, ProTeGi, PromptWizard, busca bayesiana, metaprompting ou busca aleatória e compare cada tentativa com um diff.
+- **[Otimização de prompts](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**\*: melhore um prompt em um conjunto de dados com GEPA, ProTeGi, PromptWizard, busca bayesiana, metaprompting ou busca aleatória e compare cada tentativa com um diff.
 
 <a id="gateway-and-guardrails"></a>
 
@@ -369,7 +369,7 @@ Para todas as opções, atualizações, instalações em redes isoladas e soluç
 
 ## Código aberto e seus dados
 
-O núcleo usa a licença Apache 2.0. O código nos diretórios chamados `ee/` é regido pela [licença Enterprise da Future AGI](../../LICENSE-EE). Em uma instalação própria, os recursos Error Feed, Insights, Instant eval, Turing models, Protect models e Epoch exigem uma chave de licença Enterprise que os inclua. O Falcon AI exige um plano Enterprise. Consulte os detalhes na [referência da edição Enterprise](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition). As avaliações com Jev funcionam em todas as edições com sua própria chave da TypeSafe ou OpenRouter. Consulte também [NOTICE](../../NOTICE).
+O núcleo usa a licença Apache 2.0. O código nos diretórios chamados `ee/` é regido pela [licença Enterprise da Future AGI](../../LICENSE-EE). Em uma instalação própria, os recursos Error Feed, Insights, Instant eval, otimização de prompts, Turing models, Protect models e Epoch exigem uma chave de licença Enterprise que os inclua. O Falcon AI exige um plano Enterprise. Consulte os detalhes na [referência da edição Enterprise](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition). As avaliações com Jev funcionam em todas as edições com sua própria chave da TypeSafe ou OpenRouter. Consulte também [NOTICE](../../NOTICE).
 
 <a id="telemetry"></a>
 

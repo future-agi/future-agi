@@ -277,7 +277,7 @@ Erstelle Szenarien aus [Sitzungen, Anrufen und Transkripten aus dem Produktivbet
 Finde eine Änderung, die die Fehler behebt, und prüfe ihre Wirkung vor der Freigabe.
 
 - **[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)**\*: Epoch geht von einem fehlgeschlagenen Lauf aus und sucht eine Agentenversion, die die Fehler behebt, ohne zuvor bestandene Tests zu brechen. Du legst fest, was Epoch ändern darf (Anweisungen, Tools, Einstellungen oder Code) und welche Grenzen für Kosten und Antwortzeit gelten. Epoch prüft das Ergebnis an Fällen, die bei der Suche nicht verwendet wurden. Du prüfst den Diff und entscheidest über die Freigabe.
-- **[Prompt-Optimierung](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**: Verbessere einen Prompt anhand eines Datensatzes mit GEPA, ProTeGi, PromptWizard, Bayes’scher Suche, Meta-Prompting oder Zufallssuche. Vergleiche jeden Versuch per Diff.
+- **[Prompt-Optimierung](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**\*: Verbessere einen Prompt anhand eines Datensatzes mit GEPA, ProTeGi, PromptWizard, Bayes’scher Suche, Meta-Prompting oder Zufallssuche. Vergleiche jeden Versuch per Diff.
 
 <a id="gateway-and-guardrails"></a>
 
@@ -369,7 +369,7 @@ Alle Optionen, Upgrades, Installationen ohne Netzanbindung und Hilfe bei Problem
 
 ## Open Source und deine Daten
 
-Der Kern steht unter der Apache-2.0-Lizenz. Code in Verzeichnissen namens `ee/` unterliegt der [Future AGI Enterprise License](../../LICENSE-EE). Auf einer selbst gehosteten Installation benötigen Error Feed, Insights, Instant eval, Turing models, Protect models und Epoch einen Enterprise-Lizenzschlüssel, der die jeweilige Funktion aufführt. Falcon AI setzt einen Enterprise-Tarif voraus. Details stehen in der [Referenz zur Enterprise Edition](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition). Jev-Evals funktionieren mit deinem eigenen TypeSafe- oder OpenRouter-Schlüssel in jeder Edition. Siehe auch [NOTICE](../../NOTICE).
+Der Kern steht unter der Apache-2.0-Lizenz. Code in Verzeichnissen namens `ee/` unterliegt der [Future AGI Enterprise License](../../LICENSE-EE). Auf einer selbst gehosteten Installation benötigen Error Feed, Insights, Instant eval, Prompt-Optimierung, Turing models, Protect models und Epoch einen Enterprise-Lizenzschlüssel, der die jeweilige Funktion aufführt. Falcon AI setzt einen Enterprise-Tarif voraus. Details stehen in der [Referenz zur Enterprise Edition](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition). Jev-Evals funktionieren mit deinem eigenen TypeSafe- oder OpenRouter-Schlüssel in jeder Edition. Siehe auch [NOTICE](../../NOTICE).
 
 <a id="telemetry"></a>
 
