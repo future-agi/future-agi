@@ -392,7 +392,7 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 			if holdMicros <= 0 {
 				return fail(models.ErrForbidden("model pricing is not available for Future AGI credits"))
 			}
-			holdTTL := max(30*time.Minute, s.cfg.Submit.Deadline+pc.Deadlines.Run+10*time.Minute)
+			holdTTL := max(75*time.Minute, s.cfg.Submit.Deadline+pc.Deadlines.Run+75*time.Minute)
 			res, rerr := managedLedger.Reserve(ctx, org, videoHoldKey(id), holdMicros, holdTTL, billing.ReserveNew)
 			if rerr != nil {
 				return fail(&models.APIError{Status: 503, Type: models.ErrTypeServer, Code: "managed_billing_unavailable", Message: "Future AGI credit billing is temporarily unavailable"})

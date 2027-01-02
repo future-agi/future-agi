@@ -191,7 +191,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	// worker calls no other. A provider the key may not use keeps its own
 	// refusal, from the pipeline. Video providers are not chat provider
 	// instances, so there is none to pass.
-	if rc.Metadata["billing_mode"] != billingManaged && h.keyProviderACL(rc) == nil {
+	if h.keyProviderACL(rc) == nil {
 		if apiErr := h.orgPolicyRefusal(rc, org, rc.Provider, rc.Model, nil); apiErr != nil {
 			videoError(w, apiErr)
 			return

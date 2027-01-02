@@ -655,3 +655,110 @@ func TestP2_4_EmbeddingInputTypeErrorRedactsManagedProviderName(t *testing.T) {
 		t.Fatalf("P2-4: embedding input_type_unsupported leaked managed provider ID: %s", w.Body.String())
 	}
 }
+
+// Managed video MUST still honor org ProviderLock and DataPolicy (ZDR / data_collection)
+// when Routing.ProviderRulesAllEndpoints is enabled.
+func TestP1_1b_ManagedVideoEnforcesOrgProviderLockAndDataPolicy(t *testing.T) {
+	setupVideoGW := func(t *testing.T, orgCfg *tenant.OrgConfig) *managedTestGateway {
+		t.Helper()
+		g := newManagedTestGatewayWith(t, orgCfg, managedGatewayOptions{})
+		g.ledger.SetMicros("org-m", auth.USDToMicros(50))
+
+		vc := config.DefaultConfig().Video
+		vc.Enabled = true
+		vc.Store = "memory"
+		vc.AllowNonDurableStore = true
+		vc.Submit.SyncWait = 0
+		vc.Limits.OrgMaxActiveJobs = 100
+		vc.Providers = map[string]config.VideoProviderConfig{
+			"byteplus": {
+				Enabled:        true,
+				Models:         []string{"dreamina-seedance-2-5-260628"},
+				Region:         "ap-southeast-1",
+				AccountRef:     "acct-test",
+				TariffRevision: capability.BytePlusRevision,
+				Limits:         config.VideoProviderLimits{SubmitRPM: 100, PollQPS: 100, MaxActiveTasks: 100},
+				Deadlines:      config.VideoProviderDeadlines{Submit: time.Minute, Read: time.Second, Run: time.Hour, Reconcile: time.Second},
+				Poll:           config.VideoProviderPoll{BaseInterval: time.Second},
+			},
+		}
+		fake := videotest.NewFakeProvider(videotest.Script{
+			Capabilities: capability.BytePlus(),
+			Submit: videotest.JSONReply(videoprov.SubmitResult{
+				ProviderJobID: "bp-zdr-1",
+				ProviderState: "queued",
+				Normalized:    videoprov.StateQueued,
+			}),
+		})
+		t.Cleanup(fake.Close)
+		adapters := videoprov.NewRegistry()
+		if err := adapters.Register(fake.Adapter()); err != nil {
+			t.Fatal(err)
+		}
+		blobs, err := artifacts.NewDisk(t.TempDir(), vc.Artifacts.MaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := video.NewMemoryStore()
+		svc, err := lifecycle.New(lifecycle.Options{
+			Config:                vc,
+			Store:                 st,
+			Adapters:              adapters,
+			Artifacts:             blobs,
+			Engine:                pipeline.NewEngine(),
+			ManagedLedger:         g.ledger,
+			RequireManagedCredits: true,
+			ManagedMarkupBps:      500,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.srv.handlers.videoStore = st
+		g.srv.handlers.videoService = svc
+		return g
+	}
+
+	postVid := func(g *managedTestGateway, idem string) *httptest.ResponseRecorder {
+		body := `{"model":"byteplus/dreamina-seedance-2-5-260628","prompt":"ocean wave","duration_seconds":5,"resolution":"720p","aspect_ratio":"16:9"}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+managedOrgKey)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", idem)
+		w := httptest.NewRecorder()
+		g.srv.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+
+	yes := true
+	// Case A: DataPolicy.ZDR + ProviderRulesAllEndpoints=true -> MUST refuse managed video with 403 & 0 hold!
+	gZDR := setupVideoGW(t, &tenant.OrgConfig{
+		ManagedModels: &tenant.ManagedModelsConfig{Enabled: true},
+		Routing: &tenant.RoutingConfig{
+			ProviderRulesAllEndpoints: &yes,
+			DataPolicy:                &tenant.DataPolicyConfig{ZDR: true},
+		},
+	})
+	wZDR := postVid(gZDR, "p1-1b-zdr")
+	if wZDR.Code != http.StatusForbidden {
+		t.Fatalf("managed video bypassed DataPolicy.ZDR: status=%d body=%s, want 403", wZDR.Code, wZDR.Body.String())
+	}
+	if acct := gZDR.account(t, "org-m"); acct.HeldMicros != 0 || acct.SpentMicros != 0 {
+		t.Fatalf("refused ZDR managed video leaked hold/spend: %+v", acct)
+	}
+
+	// Case B: ProviderLock denying byteplus + ProviderRulesAllEndpoints=true -> MUST refuse managed video with 403 & 0 hold!
+	gLock := setupVideoGW(t, &tenant.OrgConfig{
+		ManagedModels: &tenant.ManagedModelsConfig{Enabled: true},
+		Routing: &tenant.RoutingConfig{
+			ProviderRulesAllEndpoints: &yes,
+			ProviderLock:              &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{"byteplus"}},
+		},
+	})
+	wLock := postVid(gLock, "p1-1b-lock")
+	if wLock.Code != http.StatusForbidden {
+		t.Fatalf("managed video bypassed ProviderLock: status=%d body=%s, want 403", wLock.Code, wLock.Body.String())
+	}
+	if acct := gLock.account(t, "org-m"); acct.HeldMicros != 0 || acct.SpentMicros != 0 {
+		t.Fatalf("refused ProviderLock managed video leaked hold/spend: %+v", acct)
+	}
+}
