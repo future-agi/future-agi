@@ -26,6 +26,7 @@ import {
 import {
   PRODUCT,
   PRODUCTS,
+  isConsolePath,
   pathForProduct,
   productForPath,
   writeLastProduct,
@@ -222,7 +223,10 @@ export default function ProductSwitcher({
 
   const choose = (productId) => {
     setOpen(false);
-    if (productId === current) return;
+    // A blocked Console route shows the Future AGI label at a Console URL.
+    const leavingConsole =
+      productId === PRODUCT.FUTURE_AGI && isConsolePath(pathname);
+    if (productId === current && !leavingConsole) return;
     // Persist Future AGI and AI Gateway immediately on switcher selection.
     // Omega Console is persisted only by OmegaConsoleLayout once the frame is
     // actually connected for an admitted, allowed user.
