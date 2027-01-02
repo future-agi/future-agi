@@ -87,6 +87,10 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve per-org config.
 	h.peekKeyOrgID(rc)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID

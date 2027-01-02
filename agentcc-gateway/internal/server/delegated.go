@@ -131,7 +131,12 @@ func (s *Server) delegatedChatHandler(w http.ResponseWriter, r *http.Request) {
 // The org's provider/guardrail config is resolved BEFORE the auth plugin.
 // Do not let a delegated request fall back to the node's org/provider here.
 func peekDelegatedKey(ctx context.Context, rc *models.RequestContext) bool {
+	isDelegated := true
 	key := auth.DelegatedPrincipal(ctx)
+	if key == nil {
+		key = auth.BundleTUIPrincipal(ctx)
+		isDelegated = false
+	}
 	if key == nil {
 		return false
 	}
@@ -143,7 +148,9 @@ func peekDelegatedKey(ctx context.Context, rc *models.RequestContext) bool {
 	recordKeyACL(rc, auth.KeyPeek{KeyType: key.KeyType, Metadata: key.Metadata})
 	// A console-run grant holds every attempt of the call to the models it
 	// names (console_run_cap.go).
-	stampConsoleRunCap(ctx, rc)
+	if isDelegated {
+		stampConsoleRunCap(ctx, rc)
+	}
 	return true
 }
 

@@ -87,6 +87,10 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 
 	setAuthMetadataFromRequest(rc, r)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 
 	// Caller dimensions, from the x-agentcc-metadata header and the body's
 	// metadata field.

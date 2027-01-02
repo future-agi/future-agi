@@ -131,11 +131,14 @@ CREDIT_SCOPE_CHOICES: tuple[tuple[str, str], ...] = (
     ("sandboxes", "Sandboxes & GPUs"),
     ("gateway_mcp", "AI Gateway & Managed MCP"),
     ("deployments", "Hosted Deployments"),
+    ("oss_bundle", "OSS Model Bundle — ZDR Open-Weight Models"),
+    ("all_models_bundle", "All-Models Bundle — Frontier + OSS Models"),
     ("all", "All Platform Products"),
 )
 
 CREDIT_SCOPE_LABELS: dict[str, str] = dict(CREDIT_SCOPE_CHOICES)
 VALID_CREDIT_SCOPES: frozenset[str] = frozenset(CREDIT_SCOPE_LABELS.keys())
+BUNDLE_CREDIT_SCOPES: frozenset[str] = frozenset({"oss_bundle", "all_models_bundle"})
 CREDIT_SCOPE_ALIASES: dict[str, str] = {
     "mcp": "gateway_mcp",
     "tools": "gateway_mcp",
@@ -615,6 +618,11 @@ class ScopedCreditGrant(BaseModel):
         if key not in VALID_CREDIT_SCOPES:
             return False
         cats = [normalize_credit_scope(c) for c in (self.eligible_categories or [])]
+        # Bundle credit scopes are strictly isolated: generic platform "all" grants
+        # never bleed into oss_bundle / all_models_bundle, and bundle grants only
+        # cover their explicitly declared bundle scope(s).
+        if key in BUNDLE_CREDIT_SCOPES:
+            return key in cats
         return "all" in cats or key in cats
 
     def is_active_at(self, now=None) -> bool:

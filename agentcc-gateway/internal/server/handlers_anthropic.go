@@ -67,6 +67,7 @@ type MappingRestorer interface {
 func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
 	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
@@ -115,6 +116,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 
 	// Extract headers.
 	setAuthMetadataFromRequest(rc, r)
+	if !peekDelegatedKey(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	if rc.InternalService != nil && h.idempotencyBegin(w, r, rc, body) {
 		return
 	}
@@ -130,6 +134,23 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	ctx = models.WithUpstreamHeaderObserver(ctx, rc.RecordUpstreamHeaders)
 	defer cancel()
 
+	// Model-bundle admission for /v1/messages (Claude Code): runs the exact same
+	// shared-pool quota, multimodal, ZDR, and dual-mode OSS target selection engine
+	// as /v1/chat/completions.
+	var bundleOSSTargets []routing.OSSTarget
+	if updatedBody, ossTargets, bErr := h.admitBundleAnthropicRequest(ctx, r, rc, body); bErr != nil {
+		applyBundleResponseHeaders(w.Header(), rc)
+		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, bErr))
+		return
+	} else {
+		body = updatedBody
+		model = rc.Model
+		bundleOSSTargets = ossTargets
+		if len(bundleOSSTargets) > 0 {
+			ctx = withBundleOSSTargets(ctx, bundleOSSTargets)
+		}
+	}
+
 	// An accepted native-only restriction binds before selection. Unrestricted
 	// Messages still chooses between canonical and native execution as before.
 	if h.nativeCaps != nil && rc.Routing.ComputerUse.Required {
@@ -140,7 +161,20 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	provider, orgCfg, unreadable, err := h.resolveAnthropicRoute(ctx, r, rc, body)
+	var provider providers.Provider
+	var orgCfg *tenant.OrgConfig
+	var unreadable string
+	if len(bundleOSSTargets) > 0 {
+		orgID, resolvedOrgCfg := h.resolveOrgConfig(rc)
+		if orgID != "" {
+			rc.Metadata["org_id"] = orgID
+		}
+		orgCfg = resolvedOrgCfg
+		rc.Request = &models.ChatCompletionRequest{Model: rc.Model}
+		provider, err = h.resolveBundleOSSProvider(rc, bundleOSSTargets)
+	} else {
+		provider, orgCfg, unreadable, err = h.resolveAnthropicRoute(ctx, r, rc, body)
+	}
 	if err != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, err))
 		return
@@ -173,7 +207,11 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	plainChain := !routed && h.onlyPlainFallbackPlan(rc, rc.FallbackRoute()) && orgCfg.ManagedPolicy().MaxCallCostUSD == nil
 	passedChain := native && !managed && !rc.Routing.ComputerUse.Required &&
 		(plainChain || routed && messagesNeedsPassThrough(body, anthropicHeaders))
-	nativePassThrough := native && !managed && !routed || passedChain
+	nativePassThrough := native && !managed && (models.BundleFunded(rc) || !routed) || passedChain
+	if rc.Routing.ComputerUse.Required && models.BundleFunded(rc) {
+		writeAnthropicErrorFromError(w, computerUseUnavailable())
+		return
+	}
 	if routed || passedChain || !nativePassThrough {
 		// As on chat, a short timeout of the first model ends its attempt only
 		// (withModelAttemptTimeout), and the request keeps time for retries,
@@ -419,6 +457,10 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	rc.Model = model
 	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	setAuthMetadataFromRequest(rc, r)
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		writeAnthropicErrorFromError(w, apiErr)
+		return
+	}
 	readGuardrailPolicyHeader(rc, r)
 
 	timeout := h.resolveTimeout(rc, r)
@@ -607,9 +649,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, respHeaders, callErr = ap.CreateAnthropicMessage(models.WithRemovedErrorSecretsSink(callCtx, rc), body, headers)
+		var sent dispatchTrace
+		respBody, statusCode, respHeaders, callErr = ap.CreateAnthropicMessage(sent.trace(models.WithRemovedErrorSecretsSink(callCtx, rc)), body, headers)
 		if callErr != nil {
 			hold.Rollback()
+			if models.BundleFunded(rc) && sent.unanswered(callCtx, callErr) {
+				markBundleDispatchedWithoutUsage(rc)
+			}
 			return callErr
 		}
 		if statusCode >= 400 {
@@ -883,8 +929,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			}
 		}()
 		ttft.begin()
-		stream, statusCode, callErr = ap.StreamAnthropicMessage(callCtx, body, headers)
+		var sent dispatchTrace
+		stream, statusCode, callErr = ap.StreamAnthropicMessage(sent.trace(callCtx), body, headers)
 		if callErr != nil {
+			if models.BundleFunded(rc) && sent.sent() && (callerStoppedStream(ctx, false) || sent.unanswered(callCtx, callErr)) {
+				markBundleDispatchedWithoutUsage(rc)
+			}
 			if stream != nil {
 				stream.Close()
 			}
@@ -944,6 +994,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			holdTail(held, errs.ended())
 		}
 		applyAnthropicStreamUsage(rc, &usage, output.chars)
+		if statusCode < http.StatusMultipleChoices && models.BundleFunded(rc) && !usage.Finished() {
+			markBundleDispatchedWithoutUsage(rc)
+		}
 		chain.ended(ctx, nativeReason != capbudget.NativeCompleted, clientGone)
 		chain.book(rc)
 		checks := checksContext(ctx, held, detach)
@@ -1187,6 +1240,9 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 		// Leave rc.Response nil so the cost plugin skips it — a gap is honest
 		// where a zero is not.
 		return
+	}
+	if models.BundleFunded(rc) && !usage.Finished() {
+		markBundleDispatchedWithoutUsage(rc)
 	}
 	inputTokens, outputTokens := metered.PromptTokens, metered.CompletionTokens
 	if inputTokens > 0 {
@@ -1656,6 +1712,9 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		drainUsage()
 		markStreamCallEnd(rc, upstreamEnded || translatorEnded || (stopRead && isServerShutdown(ctx)), ctx, opened.ctx, clientWriteFailed, streamFailure)
 		applyCanonicalStreamUsageOf(rc, usageCh, streamAttemptID, streamCutShouldBillHold(ctx, upstreamEnded || streamFailure.StreamEnded(), clientWriteFailed))
+		if !upstreamEnded && models.BundleFunded(rc) && (rc.Response == nil || rc.Response.Usage == nil || rc.Response.Usage.Estimated) {
+			markBundleDispatchedWithoutUsage(rc)
+		}
 		applyStreamFailureEvidence(rc, streamAttemptID, terminalEvidence)
 		markUnfinishedStream(ctx, rc, streamAttemptID, upstreamEnded, clientWriteFailed)
 		// After the usage: the tee has finished writing the capture.
@@ -2121,6 +2180,7 @@ func applyCanonicalStreamUsageOf(rc *models.RequestContext, usageCh <-chan strea
 	bindStreamEvidence(rc, attemptID, seen.streamed.generation, seen.usage)
 	if cut && seen.usage.NeedsTokenEstimate() {
 		markDispatchedWithoutUsage(rc, attemptID)
+		markBundleDispatchedWithoutUsage(rc)
 	}
 	if seen.model != "" {
 		rc.ResolvedModel = seen.model

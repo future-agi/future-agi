@@ -120,6 +120,10 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 		videoError(w, e)
 		return
 	}
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, "video"); apiErr != nil {
+		videoError(w, apiErr)
+		return
+	}
 	body, e := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if e != nil {
 		models.WriteError(w, bodyReadRefusal(e, "invalid_request", "Could not read video request"))

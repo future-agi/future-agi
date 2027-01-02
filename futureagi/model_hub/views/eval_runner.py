@@ -2039,9 +2039,25 @@ class EvaluationRunner:
                 def token_usage_properties(token_usage):
                     return {}
 
+            emit_org_id = str(
+                self.organization_id
+                or (
+                    self.user_eval_metric.organization.id
+                    if self.user_eval_metric
+                    else ""
+                )
+            )
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
+            emit_org_id = str(
+                self.organization_id
+                or (
+                    self.user_eval_metric.organization.id
+                    if self.user_eval_metric
+                    else ""
+                )
+            )
             eval_cost = getattr(eval_instance, "cost", None) or {}
             own_key = paid_with_own_key(eval_instance)
             llm_cost, cost_unknown = eval_llm_cost(
@@ -2054,7 +2070,28 @@ class EvaluationRunner:
                     else ""
                 ),
             )
-            per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
+            base_per_run_fee = (
+                billing_config.get_eval_per_run_fee() if billing_config else 0
+            )
+            fee_waived = False
+            per_run_fee = base_per_run_fee
+            if base_per_run_fee and emit_org_id:
+                try:
+                    from ee.usage.services.scoped_credits import (
+                        resolve_eval_per_run_fee_for_org,
+                    )
+
+                    _eval_idem = (
+                        f"eval_runner:{api_call_log_row.log_id}"
+                        if api_call_log_row is not None
+                        and getattr(api_call_log_row, "log_id", None)
+                        else f"eval_runner:{self.replace_column_id}:{row.id}"
+                    )
+                    per_run_fee, fee_waived = resolve_eval_per_run_fee_for_org(
+                        emit_org_id, base_per_run_fee, idempotency_key=_eval_idem
+                    )
+                except Exception:  # noqa: BLE001 - waiver lookup must never break eval billing
+                    logger.warning("eval_fee_waiver_lookup_failed", exc_info=True)
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
@@ -2088,12 +2125,13 @@ class EvaluationRunner:
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
-            emit_org_id = str(
-                self.organization_id
-                or (
-                    self.user_eval_metric.organization.id
-                    if self.user_eval_metric
-                    else ""
+            credits = (
+                0.0
+                if (fee_waived and actual_cost <= 0)
+                else (
+                    billing_config.calculate_ai_credits(actual_cost)
+                    if billing_config
+                    else 0
                 )
             )
 
@@ -2167,6 +2205,7 @@ class EvaluationRunner:
                         # One run on every plan. Plans sold before Pricing V2
                         # pay one credit for it, whatever the model cost.
                         "count_is_runs": True,
+                        "legacy_credits": str(credits),
                         **token_usage_properties(_token_usage),
                     }
                     # The model cost is recorded either way (the per-run fee
@@ -2178,11 +2217,13 @@ class EvaluationRunner:
                         event_props["pricing_source"] = "unknown"
                     if own_key:
                         event_props.update(OWN_KEY_EVENT_PROPERTIES)
+                    if fee_waived:
+                        event_props["eval_fee_waived"] = True
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=1,
+                            amount=0 if fee_waived else 1,
                             properties=event_props,
                             **usage_event_id_kwargs(self._cell_usage_event_id(row)),
                         )

@@ -116,11 +116,12 @@ test("Console documents carry the strict CSP framed only by Future AGI, and the 
     const csp = response.headers.get("content-security-policy");
     for (const directive of [
       "default-src 'self'",
-      "script-src 'self'",
+      "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
+      "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
       "object-src 'none'",
       "base-uri 'none'",
       `frame-ancestors ${FA}`,
-      "connect-src 'self'",
+      "connect-src 'self' https://api.stripe.com",
       `report-uri ${CSP_REPORT_PATH}`,
     ]) {
       assert.ok(
@@ -128,7 +129,14 @@ test("Console documents carry the strict CSP framed only by Future AGI, and the 
         `${route}: ${directive} missing from ${csp}`,
       );
     }
-    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*/);
+    assert.doesNotMatch(
+      csp.replaceAll("https://*.js.stripe.com", ""),
+      /unsafe-inline|unsafe-eval|\*/,
+    );
+    assert.equal(
+      response.headers.get("permissions-policy"),
+      'camera=(), microphone=(), geolocation=(), payment=(self "https://js.stripe.com"), usb=(), interest-cohort=()',
+    );
     assert.equal(
       response.headers.get("content-security-policy-report-only"),
       `require-trusted-types-for 'script'; report-uri ${CSP_REPORT_PATH}`,
@@ -230,7 +238,12 @@ test("only the preview document of the build has the rules of a page an agent ma
   ]) {
     const response = await ask(route);
     assert.match(await response.text(), /<title>Console<\/title>/, route);
-    assert.ok(rules(response).includes("script-src 'self'"), route);
+    assert.ok(
+      rules(response).includes(
+        "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
+      ),
+      route,
+    );
     assert.ok(rules(response).includes("style-src 'self'"), route);
     assert.ok(rules(response).includes(`frame-ancestors ${FA}`), route);
   }
@@ -508,6 +521,32 @@ test("Trusted Types move into the enforced policy when asked", () => {
   );
   assert.match(policies.enforced, /require-trusted-types-for 'script'/);
   assert.equal(policies.reportOnly, null);
+});
+
+test("Console CSP and Permissions-Policy allow only pinned Stripe Elements origins", () => {
+  const policies = consolePolicies({ frameAncestors: [FA] });
+  const directives = new Map(
+    policies.enforced.split("; ").map((entry) => {
+      const [name, ...rest] = entry.split(" ");
+      return [name, rest];
+    }),
+  );
+  assert.deepEqual(directives.get("script-src"), [
+    "'self'",
+    "https://js.stripe.com",
+    "https://*.js.stripe.com",
+  ]);
+  assert.deepEqual(directives.get("frame-src"), [
+    "'self'",
+    "https://js.stripe.com",
+    "https://hooks.stripe.com",
+  ]);
+  assert.deepEqual(directives.get("connect-src"), [
+    "'self'",
+    "https://api.stripe.com",
+  ]);
+  assert.deepEqual(directives.get("object-src"), ["'none'"]);
+  assert.deepEqual(directives.get("form-action"), ["'none'"]);
 });
 
 test("static paths cannot leave the build: traversal, encoded dots and symlinks are refused", async (t) => {
