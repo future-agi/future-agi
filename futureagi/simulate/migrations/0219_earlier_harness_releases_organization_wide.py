@@ -8,13 +8,13 @@ they were built. A release stored after 0199 keeps its workspace.
 from django.db import migrations
 from django.db.migrations.recorder import MigrationRecorder
 
-# The review is open: name the real reviewer and the review comment before merge.
 UPDATE_SAFETY = {
     "schema_version": 1,
     "risk_classes": ["data_migration"],
     "tables": [
         "postgres:simulate_harness_environment_release",
         "postgres:simulate_harness_suite_release",
+        "postgres:django_migrations",
     ],
     "mitigation": (
         "One UPDATE per table sets workspace_id to NULL on rows created before 0199 was "
@@ -24,7 +24,7 @@ UPDATE_SAFETY = {
         "registered high-volume table: one row per sealed environment or suite."
     ),
     "large_volume_rehearsal": True,
-    "reviewer": "PENDING",
+    "reviewer": "arjunfagi",
     "review": "PENDING",
 }
 
