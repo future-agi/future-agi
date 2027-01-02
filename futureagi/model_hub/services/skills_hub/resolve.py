@@ -53,7 +53,14 @@ def resolve(
         else:
             pointer = skill.labels.select_related("version").filter(name=label).first()
             if pointer is None:
-                raise SkillsHubError("label_not_found", "Label not found.", status=404)
+                names = sorted(skill.labels.values_list("name", flat=True))
+                raise SkillsHubError(
+                    "label_not_found",
+                    f"Label not found: {label}. This skill has "
+                    + (f"the labels {', '.join(names)}" if names else "no labels")
+                    + ". The label latest always gives the newest version.",
+                    status=404,
+                )
             resolved = skill.versions.filter(pk=pointer.version_id).first()
     if resolved is None:
         raise SkillsHubError("version_not_found", "Version not found.", status=404)

@@ -48,7 +48,7 @@ func TestProviderPresetLoadThenRegistry(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			body := fmt.Sprintf("providers:\n  alias:\n    type: %s\n    api_key: synthetic-operator-credential\n    local: false\n    auto_discover: false\n    models: [synthetic-model]\n", kind)
 			wantURL := preset.BaseURL
-			if kind == "azure" {
+			if preset.BaseURL == "" {
 				wantURL = "https://resource.invalid"
 				body += "    base_url: " + wantURL + "\n"
 			}
@@ -114,7 +114,7 @@ func TestProviderPresetTenantOwnUpstreamUnchanged(t *testing.T) {
 			// The operator starts with type + key (Azure additionally needs a
 			// resource URL). Nothing in this test dials the operator's upstream.
 			body := fmt.Sprintf("providers:\n  alias:\n    type: %s\n    api_key: synthetic-operator-credential\n", kind)
-			if kind == "azure" {
+			if KnownProviders[kind].BaseURL == "" {
 				body += "    base_url: https://resource.invalid\n"
 			}
 			cfg := loadRegistryPreset(t, body)

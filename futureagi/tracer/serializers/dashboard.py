@@ -88,6 +88,7 @@ DISTRIBUTION_CHART_NEEDS_QUERY = (
 TOPICS_CHART_NEEDS_QUERY = (
     'chart_type topics needs a query_config with source "topics".'
 )
+EMPTY_WIDGET_QUERY = "query_config must include time_range and at least one metric."
 DASHBOARD_CHART_TYPES = (
     "line",
     "stacked_line",
@@ -515,9 +516,20 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Width must be between 1 and 12.")
         return value
 
+    def _from_mcp(self) -> bool:
+        # The web app saves a widget before its chart is chosen; a model that
+        # does so has made a chart that shows nothing.
+        return getattr(self.context.get("request"), "mcp_response", False) is True
+
     def validate_query_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("query_config must be a JSON object.")
+        if (
+            self._from_mcp()
+            and not value.get("metrics")
+            and value.get("source") not in ("sql", TOPICS_SOURCE)
+        ):
+            raise serializers.ValidationError(EMPTY_WIDGET_QUERY)
         if value.get("metrics"):
             serializer = DashboardQuerySerializer(data=value)
             if not serializer.is_valid():
@@ -535,6 +547,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if self.instance is None and "query_config" not in attrs and self._from_mcp():
+            raise serializers.ValidationError({"query_config": EMPTY_WIDGET_QUERY})
         # Distribution and topics charts require their matching query shapes.
         # A partial update is checked against the stored side.
         if "chart_config" not in attrs and "query_config" not in attrs:

@@ -307,14 +307,14 @@ export const DATASET_LIST_COLUMNS = Object.freeze([
   { id: "numberOfExperiments", label: "Experiments", defaultVisible: false },
   { id: "updatedAt", label: "Updated" },
   { id: "createdAt", label: "Created", defaultVisible: false },
-  { id: "owner", label: "Owner", defaultVisible: false },
+  { id: "owner", label: "Owner", defaultVisible: false, groupable: true },
   {
     id: "numberOfOptimisations",
     label: "Optimizations",
     defaultVisible: false,
   },
   { id: "derivedDatasets", label: "Derived", defaultVisible: false },
-  { id: "source", label: "Source", defaultVisible: false },
+  { id: "source", label: "Source", defaultVisible: false, groupable: true },
 ]);
 
 /**
@@ -330,10 +330,10 @@ export function baselineMetric(row) {
 // tooltip): `Task suite · 30 tasks with end-state checks`,
 // `Voice · 24 simulated callers`, `Multimodal · chat, image, audio, docs`.
 const MEDIA_WORDS = [
-  { word: "image", types: ["image", "images"] },
-  { word: "audio", types: ["audio"] },
-  { word: "docs", types: ["document", "file"] },
-  { word: "video", types: ["video"] },
+  { word: "image", single: "Images", types: ["image", "images"] },
+  { word: "audio", single: "Audio", types: ["audio"] },
+  { word: "docs", single: "Documents", types: ["document", "file", "pdf"] },
+  { word: "video", single: "Video", types: ["video"] },
 ];
 const typeOf = (c) => String(c?.data_type ?? "").toLowerCase();
 const named = (columns, re) => (columns ?? []).some((c) => re.test(c?.name));
@@ -357,11 +357,15 @@ export function datasetKindLine(row, columns) {
   const chat =
     cols.some((c) => typeOf(c) === "conversation") ||
     named(cols, /conversation|messages/i);
-  const media = MEDIA_WORDS.filter((m) =>
+  const matchedMedia = MEDIA_WORDS.filter((m) =>
     cols.some((c) => m.types.includes(typeOf(c))),
-  ).map((m) => m.word);
-  if (media.length >= 2)
-    return `Multimodal · ${[...(chat ? ["chat"] : []), ...media].join(", ")}`;
+  );
+  if (matchedMedia.length >= 2 || (chat && matchedMedia.length >= 1))
+    return `Multimodal · ${[
+      ...(chat ? ["chat"] : []),
+      ...matchedMedia.map((m) => m.word),
+    ].join(", ")}`;
+  if (matchedMedia.length === 1) return matchedMedia[0].single;
   if (chat) return "Conversations";
   if (named(cols, /expected_tool_calls/i))
     return "Tool calls · with expected calls";
@@ -412,23 +416,33 @@ export const metadataKeyColumns = (keys) =>
   }));
 
 /**
- * L1: the catalog on the real backend: only what get-datasets answers
- * (realBackendCaps REAL_LIST_COLUMNS), Name · Rows · Created shown, no
- * organisation or metadata columns. Pure.
+ * L1: the catalog on the real backend: only what the active list route answers
+ * (`realListColumnIds()`, plus hidden organisation/metadata columns when the
+ * server-backed `datasets/query/` route is active). Pure.
  */
-export const realDatasetListCatalog = () =>
-  realListColumnIds().map((id) => {
+export const realDatasetListCatalog = (
+  metadataKeys = [],
+  includeOrg = false,
+) => [
+  ...realListColumnIds().map((id) => {
     const col = DATASET_LIST_COLUMNS.find((c) => c.id === id);
     return {
       ...col,
       defaultVisible: REAL_LIST_DEFAULT_VISIBLE.includes(id),
     };
-  });
+  }),
+  ...(includeOrg
+    ? [...DATASET_ORG_COLUMNS, ...metadataKeyColumns(metadataKeys)]
+    : []),
+];
 
 /** The list's full catalog: the fixed columns, then the organisation ones. */
 export const datasetListCatalog = (metadataKeys, real = datasetCaps().real) =>
   real
-    ? realDatasetListCatalog()
+    ? realDatasetListCatalog(
+        metadataKeys,
+        datasetCaps(true).listQuery === "w9-query",
+      )
     : [
         ...DATASET_LIST_COLUMNS,
         ...DATASET_ORG_COLUMNS,

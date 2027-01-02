@@ -211,7 +211,8 @@ type KeyStore struct {
 	gone map[string]time.Time
 	// listedAt is when the latest list that names the control plane's keys was
 	// fetched. An empty list that may be a fault names none. Guarded by mu.
-	listedAt time.Time
+	listedAt         time.Time
+	bundleTierRanker func(tier string) int // optional config-driven tier priority ranker; guarded by mu
 
 	// syncGrace is how long a key Create made survives key syncs whose list
 	// lacks it (see SetSyncGrace). Guarded by mu.
@@ -856,6 +857,14 @@ func (ks *KeyStore) CreatePlatformSandbox(name, owner string, models, providers 
 }
 
 func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time, keyType string) (*APIKey, string) {
+	// Defense-in-depth: block caller-supplied bundle_* and billing_mode metadata
+	// on key creation (these may only be populated by control-plane key sync or
+	// operator config seeds, never via key creation).
+	for k := range metadata {
+		if k == "billing_mode" || strings.HasPrefix(k, "bundle_") {
+			return nil, ""
+		}
+	}
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
 	for name, value := range metadata {
@@ -1031,9 +1040,17 @@ var reservedMetadataKeys = map[string]struct{}{
 	"scopes":           {},
 	"budget_limit_usd": {},
 	"budget_period":    {},
-	// A platform-minted key's billing (billing: platform_funded): only the
-	// control plane sets it, for keys the platform pays for itself.
-	"billing": {},
+	// A platform-minted key's billing (billing: platform_funded) and bundle
+	// billing mode (billing_mode: bundle_only | bundle_then_wallet) and bundle
+	// seat entitlement fields: only the control plane sync sets them, never a
+	// tenant on key create or update.
+	"billing":                 {},
+	"billing_mode":            {},
+	"bundle_account_age_days": {},
+	"bundle_promo":            {},
+	"bundle_promo_expires_at": {},
+	"bundle_seat_user_id":     {},
+	"bundle_tier":             {},
 	// Privileged account-pool / proxy markers: tenants may never set them on
 	// customer API keys (Security P0-1).
 	"is_admin":         {},
@@ -1048,8 +1065,10 @@ var authorityMetadataKeys = []string{"org_id", "user_id", "access_groups", "role
 // IsReservedMetadataKey reports whether name is a reserved key metadata name:
 // one a tenant may not set, and that the auth plugin never copies as a label.
 func IsReservedMetadataKey(name string) bool {
-	_, reserved := reservedMetadataKeys[name]
-	return reserved
+	if _, reserved := reservedMetadataKeys[name]; reserved {
+		return true
+	}
+	return strings.HasPrefix(name, "bundle_")
 }
 
 // ReservedMetadataKeys returns every reserved key metadata name, sorted.
@@ -1091,25 +1110,55 @@ func AuthorityMetadataKeys() []string {
 // build does not have. Kept apart from reservedMetadataKeys, whose literal a
 // Django parity test parses.
 var platformSetMetadataKeys = map[string]struct{}{
-	"org_id":                {},
-	"workspace_id":          {},
-	"user_id":               {},
-	"allow_policy_override": {},
-	"scopes":                {},
-	"budget_limit_usd":      {},
-	"budget_period":         {},
-	"billing":               {},
-	"end_users":             {},
+	"org_id":                  {},
+	"workspace_id":            {},
+	"user_id":                 {},
+	"allow_policy_override":   {},
+	"scopes":                  {},
+	"budget_limit_usd":        {},
+	"budget_period":           {},
+	"billing":                 {},
+	"billing_mode":            {},
+	"bundle_account_age_days": {},
+	"bundle_promo":            {},
+	"bundle_promo_expires_at": {},
+	"bundle_seat_user_id":     {},
+	"bundle_tier":             {},
+	"end_users":               {},
+}
+
+func isSyncSettableReservedKey(k string) bool {
+	if _, ok := platformSetMetadataKeys[k]; ok {
+		return true
+	}
+	return strings.HasPrefix(k, "bundle_")
 }
 
 // NotPlatformSetMetadata returns the reserved names in metadata that the
-// admin API and the key sync never take (every reserved name but org_id,
-// allow_policy_override and an EE agent key's scopes, budget_limit_usd and
-// budget_period), in order.
+// control-plane key sync never takes, in order.
 func NotPlatformSetMetadata(metadata map[string]string) []string {
 	var names []string
 	for k := range metadata {
-		if _, settable := platformSetMetadataKeys[k]; IsReservedMetadataKey(k) && !settable {
+		if IsReservedMetadataKey(k) && !isSyncSettableReservedKey(k) {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// NotCreateSettableMetadata returns the reserved metadata names that POST /-/keys
+// and KeyStore.Create must reject. In addition to every non-platform-settable
+// reserved key, caller-supplied bundle_* and billing_mode entries are strictly
+// forbidden on key creation (they may only arrive via control-plane key sync).
+func NotCreateSettableMetadata(metadata map[string]string) []string {
+	var names []string
+	for k := range metadata {
+		if k == "billing_mode" || strings.HasPrefix(k, "bundle_") {
+			names = append(names, k)
+			continue
+		}
+		if IsReservedMetadataKey(k) && !isSyncSettableReservedKey(k) {
 			names = append(names, k)
 		}
 	}
@@ -1125,11 +1174,92 @@ func withoutNotPlatformSetMetadata(metadata map[string]string) map[string]string
 	}
 	kept := make(map[string]string, len(metadata))
 	for k, v := range metadata {
-		if _, settable := platformSetMetadataKeys[k]; !IsReservedMetadataKey(k) || settable {
+		if !IsReservedMetadataKey(k) || isSyncSettableReservedKey(k) {
 			kept[k] = v
 		}
 	}
 	return kept
+}
+
+// SetBundleTierRanker installs a config-driven priority ranker used by
+// BundleSeatMetadata when a seat holds multiple active bundle keys.
+func (ks *KeyStore) SetBundleTierRanker(fn func(tier string) int) {
+	if ks == nil {
+		return
+	}
+	ks.mu.Lock()
+	ks.bundleTierRanker = fn
+	ks.mu.Unlock()
+}
+
+// defaultBundleTierRank computes a generic, schema-driven deterministic priority
+// when no deployment tier ranker is installed (non-promo beats promo, wallet
+// fallback beats bundle-only, and explicit numeric bundle_tier_priority wins).
+func defaultBundleTierRank(md map[string]string) int {
+	if raw := strings.TrimSpace(md["bundle_tier_priority"]); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			return n
+		}
+	}
+	rank := 1
+	if !strings.EqualFold(strings.TrimSpace(md["bundle_promo"]), "true") {
+		rank += 2
+	}
+	if strings.EqualFold(strings.TrimSpace(md["billing_mode"]), "bundle_then_wallet") {
+		rank += 1
+	}
+	return rank
+}
+
+// BundleSeatMetadata returns a deterministic copy of the synced/config bundle
+// entitlement metadata for an active (orgID, userID) seat, if present in the
+// key store. Used by verified fe1 Console/Eval delegated envelopes to resolve
+// the seat's authoritative bundle tier, promo expiry, and billing mode.
+func (ks *KeyStore) BundleSeatMetadata(orgID, userID string) map[string]string {
+	if ks == nil || orgID == "" || userID == "" {
+		return nil
+	}
+	ks.mu.RLock()
+	defer ks.mu.RUnlock()
+	var best *APIKey
+	bestRank := -1
+	for _, key := range ks.byID {
+		if key == nil || !key.IsActive() || len(key.Metadata) == 0 {
+			continue
+		}
+		tier := strings.TrimSpace(key.Metadata["bundle_tier"])
+		if tier == "" || strings.EqualFold(tier, "inactive") {
+			continue
+		}
+		if strings.TrimSpace(key.Metadata["org_id"]) != orgID {
+			continue
+		}
+		seatUID := strings.TrimSpace(key.Metadata["bundle_seat_user_id"])
+		if seatUID == "" {
+			seatUID = strings.TrimSpace(key.Metadata["user_id"])
+		}
+		if seatUID != userID {
+			continue
+		}
+		var rank int
+		if ks.bundleTierRanker != nil {
+			rank = ks.bundleTierRanker(tier)
+		} else {
+			rank = defaultBundleTierRank(key.Metadata)
+		}
+		if best == nil || rank > bestRank || (rank == bestRank && key.ID < best.ID) {
+			best = key
+			bestRank = rank
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	cp := make(map[string]string, len(best.Metadata))
+	for mk, mv := range best.Metadata {
+		cp[mk] = mv
+	}
+	return cp
 }
 
 // ReservedMetadataError is returned by Update for a metadata change to a
@@ -1145,10 +1275,11 @@ func (e *ReservedMetadataError) Error() string {
 
 // reservedChanges returns the reserved entries metadata would change on key,
 // in order. Setting one to the value it already has is not a change.
+// Platform-managed bundle_* keys are also immutable via key updates.
 func reservedChanges(key *APIKey, metadata map[string]string) []string {
 	var changed []string
 	for k, v := range metadata {
-		if !IsReservedMetadataKey(k) {
+		if !IsReservedMetadataKey(k) && !strings.HasPrefix(k, "bundle_") {
 			continue
 		}
 		if current, set := key.Metadata[k]; !set || current != v {

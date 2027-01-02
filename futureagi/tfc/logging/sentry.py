@@ -1095,6 +1095,24 @@ _HOST_EVENTS_PROBLEM_CODES = frozenset(
     }
 )
 
+# Keep these literals in sync with the localizer without importing app code
+# during logging setup. Never forward arbitrary exception messages.
+_LOCALIZATION_FAILURE_CODES = frozenset(
+    {
+        "api_error",
+        "budget_exhausted",
+        "ffmpeg_unavailable",
+        "max_turns",
+        "missing_findings",
+        "missing_terminal",
+        "terminal_error",
+        "timeout",
+        "unexpected_error",
+        "unexpected_subtype",
+        "unexpected_terminal_reason",
+    }
+)
+
 
 def _diagnostic_fields(fields: object, grpc_logger: bool) -> dict:
     if type(fields) is not dict:
@@ -1114,6 +1132,9 @@ def _diagnostic_fields(fields: object, grpc_logger: bool) -> dict:
     problem = fields.get("problem")
     if type(problem) is str and problem in _HOST_EVENTS_PROBLEM_CODES:
         result["problem"] = problem
+    failure_code = fields.get("failure_code")
+    if type(failure_code) is str and failure_code in _LOCALIZATION_FAILURE_CODES:
+        result["failure_code"] = failure_code
     return result
 
 
@@ -1149,6 +1170,7 @@ _PROVIDER_ERRORS = (
     "retell_poll_stalled",
     "retell_window_offset_mode",
     "retell_window_stuck",
+    "vapi_configuration_error",
 )
 _HOST_EVENTS_RELAY_EVENTS = (
     "omega_host_events_channel_misconfigured",
@@ -1160,8 +1182,10 @@ _STRUCTURED_EVENTS = (
     *_PROVIDER_ERRORS,
     *_HOST_EVENTS_RELAY_EVENTS,
     "vapi_api_error",
+    "error_localizer_failed",
     "insight_stage_failed",
     "model_check_failed",
+    "monitor_slack_failed",
     "retell_poll_backoff",
     "retell_store_incomplete",
     "retell_watermark_stale",

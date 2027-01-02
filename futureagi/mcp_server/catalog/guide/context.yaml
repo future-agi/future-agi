@@ -1,0 +1,27 @@
+whoami:
+  title: Show my account and workspace
+  description: >
+    Return the signed-in user, the organization and the workspace of this connection
+    (default_workspace_id, default_workspace_name, default_workspace_role). Every tool works in
+    that workspace and none switches to another. Look here when a list is empty by surprise or a
+    call is refused.
+  keywords: [which client, current user, my role, permissions, connected to, logged in, "403"]
+
+list_workspaces:
+  title: List workspaces
+  description: >
+    List the workspaces of the organization that this account can open: id, name,
+    description, member count and creation date. An organization admin sees all of them;
+    a key made for one workspace sees only that one. Listing does not switch: every tool
+    stays in the workspace that whoami shows. To work in another one, connect with a key
+    of that workspace.
+  keywords: [clients, tenants, teams, switch workspace, which workspaces, accounts]
+
+get_workspace:
+  title: Show one workspace
+  description: >
+    Return one workspace by its ID, with the same fields as list_workspaces, inside a
+    list of one. It does not switch to it. whoami shows the workspace in use.
+  keywords: [workspace details, member count, tenant]
+  params:
+    workspace_id: ID from list_workspaces. A connection made for one workspace can read only that one.

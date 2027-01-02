@@ -21,9 +21,9 @@ from tfc.utils.ssrf_guard import (
 
 
 class WebhookRejected(ValueError):
-    """The destination answered with a non-2xx status. Carries only the status."""
+    """A rejected response carries only its HTTP status."""
 
-    def __init__(self, status: int):
+    def __init__(self, status: int) -> None:
         super().__init__("Webhook destination did not accept the notification.")
         self.status = status
 
@@ -156,9 +156,8 @@ def post_webhook(
     time.monotonic() value) bounds DNS, connection setup, TLS, sending and
     reading the response headers together, as safe_fetch's deadline does; past
     it a timeout is raised. Without it, ``timeout`` applies per operation only.
-    Returns the accepted 2xx status; any other status raises WebhookRejected.
-    With ``expected_status``, any other status raises the plain ValueError its
-    callers already handle.
+    Returns a 2xx status that also matches ``expected_status`` when specified.
+    Any other response raises WebhookRejected with the actual HTTP status.
     The HTTP client span keeps the logical host and hides the path and query.
     ``suppress_tracing`` drops the client span entirely, so no span records the
     target or a failure's text.
@@ -203,9 +202,9 @@ def post_webhook(
                 preload_content=False,
             )
         status: int = response.status
-        if expected_status is not None and status != expected_status:
-            raise ValueError("Webhook destination did not accept the notification.")
-        if not 200 <= status < 300:
+        if not 200 <= status < 300 or (
+            expected_status is not None and status != expected_status
+        ):
             raise WebhookRejected(status)
         return status
     finally:

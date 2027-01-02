@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch, sentinel
 import pytest
 from asgiref.sync import ThreadSensitiveContext
 from django.urls import resolve as django_resolve
+from jsonschema import Draft7Validator, ValidationError
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
@@ -15,7 +16,12 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.no_workspace_access import request_url_name
 from accounts.tests._api_key_tenant import user_key_tenant
-from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
+from mcp_server.api_executor import (
+    APIExecutionError,
+    MCPRequestContext,
+    _argument_error,
+    executor,
+)
 from mcp_server.generated_registry import registry
 from tfc.middleware.workspace_context import (
     get_current_organization,
@@ -58,7 +64,7 @@ def test_key_executor_refuses_a_revoked_membership_during_replica_lag(
     tool = registry.get("whoami")
     settings.READ_REPLICA_OPT_IN = ["OrganizationMembership"]
     lagging_replica.freeze()
-    view = Mock(return_value=Response({"result": {"ok": True}}))
+    view = Mock(return_value=Response({"ok": True}))
     match = SimpleNamespace(func=view, args=(), kwargs={})
     with patch("mcp_server.api_executor.resolve", return_value=match):
         assert executor.execute_sync(tool, {}, context) == {"ok": True}
@@ -372,3 +378,32 @@ def test_executor_rejects_encoded_slash_targeting_subroute(user, workspace):
 
     assert exc_info.value.status_code == 400
     mock_resolve.assert_not_called()
+
+
+def test_a_refused_object_or_list_is_not_quoted_back():
+    tool = SimpleNamespace(
+        name="run_prompt",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "limit": {"type": "integer", "maximum": 100},
+            },
+        },
+    )
+
+    def refusal(**arguments):
+        with pytest.raises(ValidationError) as refused:
+            Draft7Validator(tool.input_schema).validate(arguments)
+        return _argument_error(tool, refused.value)
+
+    wanted = (
+        "text failed the type check: it must be of type string; send it as JSON text"
+    )
+    assert refusal(text={"note": "my own words"}) == wanted
+    assert refusal(text=["my own words"]) == wanted
+    assert refusal(limit=["my own words"]) == (
+        "limit failed the type check: it must be of type integer"
+    )
+    # A short plain value stays in the text: it shows the caller the slip.
+    assert refusal(limit=500) == "500 is greater than the maximum of 100"

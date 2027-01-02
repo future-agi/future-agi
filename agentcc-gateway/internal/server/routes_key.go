@@ -5,14 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -79,6 +82,16 @@ type callerKeyAdmissionCap struct {
 	Action   string  `json:"action,omitempty"`
 }
 
+type callerKeyBundle struct {
+	Tier           string `json:"tier,omitempty"`
+	IsPromo        bool   `json:"is_promo,omitempty"`
+	PromoExpiresAt string `json:"promo_expires_at,omitempty"`
+	BillingMode    string `json:"billing_mode,omitempty"`
+	Subject        string `json:"subject,omitempty"`
+	AuthMethod     string `json:"auth_method,omitempty"`
+	Surface        string `json:"surface,omitempty"`
+}
+
 type callerKeyInfo struct {
 	ID               string                 `json:"id"`
 	KeyPrefix        string                 `json:"key_prefix"`
@@ -102,13 +115,61 @@ type callerKeyInfo struct {
 	Credits          *callerKeyCredits      `json:"credits,omitempty"`
 	Budget           *callerKeyBudget       `json:"budget,omitempty"`
 	AdmissionCap     *callerKeyAdmissionCap `json:"admission_cap,omitempty"`
+	Bundle           *callerKeyBundle       `json:"bundle,omitempty"`
 }
 
 // getCallerKeyHandler handles GET /v1/key, returning non-secret metadata,
 // limits, expiry, model/tool scopes, managed credit balance, configured
-// budget caps, and the spend of the key's budget for the caller's own API key.
+// budget caps, and the spend of the key's budget for the caller's own API key
+// or verified TUI session JWT.
 func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if tuiKey := auth.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+		if !tuiKey.IsActive() {
+			models.WriteError(w, models.ErrUnauthorized("TUI session is inactive, expired, or revoked"))
+			return
+		}
+		md := tuiKey.Metadata
+		orgID := strings.TrimSpace(md["org_id"])
+		userID := strings.TrimSpace(md["user_id"])
+		subject, _ := bundleSeatSubject(orgID, userID)
+		tier := strings.TrimSpace(md[metaBundleTier])
+		isPromo := strings.EqualFold(strings.TrimSpace(md[metaBundlePromo]), "true") || strings.TrimSpace(md[metaBundlePromo]) == "1"
+		ageDays, _ := strconv.Atoi(strings.TrimSpace(md["bundle_account_age_days"]))
+		var allowedModels []string
+		if s.bundlePolicies != nil && tier != "" {
+			if pol, err := s.bundlePolicies.Policy(catalog.BundleTier(tier), isPromo, ageDays); err == nil {
+				allowedModels = bundleAllowedModelIDs(pol)
+			}
+		}
+		info := callerKeyInfo{
+			ID:            tuiKey.ID,
+			Name:          tuiKey.Name,
+			Owner:         tuiKey.Owner,
+			Status:        tuiKey.Status,
+			KeyType:       "tui_jwt",
+			OrgID:         orgID,
+			ExpiresAt:     tuiKey.ExpiresAt,
+			IsExpired:     tuiKey.IsExpired(),
+			AllowedModels: allowedModels,
+			Bundle: &callerKeyBundle{
+				Tier:           tier,
+				IsPromo:        isPromo,
+				PromoExpiresAt: strings.TrimSpace(md[metaBundlePromoExpiresAt]),
+				BillingMode:    strings.TrimSpace(md["billing_mode"]),
+				Subject:        subject,
+				AuthMethod:     "tui_jwt",
+				Surface:        redisstate.SurfaceOmegaTUI,
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(map[string]any{
+			"object": "api_key",
+			"data":   info,
+		})
+		return
+	}
 	id, key, ok := s.authenticateCallerKey(w, r)
 	if !ok {
 		return

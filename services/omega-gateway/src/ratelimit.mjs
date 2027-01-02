@@ -77,6 +77,11 @@ export const RATE_CLASSES = Object.freeze({
   "exchange-attempt": Object.freeze([
     { scope: "ip", capacity: 120, perSecond: 120 / 60 },
   ]),
+  // Unauthenticated/self-authenticated CLI device-auth endpoints: strict per-IP + route
+  // bucket enforced before reading the bounded JSON body (fails closed on Redis outage).
+  "device-auth": Object.freeze([
+    { scope: "ip-trigger", capacity: 30, perSecond: 30 / 60 },
+  ]),
   "public-share": Object.freeze([
     { scope: "ip", capacity: 60, perSecond: 60 / 60 },
   ]),

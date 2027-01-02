@@ -10,6 +10,7 @@ from django.utils import timezone
 from accounts.models.user import User
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft
 from model_hub.selectors.skills_hub import scoped_skill
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.checks import path_directory_collisions
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.limits import (
@@ -186,6 +187,7 @@ def save_draft(
             reason="deletion",
             reuse_identical=True,
         )
+    refuse_agent_secrets(agent=principal.agent, files=files, texts=[note])
     draft.files = files
     draft.note = note
     draft.base_version = base_version

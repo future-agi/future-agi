@@ -3955,6 +3955,30 @@ export interface AgentccRequestLogApi {
   readonly auto_routed?: boolean;
 }
 
+export interface GuardrailRuleApi {
+  /** @minLength 1 */
+  rule: string;
+  trigger_count: number;
+  block_count: number;
+  warn_count: number;
+  /** Null when no check of the rule reported its latency. */
+  avg_latency_ms: number;
+}
+
+export interface GuardrailRulesResultApi {
+  rules: GuardrailRuleApi[];
+  /**
+   * Only in answers to agents: why this workspace cannot show the gateway's traffic.
+   * @minLength 1
+   */
+  note?: string;
+}
+
+export interface GuardrailRulesResponseApi {
+  status: boolean;
+  result: GuardrailRulesResultApi;
+}
+
 export type AgentccAPIKeyListItemApiStatus =
   (typeof AgentccAPIKeyListItemApiStatus)[keyof typeof AgentccAPIKeyListItemApiStatus];
 
@@ -17635,6 +17659,18 @@ export interface DatasetOptimizationApi {
   baseline_score?: number;
   optimized_k_prompts?: string[];
   readonly created_at?: string;
+}
+
+export interface DatasetOptimizationStopResultApi {
+  success: boolean;
+  /** @minLength 1 */
+  message: string;
+  id: string;
+}
+
+export interface DatasetOptimizationStopApiResponseApi {
+  status: boolean;
+  result: DatasetOptimizationStopResultApi;
 }
 
 export interface DatasetColumnDetailItemApi {
@@ -32174,6 +32210,95 @@ export interface PromptRunRequestApi {
   is_sdk?: boolean;
   /** @minimum 0 */
   run_index?: number;
+}
+
+export interface VersionDefaultApi {
+  /** @minLength 1 */
+  version_name?: string;
+  version_id?: string;
+}
+
+export interface PromptVersionLabelApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiOutput = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiPromptConfigSnapshot = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiMetadata = { [key: string]: unknown };
+
+export type PromptSetDefaultResultApiVariableNames = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiEvaluationResults = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiEvaluationConfigs = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type PromptSetDefaultResultApiPlaceholders = { [key: string]: unknown };
+
+export interface PromptSetDefaultResultApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  template_version: string;
+  /** Any valid JSON value. */
+  output: PromptSetDefaultResultApiOutput;
+  /** Any valid JSON value. */
+  prompt_config_snapshot: PromptSetDefaultResultApiPromptConfigSnapshot;
+  /** @minLength 1 */
+  readonly template_name?: string;
+  original_template?: string;
+  /** Any valid JSON value. */
+  metadata: PromptSetDefaultResultApiMetadata;
+  readonly variable_names?: PromptSetDefaultResultApiVariableNames;
+  /** Any valid JSON value. */
+  evaluation_results: PromptSetDefaultResultApiEvaluationResults;
+  /** Any valid JSON value. */
+  evaluation_configs: PromptSetDefaultResultApiEvaluationConfigs;
+  readonly created_at?: string;
+  is_default?: boolean;
+  commit_message?: string;
+  readonly updated_at?: string;
+  is_draft?: boolean;
+  labels: PromptVersionLabelApi[];
+  /** Any valid JSON value. */
+  placeholders: PromptSetDefaultResultApiPlaceholders;
+  prompt_base_template?: string;
+}
+
+export interface PromptSetDefaultResponseApi {
+  status: boolean;
+  result: PromptSetDefaultResultApi;
 }
 
 export type PromptDerivedVariablesResultApiDerivedVariables = {
@@ -74976,6 +75101,68 @@ export interface ObserveDatasetApi {
   readonly user?: string;
 }
 
+export type AddToExistingDatasetObserveApiSourceKind =
+  (typeof AddToExistingDatasetObserveApiSourceKind)[keyof typeof AddToExistingDatasetObserveApiSourceKind];
+
+export const AddToExistingDatasetObserveApiSourceKind = {
+  trace: "trace",
+  span: "span",
+  session: "session",
+} as const;
+
+export type AddToExistingDatasetObserveApiFiltersItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type AddToExistingDatasetObserveApiMappingConfigItem = {
+  [key: string]: string;
+};
+
+export type AddToExistingDatasetObserveApiNewMappingConfigItem = {
+  [key: string]: string;
+};
+
+export interface AddToExistingDatasetObserveApi {
+  span_ids?: string[];
+  trace_ids?: string[];
+  session_ids?: string[];
+  select_all?: boolean;
+  bulk_sync?: boolean;
+  source_kind?: AddToExistingDatasetObserveApiSourceKind;
+  filters?: AddToExistingDatasetObserveApiFiltersItem[];
+  project?: string;
+  mapping_config?: AddToExistingDatasetObserveApiMappingConfigItem[];
+  new_mapping_config?: AddToExistingDatasetObserveApiNewMappingConfigItem[];
+  dataset_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  list_topic?: string;
+}
+
+export interface DatasetImportResultApi {
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name?: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  message?: string;
+  /** @minimum 0 */
+  rows_created?: number;
+  /** @minimum 0 */
+  added?: number;
+  /** @minimum 0 */
+  skipped?: number;
+  schema_enforced?: boolean;
+}
+
+export interface DatasetImportResponseApi {
+  status: boolean;
+  result: DatasetImportResultApi;
+}
+
 export type DatasetSourcePreviewApiSourceKind =
   (typeof DatasetSourcePreviewApiSourceKind)[keyof typeof DatasetSourcePreviewApiSourceKind];
 
@@ -100564,21 +100751,13 @@ export type AgentccAnalyticsGuardrailOverview200 = {
 };
 
 export type AgentccAnalyticsGuardrailRulesParams = {
+  start?: string;
+  end?: string;
   /**
-   * A page number within the paginated result set.
+   * Gateway key id (not the API key's UUID primary key).
+   * @maxLength 255
    */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type AgentccAnalyticsGuardrailRules200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccRequestLogApi[];
+  api_key_id?: string;
 };
 
 export type AgentccAnalyticsGuardrailTrendsParams = {
@@ -103567,6 +103746,10 @@ export type ModelHubExperimentsV2ListListParams = {
    * Number of results to return per page.
    */
   limit?: number;
+  /**
+   * One op(field, value) condition, or several in and(...), such as and(gte(created_at, "2026-12-01T00:00:00Z"), eq(status, "Completed")). Fields: name (eq, in, has_substring), status (eq, in), created_at (gt, gte, lt, lte), tag (eq, in), dataset_id (eq).
+   */
+  filter?: string;
 };
 
 export type ModelHubExperimentsV2ListList200 = {
@@ -104714,6 +104897,8 @@ export type ModelHubPromptTemplatesListParams = {
    */
   limit?: number;
   modality?: string[];
+  created_at_after?: string;
+  created_at_before?: string;
 };
 
 export type ModelHubPromptTemplatesList200 = {
@@ -108898,6 +109083,32 @@ export type SimulateRunTestsEvalSummaryListParams = {
    */
   execution_id?: string;
 };
+
+export type SimulateRunTestsExecutionsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   */
+  limit?: number;
+  status?: SimulateRunTestsExecutionsListStatus;
+  search?: string;
+};
+
+export type SimulateRunTestsExecutionsListStatus =
+  (typeof SimulateRunTestsExecutionsListStatus)[keyof typeof SimulateRunTestsExecutionsListStatus];
+
+export const SimulateRunTestsExecutionsListStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  cancelling: "cancelling",
+  evaluating: "evaluating",
+} as const;
 
 export type SimulateRunTestsPreviewExecutionsListParams = {
   /**

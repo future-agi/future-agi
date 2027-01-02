@@ -252,7 +252,7 @@ describe("FR-DATASETS-B01 datasets first-run screen with folders on", () => {
     expect(screen.queryByText("No datasets on this page")).toBeNull();
   });
 
-  it("FR-DATASETS-B01-c a workspace with datasets keeps the page-level empty text", () => {
+  it("FR-DATASETS-B01-c a workspace with datasets keeps the page-level empty text and hides the rail when 0 folders exist", () => {
     h.data = { items: [], total: 30, folders: [] };
     h.inventory = { folders: [], all_count: 30, starred_count: 0 };
     mount();
@@ -260,7 +260,7 @@ describe("FR-DATASETS-B01 datasets first-run screen with folders on", () => {
     const list = screen.getByTestId("datasets-table");
     expect(within(list).getByText("No datasets on this page")).toBeVisible();
     expect(screen.queryByText("Add your first dataset")).toBeNull();
-    expect(screen.getByTestId("folder-rail")).toBeInTheDocument();
+    expect(screen.queryByTestId("folder-rail")).toBeNull();
   });
 });
 
@@ -305,6 +305,11 @@ describe("W19 dataset list star availability", () => {
   });
 
   it("W19-06-rail with the folder rail, an unsupported server gets no Starred row or toggle and the link is refused", async () => {
+    h.inventory = {
+      folders: [{ id: "folder-1", path: "support", count: 0, total: 0 }],
+      all_count: 1,
+      starred_count: 0,
+    };
     client.setQueryData(["capabilities"], NOT_ALLOWED);
     mount("/dashboard/develop?starred=true");
 
@@ -340,6 +345,11 @@ describe("W19 dataset list star availability", () => {
   });
 
   it("W19-07-rail with the folder rail, a supported server keeps the rail's Starred pick", () => {
+    h.inventory = {
+      folders: [{ id: "folder-1", path: "support", count: 0, total: 0 }],
+      all_count: 1,
+      starred_count: 0,
+    };
     mount("/dashboard/develop?starred=true");
 
     expect(h.rail.mock.lastCall[0].starsAvailable).toBe(true);

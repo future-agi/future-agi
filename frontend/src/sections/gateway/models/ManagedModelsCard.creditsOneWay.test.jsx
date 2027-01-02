@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent, within } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 import {
   MutationCache,
   QueryClient,
@@ -54,50 +54,51 @@ beforeEach(() => {
   post.mockReset();
 });
 
-// The console can turn Future AGI credits off, but it has
-// no control that turns them back on. Each surface says so and names the real
-// way back, never a switch that is not there.
-describe("Future AGI credits turn off one way", () => {
-  it("warns before turning off that the console cannot turn them back on", async () => {
-    renderCard();
-    await userEvent.click(screen.getByLabelText(SWITCH));
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent(
-      "refused until your Future AGI account team turns it back on",
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Cancel" }),
-    );
+// Model usage balance is always enabled on hosted deployments with no
+// enable/disable toggle and no dead-end account-team copy.
+describe("Model usage balance is always enabled without a disable toggle", () => {
+  it("never renders an enable/disable switch or account-team turn-on copy", () => {
+    const { container } = renderCard();
+    expect(screen.queryByRole("checkbox", { name: SWITCH })).toBeNull();
+    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/account team/i);
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("tells a member that an Owner or Admin can turn credits off, not on", () => {
-    renderCard({ canWrite: false });
-    expect(
-      screen.getByText(
-        "Only an Owner or Admin can turn off the model usage balance, here on the Models page. Ask an Owner or Admin of this organization.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/on or off/)).toBeNull();
+  it("keeps the hosted card active and shows Add funds for an Owner or Admin at $0", () => {
+    const { container } = renderCard({
+      status: { ...STATUS, enabled: true, balance_usd: 0 },
+      canWrite: true,
+    });
+    expect(screen.getByText("Model usage balance (USD)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add funds" })).toHaveAttribute(
+      "href",
+      "/dashboard/settings/billing#ai-gateway-credits",
+    );
+    expect(container.textContent).not.toMatch(/account team|balance is off/i);
   });
 
-  it("gives an Owner or Admin the real next step when credits are off", () => {
-    renderCard({ status: { ...STATUS, enabled: false } });
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(
-      "Model usage balance is off for this organization.",
-    );
-    expect(alert).toHaveTextContent(
-      "To turn it on, contact your Future AGI account team.",
-    );
-    expect(screen.queryByRole("checkbox")).toBeNull();
-  });
-
-  it("sends a member to an Owner or Admin when credits are off", () => {
-    renderCard({ status: { ...STATUS, enabled: false }, canWrite: false });
+  it("guides a member to an Owner or Admin when balance is empty, with zero account-team copy", () => {
+    const { container } = renderCard({
+      status: { ...STATUS, enabled: true, balance_usd: 0 },
+      canWrite: false,
+    });
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "To turn it on, ask an organization Owner or Admin to contact your Future AGI account team.",
+      /Ask an organization Owner or Admin to add funds under Settings > Billing/,
     );
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(container.textContent).not.toMatch(/account team|balance is off/i);
+  });
+
+  it("renders a calm off-state notice with zero account-team copy when a self-hosted managed org is disabled", () => {
+    const { container } = renderCard({
+      status: { ...STATUS, enabled: false, balance_usd: 0 },
+      canWrite: true,
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Model usage balance is off for this organization/,
+    );
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
+    expect(container.textContent).not.toMatch(/account team/i);
   });
 });

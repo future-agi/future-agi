@@ -45,6 +45,12 @@ SPENDING = {"validate_environment_scenarios", "recheck_environment_readiness"}
 WRITES = SPENDING | {"archive_environment_scenario", "restore_environment_scenario"}
 
 
+@pytest.fixture(autouse=True)
+def versioning_on(settings):
+    """The tools here are offered only while their setting is on."""
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
 @pytest.fixture(scope="module")
 def registry():
     return GeneratedToolRegistry.from_manifest()
@@ -322,22 +328,31 @@ def test_the_scenario_list_takes_field_and_field_not_filters(auth_client, monkey
 
 
 @pytest.mark.django_db
-def test_the_mcp_scenario_list_can_filter_by_field_and_field_not(
+def test_the_mcp_scenario_list_can_filter_by_field_and_names_a_dropped_field_not(
     auth_client, monkeypatch
 ):
     seen = _scenario_list_lists_seen(monkeypatch)
 
-    response = auth_client.post(
-        "/mcp/internal/tool-call/",
-        {
-            "tool_name": "list_harness_scenarios",
-            "params": {"id": str(uuid4()), **FIELD_FILTERS},
-        },
-        format="json",
-    )
+    def call(**filters):
+        return auth_client.post(
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "list_harness_scenarios",
+                "params": {"id": str(uuid4()), **filters},
+            },
+            format="json",
+        )
 
+    fields = {"coverage.task": ["cancel order"], "persona.accent": ["Scottish"]}
+    response = call(**fields)
     assert response.status_code == 200, response.content
-    assert seen == [FIELD_FILTERS]
+    assert seen == [fields]
+
+    # The guide leaves the _not filters to the web app.
+    refused = call(**FIELD_FILTERS)
+    assert refused.status_code == 400, refused.content
+    assert "has no input persona.accent_not. Leave it out." in refused.content.decode()
+    assert seen == [fields]
 
 
 @pytest.mark.django_db

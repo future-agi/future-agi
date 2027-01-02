@@ -1559,6 +1559,104 @@ type RoutingConfig struct {
 	Adaptive          AdaptiveConfig                   `yaml:"adaptive" json:"adaptive"`
 	ProviderLock      ProviderLockConfig               `yaml:"provider_lock" json:"provider_lock"`
 	AccessGroups      AccessGroupsConfig               `yaml:"access_groups" json:"access_groups"`
+	OSSBundle         OSSBundleConfig                  `yaml:"oss_bundle" json:"oss_bundle"`
+}
+
+// OSSBundleConfig configures dual-mode OSS routing (serverless default vs
+// hybrid dedicated SGLang + serverless spillover) and config-driven bundle
+// tier policies and campaign guardrails. All commercial limits must be supplied
+// explicitly via deployment configuration; unset values fail closed.
+type OSSBundleConfig struct {
+	Enabled                bool                             `yaml:"enabled" json:"enabled"`
+	Mode                   string                           `yaml:"mode" json:"mode"` // "serverless" (default), "hybrid", "dedicated_primary"
+	OffPeakStartHourUTC    int                              `yaml:"off_peak_start_hour_utc" json:"off_peak_start_hour_utc"`
+	OffPeakEndHourUTC      int                              `yaml:"off_peak_end_hour_utc" json:"off_peak_end_hour_utc"`
+	FlashFlipMonthlyUSD    float64                          `yaml:"flash_flip_monthly_usd" json:"flash_flip_monthly_usd"`
+	FlagshipFlipMonthlyUSD float64                          `yaml:"flagship_flip_monthly_usd" json:"flagship_flip_monthly_usd"`
+	DedicatedTargets       map[string][]OSSTargetConfig     `yaml:"dedicated_targets" json:"dedicated_targets"`
+	ServerlessTargets      map[string][]OSSTargetConfig     `yaml:"serverless_targets" json:"serverless_targets"`
+	PromoCampaignCapUSD    float64                          `yaml:"promo_campaign_cap_usd" json:"promo_campaign_cap_usd"`
+	TasteCampaignCapUSD    float64                          `yaml:"taste_campaign_cap_usd" json:"taste_campaign_cap_usd"`
+	TasteDailyCapUSD       float64                          `yaml:"taste_daily_cap_usd" json:"taste_daily_cap_usd"`
+	PromoExpiresAt         string                           `yaml:"promo_expires_at" json:"promo_expires_at"`
+	PromoTranches          []BundlePromoTrancheConfig       `yaml:"promo_tranches,omitempty" json:"promo_tranches,omitempty"`
+	TUIJWTSecret           string                           `yaml:"tui_jwt_secret,omitempty" json:"-"`
+	DatacenterCIDRs        []string                         `yaml:"datacenter_cidrs" json:"datacenter_cidrs"`
+	ModelRates             map[string]BundleModelRateConfig `yaml:"model_rates,omitempty" json:"model_rates,omitempty"`
+	Tiers                  map[string]BundleTierConfig      `yaml:"tiers" json:"tiers"`
+}
+
+// BundlePromoTrancheConfig configures one non-carryover promotional budget
+// window [Start, End) in RFC3339 UTC format.
+type BundlePromoTrancheConfig struct {
+	ID    string `yaml:"id" json:"id"`
+	Start string `yaml:"start" json:"start"`
+	End   string `yaml:"end" json:"end"`
+}
+
+// BundleModelRateConfig allows deployment config to override reference per-token
+// decimal USD pricing for any canonical bundle model without code changes.
+type BundleModelRateConfig struct {
+	PromptRateUSD     string `yaml:"prompt_rate_usd" json:"prompt_rate_usd"`
+	CompletionRateUSD string `yaml:"completion_rate_usd" json:"completion_rate_usd"`
+	CacheReadRateUSD  string `yaml:"cache_read_rate_usd" json:"cache_read_rate_usd"`
+	CacheWriteRateUSD string `yaml:"cache_write_rate_usd" json:"cache_write_rate_usd"`
+	ReasoningRateUSD  string `yaml:"reasoning_rate_usd" json:"reasoning_rate_usd"`
+}
+
+// BundleTierConfig defines one config-driven model bundle tier policy.
+type BundleTierConfig struct {
+	DisplayName                    string             `yaml:"display_name" json:"display_name"`
+	PriceUSD                       float64            `yaml:"price_usd" json:"price_usd"`
+	IsTasteTier                    bool               `yaml:"is_taste_tier" json:"is_taste_tier"`
+	AllowStaticAPIKey              bool               `yaml:"allow_static_api_key" json:"allow_static_api_key"`
+	AllowSlowLane                  bool               `yaml:"allow_slow_lane" json:"allow_slow_lane"`
+	SlowLaneWeeklyCapUSD           float64            `yaml:"slow_lane_weekly_cap_usd,omitempty" json:"slow_lane_weekly_cap_usd,omitempty"`
+	SlowLaneWeeklyUncapped         bool               `yaml:"slow_lane_weekly_uncapped,omitempty" json:"slow_lane_weekly_uncapped,omitempty"`
+	MaxContextTokens               int                `yaml:"max_context_tokens" json:"max_context_tokens"`
+	MaxOutputTokens                int                `yaml:"max_output_tokens" json:"max_output_tokens"`
+	SlowFallbackMaxOutput          int                `yaml:"slow_fallback_max_output" json:"slow_fallback_max_output"`
+	DailyRequestLimit              int64              `yaml:"daily_request_limit" json:"daily_request_limit"`
+	Window5hRequestLimit           int64              `yaml:"window_5h_request_limit" json:"window_5h_request_limit"`
+	Window5hBps                    int64              `yaml:"window_5h_bps" json:"window_5h_bps"`
+	Window5hUncapped               bool               `yaml:"window_5h_uncapped,omitempty" json:"window_5h_uncapped,omitempty"`
+	WindowWeeklyBps                int64              `yaml:"window_weekly_bps" json:"window_weekly_bps"`
+	WeeklyCOGSCapUSD               float64            `yaml:"weekly_cogs_cap_usd,omitempty" json:"weekly_cogs_cap_usd,omitempty"`
+	WeeklyCOGSUncapped             bool               `yaml:"weekly_cogs_uncapped,omitempty" json:"weekly_cogs_uncapped,omitempty"`
+	Concurrency                    int64              `yaml:"concurrency" json:"concurrency"`
+	FrontierPoolMonthlyUSD         float64            `yaml:"frontier_pool_monthly_usd" json:"frontier_pool_monthly_usd"`
+	FrontierWindow5hBps            int64              `yaml:"frontier_window_5h_bps" json:"frontier_window_5h_bps"`
+	FrontierWindow5hUncapped       bool               `yaml:"frontier_window_5h_uncapped,omitempty" json:"frontier_window_5h_uncapped,omitempty"`
+	FrontierWindowWeeklyBps        int64              `yaml:"frontier_window_weekly_bps" json:"frontier_window_weekly_bps"`
+	FrontierConcurrency            int64              `yaml:"frontier_concurrency" json:"frontier_concurrency"`
+	FrontierRampDays               int                `yaml:"frontier_ramp_days" json:"frontier_ramp_days"`
+	RampedConcurrency              int64              `yaml:"ramped_concurrency" json:"ramped_concurrency"`
+	RampedFrontierWindow5hBps      int64              `yaml:"ramped_frontier_window_5h_bps" json:"ramped_frontier_window_5h_bps"`
+	RampedFrontierWindow5hUncapped bool               `yaml:"ramped_frontier_window_5h_uncapped,omitempty" json:"ramped_frontier_window_5h_uncapped,omitempty"`
+	ModelMonthlyCapsUSD            map[string]float64 `yaml:"model_monthly_caps_usd" json:"model_monthly_caps_usd"`
+	AllowedClasses                 []string           `yaml:"allowed_classes" json:"allowed_classes"`
+	PromoAllowStaticAPIKey         *bool              `yaml:"promo_allow_static_api_key,omitempty" json:"promo_allow_static_api_key,omitempty"`
+	PromoAllowSlowLane             *bool              `yaml:"promo_allow_slow_lane,omitempty" json:"promo_allow_slow_lane,omitempty"`
+	PromoMaxContextTokens          int                `yaml:"promo_max_context_tokens,omitempty" json:"promo_max_context_tokens,omitempty"`
+	PromoWindow5hBps               int64              `yaml:"promo_window_5h_bps,omitempty" json:"promo_window_5h_bps,omitempty"`
+	PromoWindowWeeklyBps           int64              `yaml:"promo_window_weekly_bps,omitempty" json:"promo_window_weekly_bps,omitempty"`
+	PromoWeeklyCOGSCapUSD          float64            `yaml:"promo_weekly_cogs_cap_usd,omitempty" json:"promo_weekly_cogs_cap_usd,omitempty"`
+	PromoWeeklyCOGSUncapped        bool               `yaml:"promo_weekly_cogs_uncapped,omitempty" json:"promo_weekly_cogs_uncapped,omitempty"`
+	PromoConcurrency               int64              `yaml:"promo_concurrency,omitempty" json:"promo_concurrency,omitempty"`
+	PromoLabel                     string             `yaml:"promo_label,omitempty" json:"promo_label,omitempty"`
+	AutoChargeAfterPromo           *bool              `yaml:"auto_charge_after_promo,omitempty" json:"auto_charge_after_promo,omitempty"`
+}
+
+// OSSTargetConfig defines one dedicated or ZDR serverless target for OSS routing.
+type OSSTargetConfig struct {
+	Provider        string  `yaml:"provider" json:"provider"`
+	ModelOverride   string  `yaml:"model_override" json:"model_override"`
+	Priority        int     `yaml:"priority" json:"priority"`
+	Weight          int     `yaml:"weight" json:"weight"`
+	MaxConcurrent   int     `yaml:"max_concurrent" json:"max_concurrent"`
+	SaturationRatio float64 `yaml:"saturation_ratio" json:"saturation_ratio"`
+	ZDRVerified     bool    `yaml:"zdr_verified" json:"zdr_verified"`
+	EvalBatchFill   bool    `yaml:"eval_batch_fill" json:"eval_batch_fill"`
 }
 
 // ComplexityConfig controls complexity-based prompt routing.
@@ -3365,6 +3463,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateAliasTargets(); err != nil {
+		return err
+	}
+	if err := c.validateOSSBundle(); err != nil {
 		return err
 	}
 

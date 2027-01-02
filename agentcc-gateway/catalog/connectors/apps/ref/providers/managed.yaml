@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: ref
 id: managed
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -21,6 +21,10 @@ auth:
   billingModel: managed_mcp_credits
   requiresUserKey: false
   help: Instant 1-click Ref connection managed by Future AGI. No API key required.
+  credentialParts:
+  - in: header
+    name: x-ref-api-key
+    secret: true
 tools:
   source: upstream_mcp
   defaultPosture: ask

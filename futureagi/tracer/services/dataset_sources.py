@@ -136,9 +136,11 @@ class DatasetImportResultSerializer(serializers.Serializer):
     rows_created = serializers.IntegerField(required=False, min_value=0)
     added = serializers.IntegerField(required=False, min_value=0)
     skipped = serializers.IntegerField(required=False, min_value=0)
+    schema_enforced = serializers.BooleanField(required=False)
 
 
 class DatasetImportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
     result = DatasetImportResultSerializer()
 
 

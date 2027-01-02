@@ -1,7 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 import ExperimentsSection from "./experiments/ExperimentsSection";
 import ExperimentDetailSection from "./experiments/ExperimentDetailSection";
 import ConfigHistoryDrawer from "./settings/ConfigHistoryDrawer";
@@ -252,10 +252,10 @@ describe("Config version history", () => {
 });
 
 describe("Managed models", () => {
-  it("the switch says Owner or Admin only when the page cannot write", () => {
+  it("the data-collection switch says Owner or Admin only when the page cannot write, and no balance disable switch exists", () => {
     render(
       <ManagedModelsCard
-        status={MANAGED_STATUS}
+        status={{ ...MANAGED_STATUS, allow_data_collection: false }}
         isLoading={false}
         error={null}
         onRetry={vi.fn()}
@@ -263,16 +263,14 @@ describe("Managed models", () => {
         canWrite={false}
       />,
     );
+    expect(
+      screen.queryByRole("checkbox", { name: "Model usage balance (USD)" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add funds" })).toBeNull();
     const toggle = screen.getByRole("checkbox", {
-      name: "Model usage balance (USD)",
+      name: "Allow unverified data-collection catalogs",
     });
     expect(toggle).toBeDisabled();
     expect(toggle.closest('[aria-label="Owner or Admin only"]')).not.toBeNull();
-    // The visible line names who can turn it off, by role, and where.
-    expect(
-      within(document.body).getByText(
-        "Only an Owner or Admin can turn off the model usage balance, here on the Models page. Ask an Owner or Admin of this organization.",
-      ),
-    ).toBeInTheDocument();
   });
 });

@@ -390,7 +390,7 @@ func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext)
 		// are not gated on include_bodies.
 		p.attachEndpointAttributes(span, rc, contentMode)
 
-		if p.includeBodies {
+		if p.includeBodies && !models.BundleZDR(rc) && !rc.Privacy.LogStorageDisabled() {
 			p.attachBodies(span, rc, contentMode)
 		}
 	}

@@ -31,7 +31,7 @@ function assertCatalogue(row, expected) {
     !expected.sold,
   );
   expect(row.querySelector("[data-col='accessLabel']")).toHaveTextContent(
-    expected.sold ? "Future AGI credits" : "Not callable",
+    expected.sold ? "Future AGI credits" : "Requires API key",
   );
   expect(
     within(row.querySelector("[data-col='vendorName']")).getByText(

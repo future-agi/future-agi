@@ -390,6 +390,39 @@ class GatewayClient:
         """Fetch all per-org configs from the gateway."""
         return self._request("GET", "/-/orgs/configs")
 
+    # --- Bundle Admin Sync (HTTP push; works across isolated Redis DBs) ---
+
+    def set_bundle_freeze(self, frozen: bool, *, reason: str = "", actor: str = ""):
+        """Toggle the gateway's bundle promo kill-switch over authenticated HTTP."""
+        body = {
+            "frozen": bool(frozen),
+            "reason": str(reason or ""),
+        }
+        if actor:
+            body["actor"] = str(actor)
+        return self._request("POST", "/-/bundle/freeze", json_body=body)
+
+    def set_bundle_revocation(
+        self,
+        org_id: str,
+        *,
+        user_id: str = "",
+        subject: str = "",
+        revoked: bool = True,
+        reason: str = "",
+    ):
+        """Revoke or restore bundle access on the gateway over authenticated HTTP."""
+        body = {
+            "org_id": str(org_id or ""),
+            "revoked": bool(revoked),
+            "reason": str(reason or ""),
+        }
+        if user_id:
+            body["user_id"] = str(user_id)
+        if subject:
+            body["subject"] = str(subject)
+        return self._request("POST", "/-/bundle/revoke", json_body=body)
+
     # --- Chat Completions (for playground testing) ---
 
     @staticmethod

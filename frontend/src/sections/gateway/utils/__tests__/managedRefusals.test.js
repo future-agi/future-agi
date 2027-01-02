@@ -73,7 +73,7 @@ const ROWS = [
     "future_agi_credits_off",
     "permission",
     "Future AGI credits are off",
-    "Ask an Owner or Admin to contact your Future AGI account team",
+    "Use your own provider key or ask your gateway administrator",
   ],
   [
     403,
@@ -172,9 +172,9 @@ describe("managed refusal contract", () => {
   it("does not offer a dead enable link on this head", () => {
     const result = classify(403, "future_agi_credits_off");
     expect(result.action).toEqual({
-      label: "Ask an Owner or Admin to contact your Future AGI account team",
+      label: "Use your own provider key or ask your gateway administrator",
     });
-    expect(result.body).toMatch(/Owner or Admin/);
+    expect(result.body).toMatch(/gateway administrator/i);
   });
 
   it.each([

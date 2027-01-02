@@ -51,7 +51,7 @@ async def main(args):
             ("list_prompt_templates", {"limit": 2}),
             ("list_eval_groups", {"page_number": 0, "page_size": 2}),
             ("list_projects", {"page_number": 0, "page_size": 2}),
-            ("list_knowledge_bases", {"limit": 2}),
+            ("list_knowledge_bases", {}),
             ("list_test_executions", {"limit": 2, "search": "mcp-smoke"}),
             ("list_optimization_runs", {"limit": 2}),
         ]:

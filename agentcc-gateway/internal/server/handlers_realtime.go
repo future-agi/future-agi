@@ -141,6 +141,15 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		if id, ok := apiKey.Metadata["org_id"]; ok && id != "" {
 			orgID = id
 		}
+		if apiKey.Metadata[metaBundleTier] != "" {
+			models.WriteError(w, &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    "bundle_endpoint_excluded",
+				Message: "Realtime audio sessions are excluded from bundle funding",
+			})
+			return
+		}
 		// The org-confinement guard chat applies (Handlers.orgProvidersOnly):
 		// a key limited to its org's providers never gets the gateway's own
 		// provider. A session is relayed with no budget, credits, guardrails

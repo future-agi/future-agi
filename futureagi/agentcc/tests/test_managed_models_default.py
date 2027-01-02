@@ -102,15 +102,17 @@ class TestFirstVersionDefault:
         assert config.version == 2
         assert config.managed_models == {}
 
-    def test_org_created_before_the_change_starts_off(self, declared, old_org):
+    def test_org_created_before_the_change_also_gets_future_agi_models_on(
+        self, declared, old_org
+    ):
         client = _offering_gateway()
         with patch(PROBE, return_value=client):
             config = _first_write(old_org)
 
-        assert config.managed_models == {}
-        client.get_org_credits.assert_not_called()
+        assert config.managed_models == {"enabled": True}
+        client.get_org_credits.assert_called_once()
 
-    def test_the_first_write_can_still_turn_them_off(self, declared, organization):
+    def test_hosted_first_write_ignores_disable_patch(self, declared, organization):
         with patch(PROBE, return_value=_offering_gateway()):
             config, _ = write_config_version(
                 organization,
@@ -119,7 +121,7 @@ class TestFirstVersionDefault:
                 push=lambda config: True,
             )
 
-        assert config.managed_models == {"enabled": False}
+        assert config.managed_models == {"enabled": True}
 
 
 @pytest.fixture
@@ -221,7 +223,7 @@ class TestFirstKey:
         org = user.organization
         with patch(PROBE, return_value=_refusing_gateway()):
             write_config_version(
-                org, {"managed_models": {"enabled": False}}, push=lambda config: True
+                org, {"cache": {"enabled": True}}, push=lambda config: True
             )
         with (
             patch(PROBE, return_value=_offering_gateway()),
@@ -230,7 +232,7 @@ class TestFirstKey:
             response = auth_client.post(KEYS, {"name": "second-key"}, format="json")
 
         assert response.status_code in (200, 201), response.content
-        assert _active(org).managed_models == {"enabled": False}
+        assert _active(org).managed_models == {}
         assert _active(org).version == 1
 
 
@@ -463,11 +465,10 @@ class TestEveryFirstVersion:
             )
         client = _offering_gateway()
         with patch(PROBE, return_value=client):
-            assert (
-                org_config_service.get_or_create_org_config(old_org).managed_models
-                == {}
-            )
-        client.get_org_credits.assert_not_called()
+            assert org_config_service.get_or_create_org_config(
+                old_org
+            ).managed_models == {"enabled": True}
+        client.get_org_credits.assert_called_once()
 
     def test_other_first_versions_stay_off_unless_declared(
         self, monkeypatch, organization

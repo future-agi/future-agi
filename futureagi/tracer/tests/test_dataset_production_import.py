@@ -23,6 +23,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.utils.dataset_limit import DatasetLimitCheck, DatasetLimitOutcome
+from tfc.tests.published_contract import assert_documented
 from tracer.models.dataset_import import DatasetImportReceipt
 from tracer.models.project import Project
 from tracer.models.trace_session import TraceSession
@@ -425,6 +426,7 @@ class TestProductionTraceDatasetImport:
         assert (get_result(first)["added"], get_result(first)["skipped"]) == (2, 0)
         assert again.status_code == status.HTTP_200_OK, again.json()
         assert (get_result(again)["added"], get_result(again)["skipped"]) == (0, 2)
+        assert_documented("post", "/tracer/dataset/add_to_existing_dataset/", first)
         stored = Row.objects.filter(dataset=dataset, deleted=False)
         assert stored.count() == 2
         assert {row.metadata["source_context"]["kind"] for row in stored} == {"session"}

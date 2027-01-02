@@ -259,27 +259,32 @@ describe("Datasets list shows one state", () => {
     expect(screen.queryByText("Add your first dataset")).toBeNull();
   });
 
-  it("shows the rail without numbers while its folder counts are still out", () => {
+  it("hides the folder rail while folder inventory is still out or empty, showing toolbar Starred instead", () => {
     withRows();
     h.inventory = null;
     mount();
     expect(screen.getByText("Golden")).toBeVisible();
     expect(screen.getByText("2 datasets")).toBeVisible();
-    expect(screen.getByTestId("folder-rail")).toBeInTheDocument();
-    const props = h.rail.mock.lastCall[0];
-    expect(props.allCount).toBeUndefined();
-    expect(props.starredCount).toBeUndefined();
-    expect(props.noFolderCount).toBeUndefined();
+    expect(screen.queryByTestId("folder-rail")).toBeNull();
+    expect(screen.getByRole("button", { name: "Starred" })).toBeVisible();
+    expect(h.columns.mock.lastCall[0].draggable).toBe(false);
   });
 
-  it("gives the rail its counts once the folder read answers", () => {
+  it("shows the rail with its counts once folders exist", () => {
     withRows();
-    h.inventory = { folders: [], all_count: 2, starred_count: 1 };
+    h.inventory = {
+      folders: [{ id: "f1", path: "support", count: 1, total: 1 }],
+      all_count: 2,
+      starred_count: 1,
+    };
     mount();
+    expect(screen.getByTestId("folder-rail")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Starred" })).toBeNull();
     const props = h.rail.mock.lastCall[0];
     expect(props.allCount).toBe(2);
     expect(props.starredCount).toBe(1);
-    expect(props.noFolderCount).toBe(2);
+    expect(props.noFolderCount).toBe(1);
+    expect(h.columns.mock.lastCall[0].draggable).toBe(true);
   });
 
   it("when empty shows the empty state and no skeleton", () => {
@@ -303,12 +308,12 @@ describe("Datasets list shows one state", () => {
     expect(screen.queryByText("Add your first dataset")).toBeNull();
   });
 
-  it("with rows shows the table, the count line and the rail, and no skeleton", () => {
+  it("with rows and no folders shows the table and count line without an empty rail or skeleton", () => {
     withRows();
     mount();
     expect(screen.getByText("Golden")).toBeVisible();
     expect(screen.getByText("2 datasets")).toBeVisible();
-    expect(screen.getByTestId("folder-rail")).toBeInTheDocument();
+    expect(screen.queryByTestId("folder-rail")).toBeNull();
     expect(screen.queryByLabelText("Loading datasets")).toBeNull();
   });
 
