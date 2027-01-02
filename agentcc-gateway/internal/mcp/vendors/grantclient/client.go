@@ -311,7 +311,14 @@ func (s managedHeaderSource) Template(ctx context.Context, rawURL string) (*cred
 	if err != nil {
 		return nil, err
 	}
-	tpl, err := credtemplate.Compile(rawURL, credtemplate.Part{
+	pinURL := grant.Endpoint
+	if pinURL == "" {
+		pinURL = s.serverURL
+	}
+	if pinURL == "" {
+		pinURL = rawURL
+	}
+	tpl, err := credtemplate.Compile(pinURL, credtemplate.Part{
 		In:     credtemplate.In(placement.In),
 		Name:   placement.Name,
 		Prefix: placement.Prefix,

@@ -325,11 +325,13 @@ func checkCredentialParts(p *Provider) []error {
 		fail("an api_key credential needs at least one secret part")
 	}
 	if p.Auth.Kind == AuthManagedVendor && len(parts) > 0 {
-		secretCount := 0
+		if len(parts) != 1 {
+			fail("/auth/credentialParts: a managed_vendor provider declares a single secret part, not %d parts", len(parts))
+		}
 		for i, part := range parts {
 			at := fmt.Sprintf("/auth/credentialParts/%d", i)
-			if part.Secret {
-				secretCount++
+			if !part.Secret {
+				fail("%s/secret: a managed_vendor credential part must be a secret", at)
 			}
 			if part.Source != "" {
 				fail("%s/source: a managed_vendor provider takes no customer-set part", at)
@@ -343,9 +345,6 @@ func checkCredentialParts(p *Provider) []error {
 			if part.BasicRole != "" || part.Scheme != "" {
 				fail("%s: a managed_vendor provider takes a single platform key, not basicRole or scheme", at)
 			}
-		}
-		if secretCount != 1 {
-			fail("/auth/credentialParts: a managed_vendor provider declares exactly one secret part, not %d", secretCount)
 		}
 	}
 	errs = append(errs, checkRestBasicForms(p)...)

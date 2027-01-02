@@ -57,7 +57,15 @@ func TestManagedVendorOptionalCredentialParts(t *testing.T) {
 		edit(t, fsys, p, oldAuth,
 			"  kind: managed_vendor\n  managedBy: futureagi\n  credentialParts:\n    - in: header\n      name: x-key-a\n      secret: true\n    - in: header\n      name: x-key-b\n      secret: true\n",
 		)
-		wantLoadError(t, fsys, p, "/auth/credentialParts: a managed_vendor provider declares exactly one secret part, not 2")
+		wantLoadError(t, fsys, p, "/auth/credentialParts: a managed_vendor provider declares a single secret part, not 2 parts")
+	})
+
+	t.Run("managed_vendor rejects extra non-secret constant part", func(t *testing.T) {
+		fsys := fixture(t)
+		edit(t, fsys, p, oldAuth,
+			"  kind: managed_vendor\n  managedBy: futureagi\n  credentialParts:\n    - in: header\n      name: x-ref-api-key\n      secret: true\n    - in: header\n      name: x-extra-const\n      secret: false\n      value: v1\n",
+		)
+		wantLoadError(t, fsys, p, "/auth/credentialParts/1/secret: a managed_vendor credential part must be a secret")
 	})
 
 	t.Run("managed_vendor rejects url_variable placement", func(t *testing.T) {
