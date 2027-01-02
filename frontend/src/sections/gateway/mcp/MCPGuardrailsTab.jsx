@@ -19,59 +19,68 @@ import {
   isMCPGuardrailsChanged,
   useUpdateMCPGuardrails,
 } from "./hooks/useMCPConfig";
+import { useMCPFirewallPatch } from "./hooks/useMCPFirewallPatch";
 import { getMCPServerId } from "./utils";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import { AdminButton, AdminSwitch } from "../components/GatewayWriteControls";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import SectionTitle from "./components/SectionTitle";
+import {
+  buildFirewallPatch,
+  buildGuardrailsPayload,
+  hasGuardrailsChanged,
+  parseFirewallV2Form,
+  parseGuardrailsForm,
+} from "./firewall/firewallSchema";
+import FirewallSummaryStrip from "./firewall/FirewallSummaryStrip";
+import ScanningSection from "./firewall/ScanningSection";
+import PolicyRulesSection from "./firewall/PolicyRulesSection";
+import FlowControlSection from "./firewall/FlowControlSection";
+import ShapingWebhooksSection from "./firewall/ShapingWebhooksSection";
 
 const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
   const { canEdit } = useGatewayAdmin();
   const updateMutation = useUpdateMCPGuardrails();
+  const firewallPatchMutation = useMCPFirewallPatch();
 
-  const mcpConfig = config?.mcp || {};
+  const mcpConfig = useMemo(() => config?.mcp || {}, [config?.mcp]);
   const guardrailsConfig = mcpConfig.guardrails || {};
 
-  const [form, setForm] = useState({
-    enabled: false,
-    blockedTools: [],
-    allowedServers: [],
-    validateInputs: false,
-    validateOutputs: false,
-    toolRateLimits: {},
-  });
-  const [isDirty, setIsDirty] = useState(false);
+  const [form, setForm] = useState(() => parseGuardrailsForm(mcpConfig));
+  const [firewallForm, setFirewallForm] = useState(() =>
+    parseFirewallV2Form(mcpConfig),
+  );
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [newRateTool, setNewRateTool] = useState("");
   const [newRateLimit, setNewRateLimit] = useState("");
+  const [pendingPolicyDraft, setPendingPolicyDraft] = useState(false);
+  const [pendingShapingDraft, setPendingShapingDraft] = useState(false);
+  const [invalidShaping, setInvalidShaping] = useState(false);
 
-  // Compare list contents, not lengths: the tab stays mounted while hidden, so a
-  // same-length list change from the server must still refresh the form.
-  const savedBlockedToolsKey = JSON.stringify(
-    guardrailsConfig.blocked_tools ?? [],
-  );
-  const savedAllowedServersKey = JSON.stringify(
-    guardrailsConfig.allowed_servers ?? [],
-  );
+  // Compare full serialized contents so same-length updates from the server
+  // refresh the form cleanly while the tab stays mounted.
+  const savedGuardrailsKey = JSON.stringify({
+    enabled: guardrailsConfig.enabled ?? false,
+    blocked_tools: guardrailsConfig.blocked_tools ?? [],
+    allowed_servers: guardrailsConfig.allowed_servers ?? [],
+    validate_inputs: guardrailsConfig.validate_inputs ?? false,
+    validate_outputs: guardrailsConfig.validate_outputs ?? false,
+    tool_rate_limits: guardrailsConfig.tool_rate_limits ?? {},
+  });
+  const savedFirewallV2Key = JSON.stringify({
+    scanning: mcpConfig.scanning ?? null,
+    policy: mcpConfig.policy ?? null,
+    flow_control: mcpConfig.flow_control ?? null,
+    shaping: mcpConfig.shaping ?? null,
+  });
 
   useEffect(() => {
-    setForm({
-      enabled: guardrailsConfig.enabled || false,
-      blockedTools: guardrailsConfig.blocked_tools || [],
-      allowedServers: guardrailsConfig.allowed_servers || [],
-      validateInputs: guardrailsConfig.validate_inputs || false,
-      validateOutputs: guardrailsConfig.validate_outputs || false,
-      toolRateLimits: guardrailsConfig.tool_rate_limits || {},
-    });
-    setIsDirty(false);
-  }, [
-    guardrailsConfig.enabled,
-    savedBlockedToolsKey,
-    savedAllowedServersKey,
-    guardrailsConfig.validate_inputs,
-    guardrailsConfig.validate_outputs,
-    JSON.stringify(guardrailsConfig.tool_rate_limits),
-  ]);
+    setForm(parseGuardrailsForm(mcpConfig));
+    setFirewallForm(parseFirewallV2Form(mcpConfig));
+    setHasUnsavedEdits(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedGuardrailsKey, savedFirewallV2Key]);
 
   const configuredServers = useMemo(() => {
     const statusServers = mcpStatus?.servers || [];
@@ -80,7 +89,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
 
   const handleToggle = (field) => (e) => {
     setForm((prev) => ({ ...prev, [field]: e.target.checked }));
-    setIsDirty(true);
+    setHasUnsavedEdits(true);
   };
 
   const handleAddRateLimit = () => {
@@ -98,7 +107,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     }));
     setNewRateTool("");
     setNewRateLimit("");
-    setIsDirty(true);
+    setHasUnsavedEdits(true);
   };
 
   const handleRemoveRateLimit = (tool) => {
@@ -107,32 +116,66 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
       delete updated[tool];
       return { ...prev, toolRateLimits: updated };
     });
-    setIsDirty(true);
+    setHasUnsavedEdits(true);
   };
+
+  const updateFirewallSection = (section, value) => {
+    setFirewallForm((prev) => ({ ...prev, [section]: value }));
+    setHasUnsavedEdits(true);
+  };
+
+  const guardrailsChanged = useMemo(
+    () => hasGuardrailsChanged(form, mcpConfig),
+    [form, mcpConfig],
+  );
+  const firewallPatch = useMemo(
+    () => buildFirewallPatch(firewallForm, mcpConfig),
+    [firewallForm, mcpConfig],
+  );
+  const firewallChanged = Object.keys(firewallPatch).length > 0;
+  const isDirty = hasUnsavedEdits && (guardrailsChanged || firewallChanged);
 
   const locked = !canEdit || !form.enabled;
   // A limit typed but not added is not in the form yet: saving would drop it.
   const pendingLimit =
     !locked && Boolean(newRateTool.trim() || newRateLimit.trim());
+  const hasPendingDraft =
+    pendingLimit || pendingPolicyDraft || pendingShapingDraft;
+  const isSaving =
+    updateMutation.isPending || firewallPatchMutation.isPending;
 
   const handleSave = () => {
-    const guardrailConfig = {
-      enabled: form.enabled,
-      blocked_tools: form.blockedTools,
-      allowed_servers: form.allowedServers,
-      validate_inputs: form.validateInputs,
-      validate_outputs: form.validateOutputs,
-      tool_rate_limits: form.toolRateLimits,
+    if (!guardrailsChanged && !firewallChanged) return;
+
+    const onAllSaved = () => {
+      enqueueSnackbar("MCP guardrails updated", { variant: "success" });
+      setHasUnsavedEdits(false);
     };
 
+    const saveFirewallV2 = () => {
+      firewallPatchMutation.mutate(
+        { gatewayId, patch: firewallPatch },
+        { onSuccess: onAllSaved },
+      );
+    };
+
+    if (!guardrailsChanged) {
+      saveFirewallV2();
+      return;
+    }
+
+    const guardrailConfig = buildGuardrailsPayload(form);
     // The form follows the stored settings (the effect above), so what is stored
     // now is what this edit was made on: the server refuses it if that changed.
     updateMutation.mutate(
       { gatewayId, config: guardrailConfig, base: mcpConfig.guardrails },
       {
         onSuccess: () => {
-          enqueueSnackbar("MCP guardrails updated", { variant: "success" });
-          setIsDirty(false);
+          if (firewallChanged) {
+            saveFirewallV2();
+            return;
+          }
+          onAllSaved();
         },
         // The alert above the form gives the reason.
         onError: (error) => {
@@ -142,6 +185,12 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
     );
   };
 
+  const saveError = updateMutation.isError
+    ? updateMutation.error
+    : firewallPatchMutation.isError
+      ? firewallPatchMutation.error
+      : null;
+
   return (
     <Box>
       {isDirty && (
@@ -150,11 +199,11 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
         </Alert>
       )}
 
-      {updateMutation.isError && (
+      {saveError && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          {isMCPGuardrailsChanged(updateMutation.error)
+          {isMCPGuardrailsChanged(saveError)
             ? "Someone changed these settings after you opened them, so nothing was saved. The saved version is shown now: make your change again."
-            : updateMutation.error?.message || "Failed to update guardrails"}
+            : saveError?.message || "Failed to update guardrails"}
         </Alert>
       )}
 
@@ -163,11 +212,49 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
         sx={{ mb: 2 }}
         data-testid="mcp-guardrails-enforcement-notice"
       >
-        These settings are saved to your organization config. Tool blocking and
-        server allow-lists are enforced by gateway policy and key scopes.
+        These settings are saved to your organization config. Firewall scanning,
+        policy rules, taint flow control, tool blocking, and server allow-lists
+        are enforced by the MCP gateway.
       </Alert>
 
+      <FirewallSummaryStrip firewall={firewallForm} />
+
       <Stack spacing={3}>
+        <ScanningSection
+          scanning={firewallForm.scanning}
+          disabled={!canEdit}
+          onChange={(next) => updateFirewallSection("scanning", next)}
+        />
+
+        <PolicyRulesSection
+          policy={firewallForm.policy}
+          configuredServers={configuredServers}
+          disabled={!canEdit}
+          onChange={(next) => updateFirewallSection("policy", next)}
+          onPendingChange={setPendingPolicyDraft}
+        />
+
+        <FlowControlSection
+          flowControl={firewallForm.flowControl}
+          disabled={!canEdit}
+          onChange={(next) => updateFirewallSection("flowControl", next)}
+        />
+
+        <ShapingWebhooksSection
+          shaping={firewallForm.shaping}
+          webhooks={firewallForm.scanning.webhooks}
+          disabled={!canEdit}
+          onShapingChange={(next) => updateFirewallSection("shaping", next)}
+          onWebhooksChange={(webhooks) =>
+            updateFirewallSection("scanning", {
+              ...firewallForm.scanning,
+              webhooks,
+            })
+          }
+          onValidationChange={setInvalidShaping}
+          onPendingChange={setPendingShapingDraft}
+        />
+
         <Section variant="panel">
           <Box sx={{ mb: 1 }}>
             <SectionTitle title="General settings" />
@@ -220,7 +307,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
             value={form.blockedTools}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, blockedTools: newValue }));
-              setIsDirty(true);
+              setHasUnsavedEdits(true);
             }}
             disabled={locked}
             renderTags={(value, getTagProps) =>
@@ -261,7 +348,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
             value={form.allowedServers}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
-              setIsDirty(true);
+              setHasUnsavedEdits(true);
             }}
             disabled={locked}
             renderTags={(value, getTagProps) =>
@@ -386,9 +473,9 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId, onReload }) => {
           color="primary"
           startIcon={<Iconify icon="solar:diskette-linear" width={18} />}
           onClick={handleSave}
-          disabled={!isDirty || pendingLimit || updateMutation.isPending}
+          disabled={!isDirty || hasPendingDraft || invalidShaping || isSaving}
         >
-          {updateMutation.isPending ? "Saving…" : "Save guardrails"}
+          {isSaving ? "Saving…" : "Save guardrails"}
         </AdminButton>
       </Box>
     </Box>
