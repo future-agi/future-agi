@@ -1188,6 +1188,293 @@ class TestE2BJobFailureAndReconciliation:
         assert imp.status == BenchmarkImportStatus.CONFIGURED
         assert imp.job_failure["code"] == "benchmark_scheduler_unavailable"
 
+    def test_parity_recheck_clears_old_result_and_orphaned_job_refuses_lock(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "task_selection_mode": "subset",
+                "subset_size": 5,
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+
+        # Initial parity check passes with upstream runtime_config (max_turns=30).
+        p1 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        )
+        assert p1.status_code == 202, p1.content
+        p1_job = HostedHarnessJob.no_workspace_objects.get(
+            id=p1.json()["parity_job_id"]
+        )
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        complete_benchmark_job(
+            p1_job, _write_parity_result(tmp_path / "p1-ok", benchmark_import=imp)
+        )
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_PASSED
+        assert imp.parity_matched is True
+
+        # Re-check with changed runtime_config clears the old parity proof immediately.
+        p2 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/",
+            {"runtime_config": {"max_turns": 15}},
+            format="json",
+        )
+        assert p2.status_code == 202, p2.content
+        p2_body = p2.json()
+        assert p2_body["status"] == BenchmarkImportStatus.CHECKING_PARITY
+        assert p2_body["runtime_config"]["max_turns"] == 15
+        assert p2_body["parity_matched"] is False
+        assert p2_body["parity"] is None
+        imp.refresh_from_db()
+        assert imp.parity_matched is False
+        assert imp.parity_report is None
+
+        # Even if the new parity job stalls in QUEUED past the orphaned grace window,
+        # POST /lock/ must fail closed with 409 parity_not_matched.
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=p2_body["parity_job_id"]
+        ).update(
+            created_at=timezone.now() - timedelta(minutes=6),
+            current_attempt_number=0,
+            state=HostedHarnessJob.State.QUEUED,
+        )
+        lock_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+        )
+        assert lock_resp.status_code == 409, lock_resp.content
+        assert lock_resp.json()["error"] == "parity_not_matched"
+
+    @pytest.mark.django_db(transaction=True)
+    def test_launch_failure_reconciles_benchmark_parity_and_seal_jobs(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_harness_gateway as activities
+        from simulate.temporal.types.hosted_harness_gateway import (
+            HostedHarnessLaunchFailureInput,
+        )
+
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "task_selection_mode": "subset",
+                "subset_size": 5,
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+
+        # Pass initial parity, then start a second check that fails pre-attempt launch.
+        p1 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        ).json()
+        p1_job = HostedHarnessJob.no_workspace_objects.get(id=p1["parity_job_id"])
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        complete_benchmark_job(
+            p1_job, _write_parity_result(tmp_path / "lf-p1", benchmark_import=imp)
+        )
+
+        p2 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/",
+            {"runtime_config": {"max_turns": 15}},
+            format="json",
+        ).json()
+        p2_job = HostedHarnessJob.no_workspace_objects.get(id=p2["parity_job_id"])
+        recovery = asyncio.run(
+            activities.record_hosted_harness_launch_failure(
+                HostedHarnessLaunchFailureInput(
+                    job_id=str(p2_job.id),
+                    code="hosted_launch_failed",
+                    message="retries exhausted",
+                )
+            )
+        )
+        assert recovery.state == HostedHarnessJob.State.FAILED
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_FAILED
+        assert imp.parity_matched is False
+        assert imp.job_failure is not None
+        assert imp.job_failure["code"] == "hosted_launch_failed"
+
+        lock_refused = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+        )
+        assert lock_refused.status_code == 409, lock_refused.content
+        assert lock_refused.json()["error"] == "parity_not_matched"
+
+        # Pass parity again, then fail pre-attempt launch on the lock (seal) job.
+        p3 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/",
+            {"runtime_config": {"max_turns": 30}},
+            format="json",
+        ).json()
+        p3_job = HostedHarnessJob.no_workspace_objects.get(id=p3["parity_job_id"])
+        imp.refresh_from_db()
+        complete_benchmark_job(
+            p3_job, _write_parity_result(tmp_path / "lf-p3", benchmark_import=imp)
+        )
+        l1 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+        ).json()
+        l1_job = HostedHarnessJob.no_workspace_objects.get(id=l1["lock_job_id"])
+        seal_recovery = asyncio.run(
+            activities.record_hosted_harness_launch_failure(
+                HostedHarnessLaunchFailureInput(
+                    job_id=str(l1_job.id),
+                    code="hosted_launch_failed",
+                    message="seal launch failed",
+                )
+            )
+        )
+        assert seal_recovery.state == HostedHarnessJob.State.FAILED
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_PASSED
+        assert imp.parity_matched is True
+        assert imp.job_failure is not None
+        assert imp.job_failure["code"] == "hosted_launch_failed"
+
+    def test_rolled_back_parity_recheck_restores_previous_parity_result(
+        self, auth_client, dispatch_spy, tmp_path, monkeypatch
+    ):
+        from simulate.temporal import client
+
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "task_selection_mode": "subset",
+                "subset_size": 5,
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+
+        p1 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        ).json()
+        p1_job = HostedHarnessJob.no_workspace_objects.get(id=p1["parity_job_id"])
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        complete_benchmark_job(
+            p1_job, _write_parity_result(tmp_path / "rb-p1", benchmark_import=imp)
+        )
+        imp.refresh_from_db()
+        original_runtime = dict(imp.runtime_config)
+        original_report = dict(imp.parity_report)
+
+        # Scheduler outage during re-check with new settings rolls everything back cleanly.
+        orig_start = client.start_hosted_harness_gateway_workflow
+        observed_in_flight: dict[str, Any] = {}
+
+        def _boom(*_args, **_kwargs):
+            in_flight = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+            observed_in_flight["parity_matched"] = in_flight.parity_matched
+            observed_in_flight["parity_report"] = in_flight.parity_report
+            raise RuntimeError("temporal down")
+
+        monkeypatch.setattr(client, "start_hosted_harness_gateway_workflow", _boom)
+        failed = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/",
+            {"runtime_config": {"max_turns": 15}},
+            format="json",
+        )
+        assert failed.status_code == 503
+        assert observed_in_flight == {"parity_matched": False, "parity_report": None}
+
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_PASSED
+        assert imp.parity_matched is True
+        assert imp.parity_job_id == p1_job.id
+        assert imp.runtime_config == original_runtime
+        assert imp.parity_report == original_report
+
+        # Previously verified settings remain lockable after the rolled-back re-check.
+        monkeypatch.setattr(client, "start_hosted_harness_gateway_workflow", orig_start)
+        lock_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+        )
+        assert lock_resp.status_code == 202, lock_resp.content
+
+    def test_lock_refuses_parity_not_matched_when_runtime_config_drifts(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        from simulate.serializers.harness_benchmark import (
+            HarnessBenchmarkImportSerializer,
+        )
+        from simulate.services.public_benchmarks import serialize_benchmark_import
+
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "task_selection_mode": "subset",
+                "subset_size": 5,
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+
+        p1 = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        ).json()
+        p1_job = HostedHarnessJob.no_workspace_objects.get(id=p1["parity_job_id"])
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        complete_benchmark_job(
+            p1_job, _write_parity_result(tmp_path / "drift-p1", benchmark_import=imp)
+        )
+        imp.refresh_from_db()
+
+        # Public serialization stays clean and matches the published response contract.
+        serialized = serialize_benchmark_import(imp)
+        assert "checked_runtime_config" not in (serialized["parity"] or {})
+        check = HarnessBenchmarkImportSerializer(data=serialized)
+        assert check.is_valid(), check.errors
+
+        # Drift runtime_config while leaving parity_matched=True and the old report intact.
+        original_runtime = dict(imp.runtime_config)
+        imp.runtime_config = {**original_runtime, "max_turns": 15}
+        imp.save(update_fields=["runtime_config"])
+
+        drifted = auth_client.post(f"{IMPORTS_URL}{import_id}/lock/", {}, format="json")
+        assert drifted.status_code == 409, drifted.content
+        assert drifted.json()["error"] == "parity_not_matched"
+
+        # Legacy report without checked_runtime_config falls back to completed parity_job.
+        legacy_report = {
+            k: v
+            for k, v in (imp.parity_report or {}).items()
+            if k != "checked_runtime_config"
+        }
+        imp.parity_report = legacy_report
+        imp.save(update_fields=["parity_report"])
+        with pytest.raises(HostedHarnessError) as drift_exc:
+            assert_import_ready_to_lock(imp)
+        assert (drift_exc.value.code, drift_exc.value.status_code) == (
+            "parity_not_matched",
+            409,
+        )
+
+        # Restoring runtime_config to match the completed parity_job passes.
+        imp.runtime_config = original_runtime
+        imp.save(update_fields=["runtime_config"])
+        assert_import_ready_to_lock(imp)
+
+        # Missing both checked_runtime_config and parity_job fails closed.
+        imp.parity_job = None
+        imp.save(update_fields=["parity_job"])
+        with pytest.raises(HostedHarnessError) as missing_exc:
+            assert_import_ready_to_lock(imp)
+        assert (missing_exc.value.code, missing_exc.value.status_code) == (
+            "parity_not_matched",
+            409,
+        )
+
 
 # =============================================================================================
 # 5. Immutability, reserved metadata blocking, test-only RL gate, upstream updates

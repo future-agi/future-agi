@@ -11,6 +11,7 @@ Locked benchmark releases reuse ``HarnessEnvironmentRelease``, ``HarnessSuiteRel
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -67,6 +68,7 @@ from simulate.services.harness_releases import (
 from simulate.services.harness_versioning.release_versions import land_release_pair
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    canonical_json_bytes,
     create_hosted_job,
 )
 from simulate.services.public_benchmark_runtime import (
@@ -96,6 +98,7 @@ from simulate.services.public_benchmark_runtime import (
 from simulate.services.public_benchmark_runtime import (
     SUPPORTED_PARITY_FIX_ACTIONS,
     VALID_VERIFICATION_MODES,
+    benchmark_job_of,
     benchmark_job_payload,
     grade_benchmark_trial_impl,
     safe_task_slug,
@@ -942,8 +945,12 @@ def serialize_benchmark_import(
             sanitized_parity["unadapted_tasks"] = unadapted_tasks
         if "grader_substitutions" in sanitized_parity:
             sanitized_parity["grader_substitutions"] = grader_substitutions
-        for legacy_key in ("dropped_tasks", "skipped_tasks"):
-            sanitized_parity.pop(legacy_key, None)
+        for internal_key in (
+            "dropped_tasks",
+            "skipped_tasks",
+            "checked_runtime_config",
+        ):
+            sanitized_parity.pop(internal_key, None)
     return {
         "id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
@@ -1416,6 +1423,8 @@ def _dispatch_benchmark_worker_job(
         previous_name = locked_import.name
         previous_parity_job_id = locked_import.parity_job_id
         previous_lock_job_id = locked_import.lock_job_id
+        previous_parity_matched = locked_import.parity_matched
+        previous_parity_report = copy.deepcopy(locked_import.parity_report)
         if action == "parity":
             if locked_import.status == BenchmarkImportStatus.LOCKED:
                 raise HostedHarnessError(
@@ -1469,12 +1478,16 @@ def _dispatch_benchmark_worker_job(
         if action == "parity":
             locked_import.parity_job = job
             locked_import.status = BenchmarkImportStatus.CHECKING_PARITY
+            locked_import.parity_matched = False
+            locked_import.parity_report = None
             locked_import.job_failure = None
             locked_import.save(
                 update_fields=[
                     "runtime_config",
                     "parity_job",
                     "status",
+                    "parity_matched",
+                    "parity_report",
                     "job_failure",
                     "updated_at",
                 ]
@@ -1513,6 +1526,8 @@ def _dispatch_benchmark_worker_job(
             previous_job_id=(
                 previous_parity_job_id if action == "parity" else previous_lock_job_id
             ),
+            previous_parity_matched=previous_parity_matched,
+            previous_parity_report=previous_parity_report,
             code=exc.code,
             message=exc.message,
             stage="checking_parity" if action == "parity" else "locking",
@@ -1536,6 +1551,8 @@ def _dispatch_benchmark_worker_job(
             previous_job_id=(
                 previous_parity_job_id if action == "parity" else previous_lock_job_id
             ),
+            previous_parity_matched=previous_parity_matched,
+            previous_parity_report=previous_parity_report,
             code="benchmark_scheduler_unavailable",
             message="Hosted harness scheduler is unavailable",
             stage="checking_parity" if action == "parity" else "locking",
@@ -1559,6 +1576,8 @@ def _revert_failed_dispatch(
     previous_runtime_config: dict[str, Any],
     previous_name: str,
     previous_job_id: uuid.UUID | None,
+    previous_parity_matched: bool,
+    previous_parity_report: dict[str, Any] | None,
     code: str,
     message: str,
     stage: str,
@@ -1593,6 +1612,8 @@ def _revert_failed_dispatch(
         if action == "parity":
             restore_fields["parity_job_id"] = previous_job_id
             restore_fields["runtime_config"] = previous_runtime_config
+            restore_fields["parity_matched"] = previous_parity_matched
+            restore_fields["parity_report"] = previous_parity_report
             HarnessBenchmarkImport.no_workspace_objects.filter(
                 id=import_id, parity_job_id=job_id
             ).update(**restore_fields)
@@ -2324,6 +2345,34 @@ def create_public_benchmark_adaptation(
     return composition
 
 
+def _checked_runtime_config(
+    locked_import: HarnessBenchmarkImport,
+) -> dict[str, Any] | None:
+    """Return the runtime_config verified by the current passing parity proof, or None."""
+    report = locked_import.parity_report
+    report_checked = (
+        dict(report["checked_runtime_config"])
+        if isinstance(report, Mapping)
+        and isinstance(report.get("checked_runtime_config"), Mapping)
+        else None
+    )
+    parity_job = locked_import.parity_job if locked_import.parity_job_id else None
+    job_checked: dict[str, Any] | None = None
+    if parity_job is not None:
+        if parity_job.state != HostedHarnessJob.State.COMPLETED:
+            return None
+        meta = benchmark_job_of(parity_job)
+        if isinstance(meta, Mapping) and isinstance(
+            meta.get("runtime_config"), Mapping
+        ):
+            job_checked = dict(meta["runtime_config"])
+    if report_checked is not None and job_checked is not None:
+        if canonical_json_bytes(report_checked) != canonical_json_bytes(job_checked):
+            return None
+        return report_checked
+    return report_checked if report_checked is not None else job_checked
+
+
 def assert_import_ready_to_lock(
     locked_import: HarnessBenchmarkImport,
     *,
@@ -2356,19 +2405,24 @@ def assert_import_ready_to_lock(
         )
     report = locked_import.parity_report or {}
     verification_mode = str(report.get("verification_mode") or "").strip()
+    checked_runtime = _checked_runtime_config(locked_import)
+    current_runtime = dict(locked_import.runtime_config or {})
     if (
         not locked_import.parity_matched
         or not report.get("is_matched")
         or not report.get("known_failure_matched")
         or report.get("upstream_revision") != locked_import.upstream_revision
         or verification_mode not in VALID_VERIFICATION_MODES
+        or checked_runtime is None
+        or canonical_json_bytes(checked_runtime)
+        != canonical_json_bytes(current_runtime)
     ):
         raise HostedHarnessError(
             "parity_not_matched",
             (
-                "Parity check must pass for this exact upstream revision "
-                "(including the known failure trajectory and a valid verification mode) "
-                "before locking."
+                "Parity check must pass for this exact upstream revision and "
+                "runtime configuration (including the known failure trajectory "
+                "and a valid verification mode) before locking."
             ),
             status_code=409,
         )
