@@ -8729,7 +8729,9 @@ def perform_conversion(column_id, new_data_type):
 
     except Exception as e:
         logger.exception(
-            f"Error in perform_conversion for column {column_id}: {str(e)}"
+            "Error in perform_conversion",
+            column_id=str(column_id),
+            error=str(e),
         )
         # No data was modified - cells are still in original state
         if column:
@@ -15956,7 +15958,7 @@ def run_evaluation_task(evaluation_data):
         UserEvalMetric.objects.filter(id__in=metric_ids).update(
             status=StatusType.FAILED.value
         )
-        logger.error(f"Error in evaluation task: {str(e)}")
+        logger.error("Error in evaluation task", error=str(e))
 
 
 @row_activity_requests

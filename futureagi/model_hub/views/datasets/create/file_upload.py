@@ -402,7 +402,8 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                     "Image upload will be processed separately to avoid threading conflicts"
                                 )
                                 logger.info(
-                                    f"Storing raw image value for later processing: {len(str(value))} chars"
+                                    "Storing raw image value for later processing",
+                                    value_length=len(str(value)),
                                 )
 
                             elif column.data_type == DataTypeChoices.AUDIO.value:
@@ -413,7 +414,8 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                     "Audio upload will be processed separately to avoid threading conflicts"
                                 )
                                 logger.info(
-                                    f"Storing raw audio value for later processing: {len(str(value))} chars"
+                                    "Storing raw audio value for later processing",
+                                    value_length=len(str(value)),
                                 )
 
                             elif column.data_type == DataTypeChoices.DOCUMENT.value:
@@ -424,7 +426,8 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                     "Document upload will be processed separately to avoid threading conflicts"
                                 )
                                 logger.info(
-                                    f"Storing raw document value for later processing: {len(str(value))} chars"
+                                    "Storing raw document value for later processing",
+                                    value_length=len(str(value)),
                                 )
 
                             elif column.data_type == DataTypeChoices.IMAGES.value:
@@ -440,7 +443,8 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                     "Multiple images upload will be processed separately to avoid threading conflicts"
                                 )
                                 logger.info(
-                                    f"Storing raw images value for later processing: {len(str(value))} chars"
+                                    "Storing raw images value for later processing",
+                                    value_length=len(str(value)),
                                 )
                             else:
                                 # Handle pandas Series/arrays and regular values safely
@@ -778,7 +782,8 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             ).exists()
             if not has_media_cells:
                 logger.info(
-                    f"No media cells to process for dataset {dataset_id}; skipping media upload task"
+                    "No media cells to process; skipping media upload task",
+                    dataset_id=str(dataset_id),
                 )
 
             logger.info(
@@ -922,7 +927,7 @@ def process_media_uploads(dataset_id):
         total_cells = cells_query.count()
 
         if total_cells == 0:
-            logger.info(f"No media cells to process for dataset {dataset_id}")
+            logger.info("No media cells to process", dataset_id=str(dataset_id))
             # Mark columns as completed if no cells to process
             Column.objects.filter(
                 dataset_id=dataset_id,
@@ -935,7 +940,10 @@ def process_media_uploads(dataset_id):
             ).update(status=StatusType.COMPLETED.value)
             return
 
-        logger.info(f"Processing {total_cells} media cells in parallel batches")
+        logger.info(
+            "Processing media cells in parallel batches",
+            total_cells=total_cells,
+        )
 
         # Split cells into batches and fire separate tasks for each batch
         batch_size = 40
@@ -952,11 +960,15 @@ def process_media_uploads(dataset_id):
                 task = process_media_batch.delay(dataset_id, batch_cell_ids)
                 batch_tasks.append(task)
                 logger.info(
-                    f"Fired batch task {i // batch_size + 1} with {len(batch_cell_ids)} cells"
+                    "Fired media batch task",
+                    batch_number=i // batch_size + 1,
+                    cell_count=len(batch_cell_ids),
                 )
 
         logger.info(
-            f"Fired {len(batch_tasks)} parallel batch tasks for dataset {dataset_id}"
+            "Fired parallel media batch tasks",
+            batch_count=len(batch_tasks),
+            dataset_id=str(dataset_id),
         )
 
     except Exception as e:
@@ -996,7 +1008,9 @@ def process_media_batch(dataset_id, cell_ids):
 
         if not batch:
             logger.warning(
-                f"No cells found for batch in dataset {dataset_id}, cell_ids: {cell_ids[:10]}..."
+                "No cells found for media batch",
+                dataset_id=str(dataset_id),
+                cell_ids_sample=cell_ids[:10],
             )
 
             return
@@ -1040,7 +1054,9 @@ def process_media_batch(dataset_id, cell_ids):
                     upload_results[str(result["cell_id"])] = result
                 except Exception as e:
                     logger.error(
-                        f"Unexpected error in parallel upload for cell {cell_data['cell_id']}: {str(e)}"
+                        "Unexpected error in parallel media upload",
+                        cell_id=str(cell_data["cell_id"]),
+                        error=str(e),
                     )
                     upload_results[str(cell_data["cell_id"])] = {
                         "cell_id": cell_data["cell_id"],
@@ -1057,7 +1073,9 @@ def process_media_batch(dataset_id, cell_ids):
             cell_id_str = str(cell_id)
             cell = cell_map.get(cell_id_str)
             if not cell:
-                logger.warning(f"Cell {cell_id_str} not found or locked, skipping")
+                logger.warning(
+                    "Cell not found or locked, skipping", cell_id=cell_id_str
+                )
                 continue
 
             result = upload_results.get(cell_id_str)
@@ -1065,7 +1083,8 @@ def process_media_batch(dataset_id, cell_ids):
                 status_value = result.get("status")
                 if status_value is None:
                     logger.warning(
-                        f"Status missing in result for cell {cell_id_str}, defaulting to ERROR"
+                        "Status missing in upload result, defaulting to ERROR",
+                        cell_id=cell_id_str,
                     )
                     cell.status = CellStatus.ERROR.value
                 else:
@@ -1083,7 +1102,8 @@ def process_media_batch(dataset_id, cell_ids):
                 cells_to_update.append(cell)
             else:
                 logger.warning(
-                    f"Missing upload result for cell {cell_id_str} in batch. Marking as ERROR."
+                    "Missing upload result in batch, marking as ERROR",
+                    cell_id=cell_id_str,
                 )
                 cell.status = CellStatus.ERROR.value
                 cell.value_infos = json.dumps(
@@ -1102,7 +1122,9 @@ def process_media_batch(dataset_id, cell_ids):
                     batch_size=50,
                 )
                 logger.info(
-                    f"Batch: Updated {len(cells_to_update)} cells for dataset {dataset_id}"
+                    "Batch updated media cells",
+                    updated_cells=len(cells_to_update),
+                    dataset_id=str(dataset_id),
                 )
 
         with transaction.atomic():
@@ -1130,14 +1152,17 @@ def process_media_batch(dataset_id, cell_ids):
                 ).update(status=StatusType.COMPLETED.value)
 
                 logger.info(
-                    f"Updated media columns status to COMPLETED for dataset {dataset_id}"
+                    "Updated media columns status to COMPLETED",
+                    dataset_id=str(dataset_id),
                 )
 
-        logger.info(f"Completed batch processing for dataset {dataset_id}")
+        logger.info("Completed media batch processing", dataset_id=str(dataset_id))
 
     except Exception as e:
         logger.exception(
-            f"Error in batch processing for dataset {dataset_id}: {str(e)}"
+            "Error in media batch processing",
+            dataset_id=str(dataset_id),
+            error=str(e),
         )
         raise
     finally:
