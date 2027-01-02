@@ -46,7 +46,7 @@ from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.run_plan import RunPlanEditableField
 from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.constants.scenario_faults import FAULT_MODES
-from simulate.models import HarnessNudge, HostedHarnessJob
+from simulate.models import HarnessNudge, HarnessSourceReview, HostedHarnessJob
 from simulate.models.harness_named_suites import MAX_SCENARIO_KEY_LENGTH
 from simulate.models.harness_quality_review import QualityReviewStatus
 from simulate.models.harness_scenario_batches import ScenarioSource
@@ -2344,13 +2344,117 @@ class HarnessSourceCapabilitiesSerializer(serializers.Serializer):
     participant_visibility_reason = serializers.CharField()
 
 
+class HarnessSourceChangedUpstreamSerializer(serializers.Serializer):
+    upstream_file_id = serializers.UUIDField()
+    changed_at = serializers.DateTimeField()
+    # Any open draft holds the review until it is saved or discarded.
+    review_hold = serializers.ChoiceField(choices=["draft_open"], allow_null=True)
+
+
+class HarnessSourceRowOriginSerializer(serializers.Serializer):
+    kind = serializers.CharField()
+    kb_id = serializers.UUIDField(required=False)
+    file_id = serializers.UUIDField(required=False)
+
+
+class HarnessSourceScenarioCitationSerializer(serializers.Serializer):
+    source_id = serializers.CharField()
+    page = serializers.IntegerField(required=False, allow_null=True)
+    row = serializers.IntegerField(required=False, allow_null=True)
+
+
+class HarnessSourceUsageSerializer(serializers.Serializer):
+    scenario_key = serializers.CharField(allow_null=True, allow_blank=True)
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    citations = HarnessSourceScenarioCitationSerializer(many=True)
+
+
+class HarnessSourceRowSerializer(serializers.Serializer):
+    source_id = serializers.CharField()
+    purpose = serializers.CharField(required=False)
+    origin = HarnessSourceRowOriginSerializer(required=False)
+    filename = serializers.CharField(required=False, allow_blank=True)
+    updated_at = serializers.CharField(required=False)
+    visibility = serializers.CharField(required=False)
+    rejected_count = serializers.IntegerField(required=False)
+    personal_data_mode = serializers.CharField(required=False)
+    review_id = serializers.UUIDField(required=False)
+    review_owner_id = serializers.UUIDField(required=False)
+    unsaved = serializers.BooleanField(required=False)
+    used_by = HarnessSourceUsageSerializer(many=True, required=False)
+    changed_upstream = HarnessSourceChangedUpstreamSerializer(
+        required=False, allow_null=True
+    )
+
+
 class HarnessSourceSummarySerializer(serializers.Serializer):
     scenario_generation = serializers.JSONField(required=False)
     generation_review_id = serializers.UUIDField(required=False)
     draft = serializers.BooleanField()
     snapshot_digest = serializers.CharField(allow_null=True)
-    sources = serializers.JSONField()
+    sources = HarnessSourceRowSerializer(many=True)
     validation_status = serializers.CharField(allow_null=True)
+
+
+class HarnessUpstreamSourceLocationSerializer(serializers.Serializer):
+    page = serializers.IntegerField()
+
+
+class HarnessUpstreamSourceScenarioSerializer(serializers.Serializer):
+    scenario_key = serializers.CharField()
+    name = serializers.CharField(allow_blank=True)
+
+
+class HarnessUpstreamSourceChangeSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    kind = serializers.ChoiceField(choices=["changed", "added", "removed"])
+    location = HarnessUpstreamSourceLocationSerializer(allow_null=True)
+    before = serializers.CharField(allow_null=True, allow_blank=True)
+    after = serializers.CharField(allow_null=True, allow_blank=True)
+    scenarios = HarnessUpstreamSourceScenarioSerializer(many=True)
+
+
+class HarnessUpstreamSourceStaleSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    scenario_key = serializers.CharField()
+    name = serializers.CharField(allow_blank=True)
+    location = HarnessUpstreamSourceLocationSerializer()
+    before = serializers.CharField(allow_blank=True)
+
+
+class HarnessUpstreamSourceNextVersionsSerializer(serializers.Serializer):
+    environment = serializers.IntegerField()
+    suite = serializers.IntegerField(allow_null=True)
+
+
+class HarnessUpstreamSourceBasisSerializer(serializers.Serializer):
+    expected_environment_version_id = serializers.UUIDField()
+    upstream_file_id = serializers.UUIDField(allow_null=True)
+
+
+class HarnessUpstreamSourceChangesSerializer(serializers.Serializer):
+    source_id = serializers.CharField()
+    changes = HarnessUpstreamSourceChangeSerializer(many=True)
+    stale = HarnessUpstreamSourceStaleSerializer(many=True)
+    # False for a PDF: its stored copy is the original file, taken whole.
+    partial_allowed = serializers.BooleanField()
+    saves_as_versions = serializers.BooleanField()
+    next_versions = HarnessUpstreamSourceNextVersionsSerializer()
+    review_hold = serializers.ChoiceField(choices=["draft_open"], allow_null=True)
+    basis = HarnessUpstreamSourceBasisSerializer()
+
+
+class HarnessUpstreamSourceAcceptSerializer(StrictInputSerializer):
+    accepted = serializers.ListField(
+        child=serializers.CharField(max_length=64), max_length=2000
+    )
+    expected_environment_version_id = serializers.UUIDField()
+    upstream_file_id = serializers.UUIDField()
+
+
+class HarnessUpstreamSourceAcceptPendingSerializer(serializers.Serializer):
+    review_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=HarnessSourceReview.State.choices)
 
 
 class HarnessSourcePrepareResponseSerializer(serializers.Serializer):

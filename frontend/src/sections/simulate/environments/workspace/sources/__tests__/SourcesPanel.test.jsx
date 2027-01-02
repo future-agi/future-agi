@@ -23,8 +23,9 @@ vi.mock("src/api/harness/releases", async (original) => ({
   ...(await original()),
   uploadHarnessDesignDocument: api.upload,
 }));
+const access = vi.hoisted(() => ({ canEdit: true }));
 vi.mock("../../../hooks/useSimulationAccess", () => ({
-  default: () => ({ canEdit: true }),
+  default: () => access,
 }));
 vi.mock("../KnowledgeBasePicker", () => ({
   default: ({ onPick }) => (
@@ -157,6 +158,7 @@ afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   sessionStorage.clear();
+  access.canEdit = true;
   serverReview = null;
   currentBasis = basis;
   sources = [];
@@ -472,9 +474,7 @@ describe("SourcesSection", () => {
   it("upload off after a failed build: says the build didn't finish, not the backend reason", async () => {
     currentBasis = { ...basis, upload: { enabled: false, reason: "R" } };
     mount(undefined, false, false, { id: "env-1", buildStatus: "failed" });
-    expect(
-      await screen.findByText(/The build didn't finish/),
-    ).toBeVisible();
+    expect(await screen.findByText(/The build didn't finish/)).toBeVisible();
     expect(screen.queryByText("R")).toBeNull();
   });
 
@@ -1057,5 +1057,75 @@ describe("SourcesSection", () => {
     );
     expect(await screen.findByText("policy.pdf · Page 2")).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("SourcesSection: a Knowledge base file that changed", () => {
+  const changed = (reviewHold = null) => ({
+    source_id: "kb-policy",
+    filename: "Refund policy.md",
+    purpose: "policy",
+    unsaved: false,
+    changed_upstream: {
+      upstream_file_id: "file-2",
+      changed_at: "2026-12-30T10:00:00Z",
+      review_hold: reviewHold,
+    },
+  });
+  const reviewButton = () =>
+    screen.queryByRole("button", {
+      name: "Review changes to Refund policy.md",
+    });
+
+  it("shows Changed and opens Review changes for an editor", async () => {
+    sources = [changed()];
+    mount();
+    expect(await screen.findByText("Changed")).toBeInTheDocument();
+    expect(reviewButton()).toBeEnabled();
+  });
+
+  it("greys out Review changes with a tooltip while a draft is open", async () => {
+    sources = [changed("draft_open")];
+    mount();
+    expect(await screen.findByText("Changed")).toBeInTheDocument();
+    const button = reviewButton();
+    expect(button).toBeDisabled();
+    fireEvent.mouseOver(button.parentElement);
+    expect(
+      await screen.findByText("Save or discard the current draft first."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows only Changed to a viewer", async () => {
+    access.canEdit = false;
+    sources = [changed()];
+    mount();
+    expect(await screen.findByText("Changed")).toBeInTheDocument();
+    expect(reviewButton()).toBeNull();
+  });
+
+  it("shows only Changed to an editor on a locked environment", async () => {
+    sources = [changed()];
+    render(
+      <MemoryRouter>
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <SourcesSection env={{ id: "env-1" }} locked />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Changed")).toBeInTheDocument();
+    expect(reviewButton()).toBeNull();
+  });
+
+  it("hides the label on a row the server did not flag", async () => {
+    sources = [{ ...changed(), changed_upstream: null }];
+    mount();
+    expect(await screen.findByText("Refund policy.md")).toBeInTheDocument();
+    expect(screen.queryByText("Changed")).toBeNull();
+    expect(reviewButton()).toBeNull();
   });
 });

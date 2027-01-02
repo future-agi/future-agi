@@ -344,6 +344,7 @@ export default function SourcesSection({ env, locked }) {
         envId={env.id}
         sources={sourceRows}
         generation={generation}
+        writable={writable}
       />
       {kbOpen && (
         <KnowledgeBasePicker

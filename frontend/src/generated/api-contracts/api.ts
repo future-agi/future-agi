@@ -1294,6 +1294,9 @@ import type {
   HarnessSuiteMemberPageApi,
   HarnessUnlockForbiddenApi,
   HarnessUnlockVersionApi,
+  HarnessUpstreamSourceAcceptApi,
+  HarnessUpstreamSourceAcceptPendingApi,
+  HarnessUpstreamSourceChangesApi,
   HarnessUsageRequestApi,
   HarnessUsageResponseApi,
   HarnessVerifyCreateApi,
@@ -128774,6 +128777,120 @@ export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUpload =
       },
     );
   };
+
+export type simulateApiHarnessEnvironmentsUpstreamSourceChangesResponse200 = {
+  data: HarnessUpstreamSourceChangesApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsUpstreamSourceChangesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsUpstreamSourceChangesResponseSuccess =
+  simulateApiHarnessEnvironmentsUpstreamSourceChangesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsUpstreamSourceChangesResponseError =
+  simulateApiHarnessEnvironmentsUpstreamSourceChangesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsUpstreamSourceChangesResponse =
+  | simulateApiHarnessEnvironmentsUpstreamSourceChangesResponseSuccess
+  | simulateApiHarnessEnvironmentsUpstreamSourceChangesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsUpstreamSourceChangesUrl = (
+  id: string,
+  sourceId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/sources/${sourceId}/changes/`;
+};
+
+/**
+ * What changed in a Knowledge Base source's file since it was accepted, and the
+scenarios that cite a part no longer in it.
+ */
+export const simulateApiHarnessEnvironmentsUpstreamSourceChanges = async (
+  id: string,
+  sourceId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsUpstreamSourceChangesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsUpstreamSourceChangesResponse>(
+    getSimulateApiHarnessEnvironmentsUpstreamSourceChangesUrl(id, sourceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse202 =
+  {
+    data: HarnessUpstreamSourceAcceptPendingApi;
+    status: 202;
+  };
+
+export type simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 202 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponseSuccess =
+  simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponseError =
+  (
+    | simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse403
+    | simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse =
+  | simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponseSuccess
+  | simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesUrl = (
+  id: string,
+  sourceId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/sources/${sourceId}/changes/accept/`;
+};
+
+/**
+ * Apply the ticked changes; they are accepted and saved as new versions in the
+background. Poll the returned review.
+ */
+export const simulateApiHarnessEnvironmentsAcceptUpstreamSourceChanges = async (
+  id: string,
+  sourceId: string,
+  harnessUpstreamSourceAcceptApi: HarnessUpstreamSourceAcceptApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesResponse>(
+    getSimulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesUrl(
+      id,
+      sourceId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessUpstreamSourceAcceptApi),
+    },
+  );
+};
 
 export type simulateApiHarnessEnvironmentsSurfaceSitesResponse200 = {
   data: HarnessEnvironmentSurfaceSitesResponseApi;

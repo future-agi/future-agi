@@ -142,8 +142,12 @@ def prepare_environment_source_review(review_id: str) -> None:
 
 @temporal_activity(**_SOURCE_REVIEW_ACTIVITY)
 def accept_environment_source_review(review_id: str) -> None:
+    from simulate.services.harness_source_refresh import finish_source_refresh
     from simulate.services.harness_source_reviews import process_acceptance
 
     if not activity.in_activity():
-        return process_acceptance(review_id)
-    return process_acceptance(review_id, retry_available=_retry_available())
+        process_acceptance(review_id)
+    else:
+        process_acceptance(review_id, retry_available=_retry_available())
+    # A source refresh saves its versions once accepted; a retry after acceptance finishes it.
+    finish_source_refresh(review_id)

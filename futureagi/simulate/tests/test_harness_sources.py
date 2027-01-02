@@ -2144,6 +2144,7 @@ def test_new_build_lists_its_pinned_sources_without_an_append_manifest(
             "review_id": str(review.id),
             "review_owner_id": str(owner.id),
             "unsaved": False,
+            "changed_upstream": None,
         }
     ]
     assert harness_sources.source_summary(owner)["sources"] == []

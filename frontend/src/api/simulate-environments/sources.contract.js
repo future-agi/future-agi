@@ -65,7 +65,6 @@ const SourceSchema = z.object({
         .nullable(),
       privacy: z.record(z.string(), z.string()),
       personal_choice: z.string().nullable(),
-      changed_upstream: z.boolean(),
       owner: z.string().optional(),
       // Titles of the accepted scenarios that cite the file.
       scenarios: z.array(z.string()).optional(),

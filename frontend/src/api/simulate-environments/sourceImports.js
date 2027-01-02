@@ -77,7 +77,15 @@ export function useActiveEnvironmentSourceReview(envId) {
   return { reviewId, setReviewId };
 }
 
-export function useEnvironmentSourceReview(reviewId) {
+const reviewInProgress = (review) =>
+  ["reading", "accepting"].includes(review?.state);
+
+// `isActive(review)` says whether to keep polling; a refresh review also waits
+// for its finish step after it is accepted.
+export function useEnvironmentSourceReview(
+  reviewId,
+  { isActive = reviewInProgress } = {},
+) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(reviewId);
   const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
@@ -107,7 +115,7 @@ export function useEnvironmentSourceReview(reviewId) {
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     refetchInterval: (query) => {
-      const active = ["reading", "accepting"].includes(query.state.data?.state);
+      const active = isActive(query.state.data);
       // With the socket up too: the server gives back a review whose worker was
       // lost only when it is read.
       if (connected && active) return MIN_FALLBACK_POLL_MS;
@@ -237,6 +245,57 @@ export const useAcceptSource = (envId) => {
     mutationFn: async (body) =>
       (await axios.post(acceptPath(envId), body)).data,
     onSuccess: refresh,
+    onError: (error) => {
+      if (error?.statusCode === 409) refresh();
+    },
+  });
+};
+
+export const sourceChangesKey = (envId, sourceId) => [
+  ...sourceSummaryKey(envId),
+  "changes",
+  sourceId,
+];
+
+// What changed in a source's Knowledge base file since its copy, and the
+// scenarios that cite a part no longer in it.
+export const useSourceChanges = (envId, sourceId) =>
+  useQuery({
+    queryKey: sourceChangesKey(envId, sourceId),
+    queryFn: async ({ signal }) =>
+      (
+        await axios.get(
+          apiPath(
+            "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/",
+            { id: envId, source_id: sourceId },
+          ),
+          { signal },
+        )
+      ).data,
+    enabled: Boolean(envId && sourceId),
+    refetchOnWindowFocus: false,
+    meta: { errorHandled: true },
+  });
+
+// ({ sourceId, accepted, basis }) → { review_id, state }.
+export const useAcceptSourceChanges = (envId) => {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: sourceSummaryKey(envId) });
+    queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+  };
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async ({ sourceId, accepted, basis }) =>
+      (
+        await axios.post(
+          apiPath(
+            "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/accept/",
+            { id: envId, source_id: sourceId },
+          ),
+          { accepted, ...basis },
+        )
+      ).data,
     onError: (error) => {
       if (error?.statusCode === 409) refresh();
     },
