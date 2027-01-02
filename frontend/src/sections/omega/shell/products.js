@@ -1,9 +1,11 @@
-// Which product a route belongs to. The route is the only source of truth:
-// /dashboard/console/* is Omega Console, /dashboard/gateway/* is the AI
-// Gateway, everything else is Future AGI. No choice is ever written to
-// storage.
+// Which product a route belongs to. The route is the source of truth for the
+// active product (/dashboard/console/* is Omega Console, /dashboard/gateway/*
+// is AI Gateway, everything else is Future AGI). The last-opened top-level
+// section is remembered per authenticated user ID in localStorage so returning
+// to "/" or signing in opens that section, defaulting to Future AGI.
 
 import { paths } from "src/routes/paths";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { isOmegaConsoleEnabled } from "./flags";
 
 export const PRODUCT = {
@@ -34,11 +36,80 @@ export const PRODUCTS = [
 // falls back to its fixed URL.
 const CONSOLE_ROOT = paths.dashboard.console?.root ?? "/dashboard/console";
 const GATEWAY_ROOT = paths.dashboard.gateway.root;
+const OMEGA_LANDING_ROOT = paths.dashboard.omegaLanding ?? "/dashboard/home";
 
 const FALLBACK_HOST_PATH = paths.dashboard.develop;
+const LAST_PRODUCT_STORAGE_PREFIX = "fi:last-product:";
+const VALID_PRODUCTS = new Set(Object.values(PRODUCT));
+
+export const GATEWAY_LANDING_PATH = GATEWAY_ROOT;
+
+/** Future AGI's own landing page: Get started on a self-hosted build, Falcon AI elsewhere. */
+export const defaultLandingPath = (isOSS) =>
+  isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 
 function startsWithSegment(pathname, root) {
   return pathname === root || pathname.startsWith(`${root}/`);
+}
+
+function normalizePathname(pathname = "") {
+  if (typeof pathname !== "string") return "";
+  const [withoutQuery] = pathname.split(/[?#]/);
+  if (!withoutQuery) return "";
+  const trimmed = withoutQuery.replace(/\/+$/, "");
+  return trimmed || "/";
+}
+
+function normalizeUserId(userId) {
+  if (typeof userId !== "string" && typeof userId !== "number") return null;
+  const normalized = String(userId).trim();
+  return normalized || null;
+}
+
+export function isValidProduct(productId) {
+  return typeof productId === "string" && VALID_PRODUCTS.has(productId);
+}
+
+export function lastProductStorageKey(userId) {
+  const id = normalizeUserId(userId);
+  return id ? `${LAST_PRODUCT_STORAGE_PREFIX}${id}` : null;
+}
+
+export function readLastProduct(userId) {
+  const key = lastProductStorageKey(userId);
+  if (!key) return null;
+  try {
+    const value = localStorage.getItem(key);
+    return isValidProduct(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastProduct(userId, productId) {
+  const key = lastProductStorageKey(userId);
+  if (!key || !isValidProduct(productId)) return;
+  try {
+    localStorage.setItem(key, productId);
+  } catch {
+    // Ignore storage errors (private mode, disabled storage, or quota exceeded).
+  }
+}
+
+export function readStoredRedirectUrl() {
+  try {
+    return localStorage.getItem("redirectUrl");
+  } catch {
+    return null;
+  }
+}
+
+export function readSessionUserId() {
+  try {
+    return normalizeUserId(sessionStorage.getItem(SS_KEY_USER_ID));
+  } catch {
+    return null;
+  }
 }
 
 export function isConsolePath(pathname = "") {
@@ -47,6 +118,76 @@ export function isConsolePath(pathname = "") {
 
 export function isGatewayPath(pathname = "") {
   return startsWithSegment(pathname, GATEWAY_ROOT);
+}
+
+export function isTransientLandingPath(pathname = "") {
+  const normalized = normalizePathname(pathname);
+  if (!normalized || normalized === "/") return true;
+  if (normalized === paths.dashboard.root) return true;
+  if (startsWithSegment(normalized, OMEGA_LANDING_ROOT)) return true;
+  if (startsWithSegment(normalized, "/dashboard/squad")) return true;
+  if (startsWithSegment(normalized, "/auth")) return true;
+  if (startsWithSegment(normalized, "/404")) return true;
+  if (normalized.startsWith("/setup")) return true;
+  if (startsWithSegment(normalized, "/sos")) return true;
+  if (startsWithSegment(normalized, "/console")) return true;
+  if (startsWithSegment(normalized, "/mcp/authorize")) return true;
+  if (startsWithSegment(normalized, "/gateway/mcp/authorize")) return true;
+  if (startsWithSegment(normalized, "/shared")) return true;
+  if (startsWithSegment(normalized, "/review")) return true;
+  if (startsWithSegment(normalized, "/billing")) return true;
+  return false;
+}
+
+/**
+ * Top-level product section to persist for a route, or null when the route is
+ * transient, outside the dashboard shell, or an unavailable/closed Console view.
+ */
+export function recordableProductForPath(
+  pathname = "",
+  { consoleOpen = false } = {},
+) {
+  const normalized = normalizePathname(pathname);
+  if (!normalized || isTransientLandingPath(normalized)) return null;
+  if (!startsWithSegment(normalized, paths.dashboard.root)) return null;
+  if (isConsolePath(normalized)) {
+    return consoleOpen && isOmegaConsoleEnabled()
+      ? PRODUCT.OMEGA_CONSOLE
+      : null;
+  }
+  if (isGatewayPath(normalized)) return PRODUCT.AI_GATEWAY;
+  return PRODUCT.FUTURE_AGI;
+}
+
+export function rememberLastProductForPath(userId, pathname, options) {
+  const product = recordableProductForPath(pathname, options);
+  if (product) writeLastProduct(userId, product);
+  return product;
+}
+
+/**
+ * Synchronous post-login/root landing path when no explicit redirectUrl is set.
+ * Defaults to Future AGI when unset, and routes through /dashboard/home only
+ * when Omega Console admission/role checks are needed.
+ */
+export function resolveSectionLandingPath({
+  isOSS = false,
+  userId = null,
+  omegaEnabled = false,
+} = {}) {
+  const id = normalizeUserId(userId);
+  if (id) {
+    const lastProduct = readLastProduct(id);
+    if (lastProduct === PRODUCT.OMEGA_CONSOLE) {
+      return omegaEnabled ? OMEGA_LANDING_ROOT : defaultLandingPath(isOSS);
+    }
+    if (lastProduct === PRODUCT.AI_GATEWAY) {
+      return GATEWAY_LANDING_PATH;
+    }
+    return defaultLandingPath(isOSS);
+  }
+  if (omegaEnabled) return OMEGA_LANDING_ROOT;
+  return defaultLandingPath(isOSS);
 }
 
 // Routes added by the shell. They are the only routes where the dashboard
@@ -87,7 +228,14 @@ export function productForPath(pathname = "") {
 let lastHostPath = null;
 
 export function rememberHostPath(pathname) {
-  if (!pathname || isConsolePath(pathname) || isGatewayPath(pathname)) return;
+  if (
+    !pathname ||
+    isTransientLandingPath(pathname) ||
+    isConsolePath(pathname) ||
+    isGatewayPath(pathname)
+  ) {
+    return;
+  }
   if (!startsWithSegment(pathname, "/dashboard")) return;
   lastHostPath = pathname;
 }

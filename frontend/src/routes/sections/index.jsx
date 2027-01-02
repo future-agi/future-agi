@@ -20,8 +20,10 @@ import {
 } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { readStoredRedirectUrl } from "src/sections/omega/shell/products";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
@@ -71,7 +73,14 @@ function ConsoleAliasRedirect() {
 // ----------------------------------------------------------------------
 
 export default function Router() {
-  const { user, authenticated } = useAuthContext();
+  const {
+    user,
+    authenticated,
+    unauthenticated,
+    loading: authLoading,
+    startupWait,
+    startupUnavailable,
+  } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const location = useLocation();
   const {
@@ -114,7 +123,19 @@ export default function Router() {
     !isValidationDone()
   ) {
     rootTarget = paths.ossSetup;
+  } else if (
+    unauthenticated &&
+    !resolvePostLoginTarget(readStoredRedirectUrl(), { isOSS })
+  ) {
+    // Signed-out visits to "/" go directly to sign-in instead of bouncing
+    // through a default dashboard route that would synthesize a returnTo param
+    // and override the user's remembered last-opened product section.
+    rootTarget = paths.auth.jwt.login;
   }
+
+  const holdRoot =
+    omegaPending ||
+    (Boolean(authLoading) && !startupWait && !startupUnavailable);
 
   // Stable between renders, so the GA binding below only rebinds when the
   // route tree actually changes.
@@ -122,7 +143,7 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: omegaPending ? (
+        element: holdRoot ? (
           <SplashScreen />
         ) : (
           <Navigate to={rootTarget} replace />
@@ -245,7 +266,7 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
+    [holdRoot, rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);

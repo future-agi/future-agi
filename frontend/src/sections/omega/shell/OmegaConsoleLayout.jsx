@@ -3,14 +3,24 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 
+import { useAuthContext } from "src/auth/hooks";
 import PaymentNotice from "src/components/payment-notice/PaymentNotice";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import SosModeBanner from "src/layouts/dashboard/sos-mode-banner";
+import { usePathname } from "src/routes/hooks";
 import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
 import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
 import ProductSwitcher from "./ProductSwitcher";
 import { OmegaConsoleChromeContext } from "./console-chrome";
+import {
+  CONSOLE_ACCESS,
+  isConsoleClosed,
+  useConsoleAccess,
+} from "./omega-access";
+import { rememberLastProductForPath } from "./products";
+import { OMEGA_PRODUCT, PRODUCT_STATUS } from "./rollout";
+import { useOmegaProductStatus } from "./useOmegaProducts";
 
 // The app's one command palette, mounted once for every state of the Console
 // tab (frame, viewer panel, loading screen); loaded after the page paints, in
@@ -24,8 +34,26 @@ const ConsolePaletteHost = lazy(
 // banners (failed payment, 2FA enforcement overlay, SOS mode); it does not fire the dashboard
 // page-view event, which lane embed-host owns for framed pages.
 export default function OmegaConsoleLayout({ children }) {
+  const { user } = useAuthContext() || {};
+  const pathname = usePathname();
+  const consoleStatus = useOmegaProductStatus(OMEGA_PRODUCT.CONSOLE);
+  const { access: consoleAccess } = useConsoleAccess();
   const [frameShown, setFrameShown] = useState(false);
   const chrome = useMemo(() => ({ frameShown, setFrameShown }), [frameShown]);
+
+  // Record Omega Console as the user's last-opened section only when the
+  // Console is admitted and actually open (never when paused, unavailable, off,
+  // or closed to a Viewer/Operator).
+  const consoleOpen =
+    consoleStatus === PRODUCT_STATUS.ADMITTED &&
+    !isConsoleClosed(consoleAccess) &&
+    (consoleAccess === CONSOLE_ACCESS.ALLOWED || frameShown);
+
+  useEffect(() => {
+    if (!consoleOpen) return;
+    rememberLastProductForPath(user?.id, pathname, { consoleOpen: true });
+  }, [consoleOpen, pathname, user?.id]);
+
   // Leaving the tab with the palette open (browser Back) must not leave it
   // marked open: no other page may mount a palette to close it, and while it
   // counts as open every page shortcut stays off.

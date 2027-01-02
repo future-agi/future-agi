@@ -10,19 +10,28 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { alpha } from "@mui/material/styles";
 import { useNavigate } from "react-router";
 
+import { useAuthContext } from "src/auth/hooks";
 import Logo from "src/components/logo";
 import { usePathname } from "src/routes/hooks";
 import { GatewayIcon } from "src/sections/gateway/shell/gateway-icons";
 
 import { InboxCount, TriggerDot } from "./ConsoleSwitcherParts";
 import { inboxLabel, useConsoleInbox } from "./console-inbox";
+import { isOmegaConsoleEnabled } from "./flags";
 import { OmegaIcon } from "./icons";
 import {
+  CONSOLE_ACCESS,
   isConsoleClosed,
   useConsoleAccess,
   VIEWER_SWITCHER_DETAIL,
 } from "./omega-access";
-import { PRODUCT, PRODUCTS, pathForProduct, productForPath } from "./products";
+import {
+  PRODUCT,
+  PRODUCTS,
+  pathForProduct,
+  productForPath,
+  writeLastProduct,
+} from "./products";
 import { OMEGA_PRODUCT, PRODUCT_STATUS } from "./rollout";
 import { useOmegaProducts } from "./useOmegaProducts";
 
@@ -160,6 +169,7 @@ export default function ProductSwitcher({
   sx,
 }) {
   const navigate = useNavigate();
+  const { user } = useAuthContext() || {};
   // Below 640px every product menu is full width minus the gutters, whichever
   // bar or drawer head opened it (SHELL-CONTRACT-1122 section 5).
   const narrow = useMediaQuery("(max-width:639.95px)");
@@ -170,12 +180,13 @@ export default function ProductSwitcher({
   const [openedBy, setOpenedBy] = useState("mouse");
   const menuId = useId();
   const omegaProducts = useOmegaProducts();
+  const consoleStatus = omegaProducts.statusOf(OMEGA_PRODUCT.CONSOLE);
   const productHere = productForPath(pathname);
   // Not admitted, the Console does not run at its address: a page of Future
   // AGI stands there and says why (ProductGate).
   const current =
     productHere === PRODUCT.OMEGA_CONSOLE &&
-    omegaProducts.statusOf(OMEGA_PRODUCT.CONSOLE) !== PRODUCT_STATUS.ADMITTED
+    consoleStatus !== PRODUCT_STATUS.ADMITTED
       ? PRODUCT.FUTURE_AGI
       : productHere;
   const currentLabel = PRODUCTS.find((p) => p.id === current)?.label;
@@ -214,6 +225,16 @@ export default function ProductSwitcher({
   const choose = (productId) => {
     setOpen(false);
     if (productId === current) return;
+    if (
+      productId === PRODUCT.FUTURE_AGI ||
+      productId === PRODUCT.AI_GATEWAY ||
+      (productId === PRODUCT.OMEGA_CONSOLE &&
+        isOmegaConsoleEnabled() &&
+        consoleStatus === PRODUCT_STATUS.ADMITTED &&
+        access === CONSOLE_ACCESS.ALLOWED)
+    ) {
+      writeLastProduct(user?.id, productId);
+    }
     navigate(pathForProduct(productId));
   };
 

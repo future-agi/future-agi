@@ -18,6 +18,7 @@ import { LocalizationProvider } from "src/locales";
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
 
+import { useAuthContext } from "src/auth/hooks";
 import { useSettingsContext } from "src/components/settings";
 import { usePathname, useRouter } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
@@ -27,6 +28,7 @@ import {
   isGatewayPath,
   isOmegaShellPath,
   rememberHostPath,
+  rememberLastProductForPath,
 } from "src/sections/omega/shell/products";
 
 import Main from "./main";
@@ -96,6 +98,7 @@ const COMPACT_SHELL_PREFIX = "/dashboard/settings";
 // ----------------------------------------------------------------------
 
 export default function DashboardLayout({ children }) {
+  const { user } = useAuthContext() || {};
   const settings = useSettingsContext();
   const isSOSMode = localStorage.getItem("sosMode");
   const {
@@ -142,7 +145,8 @@ export default function DashboardLayout({ children }) {
 
   useEffect(() => {
     rememberHostPath(pathname);
-  }, [pathname]);
+    rememberLastProductForPath(user?.id, pathname);
+  }, [pathname, user?.id]);
 
   const { enabled: omegaEnabled } = useOmegaConsole();
   const relaxWidth =

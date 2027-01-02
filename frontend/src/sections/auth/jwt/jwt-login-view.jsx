@@ -59,6 +59,12 @@ import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
+import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
+import {
+  readSessionUserId,
+  readStoredRedirectUrl,
+  resolveSectionLandingPath,
+} from "src/sections/omega/shell/products";
 import {
   CONTACT_US_URL,
   GITHUB_WORK_EMAIL_HINT,
@@ -164,9 +170,23 @@ export default function JwtLoginView() {
     else router.push(target);
   };
   const returnAfterSignIn = () => {
+    const storedReturnTo = resolvePostLoginTarget(readStoredRedirectUrl(), {
+      isOSS,
+    });
     if (returnTo) localStorage.setItem("initial-render", "done");
     localStorage.removeItem("redirectUrl");
-    navigateAfterSignIn(returnTo || postLoginPath);
+    const signedInUserId = readSessionUserId();
+    const target =
+      returnTo ||
+      storedReturnTo ||
+      (signedInUserId &&
+        resolveSectionLandingPath({
+          isOSS,
+          userId: signedInUserId,
+          omegaEnabled: isOmegaConsoleEnabled(),
+        })) ||
+      postLoginPath;
+    navigateAfterSignIn(target);
   };
 
   const [inviteFailed, setInviteFailed] = useState(false);

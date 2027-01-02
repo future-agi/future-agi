@@ -2,15 +2,21 @@ import { render, screen } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Outlet, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { paths } from "src/routes/paths";
+import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
 import Router from "../index";
 
 // The real Router and the real post-login path hook, fed a cached
 // deployment-info response. Only the guards and the dashboard layout are
 // stubbed, so the test shows which URL the root route ends on.
-const authState = { user: { organization_role: "Owner" } };
+const authState = {
+  user: { id: "user-1", organization_role: "Owner" },
+  authenticated: true,
+  unauthenticated: false,
+  loading: false,
+};
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => authState,
@@ -27,6 +33,21 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: null }),
 }));
 vi.mock("src/pages/dashboard/get-started/GetStarted", () => ({
+  default: () => null,
+}));
+vi.mock("src/pages/dashboard/falcon-ai/FalconAI", () => ({
+  default: () => null,
+}));
+vi.mock("src/pages/dashboard/gateway/GatewayOverview", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/gateway/context/GatewayContext", () => ({
+  GatewayProvider: () => <Outlet />,
+}));
+vi.mock("src/sections/gateway/components/GatewayGuard", () => ({
+  default: () => <Outlet />,
+}));
+vi.mock("src/pages/auth/jwt/login", () => ({
   default: () => null,
 }));
 
@@ -56,6 +77,14 @@ describe("Router root with a stored post-login path", () => {
     localStorage.clear();
     // Self-hosted first-run checks already passed.
     localStorage.setItem("oss_validation_done", "true");
+    authState.user = { id: "user-1", organization_role: "Owner" };
+    authState.authenticated = true;
+    authState.unauthenticated = false;
+    authState.loading = false;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it.each(["/dashboard/falcon-ai", "/Dashboard/Falcon-AI/abc"])(
@@ -75,4 +104,43 @@ describe("Router root with a stored post-login path", () => {
       expect(localStorage.getItem("redirectUrl")).toBe(stored);
     },
   );
+
+  it("opens the signed-in user's remembered AI Gateway section from / even when Omega Console is off", async () => {
+    vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+    renderRootAs("cloud");
+
+    expect(
+      await screen.findByText(
+        paths.dashboard.gateway.root,
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeTruthy();
+  });
+
+  it("holds / while auth startup is still loading so the user's remembered section is not bypassed", () => {
+    authState.user = null;
+    authState.authenticated = false;
+    authState.unauthenticated = false;
+    authState.loading = true;
+    writeLastProduct("user-1", PRODUCT.AI_GATEWAY);
+
+    renderRootAs("cloud");
+
+    expect(screen.getByTestId("url")).toHaveTextContent(/^\/$/);
+  });
+
+  it("sends a signed-out visitor on / directly to sign-in without a default returnTo", async () => {
+    authState.user = null;
+    authState.authenticated = false;
+    authState.unauthenticated = true;
+    authState.loading = false;
+
+    renderRootAs("cloud");
+
+    expect(
+      await screen.findByText(paths.auth.jwt.login, {}, { timeout: 5000 }),
+    ).toBeTruthy();
+  });
 });
