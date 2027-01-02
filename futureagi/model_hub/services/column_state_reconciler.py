@@ -214,7 +214,7 @@ def _is_media_dispatch_pending(dataset: Dataset, *, dry_run: bool) -> bool:
     if dry_run:
         return True
     refreshed = refresh_media_dispatch(dataset)
-    return refreshed.get("file_media_dispatch_status") == "pending"
+    return bool(refreshed.get("file_media_dispatch_status") == "pending")
 
 
 def _is_synthetic_generation_active(dataset: Dataset, now: datetime) -> bool:
@@ -1376,10 +1376,13 @@ def recover_stuck_dataset_columns() -> dict[str, int]:
     """Scheduled sweep that reconciles stuck dataset columns and eval metrics."""
     close_old_connections()
     try:
-        summary = reconcile_stuck_columns_batch(
-            batch_size=DEFAULT_RECOVERY_BATCH_SIZE,
-            apply=True,
-            include_evals=True,
+        summary = cast(
+            dict[str, int],
+            reconcile_stuck_columns_batch(
+                batch_size=DEFAULT_RECOVERY_BATCH_SIZE,
+                apply=True,
+                include_evals=True,
+            ),
         )
         if summary["columns_reconciled"] or summary["evals_reconciled"]:
             logger.info("recover_stuck_dataset_columns_completed", **summary)

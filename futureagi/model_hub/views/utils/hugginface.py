@@ -756,6 +756,7 @@ def process_huggingface_dataset(
             Column.objects.filter(id__in=status_column_ids).update(
                 status=final_column_status
             )
-            _clear_huggingface_workflow_metadata(status_column_ids)
+            if any(isinstance(col, Column) for col in (columns or [])):
+                _clear_huggingface_workflow_metadata(status_column_ids)
         gc.collect()
         # insert_embeddings_task.delay(dataset_id=dataset_id, column_ids=column_order)
